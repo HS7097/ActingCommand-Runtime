@@ -55,10 +55,11 @@
 //! configuration"): a `config_replace` operation with a hold (`config replace`, `config restore`,
 //! and `instance add` and `instance device` on their restart path) whose new start ends without
 //! readiness returns by itself, once, to the file it replaced: the same build, so no rollback
-//! gate; the close (none when no Runtime runs), the swapped files put back (the private binding
-//! file's first), the start on the replaced file, its checks (`config` judged against that file)
-//! and the release of the hold. Every answer of such an operation says where it stands
-//! (`rollback`).
+//! gate; the close (none when no Runtime runs), the swapped files put back (in the reverse of the
+//! order they were swapped in, the last one first), the start on the replaced file, its checks
+//! (`config` judged against that file) and the release of the hold. Once every step of the return
+//! ran, the command ends refused `config_rolled_back`, caused by the new start's
+//! `runtime_start_failed`. Every answer of such an operation says where it stands (`rollback`).
 
 use super::guards;
 use super::hold::{self, HoldInputs, HoldReport, PauseIntent, ReleaseEvidence, ReleaseIntent};
@@ -1078,7 +1079,8 @@ fn recorded_failure(started: &Value) -> Option<Outcome> {
 /// Workflow #515 START-ROLLBACK: the refusal of a `config_replace` operation whose new file did not
 /// start: `runtime_start_failed` of `command`, `path` that start's log and the start path's own
 /// code (`exited_during_startup` with its `exit_code` and `log`) as its cause, as the journal's
-/// start step recorded them.
+/// start step recorded them. Fix round 1 (the coordinator's ruling of 12-16): the cause of
+/// `config_rolled_back`, the answer of a return whose every step ran ([`finish`]).
 fn config_start_failed(command: InstallLocation, journal: &journal::Journal) -> Outcome {
     let started = candidate_start(journal);
     let refusal = super::refusal(command, InstallRefusal::RuntimeStartFailed);
@@ -1397,12 +1399,14 @@ fn reverse_files(
 /// as an update's reversal does); then each swap the operation made is put back as it was before
 /// the operation ([`super::config_swap::put_back`]: a copy of the new file kept as its part, the
 /// replaced file renamed over it in one replacing rename, both checked by their SHA-256, so no path
-/// goes without a file), the private binding file's first and the configuration's last
-/// ([`super::config_swap::put_back_order`]), each recorded undone once it is back; then each part
-/// set aside as `install undo` sets it aside (`.abandoned-<ms2>`, kept), and the rollback record's
-/// `reversed_at_unix_ms`. A swap that cannot be put back fails the step there
-/// (`swap_not_reversed` with `files`, the cause of `install_operation_interrupted`): nothing more
-/// is put back or started, the hold stays, and `op resume` goes on from that swap.
+/// goes without a file), in the reverse of the order they were swapped in, the last one first, as
+/// `install undo` puts them back ([`super::config_swap::put_back_order`]: a return stopped between
+/// two of them leaves the state the forward order passes through, a handset the binding file does
+/// not bind), each recorded undone once it is back; then each part set aside as `install undo` sets
+/// it aside (`.abandoned-<ms2>`, kept), and the rollback record's `reversed_at_unix_ms`. A swap
+/// that cannot be put back fails the step there (`swap_not_reversed` with `files`, the cause of
+/// `install_operation_interrupted`): nothing more is put back or started, the hold stays, and `op
+/// resume` goes on from that swap.
 fn reverse_config(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1883,7 +1887,8 @@ fn evidence_of(journal: &journal::Journal, kind: StepKind, rollback: bool) -> Ve
 
 /// The end of an operation whose steps all ran: its outcome by kind (an update or rollback
 /// done, or refused `deploy_rolled_back` after an automatic rollback; a stop, start or release
-/// done) with the operation's members, its caveats as `note` links.
+/// done; Workflow #515 START-ROLLBACK, a `config_replace` that returned to the file it replaced
+/// refused `config_rolled_back`) with the operation's members, its caveats as `note` links.
 pub(crate) fn finish(
     operation: Operation<'_>,
     mut notes: Vec<Outcome>,
@@ -2042,13 +2047,20 @@ pub(crate) fn finish(
                 }
             }
             // Workflow #515 START-ROLLBACK: the new file did not start and the operation returned
-            // to the file it replaced by itself: never a success, the refusal of the new start
-            // (`runtime_start_failed`, its log, its start path's code as the cause), `rollback`
-            // saying the file is back and whether a Runtime answers now.
+            // to the file it replaced by itself: never a success. Fix round 1 (the coordinator's
+            // ruling of 12-16; one code, one end): every step of the return ran, so the refusal is
+            // `config_rolled_back`, caused by the new start's `runtime_start_failed` (its log, its
+            // start path's code as its own cause); `rollback` says the file is back and whether a
+            // Runtime answers now.
             if journal.rollback.is_some() {
                 let running = answers(operation.host(), &loaded.state_root);
                 insert("rollback", config_rollback_value(&journal, running));
-                config_start_failed(command, &journal).install_operation_id(operation_id.clone())
+                super::refusal(command, InstallRefusal::ConfigRolledBack)
+                    .install_operation_id(operation_id.clone())
+                    .joined(
+                        CauseRelation::CausedBy,
+                        config_start_failed(command, &journal),
+                    )
             } else {
                 super::done(command)
                     .install_operation_id(operation_id.clone())

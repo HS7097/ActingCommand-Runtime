@@ -5,16 +5,17 @@
 // order of 12-16): a `config_replace` operation with a hold whose new file does not start returns
 // to the file it replaced by itself, and `undo` keeps its pause step's record.
 // - `start_rollback_515_t1_a_new_file_that_does_not_start_is_put_back_and_runs_again`: `instance
-//   device` to a handset (two files) whose new start exits: both files put back in the reverse
-//   order, the binding file first, the Runtime started on the file of before, the return's check
-//   `config` judged against that file's SHA-256, the hold's global pause and instance pauses
-//   handed back; the answer says the file is back and the Runtime runs, with the new start's code
-//   and log;
+//   device` to a handset (the configuration swapped, then the binding file) whose new start exits:
+//   both files put back in the reverse order, the binding file first, the Runtime started on the
+//   file of before, the return's check `config` judged against that file's SHA-256, the hold's
+//   global pause and instance pauses handed back; the answer (fix round 1) is `config_rolled_back`
+//   caused by the new start's `runtime_start_failed` (its path the new start's log, its own cause
+//   `exited_during_startup`), and says the file is back and the Runtime runs;
 // - `start_rollback_515_t2_a_file_that_cannot_be_put_back_stops_there_and_starts_nothing`: the
 //   configuration's kept copy gone, the binding file is put back and the configuration is not:
 //   `install_operation_interrupted` caused by `swap_not_reversed`, nothing started, the hold kept,
 //   the answer naming where it stopped and `op resume` and `undo`; with the copy back, `op resume`
-//   puts the configuration back, starts and hands the hold back;
+//   puts the configuration back, starts and hands the hold back (`config_rolled_back`);
 // - `start_rollback_515_t3_a_return_whose_start_ends_too_stops_with_the_hold_kept`: `instance add`
 //   whose new start and the return's start both exit: the file of before in place, no Runtime,
 //   the hold and its global pause kept, `next` naming `up` and `release-hold`; the return is tried
@@ -27,6 +28,13 @@
 //   hold) whose start exits ends `runtime_start_failed` with nothing returned; a `config replace`
 //   whose start is left running at its deadline returns nothing; a composite update whose new start
 //   exits still rolls its build back behind the rollback gate (`deploy_rolled_back`).
+// Fix round 1 (the coordinator's ruling of 12-16: the swaps put back in the reverse of the order
+// they were swapped in):
+// - `start_rollback_515_t6_a_binding_taken_away_is_put_back_after_the_configuration`: `instance
+//   device` of a handset back to an emulator (the binding file swapped, then the configuration)
+//   whose new start exits: the configuration put back first, then the binding file (the
+//   `reverse_files` evidence names them in that order), both byte for byte the files of before, the
+//   Runtime started on them, the hold handed back, the answer `config_rolled_back`.
 // The machine is the fake host of `fixture.rs` with its fake Runtime, fake watchdog and fake
 // clock: no device, no emulator, no sleep; every root is a temporary folder with neutral files.
 
@@ -65,6 +73,38 @@ fn has_refusal(outcome: &Value, refusal: &str) -> bool {
         || outcome["causes"]
             .as_array()
             .is_some_and(|links| links.iter().any(|link| has_refusal(link, refusal)))
+}
+
+/// The `caused_by` link of `outcome` (one level down) whose `install_refusal` is `refusal`.
+fn caused_by_refusal<'a>(outcome: &'a Value, refusal: &str) -> Option<&'a Value> {
+    outcome["causes"].as_array()?.iter().find(|link| {
+        link["relation"] == "caused_by" && link["values"]["install_refusal"] == refusal
+    })
+}
+
+/// Fix round 1 (the coordinator's ruling of 12-16): `line` answers a return whose every step ran:
+/// refused `config_rolled_back` naming the operation, caused by the new start's
+/// `runtime_start_failed`, whose `path` is the new start's log (the answer's
+/// `rollback.candidate.log`) and whose own cause is the start path's `exited_during_startup`.
+fn assert_rolled_back(line: &Value) {
+    assert_eq!(top_code(line), "install_command_refused", "{line}");
+    assert_eq!(
+        top_value(line, "install_refusal"),
+        "config_rolled_back",
+        "{line}"
+    );
+    assert!(
+        top_value(line, "install_operation_id").is_string(),
+        "{line}"
+    );
+    let start_failed = caused_by_refusal(&line["outcome"], "runtime_start_failed")
+        .unwrap_or_else(|| panic!("the new start's runtime_start_failed: {line}"));
+    assert!(start_failed["values"]["path"].is_string(), "{line}");
+    assert_eq!(
+        start_failed["values"]["path"], line["rollback"]["candidate"]["log"],
+        "{line}"
+    );
+    assert!(has_code(start_failed, "exited_during_startup"), "{line}");
 }
 
 /// The next `count` starts of the fake Runtime exit before they answer.
@@ -222,16 +262,9 @@ fn start_rollback_515_t1_a_new_file_that_does_not_start_is_put_back_and_runs_aga
         gate_479_inst_h::to_handset(json!({})),
     );
     assert_eq!(exit, 1, "{line}");
-    assert_eq!(top_code(&line), "install_command_refused", "{line}");
-    assert_eq!(
-        top_value(&line, "install_refusal"),
-        "runtime_start_failed",
-        "{line}"
-    );
-    assert!(
-        has_code(&line["outcome"], "exited_during_startup"),
-        "{line}"
-    );
+    // Fix round 1: every step of the return ran, so `config_rolled_back`, caused by the new start's
+    // `runtime_start_failed` (its log, its `exited_during_startup`).
+    assert_rolled_back(&line);
 
     // The answer says what happened: the new file did not start (its code and log), the file of
     // before is back, a Runtime runs, the hold is handed back.
@@ -395,7 +428,8 @@ fn start_rollback_515_t2_a_file_that_cannot_be_put_back_stops_there_and_starts_n
     assert_eq!(swap_of(&journal, false)["state"], "undone", "{journal}");
     assert_eq!(swap_of(&journal, true)["state"], "done", "{journal}");
 
-    // The copy back, `op resume` puts the configuration back, starts and hands the hold back.
+    // The copy back, `op resume` puts the configuration back, starts and hands the hold back; every
+    // step of the return ran then (fix round 1: `config_rolled_back`).
     let kept = root.join(
         swap_of(&journal, true)["intent"]["old"]
             .as_str()
@@ -406,11 +440,7 @@ fn start_rollback_515_t2_a_file_that_cannot_be_put_back_stops_there_and_starts_n
     let (resumed, exit) =
         gate_479_inst_h::rescue_line(&host, &root, "op resume", json!({"op": id}));
     assert_eq!(exit, 1, "{resumed}");
-    assert_eq!(
-        top_value(&resumed, "install_refusal"),
-        "runtime_start_failed",
-        "{resumed}"
-    );
+    assert_rolled_back(&resumed);
     assert_eq!(
         resumed["rollback"]["config_restored"],
         json!(true),
@@ -719,4 +749,92 @@ fn start_rollback_515_t5_no_hold_a_start_left_running_and_an_update_are_as_befor
         assert_eq!(spawns(&host), 3);
         assert_eq!(host.runtime.pause_of("node.a"), None, "the hold released");
     }
+}
+
+// Fix round 1: a binding taken away. `instance device neutral.b` to a handset first (done), then
+// back to an emulator by the explicit form, which swaps the binding file, then the configuration;
+// both starts of that new file exit. The return puts them back in the reverse order, the
+// configuration first, then the binding file (so that a return stopped between the two leaves the
+// handset entry with no row yet, the state the forward order passes through), starts the Runtime on
+// the files of before and hands the hold back.
+#[test]
+fn start_rollback_515_t6_a_binding_taken_away_is_put_back_after_the_configuration() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = gate_479_inst_h::running(temp.path(), "unbound", &host);
+    let (there, exit) = gate_479_inst_h::rescue_line(
+        &host,
+        &root,
+        "instance device",
+        gate_479_inst_h::to_handset(json!({})),
+    );
+    assert_eq!(exit, 0, "{there}");
+    // A person resumes the instance the change paused (as `insth_l5` does), so the next change's
+    // hold pauses both instances itself.
+    for instance in host.runtime.instances.borrow_mut().iter_mut() {
+        if instance.alias == "neutral.b" {
+            instance.pause = None;
+        }
+    }
+    let handset = config_bytes(&root);
+    let rows = binding_rows(&root);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let spawned = spawns(&host);
+    exits(&host, 2);
+
+    let (line, exit) = gate_479_inst_h::rescue_line(
+        &host,
+        &root,
+        "instance device",
+        json!({
+            "alias": "neutral.b",
+            "mumu_index": 1,
+            "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+        }),
+    );
+    assert_eq!(exit, 1, "{line}");
+    assert_rolled_back(&line);
+    assert_eq!(line["rollback"]["config_restored"], json!(true), "{line}");
+    assert_eq!(line["rollback"]["runtime_running"], json!(true), "{line}");
+    assert_eq!(line["rollback"]["released"], json!(true), "{line}");
+
+    // Both files are the handset's again: the configuration byte for byte, the binding file with
+    // its row.
+    assert_eq!(config_bytes(&root), handset);
+    assert_eq!(binding_rows(&root), rows, "the binding file put back");
+
+    // The journal: the binding file swapped first, then the configuration; put back in the reverse
+    // order, the configuration first.
+    let id = top_value(&line, "install_operation_id")
+        .as_str()
+        .unwrap_or_else(|| panic!("the operation: {line}"))
+        .to_owned();
+    let journal = journal_named(&root, &id);
+    let bindings = swap_of(&journal, false);
+    let configuration = swap_of(&journal, true);
+    let number = |step: &Value| {
+        step["n"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("a step number: {step}"))
+    };
+    assert!(number(&bindings) < number(&configuration), "{journal}");
+    let reversal = step_of(&journal, "reverse_files", true);
+    assert_eq!(reversal["state"], "done", "{reversal}");
+    assert_eq!(
+        reversal["evidence"]["put_back"],
+        json!([CONFIG, bindings["target"]]),
+        "{reversal}"
+    );
+    assert_eq!(bindings["state"], "undone", "{journal}");
+    assert_eq!(configuration["state"], "undone", "{journal}");
+
+    // Two starts of the new file and one on the files of before.
+    assert_eq!(
+        spawns(&host),
+        spawned + 3,
+        "{:?}",
+        host.runtime.calls.borrow()
+    );
+    assert!(host.runtime.running.get());
 }
