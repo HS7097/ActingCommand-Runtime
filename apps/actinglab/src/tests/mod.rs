@@ -478,6 +478,10 @@ mod gate_501_s3;
 // `between_templates` as `package` 48, in a pack of either mode, and nothing else so.
 #[path = "gate_ocr_between.rs"]
 mod gate_ocr_between;
+// Workflow #522 S4b: the revision table counts a box's `display_anchor` anywhere in a task file as
+// `package` 49, in a pack of either mode, and a task file without it as before.
+#[path = "gate_522_s4b.rs"]
+mod gate_522_s4b;
 // Workflow #522 S2: `layout probe` under a rule given and with the factor swept, and the offline
 // readers of a saved frame under a rule given.
 #[path = "gate_522_s2.rs"]

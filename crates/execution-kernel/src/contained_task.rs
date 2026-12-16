@@ -448,6 +448,10 @@ mod gate_392_da2b_a;
 // box's corners' moves it is still found.
 #[cfg(test)]
 mod gate_522_s3a;
+// Workflow #522 S4b: a recognition target's box placed with the anchor its package declares; such a
+// box that does not fit fails its own target alone, one without the member the whole pack as before.
+#[cfg(test)]
+mod gate_522_s4b;
 // Workflow #392 DA-2b-S: a select step's scan and a list reading on a translated frame, their
 // tracking area and readable band placed by the dispatched frame's map.
 #[cfg(test)]

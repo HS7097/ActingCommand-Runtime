@@ -26,6 +26,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 | #522 S4a | the adapter's placements for a box or a point with an anchor, which no package can declare yet and no production caller gives (every one gives none, so every run is as before, byte for byte): a search hint moved whole with its anchor and never grown, cut to the frame; a positional box or an input box placed strictly, wholly inside the scale frame or `outside_frame`, never cut; an input's boxes and points given their anchors; a found box and a `target_center` tap brought back to the base in the given anchor's zones alone, never `between_zones` | sections 3, 4 and 10, 0.12.170 |
+| #522 S4b | a package declares a box's anchor on the recognition side (`display_anchor`, `package` 49): a recognition target's own box and its rectangular colour check are placed with it by S4a's placements; such a box that does not fit fails its own target alone; the placed copies are kept per map and per kind of rule; a target without the member, every `click` and every input as before, byte for byte | sections 3, 4 and 8, 0.12.170 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -165,6 +166,24 @@ frame–display check below.
   under `left` at 117 (203), y 200 under `center` at 151 (262); the box (600, 650, 40, 30) under
   `center` lands at 601 .. 631 down, past the frame's 623, so as a search hint it is
   (652, 601, 40, 22) and as a positional box `outside_frame`.
+- Workflow #522 S4b (0.12.170; `package` 49): a package declares a box's anchor on the recognition
+  side. A recognition target with a box of its own (a task file's `anchors[]`, `verify_templates[]`,
+  `color_probes[]` or `ocr_targets[]` entry whose `region` is of the mode `rect`; a recognition
+  pack's `template`, `color`, `color_digest`, `ocr` or `nn` target whose `region` is four numbers)
+  may write `display_anchor`, one of the nine words above, and so may its `color_check` given as a
+  rectangle, which without one of its own takes its target's
+  ([resource-declarations.md](resource-declarations.md), "A box's display anchor"). Recognition
+  places each such box with its anchor by S4a's placements: a search hint (a template's search
+  region, a region a text is located in) moved whole and never grown, a positional box (a colour
+  probe, a colour digest, a colour check, a plain text area, an NN region) wholly inside the scale
+  frame or `outside_frame` (section 8, "A declared anchor"). A box without the member, a target's
+  `click` (its input box is placed by the zones of its centre on both sides, as before), every
+  input and every box under the identity and a pure scale are placed as before, byte for byte. On
+  2400×1080 by the factor 1734 with insets of 30 left and right on the safe area a colour probe
+  (1254, 300, 20, 20) under `top` is read at (1306, 300, 20, 20) of the scale frame (its left edge
+  the device pixel 2265), a text area (512, 400, 60, 30) under `right` at (599, 351, 60, 30) (1039),
+  a search region (100, 200, 40, 40) under `left` at (117, 151, 40, 40) (203 across, 262 down), and
+  a colour check (1200, 650, 60, 40) under `bottom_right` at (1287, 553, 60, 40).
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
@@ -197,6 +216,13 @@ given by no build from 0.12.123 and stays registered for the records of the buil
 Workflow #522 S4a (0.12.170): with an anchor, which no package can declare yet, a box of either
 class moves whole with it; a search hint is cut to the frame and a positional box must lie wholly
 inside it or is `outside_frame` (section 3).
+
+Workflow #522 S4b (0.12.170): a recognition target's own box whose package declares its anchor
+(`display_anchor`, section 3) keeps its class below and moves whole with that anchor under every
+rule: a search hint is not grown by S3a and is cut to the frame, a positional box must lie wholly
+inside the scale frame, else its own target alone fails (section 8, "A declared anchor"). Every
+box of a candidate layout, every input box and the kernel's own regions take no declared anchor in
+this slice and are placed as below.
 
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
@@ -424,6 +450,20 @@ DA-3.
   below). The Lab's dry runs map without a declaration and never meet a
   translation. The identity and a pure scale read as before, byte for byte: their scenes carry no
   map and the package's own evaluator reads them.
+- **A declared anchor** (Workflow #522 S4b, 0.12.170). A placed copy of a recognition pack places
+  each box whose package declares its anchor (`display_anchor`, section 3) with that anchor. Such a
+  box that does not fit the scale frame (a positional box not wholly inside it, a search hint with
+  nothing inside it) leaves its own target alone unread on that map: every read of that target
+  there (by a page, a check, a guard, a reading, a field, a sample) is an evaluation error whose
+  outcome is `display_map_unresolved` (`outside_frame`, stage `display_region_map`, the target's
+  `target_id`), answered as any error of a target's evaluation is, and every other target of the
+  pack is placed and read as before. A box without the member that does not fit still refuses the
+  whole copy, byte for byte as before: every target of the pack answers that refusal, which names
+  no `target_id`. A placed copy is kept per map and per kind of rule the map was built by (no rule,
+  `by` `height`, `width` or `factor`): a search hint without an anchor is placed otherwise under a
+  rule by `factor` (S3a) than under one by `height` or `width` that gives the same map, so the two
+  never share a copy. Under the identity and a pure scale nothing is placed and the member reads
+  nothing.
 - **Scans** (Workflow #392 DA-2b-S, 0.12.124; the owner's ruling of 2026-12-03). A select step's
   scan and a `read_list` step's scan (one session) run on a translated frame through the gate as on
   the base. The session reads the scale frame, where recognition finds the anchors, reads the

@@ -323,7 +323,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   without it keeps its revision, so [3, 47]. An OCR region between two templates raises it to
 ///   48: the `mode` `between_templates` of an OCR target's region, which every Runtime before it
 ///   refuses at its declaration gate (`InvalidValue` at `/ocr_targets/<i>/region/mode`); a pack
-///   without it keeps its revision, so [3, 48].
+///   without it keeps its revision, so [3, 48]. Workflow #522 S4b raises it to 49: a box's
+///   `display_anchor` on a recognition target or its colour check, which every Runtime before it
+///   refuses at its declaration gate (`UnknownField` at the member); a pack without it keeps its
+///   revision, so [3, 49].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -423,7 +426,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 15]),
-    ("package", [3, 48]),
+    ("package", [3, 49]),
     ("runtime-client", [18, 28]),
     ("runtime-outcomes", [1, 1]),
 ];

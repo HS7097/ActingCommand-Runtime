@@ -971,8 +971,8 @@ impl OperationParser {
                         ),
                     ),
                 );
-                // Workflow #411 B13.
-                let target = with_luma_floor(&source, target);
+                // Workflow #411 B13. Workflow #522 S4b: its display anchor.
+                let target = with_display_anchor(&source, with_luma_floor(&source, target));
                 add_first_target(&mut targets, &mut order, target_id, target);
             }
             for color_probe in array_field(&bundle.data, "color_probes") {
@@ -994,6 +994,8 @@ impl OperationParser {
                 if let Some(alternatives) = color_probe.get("alternatives") {
                     target["alternatives"] = alternatives.clone();
                 }
+                // Workflow #522 S4b.
+                let target = with_display_anchor(color_probe, target);
                 add_first_target(&mut targets, &mut order, target_id, target);
             }
             for verify_template in array_field(&bundle.data, "verify_templates") {
@@ -1023,8 +1025,8 @@ impl OperationParser {
                         ),
                     ),
                 );
-                // Workflow #411 B13.
-                let target = with_luma_floor(&source, target);
+                // Workflow #411 B13. Workflow #522 S4b: its display anchor.
+                let target = with_display_anchor(&source, with_luma_floor(&source, target));
                 add_first_target(&mut targets, &mut order, target_id, target);
             }
             for operation in array_field(&bundle.data, "operations") {
@@ -2705,6 +2707,22 @@ fn with_luma_floor(source: &Value, mut target: Value) -> Value {
     target
 }
 
+/// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor"): a target's
+/// `display_anchor` passes to the pack as declared, on the target; a colour check keeps its own as
+/// it is carried. A target without it derives the same bytes as before.
+fn with_display_anchor(source: &Value, mut target: Value) -> Value {
+    if let (Some(anchor), Some(object)) = (
+        source.get(actingcommand_contract::DISPLAY_ANCHOR_MEMBER),
+        target.as_object_mut(),
+    ) {
+        object.insert(
+            actingcommand_contract::DISPLAY_ANCHOR_MEMBER.to_string(),
+            anchor.clone(),
+        );
+    }
+    target
+}
+
 /// Workflow #396 REC-2: `unique` passes to the pack as declared (pack schema `0.7`).
 fn with_unique(source: &Value, mut target: Value) -> Value {
     if let (Some(unique), Some(object)) = (source.get("unique"), target.as_object_mut()) {
@@ -2810,7 +2828,8 @@ fn color_digest_target(color_probe: &Value, coordinate_space: &Value) -> CliOutc
     if let Some(max_cell) = digest.get("max_cell") {
         target.insert("max_cell".to_string(), max_cell.clone());
     }
-    Ok(Value::Object(target))
+    // Workflow #522 S4b.
+    Ok(with_display_anchor(color_probe, Value::Object(target)))
 }
 
 /// The `composite` target of one `checks` entry and the field that holds its members, or
@@ -3332,6 +3351,8 @@ fn ocr_target_to_pack(source: &Value) -> CliOutcome<Value> {
             "locate",
             "unique",
             "preprocess",
+            // Workflow #522 S4b.
+            actingcommand_contract::DISPLAY_ANCHOR_MEMBER,
         ],
         "ocr_targets entry",
     )?;
@@ -3394,6 +3415,13 @@ fn ocr_target_to_pack(source: &Value) -> CliOutcome<Value> {
     // target without it derives the same bytes as before.
     if let Some(preprocess) = source.get("preprocess") {
         target.insert("preprocess".to_string(), preprocess.clone());
+    }
+    // Workflow #522 S4b: `display_anchor` passes to the pack as declared.
+    if let Some(anchor) = source.get(actingcommand_contract::DISPLAY_ANCHOR_MEMBER) {
+        target.insert(
+            actingcommand_contract::DISPLAY_ANCHOR_MEMBER.to_string(),
+            anchor.clone(),
+        );
     }
     Ok(Value::Object(target))
 }
@@ -5818,3 +5846,7 @@ mod gate_392_da_v;
 // An OCR region between two templates: the declaration gate, the pack and the donor anchors.
 #[cfg(test)]
 mod gate_ocr_between;
+
+// Workflow #522 S4b: a box's display anchor at the declaration gate and in the derived pack.
+#[cfg(test)]
+mod gate_522_s4b;

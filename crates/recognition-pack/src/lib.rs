@@ -2,7 +2,8 @@
 
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    OcrAnchorMatch, OcrRegionEvidence, OcrRegionOffset, OcrRegionRect, OcrRegionUnresolvedReason,
+    DISPLAY_ANCHOR_MEMBER, DisplayAnchor, OcrAnchorMatch, OcrRegionEvidence, OcrRegionOffset,
+    OcrRegionRect, OcrRegionUnresolvedReason,
 };
 // #479 TPL-ALLOW: an instance's template score allowance, the one rule of every template
 // comparison of its frames, and its evidence.
@@ -63,6 +64,9 @@ mod value_test;
 // Workflow #411 B1 (slice BT-B1): a number's dictionary, and an agreement admitted.
 #[cfg(test)]
 mod gate_411_bt_b1;
+// Workflow #522 S4b: a box's display anchor, as the pack reader takes and refuses it.
+#[cfg(test)]
+mod gate_522_s4b;
 pub use ocr_preprocess::{
     OcrPreprocess, OcrPreprocessEvidence, OcrPreprocessScope, OcrSharedReadEvidence,
     PreprocessRefusal, shared_otsu_refusal,
@@ -634,6 +638,11 @@ pub struct TemplateTarget {
     /// candidate matched (Workflow #411 B13); absent means no floor.
     #[serde(default)]
     pub luma_floor: Option<TemplateLumaFloor>,
+    /// Workflow #522 S4b (`package` 49): the anchor its search region of four numbers moves with
+    /// on a translated scene, and its rectangular colour check that names none of its own; absent
+    /// means each is placed as before.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -649,6 +658,10 @@ pub struct ColorTarget {
     /// `expected`; absent means `expected` alone.
     #[serde(default)]
     pub alternatives: Option<Vec<[u8; 3]>>,
+    /// Workflow #522 S4b (`package` 49): the anchor its region moves with on a translated scene;
+    /// absent means as before.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
 }
 
 /// Workflow #411 B3: a color probe or check declares at most this many `alternatives`, so it
@@ -670,6 +683,10 @@ pub struct ColorDigestTarget {
     pub max_mean_milli: u32,
     #[serde(default)]
     pub max_cell: Option<u32>,
+    /// Workflow #522 S4b (`package` 49): the anchor its region moves with on a translated scene;
+    /// absent means as before.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -725,6 +742,10 @@ pub struct OcrTarget {
     /// provider reads it (`contracts/recognition-preprocess.md`); absent means the frame itself.
     #[serde(default)]
     pub preprocess: Option<OcrPreprocess>,
+    /// Workflow #522 S4b (`package` 49): the anchor its region of four numbers moves with on a
+    /// translated scene (a text area, or a region a text is located in); absent means as before.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -746,6 +767,10 @@ pub struct NnTarget {
     pub expected_label: Option<String>,
     pub timeout_ms: u64,
     pub click: Option<PackRect>,
+    /// Workflow #522 S4b (`package` 49): the anchor its region of four numbers moves with on a
+    /// translated scene; absent means as before.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -759,6 +784,10 @@ pub struct ColorCheck {
     /// `expected`; absent means `expected` alone.
     #[serde(default)]
     pub alternatives: Option<Vec<[u8; 3]>>,
+    /// Workflow #522 S4b (`package` 49): the anchor its rectangle moves with on a translated scene;
+    /// absent means its template's, and without that as before.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
 }
 
 impl ColorCheck {
@@ -830,6 +859,12 @@ pub struct RecognitionEvaluator {
     /// Workflow #392 DA-2b-A: this evaluator placed for the layouts of the scenes it was asked
     /// about.
     placed: PlacedEvaluators,
+    /// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): of a copy
+    /// placed for a layout, the targets a box of which, placed with the anchor its package
+    /// declares, does not fit the scene, each with its refusal; every lookup of such a target
+    /// answers it ([`Self::target`]), so it is read nowhere, and every other target reads as
+    /// placed. Empty for the package's own evaluator and for every copy all of whose boxes fit.
+    unplaced: std::collections::BTreeMap<String, RecognitionPackError>,
 }
 
 /// Workflow #392 DA-2b-A: the refusal of a scene whose layout is not the one an evaluator's
@@ -2083,6 +2118,7 @@ impl RecognitionEvaluator {
             smoothed_retry: true,
             placed_for: None,
             placed: PlacedEvaluators::default(),
+            unplaced: std::collections::BTreeMap::new(),
         })
     }
 
@@ -2189,6 +2225,12 @@ impl RecognitionEvaluator {
     /// input boxes as they are) and whose coordinate space is the scene's; the copy is kept for
     /// the next scene of the same layout. A copy placed for one layout never reads a scene of
     /// another, nor of base pixels.
+    ///
+    /// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): a box
+    /// whose package declares its anchor is placed with it; one that does not fit the scene leaves
+    /// its target alone unread on the copy, which answers that target's refusal
+    /// (`display_map_unresolved` naming it) wherever it is read, every other target as placed. A
+    /// box without the member that does not fit refuses the whole copy, as before.
     pub fn on_scene(&self, scene: &Scene) -> RecognitionPackResult<PlacedEvaluator<'_>> {
         let layout = scene.layout();
         if layout.map(|layout| layout.key()) == self.placed_for {
@@ -2207,8 +2249,10 @@ impl RecognitionEvaluator {
             return Ok(PlacedEvaluator::Placed(Arc::clone(evaluator)));
         }
         let mut evaluator = self.clone();
-        evaluator.pack =
+        let placed_pack =
             scene_placement::placed_pack(&self.pack, layout, (scene.width(), scene.height()))?;
+        evaluator.pack = placed_pack.pack;
+        evaluator.unplaced = placed_pack.unplaced;
         evaluator.placed_for = Some(key);
         let evaluator = Arc::new(evaluator);
         if placed.len() >= MAX_PLACED_LAYOUTS {
@@ -3619,6 +3663,11 @@ impl RecognitionEvaluator {
     }
 
     fn target(&self, target_id: &str) -> RecognitionPackResult<&RecognitionTarget> {
+        // Workflow #522 S4b: a target whose box, placed with its declared anchor, does not fit this
+        // copy's scene answers its own refusal, so it is never read at another place.
+        if let Some(refused) = self.unplaced.get(target_id) {
+            return Err(refused.clone());
+        }
         let index = self.target_indexes.get(target_id).ok_or_else(|| {
             RecognitionPackError::fatal(format!("target id not found: {target_id}"))
         })?;
@@ -3765,9 +3814,11 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                     "unique",
                     "scales",
                     "luma_floor",
+                    // Workflow #522 S4b.
+                    DISPLAY_ANCHOR_MEMBER,
                 ][..]
             }
-            // Workflow #411 B3: `alternatives`.
+            // Workflow #411 B3: `alternatives`. Workflow #522 S4b: `display_anchor`.
             "color" if schema == SCHEMA_0_7 => &[
                 "type",
                 "id",
@@ -3776,8 +3827,16 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "click",
                 "max_distance",
                 "alternatives",
+                DISPLAY_ANCHOR_MEMBER,
             ][..],
-            "color" => &["type", "id", "region", "expected", "click"][..],
+            "color" => &[
+                "type",
+                "id",
+                "region",
+                "expected",
+                "click",
+                DISPLAY_ANCHOR_MEMBER,
+            ][..],
             "color_digest" | "composite" | "value_test" if schema != SCHEMA_0_7 => {
                 return Err(RecognitionPackError::fatal_with_code(
                     RecognitionPackErrorCode::UnsupportedTarget,
@@ -3801,6 +3860,8 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "exclude_cells",
                 "max_mean_milli",
                 "max_cell",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ][..],
             "composite" => &["type", "id", "mode", "members"][..],
             // Workflow #396 REC-6.
@@ -3850,6 +3911,8 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "locate",
                 "unique",
                 "preprocess",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ][..],
             "nn" => &[
                 "type",
@@ -3863,6 +3926,8 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "expected_label",
                 "timeout_ms",
                 "click",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ][..],
             other => {
                 return Err(RecognitionPackError::fatal_with_code(
@@ -3872,6 +3937,8 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
             }
         };
         reject_unknown_fields(object, allowed, &format!("/targets/{index}"))?;
+        // Workflow #522 S4b.
+        validate_display_anchor_wire(object, index)?;
         // Workflow #396 REC-2.
         target_unique::validate_unique_wire(schema, object, index)?;
         // Workflow #396 REC-5.
@@ -3974,10 +4041,16 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
             && !color_check.is_null()
         {
             let color_check_fields: &[&str] = if schema == SCHEMA_0_7 {
-                // Workflow #411 B3: `alternatives`.
-                &["region", "expected", "max_distance", "alternatives"]
+                // Workflow #411 B3: `alternatives`. Workflow #522 S4b: `display_anchor`.
+                &[
+                    "region",
+                    "expected",
+                    "max_distance",
+                    "alternatives",
+                    DISPLAY_ANCHOR_MEMBER,
+                ]
             } else {
-                &["region", "expected"]
+                &["region", "expected", DISPLAY_ANCHOR_MEMBER]
             };
             let color_check = validate_strict_object(
                 color_check,
@@ -4020,6 +4093,51 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
     }
     if let Some(layouts) = root.get("candidate_layouts") {
         candidate_layout::validate_candidate_layouts_wire(layouts)?;
+    }
+    Ok(())
+}
+
+/// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor"): the member
+/// `display_anchor` of the target `object` (`/targets/<index>`) and of its `color_check`, one of
+/// the nine anchor words, beside a box of the holder's own, a `region` of four numbers. A value
+/// that is no text is `InvalidType`, a text outside the nine `InvalidValue`, and the member beside
+/// any other region (`full_frame`, a region relative to a match or between two templates) or none
+/// `UnconsumedField`, each at the member. A target type that takes no such box (a click-only
+/// target, a check, a value test) refuses the name as an unknown member before this, and so does
+/// every box that is no recognition region (a `click`).
+fn validate_display_anchor_wire(
+    object: &Map<String, Value>,
+    index: usize,
+) -> RecognitionPackResult<()> {
+    let check = object.get("color_check").and_then(Value::as_object);
+    for (holder, holder_pointer) in [
+        (Some(object), format!("/targets/{index}")),
+        (check, format!("/targets/{index}/color_check")),
+    ] {
+        let Some(holder) = holder else {
+            continue;
+        };
+        let Some(anchor) = holder.get(DISPLAY_ANCHOR_MEMBER) else {
+            continue;
+        };
+        let fixed_box = holder
+            .get("region")
+            .is_some_and(|region| region.is_object() && region.get("mode").is_none());
+        let reason = match anchor.as_str() {
+            None => actingcommand_contract::ResourceDeclarationReason::InvalidType,
+            Some(word) if DisplayAnchor::from_word(word).is_none() => {
+                actingcommand_contract::ResourceDeclarationReason::InvalidValue
+            }
+            Some(_) if !fixed_box => {
+                actingcommand_contract::ResourceDeclarationReason::UnconsumedField
+            }
+            Some(_) => continue,
+        };
+        let pointer = format!("{holder_pointer}/{DISPLAY_ANCHOR_MEMBER}");
+        return Err(RecognitionPackError::fatal(format!(
+            "{pointer} must be one of the nine anchor words, beside a region of four numbers"
+        ))
+        .at_declaration(pointer, reason));
     }
     Ok(())
 }
@@ -6905,6 +7023,7 @@ mod tests {
                     unique: None,
                     scales: None,
                     luma_floor: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "color".to_string(),
@@ -6913,6 +7032,7 @@ mod tests {
                     click: Some(rect(9, 10, 11, 12)),
                     max_distance: None,
                     alternatives: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "no-click".to_string(),
@@ -6921,6 +7041,7 @@ mod tests {
                     click: None,
                     max_distance: None,
                     alternatives: None,
+                    display_anchor: None,
                 }),
             ],
             ..base_pack()
@@ -6976,6 +7097,7 @@ mod tests {
                     unique: None,
                     scales: None,
                     luma_floor: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "".to_string(),
@@ -6984,6 +7106,7 @@ mod tests {
                     click: None,
                     max_distance: None,
                     alternatives: None,
+                    display_anchor: None,
                 }),
             ],
             ..base_pack()
@@ -7064,6 +7187,7 @@ mod tests {
                 click: None,
                 max_distance: None,
                 alternatives: None,
+                display_anchor: None,
             })],
             ..base_pack()
         }
@@ -7143,6 +7267,7 @@ mod tests {
                     unique: None,
                     scales: None,
                     luma_floor: None,
+                    display_anchor: None,
                 })],
                 ..base_pack()
             };
@@ -7168,11 +7293,13 @@ mod tests {
                         expected,
                         max_distance: None,
                         alternatives: None,
+                        display_anchor: None,
                     }),
                     click: None,
                     unique: None,
                     scales: None,
                     luma_floor: None,
+                    display_anchor: None,
                 })],
                 ..base_pack()
             };
@@ -7201,6 +7328,7 @@ mod tests {
                 expected: [255, 0, 0],
                 max_distance: None,
                 alternatives: None,
+                display_anchor: None,
             });
             RecognitionEvaluator::new(self.dir.path.clone(), pack).expect("relative evaluator")
         }
@@ -7226,6 +7354,7 @@ mod tests {
                         unique: None,
                         scales: None,
                         luma_floor: None,
+                        display_anchor: None,
                     }),
                     RecognitionTarget::Color(ColorTarget {
                         id: "color".to_string(),
@@ -7234,6 +7363,7 @@ mod tests {
                         click: None,
                         max_distance: None,
                         alternatives: None,
+                        display_anchor: None,
                     }),
                     RecognitionTarget::Ocr(OcrTarget {
                         id: "ocr/page".to_string(),
@@ -7250,6 +7380,7 @@ mod tests {
                         locate: None,
                         unique: None,
                         preprocess: None,
+                        display_anchor: None,
                     }),
                     RecognitionTarget::Nn(NnTarget {
                         id: "nn/page".to_string(),
@@ -7262,6 +7393,7 @@ mod tests {
                         expected_label: Some("home".to_string()),
                         timeout_ms: 1_000,
                         click: None,
+                        display_anchor: None,
                     }),
                 ],
                 ..base_pack()

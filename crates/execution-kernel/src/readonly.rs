@@ -1099,6 +1099,7 @@ mod tests {
                     click: None,
                     max_distance: None,
                     alternatives: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::ClickOnly(ClickOnlyTarget {
                     id: "home_button".to_string(),

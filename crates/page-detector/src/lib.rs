@@ -1638,6 +1638,7 @@ mod tests {
                     unique: None,
                     scales: None,
                     luma_floor: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::Ocr(OcrTarget {
                     id: "fixture/unselected_ocr".to_string(),
@@ -1654,6 +1655,7 @@ mod tests {
                     locate: None,
                     unique: None,
                     preprocess: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::Nn(NnTarget {
                     id: "fixture/unselected_nn".to_string(),
@@ -1666,6 +1668,7 @@ mod tests {
                     expected_label: Some("fixture".to_string()),
                     timeout_ms: 1_000,
                     click: None,
+                    display_anchor: None,
                 }),
             ],
         };
@@ -2279,6 +2282,7 @@ mod tests {
                 unique: None,
                 scales: None,
                 luma_floor: None,
+                display_anchor: None,
             }));
         let evaluator = RecognitionEvaluator::new(root.clone(), pack).expect("evaluator");
         let detector = PageDetector::new(PageSet {
@@ -2444,6 +2448,7 @@ mod tests {
                     click: None,
                     max_distance: None,
                     alternatives: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "fixture/settings_anchor".to_string(),
@@ -2452,6 +2457,7 @@ mod tests {
                     click: None,
                     max_distance: None,
                     alternatives: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "fixture/forbidden_popup".to_string(),
@@ -2460,6 +2466,7 @@ mod tests {
                     click: None,
                     max_distance: None,
                     alternatives: None,
+                    display_anchor: None,
                 }),
                 RecognitionTarget::ClickOnly(ClickOnlyTarget {
                     id: "fixture/click_only".to_string(),

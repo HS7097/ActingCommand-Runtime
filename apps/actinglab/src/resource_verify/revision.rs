@@ -138,6 +138,9 @@
 //! - **An OCR region between two templates**, 48: the word `between_templates` of a region's
 //!   `mode`, in a pack of either mode, a row of [`ROWS`]; a region of another mode keeps its
 //!   revision.
+//! - **A box's display anchor**, 49 (Workflow #522 S4b): the member `display_anchor` anywhere in a
+//!   task file (a recognition target's or its colour check's), whatever it holds, in a pack of
+//!   either mode, a row of [`ROWS`]; a task file without it keeps its revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -295,6 +298,9 @@ const EXTERNAL_REVISION: u64 = 47;
 /// Revision 48: an OCR target's region between two templates, the word `between_templates` of a
 /// region's `mode` (a row of [`ROWS`]).
 const BETWEEN_TEMPLATES_REVISION: u64 = 48;
+/// Revision 49: a box's display anchor (Workflow #522 S4b), the member `display_anchor` of a
+/// recognition target of a task file or of its colour check (a row of [`ROWS`]).
+const DISPLAY_ANCHOR_REVISION: u64 = 49;
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
 /// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
 /// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
@@ -439,11 +445,11 @@ const fn when(
 /// (Workflow #506 S5) 35, and (Workflow #506 S4) 36, and (Workflow #500 SEEK) 37, and (Workflow
 /// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
 /// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
-/// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and the
-/// register sections they cite, and the B train's sections, put into a revision: each with its
-/// file, its place, what it holds, its condition and its revision (`contracts/resource-verify.md`,
-/// "The `package` revision", lists them with their sources).
-const ROWS: [Row; 79] = [
+/// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and
+/// (Workflow #522 S4b) 49, and the register sections they cite, and the B train's sections, put
+/// into a revision: each with its file, its place, what it holds, its condition and its revision
+/// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
+const ROWS: [Row; 80] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -967,6 +973,18 @@ const ROWS: [Row; 79] = [
         Place::Under("region"),
         Holds::Text("between_templates"),
         BETWEEN_TEMPLATES_REVISION,
+    ),
+    // 49, Workflow #522 S4b (contracts/resource-declarations.md, "A box's display anchor"): a
+    // box's display anchor, the member `display_anchor` wherever it stands in a task file (an
+    // `anchors[]`, `verify_templates[]`, `color_probes[]` or `ocr_targets[]` entry, or its
+    // `color_check`), whatever it holds (`null` too), in a pack of either mode: every Runtime
+    // before it refuses the member's name at its declaration gate (`UnknownField` at the member),
+    // wherever it stands.
+    row(
+        TASK,
+        "display_anchor",
+        Place::Anywhere,
+        DISPLAY_ANCHOR_REVISION,
     ),
 ];
 
