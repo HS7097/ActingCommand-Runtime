@@ -1717,8 +1717,10 @@ not, the run ends with `external_runner_unknown`, nothing captured, sent or lent
 the host answers from the configuration's `external_runners` ([runtime-config.md](runtime-config.md),
 "External runners"), and a runner whose program or a file of it does not pass the recheck now
 (missing, unreadable, another digest) ends the run there with `external_runner_hash_mismatch`
-(its file's place and state). The host asks the same once the run's start is recorded and before
-anything of the run touches the device: before the store's foreground, a handset's start gate, an
+(its file's place and state); Workflow #501 P2 fix round 1: so does a `proxy` runner on an
+instance whose entry declares a handset (`device.kind`, bound or not), with
+`external_proxy_backend_unsupported`. The host asks the same once the run's start is recorded and
+before anything of the run touches the device: before the store's foreground, a handset's start gate, an
 entry gate's first capture and every prerequisite, navigation or return-home layer, so such a
 package is refused before any layer runs (`PreparedContainedTask::refuse_unready_runners`). The
 offline simulation and a fixture name no runner.
@@ -1745,7 +1747,13 @@ offline simulation and a fixture name no runner.
    `index` the argument's place among the step's own, from 0); after its handshake its stream
    broke the line protocol (`external_proxy_protocol_invalid`, its detail adding
    `reason=<word>`); the wait for it or the read of its output failed, its tree ended and confirmed
-   empty (`external_run_wait_failed`). A stop of the run (its deadline, a stop request, a person's
+   empty (`external_run_wait_failed`; Workflow #501 P2: or the write of an answer to a `proxy`
+   program that had not exited 2 s after it, `external_run_stage` `write`); (Workflow #501 P2) a
+   `proxy` runner on a handset
+   (`external_proxy_backend_unsupported`), or a `proxy` program's input on another frame than the
+   last one handed to it (`external_proxy_input_frame_stale`); a gate of the run that refused one of
+   a `proxy` program's requests ends it with that gate's own failure, as the run's own input meets
+   it ("The host", 9). A stop of the run (its deadline, a stop request, a person's
    pause whose drain timed out) ends it by the run's existing stop path, with no code of its own;
    the host's shutdown, which asks no stop of the run, ends it as a halted Runtime answers
    (`runtime_halted`). None of these ends writes a `StepFinished`. Workflow #501 S4 fix round 1: a
@@ -1773,7 +1781,8 @@ the records there are (`StepStarted`, `EffectCompleted`, `StepFinished`); lendin
 process, its output and the members its records carry are the host's ("The host" below).
 
 **The host** (Workflow #501 S4; the coordinator's rulings E5 to E8, H2, H3, LD2, LD4 and PR3 to
-PR5). This build serves the `lent` form of `device_access`:
+PR5). This build serves the `lent` form of `device_access` (items 1 to 8) and (Workflow #501 P2)
+the `proxy` form (item 9):
 
 1. Only a run on an instance with a physical device lends it; any other answers `Unsupported`.
    The runner is read from the configuration and rechecked (its program and files opened for
@@ -1861,6 +1870,41 @@ PR5). This build serves the `lent` form of `device_access`:
    that did not pass) writes no `EffectCompleted`; the run's failed or cancelled terminal carries
    the result instead, its exit code and handshake only when there was one. A run without an
    external step writes every record as before, byte for byte.
+9. **The `proxy` form** (Workflow #501 P2; the coordinator's work order of 12-16, items 1 to 13;
+   [external-proxy.md](external-proxy.md), "How the host serves a `proxy` program"). A runner
+   whose `device_access` is `proxy` ([runtime-config.md](runtime-config.md), "External runners")
+   is served on an emulator alone: on a handset the step's recheck refuses it before anything
+   starts (`external_proxy_backend_unsupported`; fix round 1: the run's question before any of
+   its layers already refuses it, by the instance's declared device kind, "The runner" above), and
+   a step argument `{adb_path}` or `{device_address}` for it is refused
+   (`external_run_argument_refused`, its place). Items 1 to 3 and 5 to 8 hold as for `lent`, but
+   nothing is lent: no session is closed, no `begin` is written, the instance and the run's lease
+   are not marked lent (a keyless observation of it is not refused, and a client's claim of higher
+   priority pre-empts the run at its next input as at any input), and the device does not come
+   back: its foreground fact stays (it follows the run's own application effects), and (fix round
+   1) its page fact is dropped at the step's end once the run sent an input or did an application's
+   action for the program, kept after a step of captures alone. The greeting names the device by an
+   id made for the run (sixteen random bytes). Once the program's `ready` is checked the run's
+   worker thread serves its requests in the step, one at a time, each through the run's own
+   capture, input or application effect after the run's stop, deadline and pause, a fence of the
+   instance and the run's key are read: a capture is answered with the device's own frame (the
+   run's evidence as every frame of the run), at most one every `capture_interval_ms` (one asked
+   sooner waits, the stop and the limit read at least every 25 ms; fix round 1: what the program
+   writes meanwhile is taken as it comes, and its next request is held, nothing past it read, so
+   at most one frame waits); an input must name the last frame handed and lie within it and is
+   sent in the device's pixels, no display map applied (fix round 1: an application's action
+   leaves no frame handed until the next capture). A gate that refuses a request ends the step with
+   its own failure; fix round 1: one that does not stop the run (the fence, the foreground) is
+   answered `refused`, the run's own stop (a stop, the deadline, a pause, its key) ending the tree
+   without an answer. Once the run's stop or the step's limit came nothing more is read or served
+   and the tree is ended, so no input follows it. Fix round 1: an answer the program does not take
+   ends the serving; its exit within 2 s ends the step as its exit does (its code), else
+   `external_run_wait_failed` (`external_run_stage` `write`); a `refused` it does not take changes
+   nothing. The records: each `capture.requested` and `application.intent` of the step names it
+   (`source_step_action_id`, ledger revision 14), each input intent names it as every step's input
+   does, the step's tag names `device_access` `proxy`, and its result adds `proxy`
+   `{captures, inputs}`; one warning `external_proxy_request_unsupported` a step counts the
+   requests answered `unsupported`.
 
 **Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
 step lends the instance only in a run of the package a catalog task's dispatch or a direct run
@@ -2293,6 +2337,7 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #501 S3: an external step ended without its process's own exit: no external step run, the runner unknown, a program or file missing or hashing otherwise, no adb path or address, no start, no handshake, its `max_ms` reached | `contained_task_linear_external_unsupported`, `external_runner_unknown`, `external_runner_hash_mismatch`, `external_run_unsupported_backend` (class `declaration_error`), `external_run_spawn_failed`, `external_run_handshake_failed`, `external_run_timed_out` (class `environment_fault`, the last with `timeout_ms`), detail `operation=<id> runner=<id>`, `external_runner_hash_mismatch` with `external_runner_file` and `state`, no `EffectCompleted` | none |
 | Workflow #501 S4: an external step's filled argument refused, its stream broken after the handshake, or the wait for its process failed; a file of its runner that does not pass the recheck now, asked before any layer of the run | `external_run_argument_refused` (class `declaration_error`, with `index`), `external_proxy_protocol_invalid` (class `declaration_error`, detail adding `reason=<word>`), `external_run_wait_failed` (class `environment_fault`), detail `operation=<id> runner=<id>`; `external_runner_hash_mismatch` before the first frame; no `EffectCompleted` | none |
 | Workflow #501 S4: an external step's process tree not confirmed empty once ended | `instance_resources_fenced` caused by `external_run_tree_unconfirmed` (class `environment_fault`, values `pack_operation_id`, `external_runner`): the instance alone fenced; no `EffectCompleted` | none |
+| Workflow #501 P2: a `proxy` runner on a handset (fix round 1: before the first frame, as "The runner" asks), or a `proxy` program's input on another frame than the last one handed ("External steps", "The host", 9) | `external_proxy_backend_unsupported`, `external_proxy_input_frame_stale` (each class `declaration_error`, values `pack_operation_id`, `external_runner`), detail `operation=<id> runner=<id>`; no `EffectCompleted` | none |
 | Workflow #501 S3: after an external step's exit with 0, the next step's page does not pass in its budget | `contained_task_linear_external_unconfirmed` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> attempts=1 transition=none intermediate_seen=false` (with `awaited=` as below), values `pack_operation_id` and `external_runner`, and the loading values where its wait ended on its allowance | `postcondition` / `postcondition`, `limit_ms` the spent budget |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |

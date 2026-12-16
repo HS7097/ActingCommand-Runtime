@@ -1952,7 +1952,9 @@ impl PreparedContainedTask {
     /// effect intent, as an instance without an assigned application refuses an application step
     /// there. The first it does not name ends the run here with `external_runner_unknown`, naming
     /// the first step of that runner (`pack_operation_id`, `external_runner`): nothing was sent
-    /// and nothing was lent. A plan without an external step asks nothing.
+    /// and nothing was lent. A plan without an external step asks nothing. Workflow #501 S4 and
+    /// P2 fix round 1: a runner whose file does not pass its check, and a `proxy` runner on a
+    /// handset, end it there the same way with their own codes.
     pub(super) fn refuse_unknown_runner<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -1978,6 +1980,11 @@ impl PreparedContainedTask {
                 // the run here as well, with `external_runner_hash_mismatch`.
                 ExternalRunnerSupport::HashMismatch { file, state } => {
                     return Err(external.hash_mismatch(&operation.id, file, state).into());
+                }
+                // Workflow #501 P2 fix round 1: a `proxy` runner on a handset, with
+                // `external_proxy_backend_unsupported`.
+                ExternalRunnerSupport::ProxyBackendUnsupported => {
+                    return Err(external.proxy_backend_unsupported(&operation.id).into());
                 }
             }
         }
