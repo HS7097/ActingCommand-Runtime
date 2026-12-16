@@ -694,9 +694,13 @@ fn look2_517_ac_look_is_one_tool_and_ac_frame_is_unchanged() {
         .as_object()
         .map(|properties| properties.keys().cloned().collect::<BTreeSet<_>>())
         .unwrap_or_default();
+    // #517 SHEET: the row `look` took the two parameters of a sheet, `every_ms` and `frames`,
+    // so its tool, whose schema is generated from the row, offers them too.
     assert_eq!(
         names,
         [
+            "every_ms",
+            "frames",
             "instance",
             "interval_ms",
             "look_edge",
@@ -709,7 +713,15 @@ fn look2_517_ac_look_is_one_tool_and_ac_frame_is_unchanged() {
         "{schema}"
     );
     assert_eq!(schema["required"], json!(["instance"]), "{schema}");
-    for name in ["look_edge", "still_ms", "interval_ms", "still_max_ms"] {
+    // #517 SHEET: the sheet's two are integers as the other timings are.
+    for name in [
+        "look_edge",
+        "still_ms",
+        "interval_ms",
+        "still_max_ms",
+        "frames",
+        "every_ms",
+    ] {
         assert_eq!(
             schema["properties"][name]["type"], "integer",
             "{name}: {schema}"
