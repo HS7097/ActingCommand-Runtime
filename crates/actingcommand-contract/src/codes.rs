@@ -552,6 +552,15 @@ crate::outcome_codes! {
         // every scheduled run of it would be refused before it touches the device.
         // `standard-pack check` warns, the workbench records it once per rule at activation.
         StandardPackRuleMaximumNotOptedIn => "standard_pack_rule_maximum_not_opted_in": warning / declaration_error,
+        // STOP-LINT: a rule of a game root's `schedule.json` (held or not) that nothing of its own
+        // bounds (no clock, edge, reading or projection in its trigger through `all`, no
+        // `reserves`, no `daily_limit` or `window_iteration_limit`, a stop that reads no reading)
+        // does not stop on, nor handle in its trigger, an end of its package on which a run did
+        // nothing (keys `game`, `path`, `json_pointer` the rule's `feedback_stop`, `task_id` the
+        // rule, `package_id` its package, `outcome_key` the end): only its cooldown keeps it from
+        // running again and again. `standard-pack check` and `package bundle --schedule` warn, the
+        // workbench records it once per rule and end at activation.
+        StandardPackRuleEndNotStopped => "standard_pack_rule_end_not_stopped": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare

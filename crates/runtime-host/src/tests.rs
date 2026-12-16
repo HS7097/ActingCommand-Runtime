@@ -353,6 +353,10 @@ mod gate_503_perf_gate;
 // #503 SPC-1 (0.12.106; register §1.567): the scheduler workbench records a rule whose outcome a
 // member names by a key its package does not declare once per rule, and activates as without it.
 mod gate_503_spc1;
+// STOP-LINT (0.12.168): the scheduler workbench records a rule bounded by nothing of its own that
+// does not stop on an end of its package on which a run did nothing once per rule and end, and
+// activates as without it.
+mod gate_end_not_stopped;
 // #503 PLACE-R (0.12.107; register §1.569): a placement that changes a package and not the
 // catalogue is read at the workbench's next check: the remedy table and the recognition
 // maintenance packages' marks are read again.

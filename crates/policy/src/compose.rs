@@ -91,7 +91,7 @@ use crate::{
     ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CATALOG_BUSINESS_SUBSYSTEM,
     CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnosticCode, CatalogDocumentSource, CatalogSources,
     CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM,
-    MetricRef, ObservationRef, OutcomeKeyMember, OutcomeKeyReference,
+    FactComparand, MetricRef, ObservationRef, OutcomeKeyMember, OutcomeKeyReference,
     POOL_FACT_REFERENCE_SUBSYSTEM, POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec,
     RESET_EXCLUSIONS_SUBSYSTEM, SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec,
     TaskTerminalState, TimelineEvent, compile_composed_catalog, uncertain_stop_outcome_keys,
@@ -2777,6 +2777,201 @@ pub fn standard_pack_uncertain_stops<E>(
         }
     }
     Ok(found)
+}
+
+/// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
+/// done"): one end of a rule's own package on which a run did nothing, which the rule, bounded by
+/// nothing of its own, neither stops on nor handles in its trigger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackEndNotStopped {
+    /// The rule's index in the file's `rules`.
+    pub index: usize,
+    /// The rule.
+    pub task_id: String,
+    /// The rule's package.
+    pub package_id: String,
+    /// The key of the end.
+    pub outcome_key: String,
+}
+
+impl StandardPackEndNotStopped {
+    /// The JSON pointer of the rule's `feedback_stop` in the file, `/rules/<i>/feedback_stop`.
+    pub fn file_pointer(&self) -> String {
+        format!("/rules/{}/feedback_stop", self.index)
+    }
+}
+
+/// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
+/// done"): every end on which a run did nothing of the package of a rule of `schedule`, held or
+/// not, that the rule does not stop on while nothing of its own bounds it; such a rule's trigger
+/// stays true after the run, and only its cooldown keeps it from being dispatched again and again.
+/// Rule by rule in file order, each rule's ends in the order `no_effect_ends` answers them.
+///
+/// A rule is judged when its `trigger` and its `feedback_stop`, as the composer hands them to the
+/// compiler, read as the compiler reads a predicate, and nothing of its own bounds it:
+/// - its trigger reaches, from its root through `all` alone, no member that bounds it (a `clock`; a
+///   `dependency_completed` with `since_own_run: true`; a `fact_time_reached`; a `fact` or a
+///   `record_deadline` on a reading, a `resource.` or `inventory.` key, a probe included; a
+///   `resource_projection`): an `any` bounds it when each of its members does, nothing under a
+///   `not` does;
+/// - it declares no `reserves`, and its `loop_budget` writes neither `daily_limit` nor
+///   `window_iteration_limit` (a run-count bound is a bound of its own);
+/// - its `feedback_stop` reads no reading and no pool (a stop driven by the state), and does not,
+///   at its root or through `any`, stop on the rule's own `dependency_completed` that takes
+///   `succeeded`.
+///
+/// `no_effect_ends` answers a package's ends on which a run did nothing (the keys of a normal end
+/// of its entry task's `scheduling_outcome` of the effect `no_designated_effect`, or of a
+/// `linear_steps` package those whose terminal pages do not hold its target page), asked once per
+/// package and only for a judged rule; `Ok(None)`, a package whose declaration could not be read,
+/// leaves its rules unjudged here; its error ends the walk. An end is the rule's to handle when its
+/// `trigger` or its `feedback_stop` names it of the rule's own outcome, through `all`, `any` and
+/// `not` alike (the collector of the outcome references keeps no polarity). The standard pack's
+/// check, `package bundle --schedule` and the workbench's activation call it; each finding is a
+/// warning, and nothing is refused.
+pub fn standard_pack_ends_not_stopped<E>(
+    schedule: &StandardPackSchedule,
+    mut no_effect_ends: impl FnMut(&str) -> Result<Option<Vec<String>>, E>,
+) -> Result<Vec<StandardPackEndNotStopped>, E> {
+    let copies = one_instance_copies();
+    let references = standard_pack_outcome_key_references(schedule);
+    let mut read = BTreeMap::<&str, Option<Vec<String>>>::new();
+    let mut found = Vec::new();
+    for (index, rule) in schedule.rules.iter().enumerate() {
+        let (Some(Ok(trigger)), Some(Ok(stop))) = (
+            composed_rule_predicate(rule, "trigger", &copies),
+            composed_rule_predicate(rule, "feedback_stop", &copies),
+        ) else {
+            continue;
+        };
+        if rule_bounds_itself(rule, &trigger, &stop) {
+            continue;
+        }
+        let ends = match read.entry(rule.package_id.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(no_effect_ends(&rule.package_id)?),
+        };
+        let Some(ends) = ends else {
+            continue;
+        };
+        for key in ends.iter() {
+            let handled = references.iter().any(|reference| {
+                reference.holder_index == index
+                    && matches!(
+                        reference.member,
+                        OutcomeKeyMember::Trigger | OutcomeKeyMember::FeedbackStop
+                    )
+                    && reference.task_id == rule.id
+                    && reference.outcome_key == *key
+            });
+            if !handled {
+                found.push(StandardPackEndNotStopped {
+                    index,
+                    task_id: rule.id.clone(),
+                    package_id: rule.package_id.clone(),
+                    outcome_key: key.clone(),
+                });
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// STOP-LINT: the members of a rule's `loop_budget` that bound its runs by a count.
+const RUN_COUNT_BOUNDS: [&str; 2] = ["daily_limit", "window_iteration_limit"];
+
+/// STOP-LINT: whether `rule`, its trigger `trigger` and its stop `stop` as the compiler reads them,
+/// is bounded by something of its own or stops after its own success, so that no end of its
+/// package is judged ([`standard_pack_ends_not_stopped`]).
+fn rule_bounds_itself(rule: &ScheduleRule, trigger: &PredicateSpec, stop: &PredicateSpec) -> bool {
+    let reserves = rule
+        .body
+        .get("reserves")
+        .and_then(Value::as_array)
+        .is_some_and(|reserves| !reserves.is_empty());
+    let counted = rule.body.get("loop_budget").is_some_and(|budget| {
+        RUN_COUNT_BOUNDS
+            .into_iter()
+            .any(|member| budget.get(member).is_some_and(|bound| !bound.is_null()))
+    });
+    trigger_bounds(trigger)
+        || reserves
+        || counted
+        || stop_reads_state(stop)
+        || stops_after_own_success(stop, &rule.id)
+}
+
+/// STOP-LINT: whether `fact_key` is a reading (`resource.`, `inventory.`), the families of the
+/// evaluation's no-progress guard (SS-4).
+fn names_reading(fact_key: &str) -> bool {
+    crate::evaluator::REALISTIC_FACT_PREFIXES
+        .iter()
+        .any(|prefix| fact_key.starts_with(prefix))
+}
+
+/// STOP-LINT: whether a `fact` predicate on `fact_key` compared with `value` reads a reading.
+fn fact_reads_reading(fact_key: &str, value: &FactComparand) -> bool {
+    names_reading(fact_key)
+        || matches!(value, FactComparand::Fact(reference) if names_reading(&reference.fact_key))
+}
+
+/// STOP-LINT: whether `predicate`, a rule's trigger, bounds the rule: a member that bounds it
+/// reached from the root through `all` alone, an `any` each of whose members bounds it, nothing
+/// under a `not` ([`standard_pack_ends_not_stopped`]).
+fn trigger_bounds(predicate: &PredicateSpec) -> bool {
+    match predicate {
+        PredicateSpec::All { predicates } => predicates.iter().any(trigger_bounds),
+        PredicateSpec::Any { predicates } => predicates.iter().all(trigger_bounds),
+        PredicateSpec::Clock { .. }
+        | PredicateSpec::FactTimeReached { .. }
+        | PredicateSpec::ResourceProjection { .. } => true,
+        PredicateSpec::DependencyCompleted { since_own_run, .. } => *since_own_run == Some(true),
+        PredicateSpec::Fact {
+            fact_key, value, ..
+        } => fact_reads_reading(fact_key, value),
+        PredicateSpec::RecordDeadline { fact_key, .. } => names_reading(fact_key),
+        PredicateSpec::Not { .. }
+        | PredicateSpec::TimelineActive { .. }
+        | PredicateSpec::Outcome { .. } => false,
+    }
+}
+
+/// STOP-LINT: whether `predicate`, a rule's `feedback_stop`, reads a reading or a pool anywhere,
+/// under `not` too: a stop driven by the state.
+fn stop_reads_state(predicate: &PredicateSpec) -> bool {
+    match predicate {
+        PredicateSpec::All { predicates } | PredicateSpec::Any { predicates } => {
+            predicates.iter().any(stop_reads_state)
+        }
+        PredicateSpec::Not { predicate } => stop_reads_state(predicate),
+        PredicateSpec::ResourceProjection { .. } => true,
+        PredicateSpec::Fact {
+            fact_key, value, ..
+        } => fact_reads_reading(fact_key, value),
+        PredicateSpec::RecordDeadline { fact_key, .. } => names_reading(fact_key),
+        PredicateSpec::Clock { .. }
+        | PredicateSpec::TimelineActive { .. }
+        | PredicateSpec::FactTimeReached { .. }
+        | PredicateSpec::DependencyCompleted { .. }
+        | PredicateSpec::Outcome { .. } => false,
+    }
+}
+
+/// STOP-LINT: whether `predicate`, the `feedback_stop` of the rule `task_id`, stops it, at its root
+/// or through `any`, on its own `dependency_completed` that takes `succeeded`: every end of its
+/// package then stops it.
+fn stops_after_own_success(predicate: &PredicateSpec, task_id: &str) -> bool {
+    match predicate {
+        PredicateSpec::Any { predicates } => predicates
+            .iter()
+            .any(|child| stops_after_own_success(child, task_id)),
+        PredicateSpec::DependencyCompleted {
+            task_id: completed,
+            terminal_states,
+            ..
+        } => completed == task_id && terminal_states.contains(&TaskTerminalState::Succeeded),
+        _ => false,
+    }
 }
 
 /// Workflow #506 S4 (register §1.572): the member of a rule (a V2 task) that opts it in to the

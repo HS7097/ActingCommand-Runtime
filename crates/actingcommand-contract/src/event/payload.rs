@@ -5248,6 +5248,23 @@ impl SchedulingOutcomeMapping {
     pub const fn uncertain(&self) -> bool {
         self.uncertain
     }
+
+    /// STOP-LINT: whether a run that ends on this key ended normally, by the one reading of its
+    /// marks ([`scheduling_outcome_normal_end`]).
+    pub const fn normal_end(&self) -> bool {
+        scheduling_outcome_normal_end(self.busy, self.remedy.is_some(), self.uncertain)
+    }
+}
+
+/// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
+/// done"): the one reading of a normal end of a `scheduling_outcome` mapping, by its three marks:
+/// an end that is not still busy (`"busy": true`, #411 B37), not one whose business result was not
+/// the expected one (a `remedy`, Workflow #411 B15) and not uncertain (`"uncertain": true`,
+/// Workflow #482 K1-S2). `standard-pack adopt` derives a new rule's `feedback_stop` from the keys
+/// of the normal ends of its package, and the Runtime's metadata reader reads among them the ends
+/// on which a run did nothing.
+pub const fn scheduling_outcome_normal_end(busy: bool, remedy: bool, uncertain: bool) -> bool {
+    !busy && !remedy && !uncertain
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
