@@ -30,7 +30,12 @@
 // OCR target of 60 000 ms, projected once at the start of a step of 60 000 ms: with the device's
 // clock 1 ms behind the wall clock, the pack finds less than 60 000 ms left for the count (and
 // more than nothing while the test takes less than a minute to get there); 61 s behind, its
-// deadline already passed.
+// deadline already passed. The same check decides two runs' paths: the page graph's run of that
+// package 90 s behind, whose step observes again without input, and a linear package whose slot's
+// open mark stands for a count of 0 (`when_seen`), 45 s behind, whose empty end on a frame with the
+// mark is refused its confirmation on a frame without it, where the count is read. The pack's view
+// of what is left does not move with the device's clock, so only a read that one frame makes and
+// the other does not tells the two frames apart.
 
 use super::tests::scripted::{CLOCK_LEAD, ScriptedFrame, ScriptedRuntime};
 use super::*;
@@ -95,6 +100,13 @@ const LARGEST_MARGIN: u32 = 5_000;
 // longest a recognition and a step may declare.
 const COUNT_TIMEOUT_MS: u64 = 60_000;
 const COUNT_STEP_MS: u64 = 60_000;
+// The linear count package whose slot's open mark stands for a count of 0: its count read's
+// timeout, half its step's, the key its `pick` ends an empty run with, and the page it ends on.
+const SEEN_COUNT_TIMEOUT_MS: u64 = 30_000;
+const EMPTY_KEY: &str = "item_empty";
+const LIST_PAGE: &str = "neutral/list";
+// Where the count slot's open mark (`slot/open`) lies.
+const OPEN_MARK: (u32, u32) = (18, 62);
 
 type RunResult = Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>;
 
@@ -175,6 +187,17 @@ fn shown_pixel(shown: Shown, x: u32, y: u32) -> [u8; 3] {
 
 fn screen(shown: Shown) -> Frame {
     image(WIDTH, HEIGHT, |x, y| shown_pixel(shown, x, y))
+}
+
+// What the device shows with the count slot's open mark green.
+fn marked_screen(shown: Shown) -> Frame {
+    image(WIDTH, HEIGHT, |x, y| {
+        if (x, y) == OPEN_MARK {
+            GREEN
+        } else {
+            shown_pixel(shown, x, y)
+        }
+    })
 }
 
 fn marker_png() -> Vec<u8> {
@@ -573,6 +596,85 @@ fn count_package() -> Vec<u8> {
     ])
 }
 
+// The count layout whose open mark stands for a count of 0 (`when_seen`): a slot whose mark is seen
+// counts 0 and its count is not read; a slot whose mark is not seen has its count read.
+fn seen_count_layout() -> Value {
+    let mut layout = count_layout();
+    layout["features"][1]["integer"]["when_seen"] = json!([{"feature": "open", "value": 0}]);
+    layout
+}
+
+// A linear package whose one step `pick` is a single-frame select over the count layout whose open
+// mark stands for a count of 0, its count read timing out at `SEEN_COUNT_TIMEOUT_MS` within a step
+// of `COUNT_STEP_MS`. It declares `on_empty`: no slot counting at least 1 ends the run on the list
+// with `EMPTY_KEY`.
+fn seen_count_package() -> Vec<u8> {
+    let layout = seen_count_layout();
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "coordinate_space": {"width": WIDTH, "height": HEIGHT},
+        "entry_page": "list",
+        "target_page": "detail",
+        "max_steps": 1,
+        "candidate_layouts": [layout],
+        "scheduling_outcome": {"mappings": [mapping("item_selected", "detail"),
+                                            mapping(EMPTY_KEY, "list")]},
+        "operations": [{
+            "id": "pick", "from": "list", "to": "detail",
+            "expect_after": {"page_id": "detail", "timeout_ms": 5000, "interval_ms": 200},
+            "guard": guard(),
+            "select": {"layout_id": "layout/counts", "policy": {"path": "policies/select.json"},
+                       "on_empty": {"outcome_key": EMPTY_KEY}}
+        }]
+    });
+    let control = json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": "neutral.linear.measured.counts",
+        "execution_mode": "linear_steps",
+        "game": "neutral",
+        "server": "test",
+        "resolution": {"width": WIDTH, "height": HEIGHT},
+        "entry_task_id": "task",
+        "capture_interval_ms": 100,
+        "step_timeout_ms": COUNT_STEP_MS,
+        "timeout_ms": 300_000,
+        "max_steps": 1
+    });
+    let targets = vec![
+        json!({"type": "color", "id": "slot/open",
+               "region": {"x": OPEN_MARK.0, "y": OPEN_MARK.1, "width": 1, "height": 1},
+               "expected": GREEN}),
+        ocr(
+            "count/0",
+            json!({"x": 30, "y": 66, "width": 20, "height": 10}),
+            SEEN_COUNT_TIMEOUT_MS,
+        ),
+    ];
+    zip_entries(&[
+        ("control.json", bytes(&control)),
+        (
+            "resources/manifest.json",
+            bytes(&json!({"schema_version": "0.3", "entry_task_id": "task"})),
+        ),
+        ("resources/operations/task/task.json", bytes(&task)),
+        (
+            "resources/operations/task/policies/select.json",
+            bytes(&count_policy()),
+        ),
+        (
+            "resources/recognition/neutral.test.pack.json",
+            bytes(&pack(targets, &layout)),
+        ),
+        (
+            "resources/recognition/neutral.test.pages.json",
+            bytes(&pages()),
+        ),
+    ])
+}
+
 fn admitted(case: &str, bytes: &[u8], failing: bool) -> PreparedContainedTask {
     PreparedContainedTask::load_with_vision_provider(INSTANCE, bytes, Arc::new(Reader { failing }))
         .unwrap_or_else(|error| panic!("{case}: refused: {error}"))
@@ -613,17 +715,23 @@ struct Device {
     offset: Duration,
     evaluation: Duration,
     margin_milli: Option<u32>,
+    // The observe-only retries its pacing hands each step.
+    retries: u32,
     shown: Shown,
+    // Whether the count slot's open mark shows: until the device records a decision.
+    marked: bool,
     snapshot: InstanceFactSnapshot,
     ids: IdentifierIssuer,
     captured: Vec<InputFrameReference>,
     inputs: Vec<InputAction>,
     traces: Vec<ContainedTaskTrace>,
+    // Each target whose recognition it recorded as a success, in order.
+    evaluated: Vec<String>,
 }
 
 impl Device {
     // The device for a run of `task` whose clock starts at `base`, its pacing handing
-    // `margin_milli`, the list at its top.
+    // `margin_milli` and no observe-only retry, the list at its top, no open mark shown.
     fn new(task: &PreparedContainedTask, base: Instant, margin_milli: Option<u32>) -> Self {
         let mut snapshot = snapshot();
         task.default_run_values()
@@ -633,12 +741,15 @@ impl Device {
             offset: Duration::ZERO,
             evaluation: EVALUATION,
             margin_milli,
+            retries: 0,
             shown: Shown::List(0),
+            marked: false,
             snapshot,
             ids: IdentifierIssuer::new().expect("identifier issuer"),
             captured: Vec::new(),
             inputs: Vec::new(),
             traces: Vec::new(),
+            evaluated: Vec::new(),
         }
     }
 
@@ -666,7 +777,11 @@ impl ContainedTaskRuntime for Device {
     type Error = &'static str;
 
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
-        let mut observed = ObservedFrame::from(screen(self.shown));
+        let mut observed = ObservedFrame::from(if self.marked {
+            marked_screen(self.shown)
+        } else {
+            screen(self.shown)
+        });
         let frame_id = *self
             .ids
             .mint_frame_id()
@@ -708,7 +823,11 @@ impl ContainedTaskRuntime for Device {
         Ok(())
     }
 
+    // A decision recorded takes the open mark away.
     fn record(&mut self, trace: ContainedTaskTrace) -> Result<(), Self::Error> {
+        if matches!(trace, ContainedTaskTrace::SelectionEvaluated { .. }) {
+            self.marked = false;
+        }
         self.traces.push(trace);
         Ok(())
     }
@@ -718,7 +837,7 @@ impl ContainedTaskRuntime for Device {
     }
 
     fn step_pacing(&mut self) -> Result<StepPacing, Self::Error> {
-        let pacing = StepPacing::new(0);
+        let pacing = StepPacing::new(self.retries);
         Ok(match self.margin_milli {
             Some(margin_milli) => pacing.with_scan_margin_milli(margin_milli),
             None => pacing,
@@ -746,12 +865,13 @@ impl ContainedTaskRuntime for Device {
     // A recognition that succeeded took `evaluation` of the device's clock.
     fn record_candidate_evaluation(
         &mut self,
-        _target_id: &str,
+        target_id: &str,
         result: &actingcommand_recognition_pack::RecognitionPackResult<TargetEvaluation>,
         _timing: ContainedTaskEvaluationTiming,
     ) -> Result<(), Self::Error> {
         if result.is_ok() {
             self.offset += self.evaluation;
+            self.evaluated.push(target_id.to_owned());
         }
         Ok(())
     }
@@ -1018,4 +1138,89 @@ fn scan_measured_a_read_that_fails_keeps_the_feature_failure_code() {
         actingcommand_recognition_pack::CANDIDATE_FEATURE_FAILED.as_str(),
         "{case}: {error}"
     );
+}
+
+// Test 8, a run's single-frame select (the page graph's `pick` over the count layout, its step of
+// 60 000 ms): with the device's clock 90 s behind the wall clock the run's own check before the
+// projection passes, and the pack's own check before the slot's first read finds the step's window
+// passed. That is the sampling's timeout, so the step observes again in a new window, as for the
+// run's own timeout, and sends nothing; the new window has passed on the wall clock too, and with
+// the one observe-only retry the step's pacing gives spent the run ends with
+// `candidate_sample_deadline_exceeded` after that one retry, nothing decided and nothing sent.
+#[test]
+fn scan_measured_a_single_frame_select_past_the_packs_deadline_is_observed_again_without_input() {
+    let task = admitted("the count layout", &count_package(), false);
+    let case = "90 s behind the wall clock, one observe-only retry";
+    let mut device = Device {
+        retries: 1,
+        ..Device::new(&task, behind(Duration::from_secs(90)), None)
+    };
+    let error = failed(case, task.run(&mut device));
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::CandidateSampleDeadlineExceeded.as_str(),
+        "{case}: {error}"
+    );
+    assert_eq!(value(&error, "attempts"), json!(1), "{case}: {error}");
+    assert!(device.records().is_empty(), "{case}: nothing decided");
+    assert!(device.inputs.is_empty(), "{case}: {:?}", device.inputs);
+}
+
+// Test 9, an empty end whose confirmation the pack's own check refuses: the linear `pick` over the
+// count layout whose open mark stands for a count of 0, with `on_empty`, its count read 30 000 ms
+// in a step of 60 000 ms. The step's frame shows the slot's open mark (its read moves the device's
+// clock 1 000 ms), so the slot counts 0 and its count is not read: the decision is `empty` with
+// nothing unknown. The device takes the mark away once that decision is recorded, so the frame
+// that is to confirm the end shows no mark: the run's own checks find more than 30 000 ms left of
+// the step on the device's clock, the mark is read again, and the pack's own check before the
+// count's read finds about 15 000 ms left on the wall clock (the device's clock 45 s behind it):
+// `candidate_sample_budget_insufficient`, a check of the step's time on that frame. The end stands
+// on the step's frame, unconfirmed: Completed on the list with the `on_empty` key, the step's
+// frame's `empty` the one record, the mark read twice, the count never read, nothing sent.
+#[test]
+fn scan_measured_an_empty_end_the_pack_refuses_to_confirm_for_time_stands_on_its_frame() {
+    let task = admitted("the seen count layout", &seen_count_package(), false);
+    let case = "45 s behind the wall clock, the mark gone after the decision";
+    let mut device = Device {
+        marked: true,
+        ..Device::new(&task, behind(Duration::from_secs(45)), None)
+    };
+    let outcome = task
+        .run(&mut device)
+        .unwrap_or_else(|error| panic!("{case}: expected a normal end, got {error:?}"));
+    assert_eq!(
+        outcome,
+        ContainedTaskOutcome {
+            outcome: TaskOutcome::Success,
+            final_page: Some(LIST_PAGE.to_owned()),
+            executed_steps: 1,
+            selected_scheduling_outcome: Some(EMPTY_KEY.to_owned()),
+            designated_effect_caps: Vec::new(),
+        },
+        "{case}"
+    );
+    let records = device.records();
+    let [record] = records.as_slice() else {
+        panic!("{case}: one decision record, got {}", records.len());
+    };
+    assert_eq!(
+        record.selection_result,
+        TaskSelectionOutcome::Empty,
+        "{case}"
+    );
+    assert_eq!(record.outcome_key, EMPTY_KEY, "{case}");
+    let reads = |target: &str| {
+        device
+            .evaluated
+            .iter()
+            .filter(|evaluated| evaluated.as_str() == target)
+            .count()
+    };
+    assert_eq!(
+        (reads("slot/open"), reads("count/0")),
+        (2, 0),
+        "{case}: {:?}",
+        device.evaluated
+    );
+    assert!(device.inputs.is_empty(), "{case}: {:?}", device.inputs);
 }

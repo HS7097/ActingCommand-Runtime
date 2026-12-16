@@ -2828,7 +2828,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A running selection step had less time left (remaining_ms) than its candidate sampling needs (required_ms). Settles like recognition_sample_budget_insufficient: a condition termination with a rerun. Not a recovery ladder trigger. SCAN-MEASURED: on a viewport a select step's scan reads after its first, required_ms is the smaller of the layout's declared need and the longest projection the scan measured times execution.scan.measured_margin_milli, and required_measured (true) says it is the measured one; also when one recognition of the projection was refused by the recognition pack's own time check before it started, something being left but less than that recognition's own limit, which required_ms then is.",
+      "description": "A running selection step had less time left (remaining_ms) than its candidate sampling needs (required_ms). Settles like recognition_sample_budget_insufficient: a condition termination with a rerun. Not a recovery ladder trigger. SCAN-MEASURED (since 0.12.169): on a viewport a select step's scan reads after its first, required_ms is the smaller of the layout's declared need and the longest projection the scan measured times execution.scan.measured_margin_milli, and required_measured (true) says it is the measured one; also when one recognition of the projection was refused by the recognition pack's own time check before it started, something being left but less than that recognition's own limit, which required_ms then is (for a recognition over several frames, the sum of the limits of the frames it still had to read).",
       "common_causes": "Earlier steps used up the task time; host load lengthened the run; a scan's later pages read slower than its earlier ones.",
       "handling": "Nothing to repair for one occurrence; the rerun follows."
     },
@@ -2850,7 +2850,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A candidate sampling of a selection step did not finish within its window, and every observe-only retry (attempts) ran out too. Same rule as recognition_sample_deadline_exceeded: a new timing context per retry, no repeated input, a condition termination with a rerun. Not a recovery ladder trigger. Workflow #469 V0: the condition termination is by name (the default scheduling.rerun.condition_codes lists it); no default trigger item reads its class. SCAN-MEASURED: also when the window had passed as one recognition of the projection was to start, which the recognition pack's own time check refused.",
+      "description": "A candidate sampling of a selection step did not finish within its window, and every observe-only retry (attempts) ran out too. Same rule as recognition_sample_deadline_exceeded: a new timing context per retry, no repeated input, a condition termination with a rerun. Not a recovery ladder trigger. Workflow #469 V0: the condition termination is by name (the default scheduling.rerun.condition_codes lists it); no default trigger item reads its class. SCAN-MEASURED (since 0.12.169): also when the window had passed as one recognition of the projection was to start, which the recognition pack's own time check refused.",
       "common_causes": "A slow or stalled emulator under host load.",
       "handling": "Nothing to repair for one occurrence; the rerun follows."
     },

@@ -3207,7 +3207,7 @@
     },
     "required_measured": {
       "type": "boolean",
-      "description": "Present (true) only when required_ms is the need a select step's scan took from what it measured: the longest candidate projection of its earlier viewports times execution.scan.measured_margin_milli, less than the layout's declared worst need; absent when required_ms is the declared need (SCAN-MEASURED, contracts/business-identity-consensus.md, the select step's budget)."
+      "description": "Present (true) only when required_ms is the need a select step's scan took from what it measured: the longest candidate projection of its earlier viewports times execution.scan.measured_margin_milli, less than the layout's declared worst need; absent when required_ms is the declared need (SCAN-MEASURED, contracts/business-identity-consensus.md, the select step's budget, since 0.12.169)."
     }
   },
   "vocabularies": {

@@ -329,7 +329,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         default: DefaultSource::File,
         settable: Settable::Yes,
         reader: "SCAN-MEASURED",
-        since: "0.12.168",
+        since: "0.12.169",
     },
 ];
 

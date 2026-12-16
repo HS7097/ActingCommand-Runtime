@@ -2384,11 +2384,11 @@ impl ContainedTaskRuntime for LabOperationRuntime<'_> {
     }
 
     /// The configured observe-only retries at the factor 1000, without extra rounds or a
-    /// pre-input wait.
+    /// pre-input wait. SCAN-MEASURED: with the scan margin in effect, as a run's step takes it
+    /// ([`lab_step_pacing`]).
     fn step_pacing(&mut self) -> Result<StepPacing, Self::Error> {
         self.host
-            .sample_timeout_retries()
-            .map(StepPacing::new)
+            .lab_step_pacing()
             .map_err(RequestFailure::poison_without_terminal)
     }
 
@@ -2540,4 +2540,57 @@ fn lab_recovery_failure(reason: ContainedTaskCode) -> RequestFailure {
         RuntimeReceiptState::Failed,
         None,
     )
+}
+
+/// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured", "When it
+/// takes effect"): the pacing of each step of a Lab operation under `config`, the configuration in
+/// effect: its observe-only retries at the factor 1000, without extra rounds or a pre-input wait,
+/// and `execution.scan.measured_margin_milli`, read as a run's step reads it, so that the Lab
+/// checks a scan's later viewports as the instance's runs do. A value that does not read is the
+/// configuration's refusal, never read as no margin.
+pub(super) fn lab_step_pacing(
+    config: &actingcommand_runtime_config::EffectiveConfig,
+) -> Result<StepPacing, actingcommand_runtime_config::ConfigFailure> {
+    Ok(StepPacing::new(config.sample_timeout_retries()?)
+        .with_scan_margin_milli(config.scan_measured_margin_milli()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lab_step_pacing;
+    use actingcommand_contract::{
+        ConfigParameter, ConfigParameterSource, FactScalar, RuntimeConfigManifest,
+    };
+    use actingcommand_runtime_config::EffectiveConfig;
+    use actingcommand_runtime_config::execution::SCAN_MEASURED_MARGIN_MILLI;
+
+    // SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured", "When
+    // it takes effect"): each step of a Lab operation is paced with the scan margin in effect, as a
+    // run's step is: the defaults file's 1500 under the shipped configuration, 3000 where the
+    // configuration sets it; its observe-only retries stay the configuration's.
+    #[test]
+    fn scan_measured_a_lab_operations_step_takes_the_margin_in_effect() {
+        let shipped = EffectiveConfig::default();
+        let pacing = lab_step_pacing(&shipped).expect("the shipped configuration reads");
+        assert_eq!(pacing.scan_margin_milli, Some(1_500));
+        assert_eq!(
+            Ok(pacing.sample_timeout_retries),
+            shipped.sample_timeout_retries()
+        );
+
+        let set = EffectiveConfig::from_manifest(&RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters: vec![ConfigParameter {
+                key: SCAN_MEASURED_MARGIN_MILLI.to_owned(),
+                value: FactScalar::Integer(3_000),
+                source: ConfigParameterSource::Explicit,
+                settable: true,
+            }],
+        })
+        .expect("the key is in the key table");
+        assert_eq!(
+            lab_step_pacing(&set).map(|pacing| pacing.scan_margin_milli),
+            Ok(Some(3_000))
+        );
+    }
 }
