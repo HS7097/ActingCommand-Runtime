@@ -25,7 +25,7 @@
 
 use crate::gate_464_p1::NoLab;
 use crate::gate_503_spc1::{GAME, SERVER, hourly, outcome, rule};
-use crate::package_directory::PACK_DEADLINE;
+use crate::package_directory::admission_deadline;
 use crate::standard_pack_check::{CHECK_LABEL, rule_ends_not_stopped};
 use crate::{
     AdoptDecision, AdoptLab, AdoptSource, AdoptWorktree, PackageBundleRequest,
@@ -41,7 +41,6 @@ use actingcommand_execution_kernel::PreparedContainedTask;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 use tempfile::TempDir;
 
 /// A page-graph package whose designated operation `go` maps `done` and whose other end on the
@@ -351,7 +350,7 @@ fn read_ends(package_id: &str) -> (Vec<String>, Vec<String>) {
     let read = PreparedContainedTask::read_remedy_declarations(
         CHECK_LABEL,
         &game_root.join(package_id),
-        Instant::now() + PACK_DEADLINE,
+        admission_deadline(),
     )
     .unwrap_or_else(|error| panic!("{package_id} reads: {error}"));
     (read.outcome_keys, read.no_effect_end_keys)
