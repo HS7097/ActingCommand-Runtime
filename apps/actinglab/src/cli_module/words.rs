@@ -71,11 +71,12 @@ use serde_json::{Map, Value};
 /// (slice `463-S22`), since #463 RC-1 its row `resource regression` (slice `463-RC1`), since
 /// Workflow #392 DA-L0 its row `layout probe` (slice `392-DAL0`), since #463 SEL-F its row
 /// `package fix-select` (slice `463-SELF`), since Workflow #503 LIST-A3 its row `package
-/// list-check` (slice `503-LIST-A3`), since #517 LOOK-2 its row `look` (slice `517-LOOK2`), and
-/// since POOL-VIEW its row `pools` (slice `POOL-VIEW`).
+/// list-check` (slice `503-LIST-A3`), since #517 LOOK-2 its row `look` (slice `517-LOOK2`), since
+/// POOL-VIEW its row `pools` (slice `POOL-VIEW`), and since #517 TAKEOVER its rows `takeover` and
+/// `handback` (slice `517-TAKEOVER`).
 /// The rescue module's rows are those `crates/lab-rescue` serves (Workflow #434 LAB-3:
 /// [`rescue_served`]); a reserved row comes with the slice that opens it.
-pub(crate) const BUILT_SLICES: [&str; 23] = [
+pub(crate) const BUILT_SLICES: [&str; 24] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -88,6 +89,7 @@ pub(crate) const BUILT_SLICES: [&str; 23] = [
     "477-PC1",
     "503-LIST-A3",
     "517-LOOK2",
+    "517-TAKEOVER",
     "LAB-1",
     "LAB-1b",
     "LAB-2",

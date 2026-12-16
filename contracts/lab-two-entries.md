@@ -859,7 +859,8 @@ sentence fails that test.
     report (section 4.3, "Recordings"), the same word the recording file holds.
 - **The CLI module's operations** (the bullets above: the line for people by default, `--json`
   printing the `cli_line` line, exit codes 0, 1 and 2) are the core rows that came from actingctl
-  (served by `crates/lab-ops`) and `run start`, `run stop`, `reset` and `drill`. Since LAB-5G1
+  (served by `crates/lab-ops`) and `run start`, `run stop`, `reset` and `drill` (since #517
+  TAKEOVER also the debugging rows `takeover` and `handback`). Since LAB-5G1
   (register §1.287, "Slice LAB-5G1") the code that serves all of them from a row and its
   parameters is `crates/lab-ops`' (`lab_ops::core_ops`), which actinglab calls with its place and a
   connection made for each call.
@@ -1427,7 +1428,8 @@ sentence fails that test.
   caller on this machine (the MCP server's standard output and the file), never into the ledger or
   a public projection. The press holds its instance only while it is sent, and `look` not at
   all: between calls the scheduler may dispatch a task to it, whose screen a look then shows.
-  Pause the instance before playing it by hand.
+  Take the instance over (`takeover`, "Taking an application over" below) before playing it by
+  hand.
 
 #### A sheet of frames (#517 SHEET)
 
@@ -1466,6 +1468,54 @@ sentence fails that test.
 - **Retention.** Every capture's Lab pin is released at once, as a look's. Only the sheet's JPEG
   is written, into the `look` folder and its newest 200; no frame of it is written as a Lab file,
   and nothing of it enters the ledger.
+
+#### Taking an application over (#517 TAKEOVER)
+
+Since 0.12.170 (the coordinator's work order of 12-16). Two debugging rows an agent uses around a
+play by hand, `takeover <instance> [--minutes <n>]` and `handback <instance> --takeover <id>`
+(`ac_takeover`, `ac_handback`); `crates/lab-ops/src/takeover.rs`, which the CLI module serves
+itself (`core_ops`) as it serves `run start`. Their only entry is `lab`: the console does not send
+them on its own connection, which is shown no deadline ([scheduling-pause.md](scheduling-pause.md),
+"Status"), so that a hold with one would read there as one without. Nothing of them
+waits for the deadline, keeps a state of its own or runs in the background: the Runtime ends each
+hold at its deadline by itself ([scheduling-pause.md](scheduling-pause.md), "Persistence and
+expiry").
+
+- **The members.** The application named and every other one the configuration in effect puts in
+  its device group, read from the Runtime's configuration facts (`config.parameters.instance`, the
+  rows `instance.<instance id>.device_group`) beside one status read; no device is asked. One whose
+  row names no group is alone on its device.
+- **The takeover id.** Every takeover has its own: `lab-takeover-` and its deadline in
+  milliseconds of the Runtime's clock, the reason of each pause it makes. `takeover` answers it
+  (`takeover`, beside `expires_at_unix_ms`), and so does its failure when it undid what it held
+  (a member it could not release is held until the deadline). `handback` must be given it.
+- **Take.** `minutes` 2 to 240 (default 30; the Runtime's lower bound of a deadline and a minute
+  for the way there), refused before the Runtime is reached. The deadline is that many minutes
+  after the Runtime's clock sampled the status. A pause with a deadline on any member refuses the
+  whole takeover, `scheduling_pause_held_until_deadline` with that pause's reason, its deadline
+  and the member, nothing held: another party's hold, another agent's takeover, and the same
+  agent's own takeover still running alike (its takeover id is then the refusal's reason). There
+  is no renewal: to hold longer, hand back and take over again. A pause without a deadline (a
+  person's, another tool's, one whose reason merely begins with `lab-takeover-`) is borrowed and
+  never released by these rows. Every other member is held as a recording's hold holds its
+  instance (`quiet_or_lift`, the `pause` row's drain), reason the takeover id, with the deadline,
+  one after another; the call waits as that hold waits.
+- **The deadline does not wait for the drain.** A member with work in flight is held only once
+  that work ended, and the members after it keep the one deadline, now nearer. A drain that leaves
+  a later member's pause less than a minute before the deadline on the Runtime's clock is refused
+  by the Runtime, `invalid_scheduling_pause_expiry` (`due_at_unix_ms` below
+  `window_start_unix_ms`), though `minutes` was within 2 to 240, and the whole call is undone:
+  give `minutes` well beyond the play, never the least.
+- **Undo.** A member that cannot be held fails the call and undoes it: each pause it made, and the
+  failed member's unless the Runtime denied it, is resumed as a hand-back resumes it, and the
+  failure names the takeover id, what was released and what is kept (a kept pause still ends at
+  the deadline, or sooner by `handback` with the takeover id).
+- **Hand back.** Only a pause whose reason is exactly the takeover id and whose deadline is exactly
+  the id's is resumed, by the owner epoch and the revision the status shows then. A member with no
+  such pause (the takeover ended at its deadline, a person's pause took its place, it was
+  borrowed, another takeover holds it) is `already_gone`, no failure; so is one whose resume the
+  Runtime denied and whose next status read shows that pause no more. One that still shows it
+  after a denial is `kept` with the denial, and fails the row. Nothing goes back to a home page.
 
 ### 9.4 Changing the table
 
