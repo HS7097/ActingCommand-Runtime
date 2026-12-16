@@ -352,6 +352,17 @@ impl RuntimeFactRecord {
         }
     }
 
+    /// Workflow #515 CONFIG-PREFLIGHT: the refusal [`Self::validate`] gives this record, as the
+    /// outcome its write would carry: the refusal's code and, for
+    /// `runtime_fact_record_list_too_large`, the values of [`Self::with_refusal_values`] (the
+    /// record's key and the bound it passes). A check made before anything is written names the
+    /// record as the write would. `None` for a record `validate` takes.
+    pub fn refusal(&self) -> Option<crate::outcome::Outcome> {
+        self.validate()
+            .err()
+            .map(|error| self.with_refusal_values(crate::outcome::Outcome::new(error.code())))
+    }
+
     /// Absolute expiry, when a lifetime was declared.
     pub fn expires_at_unix_ms(&self) -> Option<u64> {
         self.ttl_ms

@@ -6604,3 +6604,22 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_515_acipb_wire::acipb_wire_fix1_a_busy_or_sleeping_open_makes_its_instance_unavailable_with_its_landing",
 ]
 incident = ["#515 ACIPB-WIRE"]
+
+# Workflow #515 CONFIG-PREFLIGHT (the coordinator's work order of 12-16; contracts/runtime-config.md, "ConfigureSettings"; contracts/runtime-interface.md, "Changing one instance while the Runtime runs"; contracts/actingd-check-config.md, "Invocation"), the host and check-config: every record a change of the configuration writes is checked as the ledger takes it before the first is written. Instructions on settable per-instance keys of twenty-four fixture instances, 64 to a request, make host.config_overrides 256 rows and complete; the next, a 257th row, is Denied runtime_fact_record_list_too_large (operation configure_settings, fact_key host.config_overrides, count 257, limit_count 256), host.config_overrides keeps its rows without the refused key, the Runtime is not stopped and clears an instruction next (p1); the dry run of a candidate adding an instance whose config.subsystems row a start would write past the bound of a row's fields is Denied instance_change_refused (candidate_invalid, the added alias) caused by runtime_fact_record_list_too_large (fact_key config.subsystems, count 65, limit_count 64), the same candidate with the row as in use is answered, and neither records or changes anything (p2); check-config's check of the records a start writes of the configuration in effect over the instructions refuses one instance's fact of 257 rows naming config.parameters.instance.<instance id>, 257 and 256, and 257 restored instruction rows naming host.config_overrides, and passes 256 of each (c1); eleven fixture instances with two keys whose default is none each and one instruction each on a third, their rows together past the one fact of a build before the split, pass check-config with --instructions, every instruction restored (c2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_515_preflight::preflight_p1_an_instruction_past_the_overrides_bound_is_denied_and_nothing_is_recorded",
+    "actingcommand-runtime-host::lib::tests::gate_515_preflight::preflight_p2_a_dry_run_whose_records_a_start_could_not_write_is_refused",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_preflight::preflight_c1_a_record_a_start_could_not_write_is_refused_naming_it_and_the_bound_passes",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_preflight::preflight_c2_eleven_instances_with_an_instruction_each_pass_check_config",
+]
+incident = ["#515 CONFIG-PREFLIGHT"]
+
+# Workflow #515 CONFIG-PREFLIGHT fix round 1 (the review of #2220, its first point that may stay, the light form; contracts/actingd-check-config.md, "Invocation"), check-config and a start: the list of records check-config's preflight checks is written apart from the start's, and held to it. Two fixture instances; a first run takes an instruction on each one's own blackout list (a key whose default is none that the file does not write); a start of the same file restores them, and the keys of the configuration records it holds (host.config_overrides and every config. record but config.start and config.catalog*) are the keys of the records check-config's preflight checks of the same file over the same rows, a key only one side has named (c3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_preflight::preflight_c3_check_config_checks_the_records_a_start_of_the_file_and_instructions_writes",
+]
+incident = ["#515 CONFIG-PREFLIGHT"]

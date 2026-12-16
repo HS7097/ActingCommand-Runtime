@@ -37,7 +37,11 @@
 //!   (`instances_count`, `instances_deferred_count`, `instances_startup_package_count`) every row's
 //!   value, source and `settable` must be as it is; a row that differs while the files differ in
 //!   that instance alone, or in none, is a disagreement of the two checks and refuses the change
-//!   (`checks_disagree`). An apply makes the same checks with the same functions.
+//!   (`checks_disagree`). Workflow #515 CONFIG-PREFLIGHT: last, each configuration fact an apply
+//!   of the file records over those rows (`HostShared::applied_config_facts`) must be one the
+//!   ledger takes (`candidate_invalid`, the record's refusal its cause: for a record list past its
+//!   bound `runtime_fact_record_list_too_large` naming the record and the bound), the apply's own
+//!   check of them. An apply makes the same checks with the same functions.
 //! - **The host's own failures are not the candidate's.** A check context the host cannot build,
 //!   a lock of its configuration that is poisoned, or instruction rows of its own that do not
 //!   restore fail the request as every request's own failure does (the fatal path), never as a
@@ -426,8 +430,23 @@ impl HostShared {
             .instance
             .as_ref()
             .map(|(_, instance_id)| crate::failure_identity::identifier_text(instance_id));
-        self.check_over_candidate(&candidate, target.as_deref())?
+        let checked = self
+            .check_over_candidate(&candidate, target.as_deref())?
             .map_err(InstanceChangeRefusal::denied)?;
+        // Workflow #515 CONFIG-PREFLIGHT: the configuration facts an apply of the file would record
+        // (a start of it records the same), checked as the apply checks them before it writes
+        // anything, so the dry run refuses what the apply would.
+        let facts =
+            Self::applied_config_facts(&candidate.manifest, None, &checked.current, &checked.over);
+        if let Some(cause) = facts.refusal() {
+            let refused = InstanceChangeRefusal::new(InstanceChangeProblem::CandidateInvalid)
+                .caused_by(cause);
+            let refused = match &candidate.instance {
+                Some((alias, _)) => refused.with_alias(alias.as_str()),
+                None => refused,
+            };
+            return Err(refused.denied());
+        }
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: None,

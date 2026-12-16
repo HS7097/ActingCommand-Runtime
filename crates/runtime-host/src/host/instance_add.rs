@@ -324,13 +324,9 @@ impl HostShared {
                     .limit_count(actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS),
             );
         }
-        for record in facts.records() {
-            if let Err(error) = record.validate() {
-                return refused(
-                    InstanceChangeProblem::CandidateInvalid,
-                    record.with_refusal_values(Outcome::new(error.code())),
-                );
-            }
+        // Workflow #515 CONFIG-PREFLIGHT: the dry run judges the same records with the same check.
+        if let Some(cause) = facts.refusal() {
+            return refused(InstanceChangeProblem::CandidateInvalid, cause);
         }
         if let Err(error) = super::lifecycle::instance_binding_draft(&self.events, &plan.registered)
         {

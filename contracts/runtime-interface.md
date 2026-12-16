@@ -1084,7 +1084,12 @@ off for the same reason's code (their counts and notes are not compared; else `s
 so the first instance bound by discovery takes the restart); over its file layer the instruction
 values in effect are restored as a start restores them, and none of another instance or of no
 instance may be dropped or superseded; the rows in effect outside that instance's rows and the
-counts of instances must stay as they are. A dry run (`dry_run` `true`) names the candidate `part`,
+counts of instances must stay as they are. Workflow #515 CONFIG-PREFLIGHT: last, each configuration
+fact an apply of the file records over them (`config.subsystems`, `host.config_overrides` when its
+rows change, each `config.parameters.<fact section>` that changes) must be one the ledger takes,
+checked as the apply checks it before it writes (`candidate_invalid`, the record's refusal its
+cause: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key`,
+`count` and `limit_count`), so a dry run refuses what the apply would. A dry run (`dry_run` `true`) names the candidate `part`,
 a file name beside the configuration file of the form the Lab writes (`<file>.new-<digits>.part`;
 never a path), whose sha256 must be `config_sha256` (a hash not of the form `sha256:` and 64
 lowercase hexadecimal digits is refused `config_changed` before anything is read); it records

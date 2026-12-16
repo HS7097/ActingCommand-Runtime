@@ -3576,3 +3576,22 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_515_start_rollback::start_rollback_515_t8_a_rollback_record_without_its_return_is_not_a_return",
 ]
 incident = ["#515 START-ROLLBACK"]
+
+# Workflow #515 CONFIG-PREFLIGHT (the coordinator's work order of 12-16 and the review of #2217, its second point to watch at install; contracts/install-cli.md, the rescue module's config replace and config restore, "What device drives an instance" and "The rollback gate"), the Lab's rescue module on its fake Runtime and fake check-config: with a Runtime running that holds an instruction, config replace and then config restore hand it whole to the live build's check-config with --instructions in their hold's pause step; a check-config refusing the configuration in effect over it (runtime_fact_record_list_too_large, fact_key, count 257, limit_count 256) ends each command config_refused_by_target with that refusal as its cause, the Runtime paused and never closed or started, every pause handed back, the live configuration byte for byte as it was (l1); toward a target whose runtime-client ends below 29 the rollback gate's part config counts the per-instance rows the target's check-config renders (250) with the rows the running Runtime's instructions add at its restore (on per-instance keys of an instance it has and no row of; one on a row it has, one of an instance it has not and one of a section key add none): 256 pass and the row names count 256, limit_count 256, file 250, restored 6; 257 fail the part config with the cause runtime_fact_record_list_too_large (fact_key config.parameters.instance, count 257, limit_count 256); with no Runtime answering the file's rows alone (restored null); toward a target of 29 nothing is counted (instance_rows null) (g1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_515_preflight::preflight_515_l1_config_replace_and_restore_refuse_what_a_start_could_not_record",
+    "actingcommand-lab-rescue::lib::install::gate_inst1_update::preflight_515_g1_the_config_part_counts_the_running_instructions_toward_a_merging_target",
+]
+incident = ["#515 CONFIG-PREFLIGHT"]
+
+# Workflow #515 CONFIG-PREFLIGHT fix round 1 (the review of #2220: its point to change and its third point that may stay; contracts/install-cli.md, the rescue module's config replace and config restore and "The rollback gate", part 4), the Lab's rescue module on its fake Runtime and fake check-config, which refuses a --config that names no file as the real one does (config_unavailable, stage config_load): with a Runtime running that holds an instruction and a check-config that passes, config replace and then config restore each hand it to check-config with the file the command checked (never its part, which is copied only after the close), swap the file in, close and start the Runtime, pass the post-start checks with the instruction restored and hand every pause back (l2); a candidate another hand rewrote after the command read its SHA-256 is refused build_invalid naming it in the pause step, before check-config is asked, nothing closed or swapped, every pause handed back (l3); toward a target whose runtime-client ends below 29 and whose check-config report holds no config_manifest, the part config fails with instance_rows count and file null and its cause check_config_failed naming the target's actingd, not runtime_fact_record_list_too_large (g2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_515_preflight::preflight_515_l2_config_replace_and_restore_go_through_over_an_instruction",
+    "actingcommand-lab-rescue::lib::install::gate_515_preflight::preflight_515_l3_a_candidate_rewritten_since_it_was_read_is_refused_before_check_config",
+    "actingcommand-lab-rescue::lib::install::gate_inst1_update::preflight_515_g2_a_target_report_without_the_manifest_fails_the_config_part_naming_the_read",
+]
+incident = ["#515 CONFIG-PREFLIGHT"]

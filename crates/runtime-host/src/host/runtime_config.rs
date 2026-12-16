@@ -12,7 +12,9 @@
 //! - `ConfigureSettings` (a general instruction): the command record, then, all changes or
 //!   none, the new `host.config_overrides` and each changed `config.parameters.<fact section>`
 //!   (§5.7), then the values take effect at once. A refusal leaves everything as it was and
-//!   records only `command.rejected`.
+//!   records only `command.rejected`. Workflow #515 CONFIG-PREFLIGHT: each of those records is
+//!   checked as the ledger takes it before the first is written, so a record the ledger would
+//!   refuse is the request's refusal, never a stop after `host.config_overrides`.
 //! - Workflow #389 MCP-9a (register A5): `config.catalog`, the active policy catalog generation,
 //!   at start, after each committed catalog transition and after each approval decision, each
 //!   time only when it changed.
@@ -425,7 +427,10 @@ impl HostShared {
     /// AGT-1b) the aliases of `agent_wake.rules` checked against the registered instances, as
     /// the start checks them (the section check has no instance list). A refusal is the request's
     /// error, with its values; #402 HS-2: a broken Nemu pair carries the registry's own code as
-    /// its `caused_by` (`nemu_input_requires_paired_capture`).
+    /// its `caused_by` (`nemu_input_requires_paired_capture`). Workflow #515 CONFIG-PREFLIGHT:
+    /// then every record the commit writes ([`settings_records_refusal`]) is checked as the ledger
+    /// takes it, before anything is recorded or switched, so a record the ledger would refuse
+    /// refuses the request and leaves no `host.config_overrides` behind.
     pub(super) fn apply_settings(
         &self,
         current: &EffectiveConfig,
@@ -440,7 +445,7 @@ impl HostShared {
         .values()
         .map(|instance| instance.instance_alias.clone())
         .collect::<Vec<_>>();
-        current
+        let applied = current
             .apply(changes, stamp, context)
             .and_then(|applied| {
                 refuse_wake_rule_aliases(&applied, &aliases)?;
@@ -460,7 +465,11 @@ impl HostShared {
                 } else {
                     error
                 }
-            })
+            })?;
+        if let Some(refused) = settings_records_refusal(&applied) {
+            return Err(refused);
+        }
+        Ok(applied)
     }
 
     /// The refusal of a `ConfigureSettings`: its `command.rejected` carrying `error` as its
@@ -536,7 +545,9 @@ impl HostShared {
     /// `command.validated`, and the values take effect. Once `host.config_overrides` is recorded,
     /// a refused section record would leave the ledger apart from the values in effect, so it
     /// stops the Runtime; the next start restores the recorded values (§5.6, all changes or
-    /// none).
+    /// none). Workflow #515 CONFIG-PREFLIGHT: `apply_settings` checked each of these records as
+    /// the ledger takes it before `host.config_overrides` was written, so only a failure of the
+    /// ledger's own reaches that stop.
     pub(super) fn commit_settings(
         &self,
         applied: AppliedSettings,
@@ -2217,6 +2228,15 @@ impl AppliedConfigFacts {
     pub(super) fn records(&self) -> impl Iterator<Item = &RuntimeFactRecord> {
         self.before_notes.iter().chain(&self.after_notes)
     }
+
+    /// Workflow #515 CONFIG-PREFLIGHT: the refusal of the first of [`Self::records`] the ledger
+    /// would not take ([`RuntimeFactRecord::refusal`]: its code, and for a record list past its
+    /// bound the record's key and the bound it passes); `None` when it takes every one. The apply
+    /// and the dry run of a change of one instance judge the change by it before anything is
+    /// written.
+    pub(super) fn refusal(&self) -> Option<Outcome> {
+        self.records().find_map(RuntimeFactRecord::refusal)
+    }
 }
 
 /// The `host.config_overrides` fact of these rows; its observation time is set when recorded.
@@ -2229,6 +2249,31 @@ fn overrides_record(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecor
         source: OriginModule::Runtime,
         ttl_ms: None,
     }
+}
+
+/// Workflow #515 CONFIG-PREFLIGHT (`contracts/runtime-config.md`, "`ConfigureSettings`"): the
+/// refusal of the first record a commit of `applied` would write that the ledger would not take,
+/// checked as `RuntimeFactRecord::validate` checks it: the whole new `host.config_overrides`, then
+/// each fact section's `config.parameters.<fact section>` the change records again
+/// (`AppliedSettings::fact_sections`). The request's refusal (Denied), with the record's code and,
+/// for a record list past its bound, the record's key and the bound it passes (`fact_key`, `count`,
+/// `limit_count`); `None` when every record passes. Pure.
+fn settings_records_refusal(applied: &AppliedSettings) -> Option<RuntimeHostError> {
+    let in_effect = applied.config.manifest();
+    std::iter::once(overrides_record(applied.config.override_rows()))
+        .chain(applied.fact_sections.iter().map(|section| {
+            in_effect.parameter_section_fact_record(section, 0, OriginModule::Runtime)
+        }))
+        .find_map(|record| {
+            record.validate().err().map(|error| {
+                RuntimeHostError::request(
+                    error.code(),
+                    ConfigHostLocation::ConfigureSettings,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| record.with_refusal_values(outcome))
+            })
+        })
 }
 
 fn overrides_invalid() -> RuntimeHostError {
