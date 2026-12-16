@@ -335,17 +335,23 @@ pub trait SceneLayout: fmt::Debug + Send + Sync {
     fn key(&self) -> SceneLayoutKey;
 
     /// `region`, in the package's base pixels, in the scene's pixels; a refusal is the display
-    /// adapter's own outcome (`display_map_unresolved`).
+    /// adapter's own outcome (`display_map_unresolved`). Workflow #522 S4b: `anchor` is the anchor
+    /// the package declares for the region (`display_anchor`), with which the whole region moves
+    /// and keeps its size (a positional box wholly inside the scene, else refused); `None` places
+    /// it as before.
     fn place(
         &self,
         region: Rect,
         class: SceneRegionClass,
+        anchor: Option<actingcommand_contract::DisplayAnchor>,
     ) -> Result<Rect, actingcommand_contract::outcome::Outcome>;
 }
 
 /// Workflow #392 DA-2b-A: the identity of a [`SceneLayout`]: the base's size, the anchor area and
-/// the frame area in the scale space, which are all a region's place depends on.
-pub type SceneLayoutKey = [i64; 10];
+/// the frame area in the scale space, which are all a region's place depends on. Workflow #522
+/// S4b: and the kind of the rule the map was built by, since a search hint without an anchor is
+/// placed otherwise under a rule by `factor` than under another rule that gives the same map.
+pub type SceneLayoutKey = [i64; 11];
 
 /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` section 4): how a region is placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -8,7 +8,10 @@ use actingcommand_contract::candidate_projection::{
     validate_candidate_feature_name, validate_candidate_layout_id,
 };
 use actingcommand_contract::codes::{SharedCode, TaskflowCode};
-use actingcommand_contract::{ResourceDeclarationIssue, ResourceDeclarationReason, TaskSchema};
+use actingcommand_contract::{
+    DISPLAY_ANCHOR_MEMBER, DisplayAnchor, ResourceDeclarationIssue, ResourceDeclarationReason,
+    TaskSchema,
+};
 use actingcommand_recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestGrid, MAX_GRID_AXIS,
 };
@@ -2870,6 +2873,8 @@ impl Declaration<'_> {
                 "unique",
                 "scales",
                 "luma_floor",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ],
             "verify_templates" => &[
                 "id",
@@ -2887,6 +2892,8 @@ impl Declaration<'_> {
                 "unique",
                 "scales",
                 "luma_floor",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ],
             "color_probes" => &[
                 "id",
@@ -2896,6 +2903,8 @@ impl Declaration<'_> {
                 "alternatives",
                 "digest",
                 "provenance",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ],
             "ocr_targets" => &[
                 "id",
@@ -2912,6 +2921,8 @@ impl Declaration<'_> {
                 "locate",
                 "unique",
                 "preprocess",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ],
             _ => unreachable!("fixed declaration family"),
         };
@@ -2977,7 +2988,14 @@ impl Declaration<'_> {
                     let check = self.object(
                         value,
                         &pointer,
-                        &["region", "expected", "max_distance", "alternatives"],
+                        &[
+                            "region",
+                            "expected",
+                            "max_distance",
+                            "alternatives",
+                            // Workflow #522 S4b.
+                            DISPLAY_ANCHOR_MEMBER,
+                        ],
                     )?;
                     let region = self.required(check, &pointer, "region")?;
                     if region.get("mode").is_some() {
@@ -3007,6 +3025,11 @@ impl Declaration<'_> {
                 }
                 _ => {}
             }
+        }
+        // Workflow #522 S4b: a display anchor beside the target's own box, and its colour check's.
+        self.display_anchor(object, pointer)?;
+        if let Some(check) = object.get("color_check").and_then(Value::as_object) {
+            self.display_anchor(check, &child(pointer, "color_check"))?;
         }
         if family == "ocr_targets" {
             for field in [
@@ -3065,6 +3088,36 @@ impl Declaration<'_> {
                     ));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor"): the
+    /// member `display_anchor` of a recognition target or of its `color_check`, `object`, at
+    /// `pointer`: one of the nine anchor words, beside the object's own box, a `region` of the mode
+    /// `rect` (a colour check's given as four numbers too). A value that is no text is
+    /// `InvalidType`, a text outside the nine `InvalidValue`, and the member beside a `full_frame`
+    /// region, one relative to a match, one between two templates or none `UnconsumedField`, each
+    /// at the member.
+    fn display_anchor(&self, object: &Map<String, Value>, pointer: &str) -> CliOutcome<()> {
+        let Some(anchor) = object.get(DISPLAY_ANCHOR_MEMBER) else {
+            return Ok(());
+        };
+        let pointer = child(pointer, DISPLAY_ANCHOR_MEMBER);
+        let word = anchor
+            .as_str()
+            .ok_or_else(|| self.error(&pointer, ResourceDeclarationReason::InvalidType))?;
+        if DisplayAnchor::from_word(word).is_none() {
+            return Err(self.error(&pointer, ResourceDeclarationReason::InvalidValue));
+        }
+        let own_box = object
+            .get("region")
+            .is_some_and(|region| match region.get("mode") {
+                Some(mode) => mode.as_str() == Some("rect"),
+                None => region.is_object(),
+            });
+        if !own_box {
+            return Err(self.error(&pointer, ResourceDeclarationReason::UnconsumedField));
         }
         Ok(())
     }
@@ -4273,6 +4326,24 @@ pub(super) fn validate_pack_loading_declarations(
                     &child(&pointer, "digest"),
                     ResourceDeclarationReason::UnconsumedField,
                 ));
+            }
+            // Workflow #522 S4b: a loading page's target takes no display anchor yet, neither on
+            // itself nor on its colour check (a copy's `package` revision is counted by its
+            // presence alone, so its members would raise none).
+            let check = target
+                .declaration()
+                .get("color_check")
+                .and_then(Value::as_object);
+            for (holder, at) in [
+                (Some(target.declaration()), pointer.clone()),
+                (check, child(&pointer, "color_check")),
+            ] {
+                if holder.is_some_and(|holder| holder.contains_key(DISPLAY_ANCHOR_MEMBER)) {
+                    return Err(declaration.error(
+                        &child(&at, DISPLAY_ANCHOR_MEMBER),
+                        ResourceDeclarationReason::UnconsumedField,
+                    ));
+                }
             }
         }
     }

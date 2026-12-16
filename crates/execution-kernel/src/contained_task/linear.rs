@@ -3540,8 +3540,14 @@ impl PreparedContainedTask {
     /// Workflow #469 K1: which of them, as the word of that end: `loading_page_shown` when a
     /// declared loading page is among the pages that passed (a loading page shown over a page),
     /// `other_page_shown` for any other page, and `check_failed` for an error of the evaluation;
-    /// `None` when no such page passes.
-    fn another_page_on(&self, pages: &[&str], scene: &Scene) -> Option<ConfirmationProblem> {
+    /// `None` when no such page passes. Workflow #522 S4b: a page that could match but depends on
+    /// a target the scene's placed copy leaves unread is such an error; one that does not depend
+    /// on it is judged without it ([`Self::matching_pages_on_scene`]).
+    pub(super) fn another_page_on(
+        &self,
+        pages: &[&str],
+        scene: &Scene,
+    ) -> Option<ConfirmationProblem> {
         let others = self
             .detector
             .page_ids()

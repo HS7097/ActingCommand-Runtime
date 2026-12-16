@@ -532,6 +532,30 @@ before on every frame. A `repeated_anchor` anchor's instances and a candidate la
 read at an offset and its pool are compared once, as before. Nothing in a package declares it, and
 a frame of the base's size is judged as before.
 
+### A box's display anchor
+
+Workflow #522 S4b (0.12.170, `package` 49; [display-adapter.md](display-adapter.md), sections 3,
+4 and 8). A recognition target with a box of its own may write `display_anchor`, the anchor the
+game moves that box with on a display of another shape than the base: one of the nine words
+`top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right`
+(across, the `left` words keep to the start, `top`, `center` and `bottom` to the middle, the
+`right` words to the end; down, the `top` words to the start, `left`, `center` and `right` to the
+middle, the `bottom` words to the end). In a task file it stands on an `anchors[]`,
+`verify_templates[]`, `color_probes[]` (either kind) or `ocr_targets[]` entry whose `region` is of
+the mode `rect`, and on such an entry's `color_check` whose region is a rectangle; a colour check
+without one of its own takes its entry's. Each field of a reading or a field list is an OCR target
+of its own and writes its own. The derived recognition pack carries the member as written, on the
+target (a `template`, `color`, `color_digest`, `ocr` or `nn` target whose `region` is four numbers)
+and on its `color_check`; a target without it derives byte for byte as before. A value that is no
+text is `InvalidType`, a word outside the nine `InvalidValue`, and the member beside a `full_frame`
+region, a region relative to a match (`template_relative`, between two templates) or a colour check
+relative to its template `UnconsumedField`, each at the member. A loading copy's target
+(`resources/loading.json`) takes none in this slice (`UnconsumedField`). A target's `click`, an
+operation, a navigation edge, a control point and their boxes and points, a check, a value test, a
+candidate layout and a scan keep their members, so the name there is `UnknownField` as before. A
+package that writes the member needs `package` 49
+([component-interfaces.md](component-interfaces.md)); one that does not keeps its revision.
+
 ### Pack schema `0.7` declarations
 
 Task schemas `0.6` through `0.9` accept the following declarations without a schema change.
