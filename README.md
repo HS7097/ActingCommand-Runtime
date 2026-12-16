@@ -2,12 +2,9 @@
 
 # <img src="docs/assets/readme/actingcommand-icon.png" width="42" alt=""> ActingCommand Runtime
 
-This Windows program runs in the background. It schedules tasks using the clock and on-screen readings, carries them out and records the results locally. Use the [console](https://github.com/HS7097/ActingCommand-UI) to see the screen, change goals or pause tasks.
+A Rust runtime for multi-instance automation on Windows x64. `actingd` schedules tasks from clock events and observed facts, executes visual workflows, handles recovery and records events in a local SQLite ledger. Lab exposes the same operations through the CLI and MCP over stdio.
 
-**Looking for something ready to run?** Start with the [project guide](https://github.com/HS7097/ActingCommand). These preview downloads contain the programs and tools, not game packs. A new installation has no devices or tasks.
-
-<details>
-<summary>Project team</summary>
+<div align="center">
 
 **Chief Executive Officer & Chairman** — HS7097<br/>
 **Chief Technology Officer & Chief Architect** — Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5<br/>
@@ -17,18 +14,20 @@ This Windows program runs in the background. It schedules tasks using the clock 
 **Fleet Supervisor** — GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017<br/>
 **Business Operations Lead** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini Neon · Gemini Hydrogen
 
-</details>
+</div>
 
-## Create an empty installation
+[Project overview](https://github.com/HS7097/ActingCommand) · [Runtime / Tools](https://github.com/HS7097/ActingCommand-Runtime/releases) · [Console](https://github.com/HS7097/ActingCommand-UI)
 
-Windows x64, PowerShell. Put both ZIPs (Runtime and Tools) and `SHA256SUMS` from the [same release](https://github.com/HS7097/ActingCommand-Runtime/releases) in `.\release\`. Verify the hashes, keep both ZIPs there and extract Tools to `.\tools\`. Run from the parent folder. `AC` must be empty or not exist yet.
+## Single-root deployment
+
+PowerShell · `.\release\`: both original ZIPs and `SHA256SUMS` from one Runtime release. `.\tools\`: extracted, verified Tools. `.\AC\`: absent or empty.
 
 ```powershell
 .\tools\actinglab.exe new "$PWD\AC" --build "$PWD\release"
 .\AC\tools\actinglab.exe status --sections install
 ```
 
-Look for `runtime_overview_reported` and an `install` section. This confirms the installation can be read. `new` starts nothing. Skip it for an existing installation. Once configured, start Runtime with `.\AC\tools\actinglab.exe up`.
+`new` initializes the configuration and state directory without starting the daemon. Configure device bindings, standard packs and vision models separately. Start the configured root with `.\AC\tools\actinglab.exe up`.
 
 <details>
 <summary>Release files and interface compatibility</summary>
@@ -43,6 +42,6 @@ Written on 2026-12-15, for the current release **v0.12.167**.
 
 [Windows installation](distribution/windows/INSTALL.md) · [Reference](REFERENCE.md) · [MCP manual](apps/actinglab-mcp/MANUAL.md) · [Contracts](contracts/) · [CI](https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml)
 
-Please use [Issues](https://github.com/HS7097/ActingCommand-Runtime/issues) for bugs and proposed changes. The commit identity check currently accepts only accounts on the project's allowlist.
+Submit external proposals via [Issues](https://github.com/HS7097/ActingCommand-Runtime/issues). CI checks commit identities against the project allowlist.
 
 [AGPL-3.0-only](LICENSE) · [Third-party notices](NOTICE.md) · [License policy](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md)
