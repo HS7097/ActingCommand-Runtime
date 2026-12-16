@@ -8559,6 +8559,9 @@
         },
         "in_use": {
           "description": "Another application was in the foreground at a run's start (device_in_use)."
+        },
+        "asleep": {
+          "description": "The screen was not awake under device_state.screen_asleep wait (device_asleep; Workflow #515 NO-WAKE)."
         }
       }
     },

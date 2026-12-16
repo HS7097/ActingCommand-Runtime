@@ -10,12 +10,17 @@
 //!   is `device_state_unreadable` naming the read (`device_state_probe`); nothing is guessed
 //!   (§7.1).
 //! - **Screen check.** [`check_screen`] sends at most the two device-effect commands of the
-//!   closed set [`DeviceStateAction`]: `KEYCODE_WAKEUP` when the screen is not awake, and
-//!   `wm dismiss-keyguard` for a keyguard without a credential when the policy says `dismiss`. A
-//!   keyguard with a credential is `device_locked`: a person unlocks the phone (§7.3).
+//!   closed set [`DeviceStateAction`]: `KEYCODE_WAKEUP` when the screen is not awake and the
+//!   policy says `wake`, and `wm dismiss-keyguard` for a keyguard without a credential when the
+//!   policy says `dismiss`. A keyguard with a credential is `device_locked`: a person unlocks the
+//!   phone (§7.3). Workflow #515 NO-WAKE: a screen that is not awake under `wait` is
+//!   `device_asleep` and gets nothing: a person wakes the phone.
 //! - **Never.** Nothing here changes a phone setting, presses the power key or enters a
 //!   credential. [`DeviceStateShell`] takes only the two closed sets, so no other command can
 //!   pass through it (§7.7).
+//!
+//! Workflow #515 NO-WAKE: the two `settings get` reads serve only the keepalive's wake; the host
+//! makes them only under `device_state.screen_asleep` `wake`.
 //!
 //! The thresholds and holds that act on these values (battery, thermal, foreground) and the
 //! sampling belong to the host (RD-5b); the configuration values arrive as arguments, and this
@@ -344,6 +349,16 @@ pub enum InsecureKeyguardAction {
     Wait,
 }
 
+/// Workflow #515 NO-WAKE: what the screen check does with a screen that is not awake
+/// (`device_state.screen_asleep`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenAsleepAction {
+    /// Send one `KEYCODE_WAKEUP`.
+    Wake,
+    /// Send nothing and leave it to a person: the check ends `device_asleep`.
+    Wait,
+}
+
 /// The configured values the screen check takes (`device_state.*`, model-398 §7.8). The device
 /// layer holds no default of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +368,8 @@ pub struct ScreenCheckPolicy {
     pub wake_settle: Duration,
     /// `device_state.keyguard_insecure`.
     pub keyguard_insecure: InsecureKeyguardAction,
+    /// Workflow #515 NO-WAKE: `device_state.screen_asleep`.
+    pub screen_asleep: ScreenAsleepAction,
 }
 
 /// A screen the check found awake with no keyguard showing.
@@ -366,8 +383,10 @@ pub struct ScreenReady {
 
 /// Model-398 §7.3: brings the screen to awake with no keyguard showing, or says why it cannot.
 ///
-/// - A screen that is not awake gets exactly one `KEYCODE_WAKEUP`; after `wake_settle` it must
-///   read awake, or the check ends with `device_wake_failed`.
+/// - A screen that is not awake gets exactly one `KEYCODE_WAKEUP` under `wake`; after
+///   `wake_settle` it must read awake, or the check ends with `device_wake_failed`. Workflow #515
+///   NO-WAKE: under `wait` nothing is sent, the keyguard is not read, and the check ends with
+///   `device_asleep`: a person wakes the phone.
 /// - A keyguard with a credential ends the check with `device_locked`: nothing is sent, and a
 ///   person unlocks the phone.
 /// - A keyguard without a credential gets exactly one `wm dismiss-keyguard` under `dismiss`; after
@@ -376,9 +395,9 @@ pub struct ScreenReady {
 ///   `device_locked`.
 /// - A read that fails or answers an unknown shape ends the check with `device_state_unreadable`.
 ///
-/// `device_wake_failed`, `device_keyguard_dismiss_failed` and `device_locked` name the target by
-/// its `device_label` (model-398 §10.1). Every command goes through `shell`, so the check sends no
-/// input of any other kind.
+/// `device_wake_failed`, `device_keyguard_dismiss_failed`, `device_locked` and `device_asleep`
+/// name the target by its `device_label` (model-398 §10.1). Every command goes through `shell`, so
+/// the check sends no input of any other kind.
 pub fn check_screen(
     shell: &mut dyn DeviceStateShell,
     witness: &FencedWrite,
@@ -386,6 +405,9 @@ pub fn check_screen(
 ) -> Result<ScreenReady, Outcome> {
     let mut woken = false;
     if read_screen(shell)? != ScreenState::Awake {
+        if policy.screen_asleep == ScreenAsleepAction::Wait {
+            return Err(labelled(shell, DeviceStateCode::DeviceAsleep));
+        }
         act(
             shell,
             witness,

@@ -829,6 +829,27 @@
       "common_causes": "The phone locked itself after its screen timeout.",
       "handling": "Unlock the phone."
     },
+    "device_asleep": {
+      "category": "warning",
+      "ladder_class": "planned_stop",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "device_label": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.170",
+      "description": "Workflow #515 NO-WAKE: the handset's screen was not awake (asleep, dozing or dreaming) and device_state.screen_asleep is wait, its default. Nothing is sent: no wake key, and the Runtime never presses the power key. At a run's start the run does not start; before an input of a run (under wait every input is preceded by the screen check) the run ends there and sends nothing more. The handset is unavailable under device_state:asleep until a sample reads its screen awake. Its ladder class is planned_stop, as device_locked's: the run stops on purpose, a ladder rung whose entry it holds is skipped device_not_ready, and no default trigger item matches it.",
+      "common_causes": "The phone went to sleep: its own screen timeout, or a person pressed its power key.",
+      "handling": "Wake the phone by hand; the next sample that reads it awake makes it available again. To have the Runtime wake it instead, set device_state.screen_asleep to wake."
+    },
     "vendor_stdio_redirect_busy": {
       "category": "error",
       "ladder_class": "environment_fault",

@@ -494,6 +494,7 @@
     "wake_settle_ms": 1000,
     "keepalive_margin_ms": 60000,
     "keyguard_insecure": "dismiss",
+    "screen_asleep": "wait",
     "battery_min_percent": 15,
     "thermal_hold_at": "severe",
     "thermal_resume_below": "moderate",

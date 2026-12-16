@@ -591,7 +591,7 @@ tests = [
 ]
 incident = []
 
-# Handset device-state reads are typed and never guessed; the screen check wakes once, dismisses only a keyguard without a credential, reports a keyguard with one as device_locked, and sends only whitelisted commands
+# Handset device-state reads are typed and never guessed; the screen check wakes once (under device_state.screen_asleep wake since Workflow #515 NO-WAKE), dismisses only a keyguard without a credential, reports a keyguard with one as device_locked, and sends only whitelisted commands
 [[gate]]
 key = "44"
 coverage = "Y"
