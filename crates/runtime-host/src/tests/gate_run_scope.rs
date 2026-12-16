@@ -1891,6 +1891,15 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         &[Kept::Configuration],
     ),
     ("step_pacing", "loading_mode", &[Kept::Configuration]),
+    // SCAN-MEASURED: the scan margin's read, as the step's other keys. The configuration in effect
+    // passed its `execution` section's check, which reads the margin within its range, at the
+    // start (`EffectiveConfig::check`), at a restore (`restore`, which drops a refused instruction)
+    // and at each instruction (`apply`), so the read fails only on the configuration's own lock.
+    (
+        "step_pacing",
+        "scan_measured_margin_milli",
+        &[Kept::Configuration],
+    ),
     ("step_action_gap", "action_gap", &[Kept::Configuration]),
     (
         "settled_path_held",

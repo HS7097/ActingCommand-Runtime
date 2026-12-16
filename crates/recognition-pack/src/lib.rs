@@ -191,6 +191,55 @@ impl RecognitionPackErrorCode {
     }
 }
 
+/// SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget): why a
+/// read's time gate refused it before the read started, against its context's sample deadline.
+/// A candidate projection's caller tells the two apart by it; the error keeps its message and its
+/// code ([`RecognitionPackError::sample_time_refusal`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleTimeRefusal {
+    /// The sample deadline had passed when the read was to start.
+    DeadlinePassed,
+    /// Something was left of the sample deadline, less than the read's own limit `required_ms`:
+    /// its declared timeout, or the timeouts of the reads it still had to make.
+    BudgetShort { required_ms: u64 },
+}
+
+impl SampleTimeRefusal {
+    /// The gate of a read that may not start at or past `deadline`: `DeadlinePassed` when `now`
+    /// is there.
+    pub(crate) fn passed(deadline: std::time::Instant, now: std::time::Instant) -> Option<Self> {
+        (now >= deadline).then_some(Self::DeadlinePassed)
+    }
+
+    /// The gate of a read whose own limit is `required_ms`: refused when that is longer than what
+    /// is left of `deadline` at `now`; `DeadlinePassed` when nothing is left, `BudgetShort`
+    /// otherwise.
+    pub(crate) fn short_of(
+        deadline: std::time::Instant,
+        now: std::time::Instant,
+        required_ms: u64,
+    ) -> Option<Self> {
+        let left = deadline.saturating_duration_since(now);
+        if std::time::Duration::from_millis(required_ms) <= left {
+            None
+        } else if left.is_zero() {
+            Some(Self::DeadlinePassed)
+        } else {
+            Some(Self::BudgetShort { required_ms })
+        }
+    }
+
+    /// The gate of a read that may neither start past `deadline` nor without `required_ms` left
+    /// of it: [`Self::passed`], then [`Self::short_of`].
+    pub(crate) fn passed_or_short_of(
+        deadline: std::time::Instant,
+        now: std::time::Instant,
+        required_ms: u64,
+    ) -> Option<Self> {
+        Self::passed(deadline, now).or_else(|| Self::short_of(deadline, now, required_ms))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RecognitionPackError {
     severity: RecognitionPackErrorSeverity,
@@ -212,6 +261,10 @@ pub struct RecognitionPackError {
     /// REC-2: of a unique template search past its limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<Outcome>,
+    /// SCAN-MEASURED: which of its two refusals a read's time gate gave; none for every other
+    /// error. Never serialized: the error's bytes are those it had before.
+    #[serde(skip)]
+    sample_time: Option<SampleTimeRefusal>,
 }
 
 impl RecognitionPackError {
@@ -230,7 +283,22 @@ impl RecognitionPackError {
             ppocr_diagnostics: Vec::new(),
             sample: None,
             outcome: None,
+            sample_time: None,
         }
+    }
+
+    /// SCAN-MEASURED: the refusal of a read's time gate, `refusal`, as the fatal error such a gate
+    /// has always returned (`message`, its code unchanged), now saying which of the two it is.
+    pub(crate) fn refused_in_time(message: &'static str, refusal: SampleTimeRefusal) -> Self {
+        let mut error = Self::fatal(message);
+        error.sample_time = Some(refusal);
+        error
+    }
+
+    /// SCAN-MEASURED: which refusal of a read's time gate this error is, if it is one: the sample
+    /// deadline had passed, or less of it was left than the read's own limit.
+    pub fn sample_time_refusal(&self) -> Option<SampleTimeRefusal> {
+        self.sample_time
     }
 
     /// A text read that refused to conclude, under its registered outcome (Workflow #396).
@@ -1630,12 +1698,13 @@ impl SceneEvaluation<'_> {
     }
 
     pub fn evaluate_target(&self, target_id: &str) -> RecognitionPackResult<TargetEvaluation> {
-        if self
+        if let Some(refusal) = self
             .sample_deadline
-            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+            .and_then(|deadline| SampleTimeRefusal::passed(deadline, std::time::Instant::now()))
         {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample deadline exceeded before target evaluation",
+                refusal,
             ));
         }
         if let Some(consensus) = self.evaluator.pack.target_consensus.get(target_id) {
@@ -1660,12 +1729,12 @@ impl SceneEvaluation<'_> {
             RecognitionTarget::ValueTest(test) => self.evaluator.value_test_provider_ms(test),
             _ => 0,
         };
-        if self.sample_deadline.is_some_and(|deadline| {
-            std::time::Duration::from_millis(provider_ms)
-                > deadline.saturating_duration_since(std::time::Instant::now())
+        if let Some(refusal) = self.sample_deadline.and_then(|deadline| {
+            SampleTimeRefusal::short_of(deadline, std::time::Instant::now(), provider_ms)
         }) {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample budget insufficient before target evaluation",
+                refusal,
             ));
         }
         let is_template = self.evaluator.target_kind(target_id)? == TargetKind::Template;
@@ -1774,6 +1843,7 @@ impl SceneEvaluation<'_> {
                 ppocr_diagnostics: Vec::new(),
                 sample: None,
                 outcome: None,
+                sample_time: None,
             }
         };
         if !evaluated.passed {

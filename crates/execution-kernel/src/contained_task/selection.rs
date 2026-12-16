@@ -73,7 +73,8 @@ use actingcommand_recognition_pack::{
     CandidateFeatureValue, CandidateIdentityDeclaration, CandidateIdentityRecognition,
     CandidateLayout, CandidateNameMark, CandidateNameRead, CandidatePoolJudgements,
     CandidateProjectionFailure, JudgedProjection, MAX_IDENTITY_TEMPLATES, PackPoint, PackRegion,
-    RecognitionEvaluator, RecognitionTarget, TargetKind, UnknownIdentityHandling,
+    RecognitionEvaluator, RecognitionTarget, SampleTimeRefusal, TargetKind,
+    UnknownIdentityHandling,
 };
 use actingcommand_selection_policy::{
     Candidate, CandidateStatus, CandidateVerdict, DecisionReason, GateUnknownHandling,
@@ -1055,14 +1056,16 @@ pub(super) fn sampling_budget_ms(
     Ok(Some(required))
 }
 
-/// Workflow #448 SBUD-1 (register §1.333): the one rule of a candidate projection's provider
-/// check, for its two users. A layout that has consensus, or a feature that reads an identity or
-/// an integer, is projected through its candidate sampling, which checks, once its frames are
-/// taken, that what is left of the step's deadline holds the layout's declared worst provider time
-/// plus waits ([`CandidateLayout::maximum_provider_and_wait_ms`]) less the waits between its
-/// frames, spent by then: that need is the answer. Any other layout is projected on the step's
-/// frame alone, unchecked: `None`. The run compares the need with what is left
-/// (`project_transaction`); admission with the step's limit ([`step_provider_need_ms`]).
+/// Workflow #448 SBUD-1 (register §1.333): the one rule of a candidate projection's declared
+/// provider need. A layout that has consensus, or a feature that reads an identity or an integer,
+/// is projected through its candidate sampling, which checks, once its frames are taken, that what
+/// is left of the step's deadline holds the layout's declared worst provider time plus waits
+/// ([`CandidateLayout::maximum_provider_and_wait_ms`]) less the waits between its frames, spent by
+/// then: that need is the answer. Any other layout is projected on the step's frame alone,
+/// unchecked: `None`. Admission compares it with the step's limit ([`step_provider_need_ms`]).
+/// SCAN-MEASURED: the run compares it with what is left on a single-frame select, a confirmation,
+/// a list reading and the first viewport a select's scan reads; a later viewport of a select's
+/// scan compares the smaller of it and what the scan measured ([`ProjectionNeed`]).
 pub(super) fn candidate_provider_need_ms(
     layout: &CandidateLayout,
     evaluator: &RecognitionEvaluator,
@@ -1080,6 +1083,68 @@ pub(super) fn candidate_provider_need_ms(
                     * u64::from(layout.sample_interval_ms),
             )
     })
+}
+
+/// SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget): the need
+/// a candidate projection's two time checks compare with what is left of the step's deadline,
+/// the transaction's before a layout with consensus takes its frames and the provider's before
+/// the recognition. Admission is unchanged: it compares the declared worst need with the step's
+/// limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProjectionNeed {
+    /// The layout's declared worst need, every time: a single-frame select's projection, its
+    /// confirmation's, a list reading's, and the first viewport a select's scan reads.
+    Declared,
+    /// A viewport of a select's scan after one it read: the longest projection the scan has
+    /// measured on the budget clock, times `margin_milli` thousandths (rounded up to the
+    /// millisecond), where that is less than the declared worst need; the declared worst need
+    /// otherwise.
+    Measured {
+        longest: Duration,
+        margin_milli: u32,
+    },
+}
+
+impl ProjectionNeed {
+    /// What a check whose declared worst need is `declared_ms` compares, in milliseconds, and
+    /// whether that is the measured need (less than the declared one).
+    fn of(self, declared_ms: u64) -> (u64, bool) {
+        let Self::Measured {
+            longest,
+            margin_milli,
+        } = self
+        else {
+            return (declared_ms, false);
+        };
+        let measured = longest
+            .as_nanos()
+            .saturating_mul(u128::from(margin_milli))
+            .div_ceil(1_000_000_000);
+        match u64::try_from(measured) {
+            Ok(measured) if measured < declared_ms => (measured, true),
+            _ => (declared_ms, false),
+        }
+    }
+}
+
+/// The run's refusal of a candidate projection whose need, `(required_ms, measured)`, is more
+/// than `remaining`: `candidate_sample_budget_insufficient` with both, and (SCAN-MEASURED)
+/// `required_measured` when the need is the measured one ([`ProjectionNeed::of`]).
+fn candidate_budget_insufficient(
+    (required_ms, measured): (u64, bool),
+    remaining: Duration,
+) -> ContainedTaskError {
+    ContainedTaskError::valued(
+        ExecutionKernelCode::CandidateSampleBudgetInsufficient.code(),
+        |outcome| {
+            let outcome = outcome.required_ms(required_ms).remaining_ms(remaining);
+            if measured {
+                outcome.required_measured(true)
+            } else {
+                outcome
+            }
+        },
+    )
 }
 
 /// Workflow #448 SBUD-1 (register §1.333): what admission compares with a step's limit for its
@@ -1907,7 +1972,8 @@ impl PreparedContainedTask {
     /// one evaluation of the pool's time for each projection that read it
     /// (`ContainedTaskRuntime::record_candidate_pool`); no row is written for a template that
     /// was evaluated, and a template whose evaluation failed is recorded as any failed
-    /// evaluation is.
+    /// evaluation is. SCAN-MEASURED: its checks compare the layout's declared worst need
+    /// ([`ProjectionNeed::Declared`], [`Self::project_transaction_needing`]).
     pub(super) fn project_transaction_judged<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -1917,8 +1983,35 @@ impl PreparedContainedTask {
         timing: ContainedTaskTimingContext,
         deadline: Instant,
     ) -> Result<TransactionProjection, ContainedTaskRunError<R::Error>> {
+        self.project_transaction_needing(
+            runtime,
+            operation,
+            first,
+            layout,
+            (timing, deadline, ProjectionNeed::Declared),
+        )
+    }
+
+    /// SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget):
+    /// [`Self::project_transaction_judged`] whose two time checks compare `need`
+    /// ([`ProjectionNeed::of`]): a layout with consensus the transaction's need before it takes
+    /// its frames, every sampled layout the provider's need before its recognition. The check
+    /// before each further frame (its interval) is unchanged. A recognition its own time gate in
+    /// the recognition pack refused before it started ends the projection with the same codes:
+    /// `candidate_sample_deadline_exceeded` when the deadline had passed,
+    /// `candidate_sample_budget_insufficient` (that recognition's own limit and what is left)
+    /// when less was left than its limit; every other failure of the projection keeps its code.
+    pub(super) fn project_transaction_needing<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        operation: &TaskOperation,
+        first: &PageObservation,
+        layout: &CandidateLayout,
+        (timing, deadline, need): (ContainedTaskTimingContext, Instant, ProjectionNeed),
+    ) -> Result<TransactionProjection, ContainedTaskRunError<R::Error>> {
         // Workflow #448 SBUD-1 (register §1.333): which layouts are sampled and checked, and the
-        // need the check below compares, are the rule admission compares with the step's limit.
+        // declared need the check below compares, are the rule admission compares with the step's
+        // limit.
         let Some(provider_ms) = candidate_provider_need_ms(layout, &self.evaluator) else {
             let (projection, origins, judged) =
                 project_placed(&self.evaluator, &first.scene, &layout.id)?;
@@ -1943,12 +2036,9 @@ impl PreparedContainedTask {
                 Ok(())
             }
         };
-        let insufficient = |required_ms: u64, now: Instant| {
-            sample_budget_insufficient(
-                ExecutionKernelCode::CandidateSampleBudgetInsufficient,
-                required_ms,
-                deadline.saturating_duration_since(now),
-            )
+        // SCAN-MEASURED: a need and whether it is the measured one ([`ProjectionNeed::of`]).
+        let insufficient = |required: (u64, bool), now: Instant| {
+            candidate_budget_insufficient(required, deadline.saturating_duration_since(now))
         };
         check_deadline(super::budget_observation_now(runtime, pace))?;
         if layout.has_consensus() {
@@ -1969,9 +2059,10 @@ impl PreparedContainedTask {
                     page_recognition_budget_ms(&self.evaluator, &self.detector, None)?
                         .saturating_mul(layout.required_frames().saturating_sub(1) as u64),
                 );
+            let required = need.of(transaction_ms);
             let now = super::budget_observation_now(runtime, pace);
-            if Duration::from_millis(transaction_ms) > deadline.saturating_duration_since(now) {
-                return Err(insufficient(transaction_ms, now).into());
+            if Duration::from_millis(required.0) > deadline.saturating_duration_since(now) {
+                return Err(insufficient(required, now).into());
             }
         }
         let mut frames = Vec::with_capacity(layout.required_frames().saturating_sub(1));
@@ -1980,7 +2071,9 @@ impl PreparedContainedTask {
             let interval = Duration::from_millis(u64::from(layout.sample_interval_ms));
             let now = super::budget_observation_now(runtime, pace);
             if interval > deadline.saturating_duration_since(now) {
-                return Err(insufficient(u64::from(layout.sample_interval_ms), now).into());
+                return Err(
+                    insufficient((u64::from(layout.sample_interval_ms), false), now).into(),
+                );
             }
             let boundary = actingcommand_contract::TaskTimingBoundary::PageRecognitionWait;
             let identity = runtime.task_boundary_identity(boundary);
@@ -2021,9 +2114,10 @@ impl PreparedContainedTask {
         let scenes = std::iter::once(&first.scene)
             .chain(frames.iter().map(|frame| &frame.scene))
             .collect::<Vec<_>>();
+        let required = need.of(provider_ms);
         let now = super::budget_observation_now(runtime, pace);
-        if Duration::from_millis(provider_ms) > deadline.saturating_duration_since(now) {
-            return Err(insufficient(provider_ms, now).into());
+        if Duration::from_millis(required.0) > deadline.saturating_duration_since(now) {
+            return Err(insufficient(required, now).into());
         }
         let mut recording_error = None;
         // Workflow #386 SR-1 (§2.1): a candidate recognition that ran past the deadline is the
@@ -2056,15 +2150,31 @@ impl PreparedContainedTask {
             )
             .into());
         }
-        let (projection, origins, judged) = projection.map_err(|failure| {
-            ContainedTaskError::with_detail(failure.code(), failure.detail())
-                .with_ppocr_diagnostics(
-                    failure
-                        .cause()
-                        .map(|cause| cause.ppocr_diagnostics().clone())
-                        .unwrap_or_default(),
-                )
-        })?;
+        let (projection, origins, judged) = match projection {
+            Ok(projected) => projected,
+            Err(failure) => {
+                // SCAN-MEASURED: a recognition the pack's own time gate refused before it started
+                // is the sampling's time, by the codes of the checks above, never a feature
+                // failure; what is left is read on the budget clock, as theirs is.
+                return Err(match failure.sample_time_refusal() {
+                    Some(SampleTimeRefusal::DeadlinePassed) => ContainedTaskError::new(
+                        ExecutionKernelCode::CandidateSampleDeadlineExceeded.code(),
+                    ),
+                    Some(SampleTimeRefusal::BudgetShort { required_ms }) => insufficient(
+                        (required_ms, false),
+                        super::budget_observation_now(runtime, pace),
+                    ),
+                    None => ContainedTaskError::with_detail(failure.code(), failure.detail())
+                        .with_ppocr_diagnostics(
+                            failure
+                                .cause()
+                                .map(|cause| cause.ppocr_diagnostics().clone())
+                                .unwrap_or_default(),
+                        ),
+                }
+                .into());
+            }
+        };
         // Workflow #503 LIST-B: each pool's evaluations of this projection, in aggregate.
         for pool in judged.timings() {
             runtime
