@@ -1831,7 +1831,8 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
         },
         Script::once(format!(
             "{}{}",
-            samples::HANDSETS[0][0].replace("\"state\":\"ACTIVE\"", "\"state\":\"OFF\""),
+            samples::HANDSETS[0][0]
+                .replace("\"state\":\"ACTIVE\"", "\"state\":\"FAILED_QUARANTINED\""),
             marker(0)
         )),
     ]);
@@ -1900,24 +1901,25 @@ fn ib_s1a_12_the_six_phones_status_answers_pass_the_self_check() {
     let launcher = ScriptedLauncher::with(scripts);
     let source = source(&launcher);
     let ready = |bound, suspended| InputBridgeReady {
-        policy: InputBridgePolicyStatus {
+        policy: Some(InputBridgePolicyStatus {
             state: InputBridgePolicyState::Active,
-        },
-        adb_root: InputBridgeAdbRootStatus {
+        }),
+        adb_root: Some(InputBridgeAdbRootStatus {
             status: InputBridgeAdbRootState::Off,
             enabled: false,
             unscoped_shell_root_granted: false,
-        },
-        touch: InputBridgeTouchCheck {
+        }),
+        touch: Some(InputBridgeTouchCheck {
             status: InputBridgeTouchStatus {
                 status: InputBridgeTouchState::Ok,
                 l4_quarantined: false,
                 display_calibrated: true,
             },
             broker_quarantined: false,
-            bound,
-            suspended,
-        },
+            bound: Some(bound),
+            suspended: Some(suspended),
+        }),
+        notes: Vec::new(),
     };
     for handset in 0..samples::HANDSETS.len() {
         assert_eq!(
@@ -1943,173 +1945,179 @@ fn ib_s1a_12_the_six_phones_status_answers_pass_the_self_check() {
     assert_eq!(launcher.launches(), 21);
 }
 
-/// The coordinator's rulings of 12-06, 13, 14 and 29: each check that does not pass is its own
-/// cause and ends the self-check before the next command: the policy OFF; the controlled root
-/// ACTIVE, enabled, or with an unscoped root granted (one cause, `RootNotOff`); the touch channel
-/// quarantined by the kernel or the broker, or its display not calibrated. Another `schema` of
-/// each answer, or none, is unreadable, as are another touch status word and an answer of a
-/// command that exited 1; a child that never ends is ended past its wait.
+/// Workflow #515 ACIPB-T4 (the owner's ruling: whether this backend is used is its handshake's
+/// alone), over S1a's checks: the touch channel quarantined by the kernel or the broker each still
+/// fail with their own cause, after all three commands; every other check of S1a lets the phone
+/// pass, runs all three commands and is noted in its own word: the policy OFF; the controlled root
+/// ACTIVE, enabled, or with an unscoped root granted (one word, `RootNotOff`); the display not
+/// calibrated; another `schema` of each answer, or none (read all the same); another touch status
+/// word, an answer of a command that exited 1, and a child that never ends (ended past its wait,
+/// its end confirmed).
 #[test]
-fn ib_s1a_13_each_check_that_does_not_pass_has_its_own_cause() {
+fn ib_s1a_13_a_quarantine_has_its_own_cause_and_every_other_check_is_noted() {
+    use super::check::InputBridgeCheckNote as Note;
     let [policy, root, touch] = samples::HANDSETS[0];
     let output = |status: String| Script::once(format!("{status}{}", marker(0)));
-    let cases = [
+    let three = |policy: String, root: String, touch: String| {
+        vec![output(policy), output(root), output(touch)]
+    };
+    let as_sampled = |touch: String| three(policy.to_owned(), root.to_owned(), touch);
+    let refused = [
         (
-            vec![output(
-                policy.replace("\"state\":\"ACTIVE\"", "\"state\":\"OFF\""),
-            )],
-            InputBridgeCheckProblem::PolicyNotActive,
-        ),
-        (
-            vec![
-                output(policy.to_owned()),
-                output(root.replace("\"status\":\"OFF\"", "\"status\":\"ACTIVE\"")),
-            ],
-            InputBridgeCheckProblem::RootNotOff,
-        ),
-        (
-            vec![
-                output(policy.to_owned()),
-                output(root.replace("\"enabled\":false", "\"enabled\":true")),
-            ],
-            InputBridgeCheckProblem::RootNotOff,
-        ),
-        (
-            vec![
-                output(policy.to_owned()),
-                output(root.replace(
-                    "\"unscoped_shell_root_granted\":false",
-                    "\"unscoped_shell_root_granted\":true",
-                )),
-            ],
-            InputBridgeCheckProblem::RootNotOff,
-        ),
-        (
-            vec![
-                output(policy.to_owned()),
-                output(root.to_owned()),
-                output(touch.replace("\"l4_quarantined\":false", "\"l4_quarantined\":true")),
-            ],
+            as_sampled(touch.replace("\"l4_quarantined\":false", "\"l4_quarantined\":true")),
             InputBridgeCheckProblem::TouchQuarantined,
         ),
         (
-            vec![
-                output(policy.to_owned()),
-                output(root.to_owned()),
-                output(touch.replace(
-                    "\"broker_quarantined\":false",
-                    "\"broker_quarantined\":true",
-                )),
-            ],
+            as_sampled(touch.replace(
+                "\"broker_quarantined\":false",
+                "\"broker_quarantined\":true",
+            )),
             InputBridgeCheckProblem::BrokerQuarantined,
         ),
+    ];
+    for (index, (scripts, problem)) in refused.into_iter().enumerate() {
+        let launcher = ScriptedLauncher::with(scripts);
+        let refused = inputbridge_self_check(&source(&launcher)).expect_err("not ready");
+        assert_eq!(refused.problem, problem, "case {index}");
+        assert!(refused.notes.is_empty(), "case {index}");
+        assert!(refused.unconfirmed.is_none(), "case {index}");
+        assert_eq!(launcher.launches(), 3, "case {index}");
+    }
+
+    let unreadable = |command, cause| Note::Unanswered {
+        command,
+        problem: InputBridgeProblem::Unreadable(cause),
+    };
+    let noted = [
         (
-            vec![
-                output(policy.to_owned()),
-                output(root.to_owned()),
-                output(touch.replace(
-                    "\"display_calibrated\":true",
-                    "\"display_calibrated\":false",
-                )),
-            ],
-            InputBridgeCheckProblem::DisplayNotCalibrated,
+            three(
+                policy.replace("\"state\":\"ACTIVE\"", "\"state\":\"OFF\""),
+                root.to_owned(),
+                touch.to_owned(),
+            ),
+            Note::PolicyNotActive,
         ),
         (
-            vec![output(policy.replace(
-                r"example-ordinary-policy-status\/2",
-                r"example-ordinary-policy-status\/3",
-            ))],
-            InputBridgeCheckProblem::Unanswered {
+            three(
+                policy.to_owned(),
+                root.replace("\"status\":\"OFF\"", "\"status\":\"ACTIVE\""),
+                touch.to_owned(),
+            ),
+            Note::RootNotOff,
+        ),
+        (
+            three(
+                policy.to_owned(),
+                root.replace("\"enabled\":false", "\"enabled\":true"),
+                touch.to_owned(),
+            ),
+            Note::RootNotOff,
+        ),
+        (
+            three(
+                policy.to_owned(),
+                root.replace(
+                    "\"unscoped_shell_root_granted\":false",
+                    "\"unscoped_shell_root_granted\":true",
+                ),
+                touch.to_owned(),
+            ),
+            Note::RootNotOff,
+        ),
+        (
+            as_sampled(touch.replace(
+                "\"display_calibrated\":true",
+                "\"display_calibrated\":false",
+            )),
+            Note::DisplayNotCalibrated,
+        ),
+        (
+            three(
+                policy.replace(
+                    r"example-ordinary-policy-status\/2",
+                    r"example-ordinary-policy-status\/3",
+                ),
+                root.to_owned(),
+                touch.to_owned(),
+            ),
+            Note::SchemaOther {
                 command: InputBridgeCommand::PolicyStatus,
-                problem: InputBridgeProblem::Unreadable(InputBridgeUnreadable::SchemaUnknown),
             },
         ),
         (
-            vec![
-                output(policy.to_owned()),
-                output(root.replace(
+            three(
+                policy.to_owned(),
+                root.replace(
                     "inputbridge-adb-root-status/1",
                     "inputbridge-adb-root-status/2",
-                )),
-            ],
-            InputBridgeCheckProblem::Unanswered {
+                ),
+                touch.to_owned(),
+            ),
+            Note::SchemaOther {
                 command: InputBridgeCommand::AdbRootStatus,
-                problem: InputBridgeProblem::Unreadable(InputBridgeUnreadable::SchemaUnknown),
             },
+        ),
+        (
+            as_sampled(touch.replace("inputbridge-touch-status/2", "inputbridge-touch-status/3")),
+            Note::SchemaOther {
+                command: InputBridgeCommand::TouchStatus,
+            },
+        ),
+        (
+            as_sampled(touch.replace("\"schema\":", "\"scheme\":")),
+            Note::SchemaOther {
+                command: InputBridgeCommand::TouchStatus,
+            },
+        ),
+        (
+            as_sampled(touch.replace("\"status\":\"OK\"", "\"status\":\"QUARANTINED_L4\"")),
+            unreadable(
+                InputBridgeCommand::TouchStatus,
+                InputBridgeUnreadable::WordUnknown { member: "status" },
+            ),
         ),
         (
             vec![
-                output(policy.to_owned()),
+                Script::once(format!("{policy}{}", marker(1))),
                 output(root.to_owned()),
-                output(touch.replace("inputbridge-touch-status/2", "inputbridge-touch-status/3")),
+                output(touch.to_owned()),
             ],
-            InputBridgeCheckProblem::Unanswered {
-                command: InputBridgeCommand::TouchStatus,
-                problem: InputBridgeProblem::Unreadable(InputBridgeUnreadable::SchemaUnknown),
-            },
+            unreadable(
+                InputBridgeCommand::PolicyStatus,
+                InputBridgeUnreadable::ExitNotZero { exit: 1 },
+            ),
         ),
         (
             vec![
-                output(policy.to_owned()),
+                Script::starting(Start::Once {
+                    output: Vec::new(),
+                    ends: false,
+                }),
                 output(root.to_owned()),
-                output(touch.replace("\"schema\":", "\"scheme\":")),
+                output(touch.to_owned()),
             ],
-            InputBridgeCheckProblem::Unanswered {
-                command: InputBridgeCommand::TouchStatus,
-                problem: InputBridgeProblem::Unreadable(InputBridgeUnreadable::MemberMissing {
-                    member: "schema",
-                }),
-            },
-        ),
-        (
-            vec![
-                output(policy.to_owned()),
-                output(root.to_owned()),
-                output(touch.replace("\"status\":\"OK\"", "\"status\":\"QUARANTINED_L4\"")),
-            ],
-            InputBridgeCheckProblem::Unanswered {
-                command: InputBridgeCommand::TouchStatus,
-                problem: InputBridgeProblem::Unreadable(InputBridgeUnreadable::WordUnknown {
-                    member: "status",
-                }),
-            },
-        ),
-        (
-            vec![Script::once(format!("{policy}{}", marker(1)))],
-            InputBridgeCheckProblem::Unanswered {
-                command: InputBridgeCommand::PolicyStatus,
-                problem: InputBridgeProblem::Unreadable(InputBridgeUnreadable::ExitNotZero {
-                    exit: 1,
-                }),
-            },
-        ),
-        (
-            vec![Script::starting(Start::Once {
-                output: Vec::new(),
-                ends: false,
-            })],
-            InputBridgeCheckProblem::Unanswered {
+            Note::Unanswered {
                 command: InputBridgeCommand::PolicyStatus,
                 problem: InputBridgeProblem::Child(InputBridgeChildProblem::NoAnswerInTime),
             },
         ),
     ];
-    for (index, (scripts, problem)) in cases.into_iter().enumerate() {
-        let commands = scripts.len();
+    for (index, (scripts, note)) in noted.into_iter().enumerate() {
         let launcher = ScriptedLauncher::with(scripts);
-        let refused = inputbridge_self_check(&source(&launcher)).expect_err("not ready");
-        assert_eq!(refused.problem, problem, "case {index}");
-        assert!(refused.unconfirmed.is_none(), "case {index}");
-        assert_eq!(launcher.launches(), commands, "case {index}");
+        let ready = inputbridge_self_check(&source(&launcher)).expect("ready");
+        assert_eq!(ready.notes, [note], "case {index}");
+        assert_eq!(launcher.launches(), 3, "case {index}");
     }
 }
 
-/// The coordinator's ruling on PR 2094: the policy's `schema` is pinned by its ending,
-/// `ordinary-policy-status/2`, its prefix the device module's own and never read: any prefix, or
-/// none, passes, and a whole self-check passes with one; another version, or another name before
-/// the version, is unreadable. The controlled root's and the touch channel's stay pinned whole.
+/// The coordinator's ruling on PR 2094: the policy's `schema` is known by its ending,
+/// `ordinary-policy-status/2`, its prefix the device module's own and never read: with any prefix,
+/// or none, it is known, and a whole self-check passes with one, nothing noted; the controlled
+/// root's and the touch channel's are known whole. Workflow #515 ACIPB-T4: another (another
+/// version, another name before the version, a prefix before a whole one, none) is said to be
+/// another, and the answer is read all the same.
 #[test]
-fn ib_s1a_14_the_policys_schema_is_pinned_by_its_ending_alone() {
+fn ib_s1a_14_a_schema_is_known_by_the_policys_ending_or_whole_and_another_is_read_all_the_same() {
     let [policy, root, touch] = samples::HANDSETS[0];
     let sampled = r#""schema":"example-ordinary-policy-status\/2""#;
     assert!(policy.contains(sampled));
@@ -2120,58 +2128,65 @@ fn ib_s1a_14_the_policys_schema_is_pinned_by_its_ending_alone() {
             marker(0)
         )
     };
-    let active = Ok(InputBridgePolicyStatus {
+    let active = Ok::<_, InputBridgeUnreadable>(InputBridgePolicyStatus {
         state: InputBridgePolicyState::Active,
     });
-    for schema in [
-        r"example-ordinary-policy-status\/2",
-        r"neutral-ordinary-policy-status\/2",
-        "x1-ordinary-policy-status/2",
-        "ordinary-policy-status/2",
+    for (schema, known) in [
+        (r"example-ordinary-policy-status\/2", true),
+        (r"neutral-ordinary-policy-status\/2", true),
+        ("x1-ordinary-policy-status/2", true),
+        ("ordinary-policy-status/2", true),
+        (r"example-ordinary-policy-status\/3", false),
+        (r"example-ordinary-policy-status\/20", false),
+        ("example-ordinary-policy-status/2.0", false),
+        (r"example-special-policy-status\/2", false),
+        (r"example-ordinary-policy-state\/2", false),
+        ("example-ordinary-policy-status", false),
+        ("", false),
     ] {
+        let read = read_inputbridge_policy_check(with(schema).as_bytes()).expect("read");
         assert_eq!(
-            read_inputbridge_policy_check(with(schema).as_bytes()),
-            active,
-            "{schema}"
-        );
-    }
-    for schema in [
-        r"example-ordinary-policy-status\/3",
-        r"example-ordinary-policy-status\/20",
-        "example-ordinary-policy-status/2.0",
-        r"example-special-policy-status\/2",
-        r"example-ordinary-policy-state\/2",
-        "example-ordinary-policy-status",
-        "",
-    ] {
-        assert_eq!(
-            read_inputbridge_policy_check(with(schema).as_bytes()),
-            Err(InputBridgeUnreadable::SchemaUnknown),
+            (read.schema_known, read.reading),
+            (known, active),
             "{schema}"
         );
     }
 
     let output = |status: String| format!("{status}{}", marker(0));
-    assert_eq!(
-        read_inputbridge_adb_root_check(
-            output(root.replace(
+    for (answer, known) in [
+        (root.to_owned(), true),
+        (
+            root.replace(
                 "\"inputbridge-adb-root-status/1\"",
                 "\"example-inputbridge-adb-root-status/1\"",
-            ))
-            .as_bytes()
+            ),
+            false,
         ),
-        Err(InputBridgeUnreadable::SchemaUnknown)
-    );
-    assert_eq!(
-        read_inputbridge_touch_check(
-            output(touch.replace(
+    ] {
+        let read = read_inputbridge_adb_root_check(output(answer).as_bytes()).expect("read");
+        assert_eq!(read.schema_known, known);
+        assert_eq!(
+            read.reading.map(|root| root.status),
+            Ok(InputBridgeAdbRootState::Off)
+        );
+    }
+    for (answer, known) in [
+        (touch.to_owned(), true),
+        (
+            touch.replace(
                 "\"inputbridge-touch-status/2\"",
                 "\"example-inputbridge-touch-status/2\"",
-            ))
-            .as_bytes()
+            ),
+            false,
         ),
-        Err(InputBridgeUnreadable::SchemaUnknown)
-    );
+    ] {
+        let read = read_inputbridge_touch_check(output(answer).as_bytes()).expect("read");
+        assert_eq!(read.schema_known, known);
+        assert_eq!(
+            read.reading.map(|touch| touch.status.status),
+            Ok(InputBridgeTouchState::Ok)
+        );
+    }
 
     let launcher = ScriptedLauncher::with(vec![
         Script::once(with(r"neutral-ordinary-policy-status\/2")),
@@ -2179,6 +2194,10 @@ fn ib_s1a_14_the_policys_schema_is_pinned_by_its_ending_alone() {
         Script::once(output(touch.to_owned())),
     ]);
     let ready = inputbridge_self_check(&source(&launcher)).expect("ready");
-    assert_eq!(ready.policy.state, InputBridgePolicyState::Active);
+    assert_eq!(
+        ready.policy.map(|policy| policy.state),
+        Some(InputBridgePolicyState::Active)
+    );
+    assert!(ready.notes.is_empty());
     assert_eq!(launcher.launches(), 3);
 }
