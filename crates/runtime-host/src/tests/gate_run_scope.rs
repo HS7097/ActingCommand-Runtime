@@ -2455,7 +2455,10 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "instance_declares_handset",
         &[Kept::SharedState],
     ),
-    // - Workflow #501 P2: the fence's lock read before a proxy program's request is served.
+    // - Workflow #501 P2: the fence table's lock, read before a proxy program's request is served
+    //   (`resource_fenced` fails only when that lock, which every instance shares, is poisoned;
+    //   a fenced instance is an answer, which ends the run alone with the fence's failure), as
+    //   the lent form's `HostLend` reads it.
     ("gates", "resource_fenced", &[Kept::SharedState]),
     // - The monotonic clock read for the run's time left, as at its end phase.
     ("external_step", "monotonic_ms", &[Kept::Clock]),
