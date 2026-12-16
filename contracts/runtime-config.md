@@ -98,7 +98,10 @@ at assembly; [device-binding.md](device-binding.md)), present only for an instan
 `device_system` (string `android` or `ios`, from the entry's `device.system`, a handset's member
 only, default `none`, not settable, read once at assembly; [device-binding.md](device-binding.md),
 "An iOS handset"), present only for an entry that names it, so a configuration without it renders
-the rows it rendered before. Workflow #384 D2-S2's row: the per-instance `recognition_package` (string, the location
+the rows it rendered before. Workflow #515 T3 (`actingd-config` revision 54) adds no row: an
+Android handset's entry members `android_user_id` and `launch_component` are read once at assembly
+and reported nowhere ([device-binding.md](device-binding.md), "The application commands of an
+Android handset"). Workflow #384 D2-S2's row: the per-instance `recognition_package` (string, the location
 of the instance's recognition maintenance package, from the entry's `recognition_package.package`
 resolved against the configuration file's directory; a location only, never a digest; default
 `none`, not settable, read once at assembly; [resource-readings.md](resource-readings.md),

@@ -9,7 +9,7 @@ use crate::{
     DeviceError, DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceResourceCloseOutcome,
     DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence, DeviceResult,
 };
-use actingcommand_contract::{CaptureWmSizeKind, FencedWrite};
+use actingcommand_contract::{ApplicationLifecycleAction, CaptureWmSizeKind, FencedWrite};
 use std::ffi::OsString;
 use std::io::{self, Read};
 #[cfg(windows)]
@@ -427,10 +427,7 @@ impl Adb {
         serial: &str,
         package: &str,
     ) -> DeviceResult<CommandOutput> {
-        self.run_write(
-            witness,
-            &["-s", serial, "shell", "am", "force-stop", package],
-        )
+        self.run_write(witness, &force_stop_args(serial, package))
     }
 
     pub fn launch_package(
@@ -439,26 +436,41 @@ impl Adb {
         serial: &str,
         package: &str,
     ) -> DeviceResult<CommandOutput> {
-        self.run_write(
-            witness,
-            &[
-                "-s",
-                serial,
-                "shell",
-                "monkey",
-                "-p",
-                package,
-                "-c",
-                "android.intent.category.LAUNCHER",
-                "1",
-            ],
+        self.run_write(witness, &monkey_launch_args(serial, package))
+    }
+
+    /// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+    /// handset"): `action` on `package`, the instance's application, on the device `serial`. An
+    /// emulator's (`handset` `None`) takes the commands it always took, byte for byte
+    /// ([`Self::force_stop`], [`Self::launch_package`]); an Android handset's runs under the
+    /// Android user of its `handset` application (`am force-stop --user`, then the launcher
+    /// activity resolved for that user, else the configured one, started with `am start --user`).
+    /// A restart is the stop, a pause of half a second, then the launch, as before.
+    pub fn control_application(
+        &self,
+        witness: &FencedWrite,
+        serial: &str,
+        package: &str,
+        handset: Option<&HandsetApplication>,
+        action: ApplicationLifecycleAction,
+    ) -> DeviceResult<()> {
+        control_application_with(
+            serial,
+            package,
+            handset,
+            action,
+            &mut |wait| thread::sleep(wait),
+            &mut |call, args| match call {
+                AdbCall::Read => self.run(args),
+                AdbCall::Write => self.run_write(witness, args),
+            },
         )
     }
 
-    /// Read-only: the package name of the activity Android reports as resumed
-    /// (`dumpsys activity activities`, filtered on the device to the marker lines,
-    /// `topResumedActivity` first, then `mResumedActivity` / `ResumedActivity`). `Ok(None)`
-    /// means the command ran but no resumed activity was reported (for example
+    /// Read-only: the package name of the activity Android reports as resumed, with the Android
+    /// user it runs under (`dumpsys activity activities`, filtered on the device to the marker
+    /// lines, `topResumedActivity` first, then `mResumedActivity` / `ResumedActivity`).
+    /// `Ok(None)` means the command ran but no resumed activity was reported (for example
     /// mid-transition); an error is an ADB failure, never a parse outcome.
     ///
     /// Workflow #191 E1: the transport is re-checked (get-state, one `adb connect` when
@@ -469,7 +481,7 @@ impl Adb {
         &self,
         serial: &str,
         connect_allowed: bool,
-    ) -> DeviceResult<Option<String>> {
+    ) -> DeviceResult<Option<ForegroundActivity>> {
         foreground_with_recheck(
             serial,
             connect_allowed,
@@ -478,7 +490,7 @@ impl Adb {
         )
     }
 
-    fn query_foreground_package(&self, serial: &str) -> DeviceResult<Option<String>> {
+    fn query_foreground_package(&self, serial: &str) -> DeviceResult<Option<ForegroundActivity>> {
         let output = self.run(&["-s", serial, "shell", FOREGROUND_QUERY])?;
         foreground_query_result(&output)
     }
@@ -652,11 +664,284 @@ fn parse_wm_dimensions(value: &str, output: &str) -> DeviceResult<(u32, u32)> {
     Ok((width, height))
 }
 
+/// Workflow #515 T3: an Android user id, as `am`, `cmd package` and the activity records name it
+/// (`0` the phone's owner; a clone or a work profile has its own, for example `999`).
+pub type AndroidUserId = u32;
+
+/// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+/// handset"): which installation of an instance's package on an Android handset the instance is:
+/// the Android user it is installed for (the entry's `android_user_id`, `0` when it names none)
+/// and the launcher activity the entry names (`launch_component`, `<package>/<activity>`), else
+/// none, and the phone resolves it at each launch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandsetApplication {
+    pub user: AndroidUserId,
+    pub launch_component: Option<String>,
+}
+
+/// Workflow #515 T3: the activity Android reports as resumed: its package and the Android user it
+/// runs under (the `u<user>` of its activity record).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForegroundActivity {
+    pub user: AndroidUserId,
+    pub package: String,
+}
+
+/// Workflow #515 T3: the launcher intent's action and category, the ones the launcher and `monkey
+/// -c android.intent.category.LAUNCHER` send.
+const LAUNCHER_ACTION: &str = "android.intent.action.MAIN";
+const LAUNCHER_CATEGORY: &str = "android.intent.category.LAUNCHER";
+/// Workflow #515 T3: the launcher intent's flags, `FLAG_ACTIVITY_NEW_TASK` (`0x10000000`) and
+/// `FLAG_ACTIVITY_RESET_TASK_IF_NEEDED` (`0x00200000`), the ones the launcher and `monkey` add: an
+/// application that already runs is brought to the front with its task, not started again.
+const LAUNCHER_FLAGS: &str = "0x10200000";
+/// Workflow #515 T3: the line start by which `am start` reports a failure on its output, whatever
+/// its exit status (a task brought to the front is a `Warning:` line, a success).
+const AM_START_ERROR: &str = "Error:";
+
+/// Workflow #515 T3: one adb command of an Android handset's application commands, read-only or a
+/// device write; the device layer's own seam, through which a test answers every command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AdbCall {
+    Read,
+    Write,
+}
+
+/// Workflow #515 T3: the pause between a restart's stop and its launch, as the provider paused
+/// before this slice.
+const RESTART_PAUSE: Duration = Duration::from_millis(500);
+
+/// An emulator's stop: `adb -s <serial> shell am force-stop <package>`.
+fn force_stop_args<'a>(serial: &'a str, package: &'a str) -> [&'a str; 6] {
+    ["-s", serial, "shell", "am", "force-stop", package]
+}
+
+/// An emulator's launch: `adb -s <serial> shell monkey -p <package> -c LAUNCHER 1`.
+fn monkey_launch_args<'a>(serial: &'a str, package: &'a str) -> [&'a str; 9] {
+    [
+        "-s",
+        serial,
+        "shell",
+        "monkey",
+        "-p",
+        package,
+        "-c",
+        LAUNCHER_CATEGORY,
+        "1",
+    ]
+}
+
+/// Workflow #515 T3: an Android handset's stop, `adb -s <serial> shell am force-stop --user
+/// <user> <package>`: the package under that Android user only (without `--user` Android stops it
+/// under every user).
+fn force_stop_for_user_args<'a>(serial: &'a str, package: &'a str, user: &'a str) -> [&'a str; 8] {
+    [
+        "-s",
+        serial,
+        "shell",
+        "am",
+        "force-stop",
+        "--user",
+        user,
+        package,
+    ]
+}
+
+/// Workflow #515 T3: [`Adb::control_application`] with every adb command through `run` and the
+/// restart's pause through `pause`. `handset` `None` is an emulator: its stop and its launch are
+/// the commands of before; `Some` an Android handset, whose stop names its user and whose launch
+/// is [`launch_for_user_with`]. A restart is the stop, [`RESTART_PAUSE`], then the launch; a failed
+/// stop ends it.
+pub(crate) fn control_application_with(
+    serial: &str,
+    package: &str,
+    handset: Option<&HandsetApplication>,
+    action: ApplicationLifecycleAction,
+    pause: &mut dyn FnMut(Duration),
+    run: &mut dyn FnMut(AdbCall, &[&str]) -> DeviceResult<CommandOutput>,
+) -> DeviceResult<()> {
+    match action {
+        ApplicationLifecycleAction::Launch => launch_application(serial, package, handset, run),
+        ApplicationLifecycleAction::Stop => stop_application(serial, package, handset, run),
+        ApplicationLifecycleAction::Restart => {
+            stop_application(serial, package, handset, run)?;
+            pause(RESTART_PAUSE);
+            launch_application(serial, package, handset, run)
+        }
+    }
+}
+
+/// The stop of [`control_application_with`].
+fn stop_application(
+    serial: &str,
+    package: &str,
+    handset: Option<&HandsetApplication>,
+    run: &mut dyn FnMut(AdbCall, &[&str]) -> DeviceResult<CommandOutput>,
+) -> DeviceResult<()> {
+    let stopped = match handset {
+        None => run(AdbCall::Write, &force_stop_args(serial, package)),
+        Some(application) => {
+            let user = application.user.to_string();
+            run(
+                AdbCall::Write,
+                &force_stop_for_user_args(serial, package, &user),
+            )
+        }
+    };
+    stopped.map(drop)
+}
+
+/// The launch of [`control_application_with`].
+fn launch_application(
+    serial: &str,
+    package: &str,
+    handset: Option<&HandsetApplication>,
+    run: &mut dyn FnMut(AdbCall, &[&str]) -> DeviceResult<CommandOutput>,
+) -> DeviceResult<()> {
+    let launched = match handset {
+        None => run(AdbCall::Write, &monkey_launch_args(serial, package)),
+        Some(application) => launch_for_user_with(serial, package, application, run),
+    };
+    launched.map(drop)
+}
+
+/// Workflow #515 T3: whether `component` is a launch component of `package`:
+/// `<package>/<activity>`, the package `package` and the activity a class name (`.Short` or a full
+/// name), every character a letter, a digit, `.` or `_`. Nothing else reaches the device's
+/// shell, which takes the command as one line; a `$` there would expand as a shell variable, so a
+/// nested class name (`Outer$Inner`) is not one.
+pub fn launch_component_of(component: &str, package: &str) -> bool {
+    let Some((owner, activity)) = component.split_once('/') else {
+        return false;
+    };
+    let class_name = |text: &str| {
+        !text.is_empty()
+            && text.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '_')
+            })
+    };
+    owner == package && class_name(owner) && class_name(activity) && activity != "."
+}
+
+/// Workflow #515 T3: the launch of `package` under `application`'s Android user, every adb command
+/// through `run`. The launcher activity is `application`'s `launch_component` as it is, else the
+/// last line `cmd package resolve-activity --brief --user <user> -a MAIN -c LAUNCHER <package>`
+/// answers (read-only), which must be a launch component of `package` ([`launch_component_of`]);
+/// an answer that is none (`No activity found`: the package is not installed for that user or has
+/// no launcher activity, or a chooser between several) fails, at stage
+/// `adb_launch_activity_resolve`, and nothing is started. Then one write, `am start --user <user>
+/// -a MAIN -c LAUNCHER -f 0x10200000 -n <component>`; an `Error:` line on its output fails at
+/// stage `adb_launch_activity_start` whatever its exit status. A command adb itself fails is that
+/// failure. Each command has the adb's own timeout, and a failure keeps the answer bounded
+/// ([`AdbRecoveryText`]).
+pub(crate) fn launch_for_user_with(
+    serial: &str,
+    package: &str,
+    application: &HandsetApplication,
+    run: &mut dyn FnMut(AdbCall, &[&str]) -> DeviceResult<CommandOutput>,
+) -> DeviceResult<CommandOutput> {
+    let user = application.user.to_string();
+    let component = match &application.launch_component {
+        Some(component) => component.clone(),
+        None => {
+            let output = run(
+                AdbCall::Read,
+                &[
+                    "-s",
+                    serial,
+                    "shell",
+                    "cmd",
+                    "package",
+                    "resolve-activity",
+                    "--brief",
+                    "--user",
+                    user.as_str(),
+                    "-a",
+                    LAUNCHER_ACTION,
+                    "-c",
+                    LAUNCHER_CATEGORY,
+                    package,
+                ],
+            )?;
+            resolved_launch_component(&output, package).ok_or_else(|| {
+                DeviceError::fatal(format!(
+                    "launcher activity not resolved: package {package} under Android user {user} has no launcher activity the device resolves; stdout: {}; stderr: {}",
+                    bounded_text(&output.stdout),
+                    bounded_text(&output.stderr)
+                ))
+                .with_diagnostic(
+                    DeviceErrorCategory::Protocol,
+                    crate::codes::DeviceStage::AdbLaunchActivityResolve.location(),
+                )
+            })?
+        }
+    };
+    let output = run(
+        AdbCall::Write,
+        &[
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "start",
+            "--user",
+            user.as_str(),
+            "-a",
+            LAUNCHER_ACTION,
+            "-c",
+            LAUNCHER_CATEGORY,
+            "-f",
+            LAUNCHER_FLAGS,
+            "-n",
+            component.as_str(),
+        ],
+    )?;
+    let reported_error = [&output.stdout, &output.stderr].into_iter().any(|text| {
+        text.lines()
+            .any(|line| line.trim_start().starts_with(AM_START_ERROR))
+    });
+    if reported_error {
+        return Err(DeviceError::fatal(format!(
+            "am start reported an error: component {component} under Android user {user}; stdout: {}; stderr: {}",
+            bounded_text(&output.stdout),
+            bounded_text(&output.stderr)
+        ))
+        .with_diagnostic(
+            DeviceErrorCategory::Protocol,
+            crate::codes::DeviceStage::AdbLaunchActivityStart.location(),
+        ));
+    }
+    Ok(output)
+}
+
+/// Workflow #515 T3: `resolve-activity --brief` prints its match line and then
+/// `<package>/<activity>`; the last non-empty line, when it is a launch component of `package`.
+fn resolved_launch_component(output: &CommandOutput, package: &str) -> Option<String> {
+    let component = output
+        .stdout
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())?;
+    launch_component_of(component, package).then(|| component.to_owned())
+}
+
+/// A device answer kept in a failure's text: bounded, a bound serial only as its label token.
+fn bounded_text(text: &str) -> String {
+    let text = AdbRecoveryText::new(text);
+    format!("{:?} (truncated={})", text.text, text.truncated)
+}
+
 /// Pure parse of `dumpsys activity activities`: the package of the first
 /// `ActivityRecord{<hash> u<user> <package>/<activity> ...}` behind a resumed-activity
 /// marker, `topResumedActivity=` taking precedence over `mResumedActivity:` /
 /// `ResumedActivity:`. `None` when no marker carries a record.
 pub fn parse_foreground_package(dumpsys: &str) -> Option<String> {
+    parse_foreground_activity(dumpsys).map(|activity| activity.package)
+}
+
+/// Workflow #515 T3: [`parse_foreground_package`] with the Android user of the record (its
+/// `u<user>`), which tells a clone of the same package under another user apart.
+pub fn parse_foreground_activity(dumpsys: &str) -> Option<ForegroundActivity> {
     const MARKERS: [&str; 3] = [
         "topResumedActivity=",
         "mResumedActivity:",
@@ -665,12 +950,12 @@ pub fn parse_foreground_package(dumpsys: &str) -> Option<String> {
     MARKERS.iter().find_map(|marker| {
         dumpsys.lines().find_map(|line| {
             line.find(marker)
-                .and_then(|index| activity_record_package(&line[index + marker.len()..]))
+                .and_then(|index| activity_record(&line[index + marker.len()..]))
         })
     })
 }
 
-fn activity_record_package(record: &str) -> Option<String> {
+fn activity_record(record: &str) -> Option<ForegroundActivity> {
     let body = record
         .find('{')
         .map_or(record, |index| &record[index + 1..]);
@@ -683,6 +968,7 @@ fn activity_record_package(record: &str) -> Option<String> {
         if !is_user {
             continue;
         }
+        let user = token[1..].parse::<AndroidUserId>().ok()?;
         let package = tokens.next()?.split('/').next()?;
         if package.is_empty()
             || package
@@ -691,7 +977,10 @@ fn activity_record_package(record: &str) -> Option<String> {
         {
             return None;
         }
-        return Some(package.to_owned());
+        return Some(ForegroundActivity {
+            user,
+            package: package.to_owned(),
+        });
     }
     None
 }
@@ -703,7 +992,7 @@ pub(crate) const FOREGROUND_STATUS: &str = "ac_dumpsys_rc=";
 
 /// The filtered query's verdict: the text before the last status marker is parsed, a
 /// missing or non-integer status and a non-zero dumpsys status are errors.
-fn foreground_query_result(output: &CommandOutput) -> DeviceResult<Option<String>> {
+fn foreground_query_result(output: &CommandOutput) -> DeviceResult<Option<ForegroundActivity>> {
     let bounded = |text: &str| {
         let text = AdbRecoveryText::new(text);
         format!("{:?} (truncated={})", text.text, text.truncated)
@@ -716,7 +1005,7 @@ fn foreground_query_result(output: &CommandOutput) -> DeviceResult<Option<String
         )));
     };
     match status.parse::<i32>() {
-        Ok(0) => Ok(parse_foreground_package(body)),
+        Ok(0) => Ok(parse_foreground_activity(body)),
         Ok(code) => Err(DeviceError::fatal(format!(
             "dumpsys activity activities exited with status {code}; stderr: {}",
             bounded(&output.stderr)
@@ -734,9 +1023,9 @@ fn foreground_query_result(output: &CommandOutput) -> DeviceResult<Option<String
 fn foreground_with_recheck(
     serial: &str,
     connect_allowed: bool,
-    query: &mut dyn FnMut() -> DeviceResult<Option<String>>,
+    query: &mut dyn FnMut() -> DeviceResult<Option<ForegroundActivity>>,
     run: &mut dyn FnMut(DeviceStateStep, &[&str]) -> DeviceResult<CommandOutput>,
-) -> DeviceResult<Option<String>> {
+) -> DeviceResult<Option<ForegroundActivity>> {
     let query_error = match query() {
         Err(error)
             if error.resource_quiescence() != Some(DeviceResourceQuiescence::Unconfirmed) =>

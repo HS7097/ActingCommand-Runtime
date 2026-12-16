@@ -7842,6 +7842,9 @@
         },
         "adb_member_with_ios": {
           "description": "An iOS handset names a member only a device reached through adb has: adb_path, command_timeout_ms or a touch tool's member (maatouch_local_path, minitouch_local_path, push_touch_tool, handshake_timeout_ms, shutdown_timeout_ms, tap_hold_ms); refused, never ignored (Workflow #479 F-2 fix round 1)."
+        },
+        "android_handset_member": {
+          "description": "An entry that is no Android handset (an emulator, an iOS handset) names android_user_id or launch_component, members only an Android handset has; refused, never ignored (Workflow #515 T3)."
         }
       }
     },
@@ -10941,7 +10944,7 @@
           "description": "A member of a group of several is a fixture entry. config_key is fixture_backend."
         },
         "application_shared": {
-          "description": "Two members of a group of several have one application_id; the members are told apart by package name. config_key is application_id."
+          "description": "Two members of a group of several have one application_id under one Android user (android_user_id, 0 when an entry names none); the members are told apart by package name and, on an Android handset, by its Android user (Workflow #515 T3). config_key is application_id."
         },
         "startup_package_missing": {
           "description": "A member of a group of several declares no startup_package, the one way the Runtime reaches a member's home. config_key is startup_package."

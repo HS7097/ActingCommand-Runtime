@@ -150,7 +150,7 @@ impl HostShared {
                 return Err(self.reject_input(request, token, action, run_links, error)?);
             }
         };
-        let Some(foreground) = observation.foreground else {
+        let Some(foreground) = observation.foreground.clone() else {
             let error = gate_error(
                 HostCode::ApplicationForegroundUnknown,
                 instance_id,
@@ -163,16 +163,21 @@ impl HostShared {
         };
         self.record_foreground_application(instance_id, &foreground)
             .map_err(RequestFailure::poison_without_terminal)?;
+        // Workflow #515 T3: on an Android handset the expected application is its package under
+        // the instance's Android user, a store's too; the same package under another user is not
+        // in front.
         let expected = store.unwrap_or(observation.assigned.as_str());
-        if foreground != expected {
+        if !observation.shows(expected, observation.assigned_user) {
             let detail = match store {
                 Some(store) => format!(
-                    "instance_alias={alias}; foreground={foreground}; expected={store}; assigned={}",
-                    observation.assigned
+                    "instance_alias={alias}; foreground={foreground}; expected={store}; assigned={}{}",
+                    observation.assigned,
+                    users_detail(&observation)
                 ),
                 None => format!(
-                    "instance_alias={alias}; foreground={foreground}; assigned={}",
-                    observation.assigned
+                    "instance_alias={alias}; foreground={foreground}; assigned={}{}",
+                    observation.assigned,
+                    users_detail(&observation)
                 ),
             };
             let error = gate_error(HostCode::ApplicationNotForeground, instance_id, detail);
@@ -385,7 +390,7 @@ impl HostShared {
                 return Err(refused(HostCode::ApplicationForegroundUnknown, detail));
             }
         };
-        let Some(foreground) = observation.foreground else {
+        let Some(foreground) = observation.foreground.clone() else {
             return Err(refused(
                 HostCode::ApplicationForegroundUnknown,
                 format!(
@@ -396,12 +401,14 @@ impl HostShared {
         };
         self.record_foreground_application(instance_id, &foreground)
             .map_err(RequestFailure::poison_without_terminal)?;
-        if foreground != observation.assigned {
+        // Workflow #515 T3: the package and, on an Android handset, its Android user.
+        if !observation.assigned_in_front() {
             return Err(refused(
                 HostCode::ApplicationNotForeground,
                 format!(
-                    "instance_alias={instance_alias}; foreground={foreground}; assigned={}",
-                    observation.assigned
+                    "instance_alias={instance_alias}; foreground={foreground}; assigned={}{}",
+                    observation.assigned,
+                    users_detail(&observation)
                 ),
             ));
         }
@@ -476,6 +483,17 @@ pub(super) const fn coordinate_input(action: &InputAction) -> bool {
             | InputAction::SingleTouchDragWithPauseAndBrakeV1 { .. }
             | InputAction::SingleTouchPathDragV1 { .. }
     )
+}
+
+/// Workflow #515 T3: the Android users of a refusal's native detail, when the observation carries
+/// them (an Android handset's); empty otherwise, so every other refusal's detail is as before.
+fn users_detail(observation: &crate::ForegroundApplicationObservation) -> String {
+    match (observation.foreground_user, observation.assigned_user) {
+        (None, None) => String::new(),
+        (foreground, assigned) => {
+            format!("; foreground_user={foreground:?}; assigned_user={assigned:?}")
+        }
+    }
 }
 
 fn gate_error(code: impl Into<Code>, instance_id: InstanceId, detail: String) -> RuntimeHostError {
