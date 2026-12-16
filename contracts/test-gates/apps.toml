@@ -3440,3 +3440,19 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_fact_prefix::fact_prefix_l5_a_whole_read_refused_past_the_frame_names_why_it_was_whole",
 ]
 incident = ["FACT-PREFIX"]
+
+# #517 BRIEF (the coordinator's work order of 12-16; contracts/contained-page-observation.md, "The brief"; contracts/lab-operations.json, the row observe, its parameter brief): observe --capture --brief answers {instance, page, matched, frame, tap, gone, text, omitted, truncated, projection, warnings}, the whole line actinglab prints for it, its outcome included, at most 2048 bytes (MIN_PROJECTION_HARD_LIMIT_BYTES; the coordinator's ruling of 12-16, point 1): a printed line exactly at its bound is whole (its members alone shorter), one byte more cuts the last text (omitted.text 1, truncated true, every identity member kept); cuts take text from its end, then gone, then tap, the fewest that fit; a name over 40 bytes is cut at a character boundary (a three-byte character included) and a redacted value is [field, null]; every tap rectangle is in the device's pixels, on a display of the base's size as it is, on a pure scale of 3/2 and on a translation's scale frame (1281x720 on 1334x750; 1560x720 on itself), rounded outward as the display adapter rounds a projection box, each value worked out by hand; brief with fields, verbose (the verb's or the global), pretty, with_frame, preview or record is validation_failed (argument_problem conflicting), with a saved scene refused by the path's read list, and none of those is a conflict without brief; a pin not released is the warning observe_frame_pin_kept of a line that stands, each pin known sent once; through a sealed Runtime host the three frames one request took each have their Lab pin found in the request's records and released (three pins recorded, three released), and a frame of another request is named as having no pin of it; and (point 2 of the ruling) a real observe --capture --brief (ObserveContainedPage) through a Runtime host over the DA-2b-C1b fixture's fake instance answers the entry page with no warning and releases as many Lab pins as its one session recorded.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::brief::gate_517_brief::brief_517_a_line_at_its_bound_is_whole_and_one_byte_more_cuts_the_last_text",
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::brief::gate_517_brief::brief_517_text_goes_first_then_gone_then_tap_each_from_its_end",
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::brief::gate_517_brief::brief_517_a_name_over_40_bytes_is_cut_at_a_character_boundary",
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::brief::gate_517_brief::brief_517_rectangles_are_device_pixels_on_a_display_of_the_base_or_its_scale",
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::brief::gate_517_brief::brief_517_rectangles_are_device_pixels_on_a_translations_scale_frame",
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::brief::gate_517_brief::brief_517_each_switch_it_is_not_given_with_is_a_usage_error",
+    "actingcommand-actinglab::bin:actinglab::lab2_cli::brief::gate_517_brief::brief_517_a_pin_not_released_is_a_warning_of_a_line_that_stands",
+    "actingcommand-actinglab::bin:actinglab::runtime_capture_backend::tests::brief_517_every_frame_one_request_took_has_its_lab_pin_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_392_da2b_c1b::brief_517_a_real_observation_releases_as_many_lab_pins_as_it_took",
+]
+incident = ["517-BRIEF"]
