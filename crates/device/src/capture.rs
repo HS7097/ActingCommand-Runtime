@@ -45,7 +45,8 @@ mod acib;
 #[allow(dead_code)]
 mod inputbridge;
 mod nemu_input;
-// #402 RD-3: the scrcpy continuous-stream backend for real devices.
+// #402 RD-3: the scrcpy continuous-stream backend, an explicit choice on a handset or (#402
+// SCRCPY-EMU) an emulator.
 mod scrcpy;
 pub use acib::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS,
@@ -179,7 +180,8 @@ pub enum CaptureBackendChoice {
     DroidcastRaw,
     NemuIpc,
     /// #402 RD-3: the scrcpy continuous stream. Only an explicit choice selects it (the
-    /// automatic orders never include it) and only on a real device ([`Self::allowed_on`]).
+    /// automatic orders never include it), on a handset or, since #402 SCRCPY-EMU, an emulator
+    /// ([`Self::allowed_on`]).
     Scrcpy,
 }
 
@@ -209,15 +211,15 @@ impl CaptureBackendChoice {
         }
     }
 
-    /// #398 R1 §5.1 (RD-3i): scrcpy is a third-party component for real devices only. R1 §3.1
-    /// (RD-1b): a handset has no Nemu IPC, and DroidCast is a third-party component no handset
-    /// may select; screencap and scrcpy remain. The automatic choices are refused elsewhere
+    /// #398 R1 §3.1 (RD-1b): a handset has no Nemu IPC, and DroidCast is a third-party component
+    /// no handset may select; screencap and scrcpy remain. #402 SCRCPY-EMU: an emulator has every
+    /// capture backend, scrcpy too (R1 §5.1, RD-3i, kept scrcpy to real devices until then), so
+    /// that scrcpy can be tried on an emulator first. The automatic choices are refused elsewhere
     /// (every instance names its backend).
     pub fn allowed_on(self, kind: DeviceKind) -> bool {
         !matches!(
             (self, kind),
-            (Self::Scrcpy, DeviceKind::Emulator)
-                | (Self::DroidcastRaw | Self::NemuIpc, DeviceKind::Handset)
+            (Self::DroidcastRaw | Self::NemuIpc, DeviceKind::Handset)
         )
     }
 }

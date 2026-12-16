@@ -3894,3 +3894,11 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s
 ruling = "Workflow #501 P2 (the coordinator's work order of 12-16, item 1; contracts/component-interfaces.md, the actingd-config row of revision 51: a runner's device_access takes lent and proxy)"
 reason = "Renamed: the name said every word but lent is refused, while since actingd-config 51 proxy is taken; the test now refuses words neither revision takes (shared, LENT, PROXY)."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_device_access_outside_its_words_is_device_access_unknown, in the apps.toml row of Workflow #501 S2, and the taking of proxy by actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::p2_a_proxy_runner_and_its_capture_interval_take_their_default_their_bounds_and_nothing_outside."
+
+# host.toml, the row of #402 HS-1, whose emulator test #402 SCRCPY-EMU (actingd-config 52) adapts and renames into its own row.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_refused_kind"
+ruling = "#402 SCRCPY-EMU (Runtime 0.12.170; the coordinator's work order of 12-16 under the owner's direction that scrcpy is tried on an emulator first; contracts/component-interfaces.md, the actingd-config row of revision 52; contracts/device-binding.md, Backends)"
+reason = "Its requirement changed on purpose: it pinned that an emulator has no scrcpy capture (backend_kind_unsupported for the capture key). An emulator now has every capture backend, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_admitted_kind, in the host.toml row of #402 SCRCPY-EMU: the host's emulator rules have every touch and capture backend; scrcpy capture on an emulator, with no device or kind emulator, passes the whole-instance check beside adb_shell_input, maatouch and minitouch and is refused beside nemu_ipc touch as backend_pair_required for the touch key; Nemu capture beside every touch backend and adb or DroidCast capture beside maatouch still pass. A handset's kind refusals stay in hs1_handset_nemu_refused_kind, in the HS-1 row."

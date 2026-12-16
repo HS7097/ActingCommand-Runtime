@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! #402 RD-3: the scrcpy continuous-stream capture backend for real devices (model #398 R1 §5).
+//! #402 RD-3: the scrcpy continuous-stream capture backend for Android devices (model #398 R1 §5).
 //!
 //! The scrcpy server is a pinned official release. The Windows exact-SHA build fetches it, checks
 //! its size and SHA-256, and `build.rs` embeds it in the executable; the backend checks the
@@ -711,8 +711,8 @@ struct StreamHandle {
     reader: JoinHandle<()>,
 }
 
-/// #402 RD-3: the scrcpy stream capture backend. Explicit selection only, on a real device only
-/// (`CaptureBackendChoice::allowed_on`).
+/// #402 RD-3: the scrcpy stream capture backend. Explicit selection only, on a handset or (#402
+/// SCRCPY-EMU) an emulator (`CaptureBackendChoice::allowed_on`).
 pub struct ScrcpyBackend {
     adb_config: AdbConfig,
     config: ScrcpyConfig,
