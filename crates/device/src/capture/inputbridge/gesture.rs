@@ -19,11 +19,11 @@
 //!   `up` is answered done with no contact down; what its close meets after that changes nothing
 //!   of it and is kept apart ([`InputBridgeGestureEnd::closing`]).
 //! - **Its failure** is classed by how far its requests went ([`InputBridgeStep`]). A failing
-//!   answer is one event with the end the module gives the session after it (its exit marker 1,
-//!   then the child's end), which the close reads; only what that close itself meets is a closing
-//!   problem. No text of the device is kept.
-//! - **Asked again** (ruling 25): an ask known to have pressed nothing whose session gave a hello
-//!   the Runtime read is asked again by a new session, which binds again, after the waits of the
+//!   answer ends the gesture: no frame after it is sent. Only what the session's close itself
+//!   meets is a closing problem. No text of the device is kept.
+//! - **Asked again** (ruling 25; narrowed by Workflow #515 ACIPB-T1A's fix, below): an ask known
+//!   to have pressed nothing whose session gave a hello the Runtime read is asked again by a new
+//!   session, which binds again, after the waits of the
 //!   bounds (200 and 400 ms), three asks at most, and not once the gesture has used more than the
 //!   bounds' `ask_again_within` (its children's own times and the waits). Not asked again: an ask
 //!   with no hello read (another party may hold the session: each ask would wait out a hello's
@@ -31,14 +31,70 @@
 //!   child's end could not be confirmed (the next session starts only after the last one ended).
 //!   Each ask again is one record beside the result ([`InputBridgeAskedAgain`]), as the iOS
 //!   handset's warning `input_ios_retried` carries its number and its cause.
+//!
+//! Workflow #515 ACIPB-T1A (the module's protocol version 2, the ACIPB backend): one ask is the
+//! four steps of a session, each a function of its own that a later slice calls apart (a session
+//! kept for a lease): [`inputbridge_open`] (the child, its hello and the handshake's `ping`),
+//! [`inputbridge_bind`] (the bind and its checks), [`inputbridge_stroke`] (one gesture's frames)
+//! and [`inputbridge_close`]; [`inputbridge_gesture`] only chains them. A step that fails with
+//! nothing pressed hands back the session while its child runs
+//! ([`InputBridgeStepFailed::Running`]), for its caller to close it, or, while its connection stays
+//! alive, to use it again (since the fix, never after the press: below).
+//!
+//! - **The bind's checks**: the package bound must be the one asked for (`BoundOtherPackage`
+//!   else); a caller that expects an Android user has the bound uid's user checked, the uid
+//!   divided by [`ANDROID_PER_USER_RANGE`] (`BoundOtherUser` else); then the screen's size. Each
+//!   sends no `down`.
+//! - **The frames** carry the binding's generation and the gesture's `gesture_id`, one for every
+//!   frame of the gesture. A frame that failed ends the gesture: its remaining frames are not
+//!   sent (the module's client would refuse them anyway).
+//! - **Never asked again**, beside ruling 25's: a gesture whose outcome is not known (`UNKNOWN`,
+//!   a word that is none of the fifteen, an answer past its wait or a session that ended after the
+//!   `down` was written), a hello whose input is not available (the phone sleeps: the layer above
+//!   holds it, and the Runtime wakes no phone), a hello without version 2, a handshake refused or
+//!   busy, another package or user bound, and any refusal whose connection was closing.
+//! - **The close** reads the exit the session's answers call for: 0 when every request was done,
+//!   2 after a refusal that kept the connection alive; another is kept apart
+//!   ([`InputBridgeClosing::ExitUnexpected`]).
+//!
+//! Workflow #515 ACIPB-T1A's fix (the coordinator's work order of 12-16 on its review): without a
+//! new frame nothing is pressed again. Once an ask failed, the frame it rests on may no longer be
+//! the screen: the layer above takes a new frame and judges again; this layer asks again on its
+//! own only for the session's transport before the binding.
+//!
+//! - **Asked again** only when no answer of the module was read and the session ended before the
+//!   bind's answer came, or the bind's answer did not come within its wait, or could not be read
+//!   ([`InputBridgeTouchProblem::asks_again`]); the counts and the waits as before. A bind refused
+//!   (the application not in front), a `down` refused for a binding lost (its focus, its layout
+//!   or device, or its generation changed: its one `down` is sent once) and every other answer of
+//!   the module are never asked again: they end as they are.
+//! - **A session that ended at the handshake** (after its hello, before the handshake's answer)
+//!   is read by its exit marker: 2, as the module ends while another writer holds the seat, is
+//!   `TouchOwnerBusy`; any other exit, or none read, `HandshakeRefused`, as is a ping's answer
+//!   past its wait or unreadable. Neither is asked again, so a seat another party holds is not
+//!   taken again and again.
+//! - **After the press**: a frame that failed once something may have been pressed (from the
+//!   `down` on, the gesture lifted or not known) has the step close the session itself, its input
+//!   closed so that the phone cancels a contact left down, and hand back the ask's end with the
+//!   failure, its class unchanged ([`InputBridgeStepFailed::Over`]), never the session. After an
+//!   answer whose connection is closing nothing more is written to a session
+//!   ([`InputBridgeSession::closing`]).
+//! - **Not checked yet, as it stands** (the slice that wires it in): the bound screen's rotation
+//!   is read but not compared with the frame, which carries only its width and height, so a
+//!   screen turned by half a turn, its size the same, is pressed as the frame was; and the hello's
+//!   `idle_timeout_ms` is read and dropped, not compared with the plan's longest gap between two
+//!   frames, so a plan whose gap passes it (a long tap's hold, a drag's hold) is still pressed,
+//!   its later frame then not written or answered `TRANSPORT_UNKNOWN_OUTCOME`: not known, never
+//!   asked again.
 
 use super::InputBridgeSource;
 use super::answer::{
-    InputBridgeAnswer, InputBridgeFailure, InputBridgeFailureWord, InputBridgePoint,
-    InputBridgePoints, InputBridgeRequest, InputBridgeSlot,
+    InputBridgeAnswer, InputBridgeBound, InputBridgePoint, InputBridgePoints, InputBridgeSlot,
+    InputBridgeTouch,
 };
 use super::class::{
-    InputBridgeStep, InputBridgeTouchClass, InputBridgeTouchFailure, InputBridgeTouchProblem,
+    InputBridgeSessionExit, InputBridgeStep, InputBridgeTouchClass, InputBridgeTouchFailure,
+    InputBridgeTouchProblem,
 };
 use super::run::{
     InputBridgeChildProblem, InputBridgeProblem, InputBridgeRefused, InputBridgeSession,
@@ -50,6 +106,10 @@ use std::time::Duration;
 /// How long a tap holds its press, from the `down`'s answer to the `up` (the coordinator's rulings
 /// of 12-06, 9): a constant of this build; `tap_hold_ms` is not read.
 pub const INPUTBRIDGE_TAP_HOLD_MS: u64 = 50;
+/// Workflow #515 ACIPB-T1A: how many uids each Android user holds. An application's uid is its
+/// user's number times this, plus the application's own number: the user an application runs as
+/// is its uid divided by this. Android's own scheme, not a bound of the Runtime.
+pub const ANDROID_PER_USER_RANGE: u32 = 100_000;
 
 /// One gesture, in the frame's pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,8 +185,10 @@ pub enum InputBridgeClosing {
     /// The close gave nothing the Runtime reads: the runner's cause (the child past the close
     /// wait and ended, its end not confirmed, output beside the exit marker).
     Refused(InputBridgeProblem),
-    /// The session's own exit status is not the one its end calls for: 0 after a session the
-    /// Runtime closed, 1 after a failing answer ended it.
+    /// The session's own exit status is not the one its answers call for
+    /// ([`InputBridgeSession::expected_exit`]): Workflow #515 ACIPB-T1A: 0 when every request was
+    /// done, 2 after a refusal that kept the connection alive or `BUSY`, 3 after a fatal word, 4
+    /// after an outcome its transport lost. Any status but those four is never the one called for.
     ExitUnexpected { exit: i32 },
 }
 
@@ -142,102 +204,112 @@ pub struct InputBridgeGestureEnd {
     pub unconfirmed: Option<Box<DeviceError>>,
 }
 
-/// One request of the plan after the press: when it goes, from the `down`'s answer, and whether it
+/// One frame of the plan after the press: when it goes, from the `down`'s answer, and whether it
 /// is the lift.
+#[derive(Debug, Clone)]
 struct Planned {
     after: Duration,
-    request: InputBridgeRequest,
+    touch: InputBridgeTouch,
     lifts: bool,
 }
 
-/// A gesture's requests: its `down`, then the rest at their times.
-struct Plan {
-    press: InputBridgeRequest,
+/// Workflow #515 ACIPB-T1A: a gesture's frames, made once for all its asks: its `down`, then the
+/// rest at their times. The binding's generation and the gesture's `gesture_id` are the session's,
+/// given as each frame is sent.
+#[derive(Debug, Clone)]
+pub struct InputBridgePlan {
+    press: InputBridgeTouch,
     rest: Vec<Planned>,
 }
 
-/// The requests of `gesture` on `frame`: a point outside the frame is `PointOutside`, events that
-/// are not one press, moves and holds, and one lift are `PlanUnusable` (the existing plans never
-/// are). The lift is at the last point the touch reached.
-fn plan_of(
-    gesture: &InputBridgeGesture,
-    frame: InputBridgeFrameSize,
-) -> Result<Plan, InputBridgeTouchProblem> {
-    let events = gesture.events();
-    for event in &events {
-        if let SegmentedSwipeEvent::Down(point) | SegmentedSwipeEvent::Move { point, .. } = event {
-            frame.holds(*point)?;
-        }
-    }
-    let Some((SegmentedSwipeEvent::Down(press), rest)) = events.split_first() else {
-        return Err(InputBridgeTouchProblem::PlanUnusable);
-    };
-    let Some((SegmentedSwipeEvent::Up, middle)) = rest.split_last() else {
-        return Err(InputBridgeTouchProblem::PlanUnusable);
-    };
-    let (x, y) = frame.holds(*press)?;
-    let slot = InputBridgeSlot::FIRST;
-    let mut last = (x, y);
-    let mut after = Duration::ZERO;
-    let mut planned = Vec::with_capacity(middle.len() + 1);
-    for event in middle {
-        match event {
-            SegmentedSwipeEvent::Move {
-                point,
-                delay_before_ms,
-            } => {
-                after = after.saturating_add(Duration::from_millis(*delay_before_ms));
-                last = frame.holds(*point)?;
-                planned.push(Planned {
-                    after,
-                    request: InputBridgeRequest::Move {
-                        points: InputBridgePoints::one(InputBridgePoint::pressed(
-                            slot, last.0, last.1,
-                        )),
-                    },
-                    lifts: false,
-                });
-            }
-            SegmentedSwipeEvent::Hold(hold_ms) => {
-                after = after.saturating_add(Duration::from_millis(*hold_ms));
-            }
-            SegmentedSwipeEvent::Down(_) | SegmentedSwipeEvent::Up => {
-                return Err(InputBridgeTouchProblem::PlanUnusable);
+impl InputBridgePlan {
+    /// The frames of `gesture` on `frame`: a point outside the frame is `PointOutside`, events that
+    /// are not one press, moves and holds, and one lift are `PlanUnusable` (the existing plans
+    /// never are). The lift is at the last point the touch reached.
+    pub fn of(
+        gesture: &InputBridgeGesture,
+        frame: InputBridgeFrameSize,
+    ) -> Result<Self, InputBridgeTouchProblem> {
+        let events = gesture.events();
+        for event in &events {
+            if let SegmentedSwipeEvent::Down(point) | SegmentedSwipeEvent::Move { point, .. } =
+                event
+            {
+                frame.holds(*point)?;
             }
         }
+        let Some((SegmentedSwipeEvent::Down(press), rest)) = events.split_first() else {
+            return Err(InputBridgeTouchProblem::PlanUnusable);
+        };
+        let Some((SegmentedSwipeEvent::Up, middle)) = rest.split_last() else {
+            return Err(InputBridgeTouchProblem::PlanUnusable);
+        };
+        let (x, y) = frame.holds(*press)?;
+        let slot = InputBridgeSlot::FIRST;
+        let mut last = (x, y);
+        let mut after = Duration::ZERO;
+        let mut planned = Vec::with_capacity(middle.len() + 1);
+        for event in middle {
+            match event {
+                SegmentedSwipeEvent::Move {
+                    point,
+                    delay_before_ms,
+                } => {
+                    after = after.saturating_add(Duration::from_millis(*delay_before_ms));
+                    last = frame.holds(*point)?;
+                    planned.push(Planned {
+                        after,
+                        touch: InputBridgeTouch::Move {
+                            points: InputBridgePoints::one(InputBridgePoint::pressed(
+                                slot, last.0, last.1,
+                            )),
+                        },
+                        lifts: false,
+                    });
+                }
+                SegmentedSwipeEvent::Hold(hold_ms) => {
+                    after = after.saturating_add(Duration::from_millis(*hold_ms));
+                }
+                SegmentedSwipeEvent::Down(_) | SegmentedSwipeEvent::Up => {
+                    return Err(InputBridgeTouchProblem::PlanUnusable);
+                }
+            }
+        }
+        planned.push(Planned {
+            after,
+            touch: InputBridgeTouch::Up {
+                pointer: slot,
+                points: InputBridgePoints::one(InputBridgePoint::lifted(slot, last.0, last.1)),
+            },
+            lifts: true,
+        });
+        Ok(Self {
+            press: InputBridgeTouch::Down {
+                pointer: slot,
+                points: InputBridgePoints::one(InputBridgePoint::pressed(slot, x, y)),
+            },
+            rest: planned,
+        })
     }
-    planned.push(Planned {
-        after,
-        request: InputBridgeRequest::Up {
-            pointer: slot,
-            points: InputBridgePoints::one(InputBridgePoint::lifted(slot, last.0, last.1)),
-        },
-        lifts: true,
-    });
-    Ok(Plan {
-        press: InputBridgeRequest::Down {
-            pointer: slot,
-            points: InputBridgePoints::one(InputBridgePoint::pressed(slot, x, y)),
-        },
-        rest: planned,
-    })
 }
 
 /// How one ask (one session) of a gesture ended.
-struct AskEnd {
+#[derive(Debug)]
+pub struct AskEnd {
     /// `None`: done.
-    failure: Option<InputBridgeTouchFailure>,
+    pub failure: Option<InputBridgeTouchFailure>,
     /// Whether its session gave a hello the Runtime read.
-    hello_read: bool,
-    closing: Option<InputBridgeClosing>,
-    unconfirmed: Option<Box<DeviceError>>,
+    pub hello_read: bool,
+    pub closing: Option<InputBridgeClosing>,
+    pub unconfirmed: Option<Box<DeviceError>>,
     /// Its child's own time, from its start to its end.
-    spent: Duration,
+    pub spent: Duration,
 }
 
 impl AskEnd {
-    /// The session gave no hello the Runtime reads, or one that says input is not available; its
-    /// child was ended, or ended by itself (the coordinator's rulings of 12-06, 30).
+    /// The session gave no hello the Runtime reads, or one that says input is not available or
+    /// (Workflow #515 ACIPB-T1A) does not speak version 2; its child was ended, or ended by itself
+    /// (the coordinator's rulings of 12-06, 30).
     fn not_opened(refused: InputBridgeRefused) -> Self {
         use InputBridgeChildProblem as Child;
         let problem = match refused.problem {
@@ -249,18 +321,21 @@ impl AskEnd {
             }
             InputBridgeProblem::Child(Child::NotEnded) => InputBridgeTouchProblem::NotEnded,
             InputBridgeProblem::Child(Child::AnswerIncomplete)
-            | InputBridgeProblem::EndedWithoutHello { exit: 0 } => {
-                InputBridgeTouchProblem::SessionEnded
-            }
-            InputBridgeProblem::EndedWithoutHello { .. } => InputBridgeTouchProblem::TouchOwnerBusy,
+            | InputBridgeProblem::EndedWithoutHello { .. } => InputBridgeTouchProblem::SessionEnded,
             InputBridgeProblem::Child(
                 Child::AnswerUnreadable
                 | Child::ErrorsUnreadable
                 | Child::AnswerTooLong
                 | Child::StateUnreadable,
             )
-            | InputBridgeProblem::Unreadable(_) => InputBridgeTouchProblem::HelloUnreadable,
+            | InputBridgeProblem::Unreadable(_)
+            // Not of a hello: read as a hello that cannot be read.
+            | InputBridgeProblem::HandshakeRefused { .. }
+            | InputBridgeProblem::HandshakeEnded { .. } => {
+                InputBridgeTouchProblem::HelloUnreadable
+            }
             InputBridgeProblem::InputUnavailable => InputBridgeTouchProblem::InputUnavailable,
+            InputBridgeProblem::VersionUnsupported => InputBridgeTouchProblem::VersionUnsupported,
         };
         Self {
             failure: Some(InputBridgeTouchFailure::at(
@@ -268,7 +343,51 @@ impl AskEnd {
                 problem,
                 Some(refused.problem),
             )),
-            hello_read: refused.problem == InputBridgeProblem::InputUnavailable,
+            hello_read: matches!(
+                refused.problem,
+                InputBridgeProblem::InputUnavailable | InputBridgeProblem::VersionUnsupported
+            ),
+            closing: None,
+            unconfirmed: refused.unconfirmed,
+            spent: refused.elapsed,
+        }
+    }
+
+    /// Workflow #515 ACIPB-T1A: the handshake after a hello the Runtime read did not end done: its
+    /// refusal ([`InputBridgeTouchFailure::handshake`]), else as a request before the `down` that
+    /// gave no answer the Runtime reads. ACIPB-T1A's fix: a session that ended before the
+    /// handshake's answer is read by its exit: 2 (the module's end while another writer holds the
+    /// seat) is `TouchOwnerBusy`; any other exit, an end with none read (its output ended, its
+    /// input took no ping), and a ping's answer past its wait or unreadable are `HandshakeRefused`:
+    /// the handshake not done, the runner's cause beside. Neither is asked again; a child whose
+    /// end is not confirmed stays `NotEnded`.
+    fn not_shaken(refused: InputBridgeRefused) -> Self {
+        use InputBridgeChildProblem as Child;
+        let failure = match refused.problem {
+            InputBridgeProblem::HandshakeRefused { failure } => {
+                InputBridgeTouchFailure::handshake(failure)
+            }
+            InputBridgeProblem::Child(Child::NotEnded) => {
+                return Self::unanswered(InputBridgeStep::BeforeDown, refused);
+            }
+            InputBridgeProblem::HandshakeEnded { exit }
+                if InputBridgeSessionExit::of(exit) == InputBridgeSessionExit::Refused =>
+            {
+                InputBridgeTouchFailure::at(
+                    InputBridgeStep::BeforeDown,
+                    InputBridgeTouchProblem::TouchOwnerBusy,
+                    Some(refused.problem),
+                )
+            }
+            _ => InputBridgeTouchFailure::at(
+                InputBridgeStep::BeforeDown,
+                InputBridgeTouchProblem::HandshakeRefused,
+                Some(refused.problem),
+            ),
+        };
+        Self {
+            failure: Some(failure),
+            hello_read: true,
             closing: None,
             unconfirmed: refused.unconfirmed,
             spent: refused.elapsed,
@@ -295,9 +414,13 @@ impl AskEnd {
                 | Child::StateUnreadable,
             )
             | InputBridgeProblem::Unreadable(_)
-            // Neither comes of a request; read as an answer that cannot be read.
+            // None of these comes of a request after the handshake; read as an answer that cannot
+            // be read.
             | InputBridgeProblem::InputUnavailable
-            | InputBridgeProblem::EndedWithoutHello { .. } => {
+            | InputBridgeProblem::EndedWithoutHello { .. }
+            | InputBridgeProblem::VersionUnsupported
+            | InputBridgeProblem::HandshakeRefused { .. }
+            | InputBridgeProblem::HandshakeEnded { .. } => {
                 InputBridgeTouchProblem::AnswerUnreadable
             }
         };
@@ -314,20 +437,16 @@ impl AskEnd {
         }
     }
 
-    /// The ask ended with `failure` (`None`: done) and its session still running: closed, its
-    /// close read. `exit` is the session's own exit status its end calls for: 1 after a failing
-    /// answer, which the module follows with the session's end, and 0 after a session the
-    /// Runtime closes.
-    fn closed(
-        session: InputBridgeSession,
-        failure: Option<InputBridgeTouchFailure>,
-        exit: i32,
-    ) -> Self {
+    /// The ask ended with `failure` (`None`: done) and its session's child still running: closed,
+    /// its close read. Workflow #515 ACIPB-T1A: the exit the close reads must be the one the
+    /// session's answers call for ([`InputBridgeSession::expected_exit`]); another is kept apart.
+    fn closed(session: InputBridgeSession, failure: Option<InputBridgeTouchFailure>) -> Self {
+        let expected = session.expected_exit();
         match session.close_timed() {
             Ok((end, spent)) => Self {
                 failure,
                 hello_read: true,
-                closing: (end.exit != exit)
+                closing: (InputBridgeSessionExit::of(end.exit) != expected)
                     .then_some(InputBridgeClosing::ExitUnexpected { exit: end.exit }),
                 unconfirmed: None,
                 spent,
@@ -342,120 +461,243 @@ impl AskEnd {
         }
     }
 
-    /// A failing answer at `step` ended the ask; the module ends its session.
-    fn failed(
-        session: InputBridgeSession,
-        step: InputBridgeStep,
-        failure: InputBridgeFailure,
-    ) -> Self {
-        Self::closed(
-            session,
-            Some(InputBridgeTouchFailure::answered(step, failure)),
-            FAILED_EXIT,
-        )
-    }
-
     /// Whether the gesture asks again after this ask (the coordinator's rulings of 12-06, 25): it
-    /// is known to have pressed nothing, its session gave a hello the Runtime read, its cause is
-    /// one that may be asked again and not `REJECTED_L3`, and its child's end was confirmed.
+    /// is known to have pressed nothing, its session gave a hello the Runtime read, and its child's
+    /// end was confirmed. Workflow #515 ACIPB-T1A's fix: and no failing answer of the module was
+    /// read, its cause one of the session's transport before the binding
+    /// ([`InputBridgeTouchProblem::asks_again`]): any answer of the module is the layer above's to
+    /// judge on a new frame.
     fn asks_again(&self) -> bool {
         self.failure.is_some_and(|failure| {
             failure.class == InputBridgeTouchClass::PressedNothing
+                && failure.answered.is_none()
                 && failure.problem.asks_again()
-                && failure
-                    .answered
-                    .is_none_or(|answered| answered.word != InputBridgeFailureWord::RejectedL3)
         }) && self.hello_read
             && self.unconfirmed.is_none()
     }
 }
 
-/// The exit status a session ends with after a failing answer.
-const FAILED_EXIT: i32 = 1;
-/// The exit status of a session the Runtime closed.
-const CLOSED_EXIT: i32 = 0;
+/// Workflow #515 ACIPB-T1A: a step of a session that failed.
+#[derive(Debug)]
+pub enum InputBridgeStepFailed {
+    /// The step failed with nothing pressed and the session's child still runs (a failing answer
+    /// before the press or a `down` not executed, or a check of the Runtime's own): its caller
+    /// closes it ([`inputbridge_close`]), or, while it is not [`InputBridgeSession::closing`], may
+    /// use it again. ACIPB-T1A's fix: a frame that failed once something may have been pressed
+    /// never hands its session back so.
+    Running {
+        session: Box<InputBridgeSession>,
+        failure: InputBridgeTouchFailure,
+    },
+    /// The step failed and no session is left: its child was ended, or ended by itself, or
+    /// (ACIPB-T1A's fix) a frame failed once something may have been pressed and the step closed
+    /// the session itself; the ask's end carries the failure with its class.
+    Over(Box<AskEnd>),
+}
 
-/// One ask of `plan`: one session on `source`, binding `package`, on `frame`.
-fn ask(
+impl InputBridgeStepFailed {
+    fn running(session: InputBridgeSession, failure: InputBridgeTouchFailure) -> Self {
+        Self::Running {
+            session: Box::new(session),
+            failure,
+        }
+    }
+
+    fn over(end: AskEnd) -> Self {
+        Self::Over(Box::new(end))
+    }
+
+    /// The failure of the step.
+    pub fn failure(&self) -> Option<InputBridgeTouchFailure> {
+        match self {
+            Self::Running { failure, .. } => Some(*failure),
+            Self::Over(end) => end.failure,
+        }
+    }
+
+    /// The ask's end: a session still running is closed ([`inputbridge_close`]) with the step's
+    /// failure.
+    pub fn end(self) -> AskEnd {
+        match self {
+            Self::Running { session, failure } => inputbridge_close(*session, Some(failure)),
+            Self::Over(end) => *end,
+        }
+    }
+}
+
+/// Workflow #515 ACIPB-T1A, step 1: opens a session on the phone of `source`: its child, its hello
+/// (a hello of version 2 whose input is available) and the handshake's `ping`
+/// ([`InputBridgeSession::handshake`]). A failure leaves no session.
+pub fn inputbridge_open(
     source: &InputBridgeSource,
+) -> Result<InputBridgeSession, InputBridgeStepFailed> {
+    let (session, _hello) = source
+        .open_session()
+        .map_err(|refused| InputBridgeStepFailed::over(AskEnd::not_opened(refused)))?;
+    session
+        .handshake()
+        .map_err(|refused| InputBridgeStepFailed::over(AskEnd::not_shaken(refused)))
+}
+
+/// ACIPB-T1A, step 2: binds the application `package` on `session` and checks the binding before
+/// any frame: the package bound is `package` (`BoundOtherPackage` else); when the caller expects
+/// the Android user `android_user`, the bound uid's user is it (`BoundOtherUser` else; none
+/// expected, none checked); the bound screen is `frame`'s size (`FrameStale` else). A failing
+/// answer is `BindRefused` (or an outcome not known); each hands the session back running.
+pub fn inputbridge_bind(
+    session: InputBridgeSession,
     package: &str,
+    android_user: Option<u32>,
     frame: InputBridgeFrameSize,
-    plan: &Plan,
-) -> AskEnd {
-    let (session, _hello) = match source.open_session() {
-        Ok(opened) => opened,
-        Err(refused) => return AskEnd::not_opened(refused),
-    };
-    let (session, bound) = match session.bind(package) {
-        Ok(answered) => answered,
-        Err(refused) => return AskEnd::unanswered(InputBridgeStep::BeforeDown, refused),
-    };
-    match bound {
+) -> Result<(InputBridgeSession, InputBridgeBound), InputBridgeStepFailed> {
+    let before = InputBridgeStep::BeforeDown;
+    let (session, answer) = session
+        .bind(package)
+        .map_err(|refused| InputBridgeStepFailed::over(AskEnd::unanswered(before, refused)))?;
+    let bound = match answer {
         InputBridgeAnswer::Failed(failure) => {
-            return AskEnd::failed(session, InputBridgeStep::BeforeDown, failure);
+            return Err(InputBridgeStepFailed::running(
+                session,
+                InputBridgeTouchFailure::answered(before, failure),
+            ));
         }
-        InputBridgeAnswer::Done(bound)
-            if bound.width != frame.width || bound.height != frame.height =>
-        {
-            let stale = InputBridgeTouchFailure::at(
-                InputBridgeStep::BeforeDown,
-                InputBridgeTouchProblem::FrameStale,
-                None,
-            );
-            return AskEnd::closed(session, Some(stale), CLOSED_EXIT);
-        }
-        InputBridgeAnswer::Done(_) => {}
-    }
-    let (mut session, pressed) = match session.touch(&plan.press) {
-        Ok(answered) => answered,
-        Err(refused) => return AskEnd::unanswered(InputBridgeStep::Down, refused),
+        InputBridgeAnswer::Done(bound) => bound,
     };
-    if let InputBridgeAnswer::Failed(failure) = pressed {
-        return AskEnd::failed(session, InputBridgeStep::Down, failure);
+    let problem = if !bound.package_matches {
+        Some(InputBridgeTouchProblem::BoundOtherPackage)
+    } else if android_user.is_some_and(|user| bound.bound_uid / ANDROID_PER_USER_RANGE != user) {
+        Some(InputBridgeTouchProblem::BoundOtherUser)
+    } else if bound.width != frame.width || bound.height != frame.height {
+        Some(InputBridgeTouchProblem::FrameStale)
+    } else {
+        None
+    };
+    match problem {
+        Some(problem) => Err(InputBridgeStepFailed::running(
+            session,
+            InputBridgeTouchFailure::at(before, problem, None),
+        )),
+        None => Ok((session, bound)),
     }
+}
+
+/// ACIPB-T1A, step 3: one gesture of `plan` on the binding `bound`: the session's next
+/// `gesture_id`, then the `down`, the moves at their times and the `up`, each carrying the
+/// binding's generation and that `gesture_id`. A frame that failed ends the gesture (nothing after
+/// it is sent): while nothing was pressed it hands the session back running; ACIPB-T1A's fix:
+/// once something may have been pressed it closes the session and hands back the ask's end
+/// (`frame_failed`). Done when the `up` is answered done with no contact down.
+pub fn inputbridge_stroke(
+    mut session: InputBridgeSession,
+    bound: &InputBridgeBound,
+    plan: &InputBridgePlan,
+) -> Result<InputBridgeSession, InputBridgeStepFailed> {
+    let generation = bound.binding_generation;
+    let gesture = session.next_gesture();
+    let (mut session, pressed) =
+        session
+            .touch(generation, &gesture, &plan.press)
+            .map_err(|refused| {
+                InputBridgeStepFailed::over(AskEnd::unanswered(InputBridgeStep::Down, refused))
+            })?;
+    if let InputBridgeAnswer::Failed(failure) = pressed {
+        return Err(frame_failed(
+            session,
+            InputBridgeTouchFailure::answered(InputBridgeStep::Down, failure),
+        ));
+    }
+    let after = InputBridgeStep::AfterDown;
+    let unanswered = |refused: InputBridgeRefused| {
+        InputBridgeStepFailed::over(AskEnd::unanswered(after, refused))
+    };
     let pressed_at = session.elapsed();
     for planned in &plan.rest {
-        session = match session.hold_until(pressed_at.saturating_add(planned.after)) {
-            Ok(session) => session,
-            Err(refused) => return AskEnd::unanswered(InputBridgeStep::AfterDown, refused),
-        };
-        let (next, answer) = match session.touch(&planned.request) {
-            Ok(answered) => answered,
-            Err(refused) => return AskEnd::unanswered(InputBridgeStep::AfterDown, refused),
-        };
+        session = session
+            .hold_until(pressed_at.saturating_add(planned.after))
+            .map_err(unanswered)?;
+        let (next, answer) = session
+            .touch(generation, &gesture, &planned.touch)
+            .map_err(unanswered)?;
         session = next;
         match answer {
             InputBridgeAnswer::Failed(failure) => {
-                return AskEnd::failed(session, InputBridgeStep::AfterDown, failure);
+                return Err(frame_failed(
+                    session,
+                    InputBridgeTouchFailure::answered(after, failure),
+                ));
             }
             InputBridgeAnswer::Done(dispatch)
                 if planned.lifts && dispatch.active_pointer_count != 0 =>
             {
-                let pressed = InputBridgeTouchFailure::at(
-                    InputBridgeStep::AfterDown,
-                    InputBridgeTouchProblem::StillPressed,
-                    None,
-                );
-                return AskEnd::closed(session, Some(pressed), CLOSED_EXIT);
+                return Err(frame_failed(
+                    session,
+                    InputBridgeTouchFailure::at(after, InputBridgeTouchProblem::StillPressed, None),
+                ));
             }
             InputBridgeAnswer::Done(_) => {}
         }
     }
-    AskEnd::closed(session, None, CLOSED_EXIT)
+    Ok(session)
+}
+
+/// ACIPB-T1A's fix (the coordinator's work order of 12-16 on its review): a frame of a gesture
+/// failed with `failure`. While nothing was pressed (a `down` not executed) the session is handed
+/// back running. Once something may have been pressed (the gesture lifted, or not known: from the
+/// `down` on) the session is never handed back: it is closed here, its input closed so that the
+/// phone cancels a contact left down, and the ask's end handed back with the failure, its class
+/// unchanged; no request more is written to it.
+fn frame_failed(
+    session: InputBridgeSession,
+    failure: InputBridgeTouchFailure,
+) -> InputBridgeStepFailed {
+    if failure.class == InputBridgeTouchClass::PressedNothing {
+        InputBridgeStepFailed::running(session, failure)
+    } else {
+        InputBridgeStepFailed::over(inputbridge_close(session, Some(failure)))
+    }
+}
+
+/// ACIPB-T1A, step 4: closes `session`, the steps before it ended with `failure` (`None`: done),
+/// and reads its end ([`AskEnd`]).
+pub fn inputbridge_close(
+    session: InputBridgeSession,
+    failure: Option<InputBridgeTouchFailure>,
+) -> AskEnd {
+    AskEnd::closed(session, failure)
+}
+
+/// One ask of `plan`: the four steps of one session on `source`, binding `package` (of the Android
+/// user `android_user` when one is expected), on `frame`.
+fn ask(
+    source: &InputBridgeSource,
+    package: &str,
+    android_user: Option<u32>,
+    frame: InputBridgeFrameSize,
+    plan: &InputBridgePlan,
+) -> AskEnd {
+    let stroked = inputbridge_open(source)
+        .and_then(|session| inputbridge_bind(session, package, android_user, frame))
+        .and_then(|(session, bound)| inputbridge_stroke(session, &bound, plan));
+    match stroked {
+        Ok(session) => inputbridge_close(session, None),
+        Err(failed) => failed.end(),
+    }
 }
 
 /// Workflow #437 InputBridge S1a: runs `gesture` once on the phone of `source`, binding the
 /// application `package`, on the frame of `frame`'s size the input rests on: done, or the class and
 /// the cause of its last ask's failure, with its asks again, what its close met and what of its
 /// children could not be confirmed. Whether it asks again is `AskEnd::asks_again`'s; its asks
-/// again wait the bounds' `ask_waits` between two sessions, when no child runs.
+/// again wait the bounds' `ask_waits` between two sessions, when no child runs. Workflow #515
+/// ACIPB-T1A: `android_user`, when given, is the Android user the bound application must run as.
 pub fn inputbridge_gesture(
     source: &InputBridgeSource,
     package: &str,
+    android_user: Option<u32>,
     frame: InputBridgeFrameSize,
     gesture: &InputBridgeGesture,
 ) -> InputBridgeGestureEnd {
-    let plan = match plan_of(gesture, frame) {
+    let plan = match InputBridgePlan::of(gesture, frame) {
         Ok(plan) => plan,
         Err(problem) => {
             return InputBridgeGestureEnd {
@@ -476,7 +718,7 @@ pub fn inputbridge_gesture(
     let mut asks = 1_u32;
     let mut spent = Duration::ZERO;
     loop {
-        let end = ask(source, package, frame, &plan);
+        let end = ask(source, package, android_user, frame, &plan);
         spent = spent.saturating_add(end.spent);
         let again = end.asks_again() && spent <= bounds.ask_again_within;
         match (end.failure, waits.next()) {

@@ -3895,6 +3895,66 @@ ruling = "Workflow #501 P2 (the coordinator's work order of 12-16, item 1; contr
 reason = "Renamed: the name said every word but lent is refused, while since actingd-config 51 proxy is taken; the test now refuses words neither revision takes (shared, LENT, PROXY)."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_device_access_outside_its_words_is_device_access_unknown, in the apps.toml row of Workflow #501 S2, and the taking of proxy by actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::p2_a_proxy_runner_and_its_capture_interval_take_their_default_their_bounds_and_nothing_outside."
 
+# Workflow #515 ACIPB-T1A: exec.toml, the rows of Workflow #437 InputBridge S0 and S1a. The
+# Android handset's touch session moved to the module's protocol version 2 (a handshake ping after
+# the hello, a failing answer read by its disposition, the session's exits 0, 2, 3 and 4); the
+# session's tests whose requirement changed with it were renamed.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_6_a_session_reads_its_hello_first_then_one_answer_per_request_and_its_exit"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 1 and 2: the module's hello of version 2 first, no hello sent, then a ping)"
+reason = "Renamed: the name said the session's requests follow its hello, while since version 2 the handshake's ping comes between them; the test now pins the hello, the ping and the samples' tap of version 2."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_request_and_its_exit, in the exec.toml row of Workflow #437 InputBridge S0: the hello read first and no hello sent, the ping under r1, the bind, down and up of the samples read as they answer, the close's exit; a hello of another protocol, input not available, without version 2 or none end the child with nothing asked."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_9_the_guides_examples_are_encoded_and_read_as_they_stand"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, item 2: each request with the keys the module takes, every frame its expected_binding_generation and gesture_id)"
+reason = "Renamed: the name said the usage guide's examples are encoded as they stand, while version 2's frames carry the binding generation and the gesture id the guide's do not; the test now encodes the samples' requests of version 2."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone, in the exec.toml row of Workflow #437 InputBridge S0: the samples' ping, bind, down, move, up and unbind line for line, a second contact, a cancel and the capabilities, the hello and the answers read, the members' ranges."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_11_an_unknown_word_a_missing_member_or_a_failing_answer_is_unreadable"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 3 and 4: a failing answer read by its code, its disposition and its connection)"
+reason = "Renamed: the name said a failing answer is unreadable, while since version 2 it is read by its words; the test keeps the unknown words, the missing members and the hello that is not one."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_11_an_unknown_word_or_a_missing_member_is_unreadable, in the exec.toml row of Workflow #437 InputBridge S0; the failing answers read by actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connection, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_3_an_ask_that_failed_before_its_down_pressed_nothing"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 1, 4 and 5: another writer's seat is the handshake's BUSY, a refusal's session ends with the exit its connection calls for, no failure's exit is 1)"
+reason = "Renamed: the test pinned a child that ended with exit 1 before its hello as another party holding the session and a refused bind as the module's end with exit 1; since version 2 the first is a session ended (BUSY is the handshake's own cause) and a refusal kept alive is closed and read with exit 2."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause, in the exec.toml row of Workflow #437 InputBridge S1a; the busy seat by actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_t1a::t1a_2_a_busy_seat_at_the_handshake_is_its_own_cause_and_nothing_follows, in the exec.toml row of Workflow #515 ACIPB-T1A."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_4_the_down_is_classed_by_its_answer"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, item 4: the class by request_disposition, never a prefix of the text)"
+reason = "Renamed: the test classed the down by the words REQUEST_FAILED, REJECTED_L3 and CANCELLED; since version 2 it is classed by its answer's disposition, a word that is none of the fifteen an outcome not known."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_4_the_down_is_classed_by_its_answers_disposition, in the exec.toml row of Workflow #437 InputBridge S1a: REJECTED_NOT_EXECUTED pressed nothing, CANCELLED_CLEANED lifted, UNKNOWN and a word not known not known, as before another id, no answer and a session ended."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_5_after_the_down_only_a_cancellation_is_known_to_have_lifted"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, item 4: a cancellation is CANCELLED_CLEANED with its code)"
+reason = "Renamed: the name said a cancellation, read by the word CANCELLED; since version 2 only a frame cancelled and cleaned is known to have lifted, whatever its code."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_an_ask_that_pressed_nothing_after_a_hello_is_asked_again_up_to_three"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's ruling of 12-16 on the hello whose input is not available: its cause kept, never asked again, the layer above holds it and no phone is woken; and the coordinator's work order of 12-16 on its review: without a new frame nothing is pressed again, only the session's transport before the binding asked again)"
+reason = "Renamed: the test asked again two refused binds and a gesture whose hello said input is not available; since this slice neither is ever repeated: a bind refused, a binding lost at the down and any other answer of the module end as they are, and only a bind not answered, a session ended in its answer's place or an answer unreadable is asked again."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_three, in the exec.toml row of Workflow #437 InputBridge S1a: a bind not answered and a session ended in its place then done, three answered under another id and no fourth; a bind refused, a down refused for each of the four words of a binding lost (its one down sent once) and a sleeping phone not asked again."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_10_a_failing_answer_is_read_by_its_known_words_alone"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 3 and 4: the fifteen words of version 2, the disposition and the connection; the cancellation's prefix no longer read)"
+reason = "Renamed: the test read a failing answer by REQUEST_FAILED, REJECTED_L3 and CANCELLED and a cancellation's word after L1_CANCELLED in its text; since version 2 it is read by its code, its disposition, its connection and its binding generation, its text never."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connection, in the exec.toml row of Workflow #437 InputBridge S1a."
+
 # host.toml, the row of #402 HS-1, whose emulator test #402 SCRCPY-EMU (actingd-config 52) adapts and renames into its own row.
 [[retired]]
 fragment = "host"
