@@ -5231,7 +5231,9 @@ impl PreparedContainedTask {
             .expect("single page")
             .result
             .map_err(|error| {
-                ContainedTaskError::with_detail(
+                // Workflow #522 S4b: a page that depends on a target its placed copy leaves unread.
+                page_recognition_failure(
+                    page_unresolved(&error),
                     page_evaluation_failure_code(page_failed_by_provider(&error)),
                     error.to_string(),
                 )
@@ -5291,6 +5293,8 @@ impl PreparedContainedTask {
             Err(error) => error.ppocr_diagnostics(),
         };
         let failure_code = page_batch_failure_code(&results);
+        // Workflow #522 S4b: a page that depends on a target its placed copy leaves unread.
+        let unresolved = page_batch_unresolved(&results);
         let evaluations = results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -5298,7 +5302,7 @@ impl PreparedContainedTask {
             })
             .and_then(require_all_page_evaluations)
             .map_err(|error| {
-                ContainedTaskError::with_detail(failure_code, error.to_string())
+                page_recognition_failure(unresolved, failure_code, error.to_string())
                     .with_ppocr_diagnostics(error.ppocr_diagnostics())
             })?;
         let matched_pages = evaluations
@@ -5383,7 +5387,9 @@ impl PreparedContainedTask {
     /// evaluation (one read per distinct request, REC-1), as a shared interrupt check evaluates
     /// its feature package: the ids of the pages that matched, in `pages` order. An evaluation
     /// error is `contained_task_recognition_failed`, or `contained_task_vision_provider_failed`
-    /// when the vision provider failed (Workflow #387 D1c-G).
+    /// when the vision provider failed (Workflow #387 D1c-G). Workflow #522 S4b: a page that could
+    /// match but depends on a target the scene's placed copy leaves unread is
+    /// `display_map_unresolved` with that target's values, when no page failed otherwise.
     pub fn matching_pages_on_scene(
         &self,
         scene: &Scene,
@@ -5395,6 +5401,7 @@ impl PreparedContainedTask {
                 .evaluate_pages_outcomes_in_context(&context, pages)
         };
         let failure_code = page_batch_failure_code(&results);
+        let unresolved = page_batch_unresolved(&results);
         let evaluations = results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -5402,7 +5409,7 @@ impl PreparedContainedTask {
             })
             .and_then(require_all_page_evaluations)
             .map_err(|error| {
-                ContainedTaskError::with_detail(failure_code, error.to_string())
+                page_recognition_failure(unresolved, failure_code, error.to_string())
                     .with_ppocr_diagnostics(error.ppocr_diagnostics())
             })?;
         Ok(evaluations
@@ -9013,6 +9020,8 @@ impl PreparedContainedTask {
                 Err(error) => error.ppocr_diagnostics(),
             };
             let failure_code = page_batch_failure_code(&results);
+            // Workflow #522 S4b: a page that depends on a target its placed copy leaves unread.
+            let unresolved = page_batch_unresolved(&results);
             let evaluations = results
                 .map_err(|error| {
                     actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -9020,7 +9029,7 @@ impl PreparedContainedTask {
                 })
                 .and_then(require_all_page_evaluations)
                 .map_err(|error| {
-                    ContainedTaskError::with_detail(failure_code, error.to_string())
+                    page_recognition_failure(unresolved, failure_code, error.to_string())
                         .with_ppocr_diagnostics(error.ppocr_diagnostics())
                 })?;
             // Workflow #386 SR-1 (§2.2): a cancellation ends the run under its own code; past the
@@ -14108,8 +14117,57 @@ fn page_evaluation_failure_code(provider_failed: bool) -> Code {
 
 /// Workflow #387 D1c-G: the code of a page evaluation batch that failed
 /// (`page_evaluation_failure_code`), for the run and for the host's records of the same batch.
+/// Workflow #522 S4b: `display_map_unresolved` for a batch whose every failed page could match
+/// but depends on a target the scene's placed copy leaves unread (`page_batch_unresolved`).
 pub fn page_batch_failure_code(results: &PageBatchResult) -> Code {
+    if page_batch_unresolved(results).is_some() {
+        return actingcommand_display_adapter::DisplayCode::MapUnresolved.code();
+    }
     page_evaluation_failure_code(pages_failed_by_provider(results))
+}
+
+/// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): the outcome
+/// of the target the first failed page of `results` could match by but cannot be judged without,
+/// one whose box, placed with the anchor its package declares, does not fit the scene
+/// (`display_map_unresolved` with `outside_frame` and its `target_id`), when every page that
+/// failed failed so ([`page_unresolved`]); `None` for a batch that did not fail, failed as a
+/// batch, or has a page that failed for any other cause, which keeps its code as before.
+fn page_batch_unresolved(results: &PageBatchResult) -> Option<Outcome> {
+    let Ok(outcomes) = results else {
+        return None;
+    };
+    let mut failures = outcomes
+        .iter()
+        .filter_map(|outcome| outcome.result.as_ref().err())
+        .map(page_unresolved);
+    let first = failures.next()??;
+    failures.all(|failure| failure.is_some()).then_some(first)
+}
+
+/// Workflow #522 S4b: the outcome of the target a page that failed with `error` could match by
+/// but cannot be judged without (`PageDetectorError::unplaced_target`, its refusal's outcome);
+/// `None` for every other failure.
+fn page_unresolved(error: &actingcommand_page_detector::PageDetectorError) -> Option<Outcome> {
+    error.unplaced_target()?.cause.outcome().cloned()
+}
+
+/// Workflow #522 S4b: the failure, with `detail`, of a run's page recognition that failed: with
+/// `unresolved`, the outcome of a target a page could match by but cannot be judged without
+/// ([`page_batch_unresolved`], [`page_unresolved`]), `display_map_unresolved` with its values;
+/// otherwise `code`, as before.
+fn page_recognition_failure(
+    unresolved: Option<Outcome>,
+    code: Code,
+    detail: String,
+) -> ContainedTaskError {
+    match unresolved {
+        Some(values) => ContainedTaskError::with_detail(
+            actingcommand_display_adapter::DisplayCode::MapUnresolved.code(),
+            detail,
+        )
+        .with_values(values),
+        None => ContainedTaskError::with_detail(code, detail),
+    }
 }
 
 fn contained_task_admission_error(error: ExecutionBundleError) -> ContainedTaskError {

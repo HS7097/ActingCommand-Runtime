@@ -354,3 +354,51 @@ fn s4b_the_source_gate_refuses_any_other_word_and_the_member_where_this_slice_ta
         at("/color_probes/0/display_anchor", "unconsumed_field")
     );
 }
+
+/// Fix round 1 (the independent review's item 3): a select step's scan holds exactly its members
+/// (`SCAN_MEMBERS`), so the member written on a scan, beside every member a scan declares, is
+/// refused as an unknown member at the member: this slice places no box of a scan by an anchor.
+#[test]
+fn s4b_the_source_gate_refuses_the_member_on_a_scan() {
+    let step = json!({
+        "id": "choose", "from": "list", "to": "detail",
+        "select": {
+            "layout_id": "layout/cards",
+            "policy": {"path": "policies/cards.json"},
+            "scan": {
+                "identity_feature": "member", "axis": "vertical",
+                "advance": {"kind": "drag",
+                            "from": {"x": 8, "y": 16, "width": 16, "height": 4},
+                            "to": {"x": 8, "y": 4, "width": 16, "height": 4},
+                            "duration_ms": 1000,
+                            "min_content_step_px": 8, "max_content_step_px": 12},
+                "reposition": {"kind": "drag",
+                               "from": {"x": 8, "y": 18, "width": 16, "height": 4},
+                               "to": {"x": 8, "y": 2, "width": 16, "height": 4},
+                               "duration_ms": 600, "max_content_step_px": 16},
+                "settle": {"interval_ms": 200, "timeout_ms": 3000},
+                "track": {"area": {"x": 0, "y": 4, "width": 64, "height": 20},
+                          "edge_margin_px": 1,
+                          "signature": {"rect": {"x": 0, "y": 0, "width": 8, "height": 8},
+                                        "columns": 8, "rows": 8},
+                          "signature_max_distance_milli": 3000,
+                          "position_tolerance_px": 2, "min_overlap_instances": 3,
+                          "spacing": {"max_axis_gap_px": 12, "columns": 6,
+                                      "max_trailing_gap_px": 12, "max_cross_lead_px": 2,
+                                      "max_cross_gap_px": 8}},
+                "start": {"check": "check/list_start", "rewind": true},
+                "end": {"check": "check/list_end"},
+                "bounds": {"max_viewports": 80, "max_reposition_viewports": 40,
+                           "max_ms": 240_000},
+                "display_anchor": "top"
+            }
+        },
+        "guard": {"page_id": "list", "target_id": "check/list_ready",
+                  "expected_rect": {"x": 0, "y": 0, "width": 64, "height": 4}},
+        "expect_after": {"page_id": "detail", "timeout_ms": 3000, "interval_ms": 200}
+    });
+    assert_eq!(
+        refused(gate(json!({"operations": [step]}))),
+        at("/operations/0/select/scan/display_anchor", "unknown_field")
+    );
+}

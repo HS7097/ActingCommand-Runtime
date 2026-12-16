@@ -3673,6 +3673,25 @@ impl RecognitionEvaluator {
         })?;
         Ok(&self.pack.targets[*index])
     }
+
+    /// Workflow #522 S4b: the target `target_id` as its package declares it, whether or not this
+    /// copy left it unread ([`Self::target`] answers such a target's refusal); `None` for an id the
+    /// pack does not declare. What a target is never depends on where its box landed.
+    pub(crate) fn declared_target(&self, target_id: &str) -> Option<&RecognitionTarget> {
+        self.target_indexes
+            .get(target_id)
+            .map(|index| &self.pack.targets[*index])
+    }
+
+    /// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): of a copy
+    /// placed for a scene's layout ([`Self::on_scene`]), the refusal of `target_id` when its box,
+    /// placed with the anchor its package declares, does not fit the scene
+    /// (`display_map_unresolved` naming it), the one every read of it there answers; `None` for
+    /// every other target, and always on the package's own evaluator. A page recognition reads no
+    /// such target and judges a page by it only where the page's match depends on it.
+    pub fn unplaced_refusal(&self, target_id: &str) -> Option<&RecognitionPackError> {
+        self.unplaced.get(target_id)
+    }
 }
 
 pub fn unsupported_recognition_targets(

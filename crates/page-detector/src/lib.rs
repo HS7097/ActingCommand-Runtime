@@ -46,6 +46,11 @@ pub struct PageDetectorError {
     declaration_issue: Option<Box<actingcommand_contract::ResourceDeclarationIssue>>,
     #[serde(skip)]
     ppocr_diagnostics: actingcommand_contract::PpocrDiagnostics,
+    /// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): the page
+    /// could match, but its match depends on `failed_target`, a target the scene's placed copy
+    /// leaves unread ([`Self::unplaced_target`]); `false` for every other error.
+    #[serde(skip)]
+    undetermined: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -66,11 +71,21 @@ impl PageDetectorError {
             failed_target: None,
             declaration_issue: None,
             ppocr_diagnostics: Vec::new(),
+            undetermined: false,
         }
     }
 
     pub fn severity(&self) -> PageDetectorErrorSeverity {
         self.severity
+    }
+
+    /// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): when the
+    /// page could match but its match depends on a target the scene's placed copy leaves unread
+    /// (its box, placed with the anchor its package declares, does not fit the scene), that target,
+    /// whose `cause` is its refusal (`display_map_unresolved` naming it); `None` for every other
+    /// error, an evaluation error of such a target that the page reads through a check included.
+    pub fn unplaced_target(&self) -> Option<&PageTargetFailure> {
+        self.failed_target.as_deref().filter(|_| self.undetermined)
     }
 
     pub fn message(&self) -> &str {
@@ -930,6 +945,17 @@ impl PageDetector {
     /// failed, an `any_of` group of immediate targets all failed, an immediate `forbidden`
     /// target passed, or a lazy `required` target failed, every remaining lazy target is
     /// skipped (not passed, no provider call). The match is the one a full evaluation gives.
+    ///
+    /// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): a target
+    /// the scene's placed copy leaves unread (`RecognitionEvaluator::unplaced_refusal`) is not
+    /// read, in either order, and does not rule the page out. The page is judged without it, and
+    /// its results leave it out, unless its match depends on it: in `required`, or in an `any_of`
+    /// group none of whose other targets passed, while no other target ruled the page out (a
+    /// `required` target that failed, a `forbidden` one that passed, a group of read targets none
+    /// of which passed); in `forbidden`, while every `required` target and every group passed. It
+    /// never does in `optional`. Then the page is this error, naming the first such target in that
+    /// order ([`PageDetectorError::unplaced_target`]). Every other target is read in the order and
+    /// with the skips above, and a page without such a target is judged byte for byte as before.
     pub fn evaluate_page_in_context(
         &self,
         context: &actingcommand_recognition_pack::SceneEvaluation<'_>,
@@ -959,6 +985,10 @@ impl PageDetector {
             .chain(forbidden.iter())
             .filter(|&&(_, target_id)| !lazy(target_id))
         {
+            // Workflow #522 S4b: a target the placed copy leaves unread is not read.
+            if evaluation.unplaced(evaluator, slot, target_id) {
+                continue;
+            }
             let passed = evaluation.evaluate(context, slot, target_id)?;
             ruled_out |= (slot.role == PageTargetRole::Required && !passed)
                 || (slot.role == PageTargetRole::Forbidden && passed);
@@ -966,8 +996,11 @@ impl PageDetector {
                 passed_groups.extend(slot.group_index);
             }
         }
+        // Workflow #522 S4b: a group with an unread target is not ruled out by its read ones.
         ruled_out |= page.any_of.iter().enumerate().any(|(group_index, group)| {
-            group.iter().all(|target_id| !lazy(target_id)) && !passed_groups.contains(&group_index)
+            group.iter().all(|target_id| {
+                !lazy(target_id) && evaluator.unplaced_refusal(target_id).is_none()
+            }) && !passed_groups.contains(&group_index)
         });
         for &(slot, target_id) in required
             .iter()
@@ -976,12 +1009,23 @@ impl PageDetector {
             .chain(optional.iter())
             .filter(|&&(_, target_id)| lazy(target_id))
         {
+            // Workflow #522 S4b: a target the placed copy leaves unread is neither read nor
+            // skipped.
+            if evaluation.unplaced(evaluator, slot, target_id) {
+                continue;
+            }
             if ruled_out {
                 evaluation.skip(evaluator, slot, target_id)?;
                 continue;
             }
             let passed = evaluation.evaluate(context, slot, target_id)?;
             ruled_out |= slot.role == PageTargetRole::Required && !passed;
+        }
+        // Workflow #522 S4b: a page whose match depends on an unread target is undetermined.
+        if let Some(undetermined) =
+            evaluation.undetermined(&required, &any_of, page.any_of.len(), &forbidden)
+        {
+            return Err(undetermined);
         }
         let required_results = evaluation.in_order(&required);
         let any_of_results = (0..page.any_of.len())
@@ -1211,9 +1255,85 @@ fn target_slots(
 struct PageTargets {
     by_slot: HashMap<TargetSlot, PageTargetEvaluation>,
     completed: Vec<PageTargetEvaluation>,
+    /// Workflow #522 S4b: the slots of the targets the scene's placed copy leaves unread, each
+    /// with its refusal; they have no result.
+    unplaced: HashMap<TargetSlot, RecognitionPackError>,
 }
 
 impl PageTargets {
+    /// Workflow #522 S4b: whether `target_id` is a target the scene's placed copy leaves unread
+    /// (`RecognitionEvaluator::unplaced_refusal`), its slot then keeping its refusal for the
+    /// page's judgement ([`Self::undetermined`]); such a target is not read.
+    fn unplaced(
+        &mut self,
+        evaluator: &RecognitionEvaluator,
+        slot: TargetSlot,
+        target_id: &str,
+    ) -> bool {
+        let Some(refused) = evaluator.unplaced_refusal(target_id) else {
+            return false;
+        };
+        self.unplaced.insert(slot, refused.clone());
+        true
+    }
+
+    /// Workflow #522 S4b: the page's error when its match depends on an unread target: the first
+    /// in `required`, else in an `any_of` group (of `groups`) none of whose targets passed, else in
+    /// `forbidden` once every `required` target and every group passed. `None` when the page has
+    /// no unread target, or when the targets read rule it out: a `required` one that did not pass,
+    /// a `forbidden` one that passed, or a group with no unread target none of whose targets
+    /// passed.
+    fn undetermined(
+        &self,
+        required: &[(TargetSlot, &str)],
+        any_of: &[(TargetSlot, &str)],
+        groups: usize,
+        forbidden: &[(TargetSlot, &str)],
+    ) -> Option<PageDetectorError> {
+        if self.unplaced.is_empty() {
+            return None;
+        }
+        let unread = |slot: &TargetSlot| self.unplaced.contains_key(slot);
+        let passed = |slot: &TargetSlot| self.by_slot.get(slot).is_some_and(|result| result.passed);
+        let group = move |group_index: usize| {
+            any_of
+                .iter()
+                .filter(move |(slot, _)| slot.group_index == Some(group_index))
+        };
+        let failed_group = |group_index: usize| !group(group_index).any(|(slot, _)| passed(slot));
+        let ruled_out = required
+            .iter()
+            .any(|(slot, _)| !unread(slot) && !passed(slot))
+            || forbidden.iter().any(|(slot, _)| passed(slot))
+            || (0..groups).any(|group_index| {
+                failed_group(group_index) && !group(group_index).any(|(slot, _)| unread(slot))
+            });
+        if ruled_out {
+            return None;
+        }
+        let &(slot, target_id) = required
+            .iter()
+            .find(|(slot, _)| unread(slot))
+            .or_else(|| {
+                (0..groups)
+                    .filter(|&group_index| failed_group(group_index))
+                    .find_map(|group_index| group(group_index).find(|(slot, _)| unread(slot)))
+            })
+            .or_else(|| forbidden.iter().find(|(slot, _)| unread(slot)))?;
+        let cause = self.unplaced[&slot].clone();
+        let mut error = pack_error(cause.clone());
+        error.completed_targets = self.completed.clone();
+        error.failed_target = Some(Box::new(PageTargetFailure {
+            target_id: target_id.to_owned(),
+            role: slot.role,
+            group_index: slot.group_index,
+            target_index: slot.target_index,
+            cause,
+        }));
+        error.undetermined = true;
+        Some(error)
+    }
+
     /// Evaluates one target; whether it passed. An evaluation error is the page's error, with
     /// the targets evaluated before it.
     fn evaluate(

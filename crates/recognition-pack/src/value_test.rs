@@ -641,22 +641,26 @@ impl RecognitionEvaluator {
 
     /// Whether a page recognition evaluates `target_id` lazily (Workflow #396 REC-6): a locate
     /// OCR target, a value test, or a check with one of them as member. Every other target is
-    /// evaluated first.
+    /// evaluated first. Workflow #522 S4b: judged by the targets as declared, so a target a placed
+    /// copy leaves unread (its declared anchor's box does not fit the scene) keeps its place in a
+    /// page recognition's order.
     pub fn evaluates_lazily(&self, target_id: &str) -> bool {
         let lazy = |id: &str| {
             matches!(
-                self.target(id),
-                Ok(RecognitionTarget::ValueTest(_)
-                    | RecognitionTarget::Ocr(OcrTarget {
-                        locate: Some(_),
-                        ..
-                    }))
+                self.declared_target(id),
+                Some(
+                    RecognitionTarget::ValueTest(_)
+                        | RecognitionTarget::Ocr(OcrTarget {
+                            locate: Some(_),
+                            ..
+                        })
+                )
             )
         };
         lazy(target_id)
             || matches!(
-                self.target(target_id),
-                Ok(RecognitionTarget::Composite(composite))
+                self.declared_target(target_id),
+                Some(RecognitionTarget::Composite(composite))
                     if composite.members.iter().any(|member| lazy(member))
             )
     }

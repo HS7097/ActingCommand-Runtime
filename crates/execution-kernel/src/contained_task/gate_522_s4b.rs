@@ -18,19 +18,32 @@
 // are 22647 for x 1254 kept to the middle across, 10383 for x 512 kept to the end, 2034 for x 100
 // kept to the start and 2626 for y 200 kept to the middle down. By the factor 8000 on the screen the
 // scale frame is 300x135, where a box at x 400 lies wholly outside it, with an anchor or without.
+//
+// Fix round 1 (the independent review of `3ce227b9` and the coordinator's ruling (a) on its item 1):
+// with the anchors on the screen the anchor area is the scale frame itself, a room of 104 across,
+// so a box kept to an edge lies one inset (30 device pixels) from where the safe area puts it and a
+// box kept to the middle where it does. A page recognition reads no target its scene's placed copy
+// leaves unread and judges a page by one only where the page's match depends on it; the page tests
+// read a 2400x1080 frame by 1734 on the safe area that shows the page's colour and the probe under
+// `top`, their unread probe (600, 650, 40, 30) under `center`. A run's entry recognition, a step
+// plan's look for another page and an online observation judge alike.
 
 use super::*;
-use actingcommand_contract::{CaptureInsets, DisplayMapKind, DisplayScaleBy};
+use actingcommand_contract::page_projection::{FrameIdentity, FrameKind};
+use actingcommand_contract::{
+    CaptureInsets, DisplayMapKind, DisplayScaleBy, PageObservationStatus,
+};
 use actingcommand_device::CaptureBackendName;
-use actingcommand_display_adapter::Point as MapPoint;
-use actingcommand_recognition::SceneLayout;
+use actingcommand_display_adapter::{DisplayMap, Point as MapPoint};
 use actingcommand_recognition_pack::{
     AssetResolver, NnProviderLabel, NnProviderRequest, NnProviderResult, OcrProviderRequest,
     OcrProviderResult, OcrProviderTextBlock, PlacedEvaluator, RecognitionPack,
     RecognitionPackError, RecognitionPackResult, VisionProviderError, load_pack_from_json_str,
 };
 use serde_json::{Value, json};
+use std::io::{Cursor, Write};
 use std::sync::Mutex;
+use zip::{ZipWriter, write::FileOptions};
 
 const BASE: (u32, u32) = (1280, 720);
 const WIDE: (u32, u32) = (2400, 1080);
@@ -196,7 +209,10 @@ fn evaluator_on(base: (u32, u32), targets: Vec<Value>, reads: &Arc<Reads>) -> Re
     )
     .expect("recognition pack");
     let png = super::unique_tests::encode_png(SIDE, SIDE, |x, y| [texture(x, y); 3]);
-    RecognitionEvaluator::with_vision_provider(pack, Arc::new(MarkAsset(png)), Arc::clone(reads))
+    // `Arc::clone` would take its type from the parameter, `Arc<dyn VisionProvider>`; the clone
+    // of the reads' own `Arc` coerces to it.
+    let provider: Arc<dyn VisionProvider> = reads.clone();
+    RecognitionEvaluator::with_vision_provider(pack, Arc::new(MarkAsset(png)), provider)
         .expect("recognition evaluator")
 }
 
@@ -683,4 +699,546 @@ fn s4b_with_every_anchor_written_the_base_a_pure_scale_and_a_near_shape_read_byt
             "{size:?}"
         );
     }
+}
+
+/// Fix round 1 (the independent review's item 5): the same targets on the same 2400x1080 frame by
+/// the factor 1734 with the anchors on the screen, whose anchor area is the scale frame itself,
+/// (0, 0, 1384, 623): a room of 104 across, so a box kept to the end across moves by 104, one kept
+/// to the start by nothing and one kept to the middle by 52, and down as on the safe area. Against
+/// the safe area's anchor area, (17, 0, 1350, 623), a box kept to either edge across lies one inset
+/// (30 device pixels, within one) further out: the text area under `right` at (616, 351) (the device
+/// pixel 1068.1 by the formula) and the search region under `left` at (100, 151) (173.4); the probe
+/// kept to the middle stays at (1306, 300) (2264.6), on the same device pixel.
+#[test]
+fn s4b_on_the_screen_a_box_kept_to_an_edge_moves_one_inset_and_one_kept_to_the_middle_does_not() {
+    let frame = wide_frame();
+    let gate = |anchor_area: &str, insets: Option<CaptureInsets>| {
+        Resolution {
+            width: BASE.0,
+            height: BASE.1,
+        }
+        .validate_frame_with(&frame, Some(&by_factor(1734, anchor_area)), insets)
+        .unwrap_or_else(|error| panic!("{anchor_area}: the frame passes the gate: {error:?}"))
+    };
+    let screen = gate("screen", None);
+    let safe_area = gate("safe_area", Some(SAFE_AREA));
+    let extent = screen.map().scale_frame_extent();
+    assert_eq!((extent.width(), extent.height()), (1384, 623));
+    let evaluator = evaluator(wide_targets(), &Arc::new(Reads::default()));
+    let on_screen = placed_pack(&evaluator, &screen.scene().expect("the screen's scene"));
+    let on_safe_area = placed_pack(
+        &evaluator,
+        &safe_area.scene().expect("the safe area's scene"),
+    );
+    for (id, expected) in [
+        ("probe/top", rect(1306, 300, 20, 20)),
+        ("text/right", rect(616, 351, 60, 30)),
+        ("mark/left", rect(100, 151, 40, 40)),
+        ("mark/inherit", rect(1004, 100, 40, 40)),
+        ("field/left", rect(100, 451, 80, 30)),
+        ("field/right", rect(1204, 451, 80, 30)),
+    ] {
+        assert_eq!(region_of(&on_screen, id), expected, "{id}");
+    }
+    assert_eq!(check_of(&on_screen, "mark/left"), rect(1304, 553, 60, 40));
+    assert_eq!(check_of(&on_screen, "mark/inherit"), rect(804, 100, 20, 20));
+
+    // The device pixel across of the target `id`'s placed box.
+    let across = |map: &DisplayMap, pack: &RecognitionPack, id: &str| {
+        let placed = region_of(pack, id);
+        map.device_point(MapPoint::new(i64::from(placed.x), i64::from(placed.y)))
+            .x
+    };
+    for (id, formula) in [
+        ("probe/top", 22_646),
+        ("text/right", 10_681),
+        ("mark/left", 1_734),
+    ] {
+        let sent = across(screen.map(), &on_screen, id);
+        assert!(
+            (sent * 10 - formula).abs() <= 10,
+            "{id}: the device pixel {sent} against {formula} tenths"
+        );
+    }
+    for (id, inset) in [
+        ("probe/top", 0),
+        ("text/right", 30),
+        ("field/right", 30),
+        ("mark/left", -30),
+        ("field/left", -30),
+    ] {
+        let moved =
+            across(screen.map(), &on_screen, id) - across(safe_area.map(), &on_safe_area, id);
+        assert!(
+            (moved - inset).abs() <= 1,
+            "{id}: moved {moved} device pixels against {inset}"
+        );
+    }
+    assert_eq!(
+        across(screen.map(), &on_screen, "probe/top"),
+        across(safe_area.map(), &on_safe_area, "probe/top")
+    );
+}
+
+const LOW: &str = "probe/low";
+const LOW_TEXT: &str = "text/low";
+const ABSENT: &str = "mark/absent";
+const OTHER_PAGE: &str = "neutral/other";
+
+/// What the page tests' device frame on 2400x1080 shows: the page's colour at its top left (the
+/// scale frame's (0, 0) .. (55, 13), where the page's colour (0, 0, 4, 4), kept to the start, is
+/// read at (17, 0)) and the probe's colour where the probe under `top` is read.
+const SHOWN: [Painted; 2] = [((0, 0, 96, 24), HOME), ((2254, 509, 2310, 566), PROBE)];
+
+/// The targets of the page tests: the page's colour, the probe under `top` the frame shows, a probe
+/// without an anchor the frame does not show (read at (117, 20)), and targets under `center` that do
+/// not fit the scale frame on 2400x1080 by 1734: the probe (600, 650, 40, 30), which lands at
+/// 601 .. 631 down, and, when `located`, a text located in (600, 680, 80, 30), which lands wholly
+/// below it.
+fn page_targets(located: bool) -> Vec<Value> {
+    let mut targets = vec![
+        colour(PAGE, region(0, 0, 4, 4), HOME),
+        anchored(colour("probe/top", region(1254, 300, 20, 20), PROBE), "top"),
+        colour(ABSENT, region(100, 20, 20, 20), PROBE),
+        anchored(colour(LOW, region(600, 650, 40, 30), PROBE), "center"),
+    ];
+    if located {
+        let mut low = anchored(text(LOW_TEXT, region(600, 680, 80, 30)), "center");
+        low["locate"] = json!({"normalize": "identity_v1", "blocks": "detect",
+                               "line_merge": {"gap_factor": 0}});
+        targets.push(low);
+    }
+    targets
+}
+
+/// The page tests' frame through the gate on 2400x1080 by the factor 1734 on the safe area (insets
+/// of 30 left and right): its scale frame's scene.
+fn page_scene() -> Scene {
+    let frame = frame(WIDE, &SHOWN);
+    let scale = Resolution {
+        width: BASE.0,
+        height: BASE.1,
+    }
+    .validate_frame_with(&frame, Some(&by_factor(1734, "safe_area")), Some(SAFE_AREA))
+    .unwrap_or_else(|error| panic!("the frame passes the gate: {error:?}"));
+    assert_eq!(scale.map().kind(), DisplayMapKind::Translate);
+    scale.scene().expect("the scale frame's scene")
+}
+
+/// The page `id` whose rule (its `required`, `any_of`, `optional` and `forbidden`) is `rule`.
+fn page(id: &str, mut rule: Value) -> Value {
+    rule["id"] = json!(id);
+    rule
+}
+
+/// The detector of the pages `definitions`.
+fn page_set(definitions: Value) -> PageDetector {
+    PageDetector::new(
+        serde_json::from_value(json!({"schema_version": "0.6", "pages": definitions}))
+            .expect("page set"),
+    )
+    .expect("page detector")
+}
+
+/// The detector of the home page alone, its rule `rule`.
+fn one_page(rule: Value) -> PageDetector {
+    page_set(json!([page(HOME_PAGE, rule)]))
+}
+
+/// Fix round 1 (the coordinator's ruling (a) on the independent review's item 1): a page
+/// recognition reads no target the scene's placed copy leaves unread, and judges a page by one only
+/// where the page's match depends on it. In `optional` it never does: the page matches by its
+/// colour. In `required` and in an `any_of` group it does only while no other target ruled the page
+/// out: beside a required probe the frame does not show the page does not match, and a group whose
+/// other probe passed passes. In `forbidden` it does only where the page would match otherwise:
+/// beside that probe it does not. Each such page has the match, the results and the message of the
+/// same page without the target. Where the page depends on it (beside the page's colour, in
+/// `required`, in a group whose other probe failed and in `forbidden`) the page is the target's
+/// refusal, named with its place (`display_map_unresolved`, `outside_frame`, `display_region_map`,
+/// its `target_id`). A located text that does not fit stays a lazy target, read neither in
+/// `optional` nor on a page a required probe ruled out, so the provider is asked for nothing.
+#[test]
+fn s4b_a_page_depends_on_an_unplaced_target_only_where_its_match_does() {
+    let scene = page_scene();
+    let reads = Arc::new(Reads::default());
+    let evaluator = evaluator(page_targets(true), &reads);
+    let placed =
+        super::display_gate::placed_evaluator(&evaluator, &scene).expect("the placed copy");
+    for id in [LOW, LOW_TEXT] {
+        let refused = placed
+            .unplaced_refusal(id)
+            .unwrap_or_else(|| panic!("{id} does not fit the scale frame"));
+        assert_eq!(
+            refused
+                .outcome()
+                .and_then(|outcome| outcome.value("target_id")),
+            Some(&json!(id))
+        );
+    }
+    assert!(placed.unplaced_refusal("probe/top").is_none());
+    assert!(placed.evaluates_lazily(LOW_TEXT));
+    let read = |rule: Value| one_page(rule).evaluate_page(&evaluator, &scene, HOME_PAGE);
+
+    for (rule, without, matched) in [
+        (
+            json!({"required": [PAGE], "optional": ["probe/top", LOW, LOW_TEXT]}),
+            json!({"required": [PAGE], "optional": ["probe/top"]}),
+            true,
+        ),
+        (
+            json!({"required": [ABSENT, LOW]}),
+            json!({"required": [ABSENT]}),
+            false,
+        ),
+        (
+            json!({"required": [ABSENT], "optional": [LOW_TEXT]}),
+            json!({"required": [ABSENT]}),
+            false,
+        ),
+        (
+            json!({"required": [PAGE], "any_of": [["probe/top", LOW]]}),
+            json!({"required": [PAGE], "any_of": [["probe/top"]]}),
+            true,
+        ),
+        (
+            json!({"required": [ABSENT], "forbidden": [LOW]}),
+            json!({"required": [ABSENT]}),
+            false,
+        ),
+    ] {
+        let page = read(rule.clone()).unwrap_or_else(|error| panic!("{rule}: {error:?}"));
+        let alone = read(without).unwrap_or_else(|error| panic!("{rule} alone: {error:?}"));
+        assert_eq!(page.matched, matched, "{rule}");
+        assert_eq!(page.target_results, alone.target_results, "{rule}");
+        assert_eq!(page.message, alone.message, "{rule}");
+    }
+    let ruled_out = read(json!({"required": [ABSENT], "any_of": [[LOW]]}))
+        .unwrap_or_else(|error| panic!("a required probe rules the page out: {error:?}"));
+    assert!(!ruled_out.matched);
+    assert_eq!(
+        ruled_out.message,
+        format!("required target failed: {ABSENT}")
+    );
+
+    for (rule, role) in [
+        (json!({"required": [PAGE, LOW]}), PageTargetRole::Required),
+        (
+            json!({"required": [PAGE], "any_of": [[ABSENT, LOW]]}),
+            PageTargetRole::AnyOf,
+        ),
+        (
+            json!({"required": [PAGE], "forbidden": [LOW]}),
+            PageTargetRole::Forbidden,
+        ),
+    ] {
+        let error = read(rule.clone()).expect_err("the page depends on the probe");
+        let failed = error
+            .unplaced_target()
+            .unwrap_or_else(|| panic!("{rule}: {error:?}"));
+        assert_eq!(
+            (failed.target_id.as_str(), failed.role),
+            (LOW, role),
+            "{rule}"
+        );
+        let outcome = failed
+            .cause
+            .outcome()
+            .expect("the display adapter's outcome");
+        assert_eq!(outcome.code().as_str(), "display_map_unresolved", "{rule}");
+        assert_eq!(
+            outcome.value("display_problem"),
+            Some(&json!("outside_frame")),
+            "{rule}"
+        );
+        assert_eq!(
+            outcome.value("stage"),
+            Some(&json!("display_region_map")),
+            "{rule}"
+        );
+        assert_eq!(outcome.value("target_id"), Some(&json!(LOW)), "{rule}");
+    }
+    assert!(reads.regions().is_empty(), "{:?}", reads.regions());
+}
+
+/// A device that shows the page tests' frame on 2400x1080 at every capture, under the rule by the
+/// factor 1734 on the safe area with insets of 30 left and right, and takes every input.
+struct WideDevice(StandardPackDisplayLayout);
+
+impl ContainedTaskRuntime for WideDevice {
+    type Error = &'static str;
+
+    fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
+        Ok(frame(WIDE, &SHOWN).into())
+    }
+
+    fn input(
+        &mut self,
+        _action: InputAction,
+        _frame: Option<InputFrameContext>,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn record(&mut self, _trace: ContainedTaskTrace) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn display_layout(&self) -> Option<&StandardPackDisplayLayout> {
+        Some(&self.0)
+    }
+
+    fn read_back_safe_insets(&self) -> Option<CaptureInsets> {
+        Some(SAFE_AREA)
+    }
+}
+
+fn wide_device() -> WideDevice {
+    WideDevice(by_factor(1734, "safe_area"))
+}
+
+/// A navigable task of the page targets (no located text) whose pages are `definitions` and whose
+/// required entry is `entry`.
+fn page_task(definitions: Value, entry: &[&str]) -> PreparedContainedTask {
+    let space = json!({"width": BASE.0, "height": BASE.1});
+    let control: TaskControl = serde_json::from_value(json!({
+        "schema_version": CONTROL_SCHEMA,
+        "package_id": "neutral.anchor.task",
+        "execution_mode": "navigable_route",
+        "game": "neutral",
+        "server": "test",
+        "resolution": space,
+        "entry_task_id": "task",
+        "capture_interval_ms": 1,
+        "step_timeout_ms": 5000
+    }))
+    .expect("task control");
+    let program: TaskProgram = serde_json::from_value(json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "coordinate_space": space,
+        "target_page": "other",
+        "operations": [
+            {"id": "open_other", "from": "home", "to": "other",
+             "click": {"kind": "point", "x": 1, "y": 0},
+             "unguarded_trusted_coordinate": true, "retryable": false}
+        ]
+    }))
+    .expect("task program");
+    let evaluator = evaluator(page_targets(false), &Arc::new(Reads::default()));
+    let detector = page_set(definitions);
+    detector.validate(&evaluator).expect("the pages' targets");
+    PreparedContainedTask {
+        control,
+        program,
+        evaluator,
+        detector,
+        entry_page: Some(RequiredEntryPages {
+            pages: entry.iter().map(|id| (*id).to_owned()).collect(),
+            phases: vec![0; entry.len()],
+        }),
+        scheduling_outcome: None,
+        post_admission_ocr: None,
+        post_admission_fields: None,
+        entry_count: 1,
+        task_count: 1,
+    }
+}
+
+/// `error` is `display_map_unresolved` naming the probe that does not fit, with its place.
+fn assert_unplaced_probe(error: &ContainedTaskError) {
+    assert_eq!(error.code().as_str(), "display_map_unresolved", "{error:?}");
+    let outcome = error.outcome();
+    assert_eq!(
+        outcome.value("display_problem"),
+        Some(&json!("outside_frame")),
+        "{error:?}"
+    );
+    assert_eq!(
+        outcome.value("stage"),
+        Some(&json!("display_region_map")),
+        "{error:?}"
+    );
+    assert_eq!(outcome.value("target_id"), Some(&json!(LOW)), "{error:?}");
+}
+
+/// Fix round 1 (the coordinator's ruling (a), item 1): a run's entry recognition on the wide frame
+/// judges as a page recognition does. Of one entry page, a home page that holds the unread probe in
+/// `optional` is entered, and one that requires it beside its colour ends the check with the
+/// probe's `display_map_unresolved`, its values kept, not with `contained_task_recognition_failed`.
+/// Of an entry page set, another page that forbids the probe beside a probe the frame does not show
+/// does not depend on it, and the home page is entered; a home page that forbids it beside its
+/// colour ends the check so.
+#[test]
+fn s4b_the_entry_recognition_ends_display_map_unresolved_only_where_a_page_depends_on_it() {
+    let home = |rule: Value| page(HOME_PAGE, rule);
+    let other = |rule: Value| page(OTHER_PAGE, rule);
+    let entered = |task: PreparedContainedTask| {
+        task.recognize_required_entry(&mut wide_device())
+            .unwrap_or_else(|error| panic!("the entry is recognised: {error:?}"))
+    };
+    let refused =
+        |task: PreparedContainedTask| match task.recognize_required_entry(&mut wide_device()) {
+            Err(ContainedTaskRunError::Task(error)) => assert_unplaced_probe(&error),
+            other => panic!("expected display_map_unresolved, got {other:?}"),
+        };
+
+    let one = |rule: Value| page_task(json!([home(rule)]), &[HOME_PAGE]);
+    assert_eq!(
+        entered(one(json!({"required": [PAGE], "optional": [LOW]}))).as_deref(),
+        Some(HOME_PAGE)
+    );
+    refused(one(json!({"required": [PAGE, LOW]})));
+
+    let set = |home_rule: Value, other_rule: Value| {
+        page_task(
+            json!([home(home_rule), other(other_rule)]),
+            &[HOME_PAGE, OTHER_PAGE],
+        )
+    };
+    assert_eq!(
+        entered(set(
+            json!({"required": [PAGE]}),
+            json!({"required": [ABSENT], "forbidden": [LOW]})
+        ))
+        .as_deref(),
+        Some(HOME_PAGE)
+    );
+    refused(set(
+        json!({"required": [PAGE], "forbidden": [LOW]}),
+        json!({"required": [ABSENT]}),
+    ));
+}
+
+/// Fix round 1 (the coordinator's ruling (a), item 1): a step plan's look for another page of the
+/// package on the frame it would pin judges as a page recognition does. Another page that holds the
+/// unread probe in a group beside a required probe the frame does not show is not shown (before,
+/// the evaluation's error made it `check_failed`); one whose group's other probe passed is
+/// `other_page_shown`; one whose group's other probe failed depends on it and is `check_failed`,
+/// its evaluation the probe's `display_map_unresolved`.
+#[test]
+fn s4b_a_step_plans_other_page_depends_on_an_unplaced_target_only_where_its_match_does() {
+    let scene = page_scene();
+    let with_other = |rule: Value| {
+        page_task(
+            json!([
+                page(HOME_PAGE, json!({"required": [PAGE]})),
+                page(OTHER_PAGE, rule)
+            ]),
+            &[HOME_PAGE],
+        )
+    };
+    for (rule, shown) in [
+        (json!({"required": [ABSENT], "any_of": [[LOW]]}), None),
+        (
+            json!({"required": [PAGE], "any_of": [["probe/top", LOW]]}),
+            Some(ConfirmationProblem::OtherPageShown),
+        ),
+        (
+            json!({"required": [PAGE], "any_of": [[ABSENT, LOW]]}),
+            Some(ConfirmationProblem::CheckFailed),
+        ),
+    ] {
+        let task = with_other(rule.clone());
+        assert_eq!(task.another_page_on(&[HOME_PAGE], &scene), shown, "{rule}");
+    }
+    let error = with_other(json!({"required": [PAGE], "any_of": [[ABSENT, LOW]]}))
+        .matching_pages_on_scene(&scene, &[OTHER_PAGE])
+        .expect_err("the other page depends on the probe");
+    assert_unplaced_probe(&error);
+}
+
+/// The page tests' package for an online observation (the Lab's resource layout, no located text),
+/// its one page the home page of `rule`.
+fn observation_package(rule: Value) -> Vec<u8> {
+    let json_bytes = |value: Value| serde_json::to_vec(&value).expect("JSON");
+    let entries = [
+        (
+            "control.json",
+            json_bytes(json!({"game": "neutral", "server": "test",
+                              "package_id": "neutral.anchor", "entry_task_id": "task"})),
+        ),
+        (
+            "resources/manifest.json",
+            json_bytes(json!({"entry_task_id": "task"})),
+        ),
+        (
+            "resources/operations/task/task.json",
+            json_bytes(json!({"task_id": "task"})),
+        ),
+        (
+            "resources/recognition/neutral.test.pack.json",
+            json_bytes(json!({
+                "schema_version": "0.7",
+                "game": "neutral",
+                "server": "test",
+                "coordinate_space": {"width": BASE.0, "height": BASE.1},
+                "defaults": {"color_max_distance": 4.0},
+                "targets": page_targets(false)
+            })),
+        ),
+        (
+            "resources/recognition/neutral.test.pages.json",
+            json_bytes(json!({"schema_version": "0.6", "pages": [page(HOME_PAGE, rule)]})),
+        ),
+        (
+            "resources/navigation/neutral.test.navigation.json",
+            json_bytes(json!({"navigation": []})),
+        ),
+    ];
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (path, bytes) in entries {
+        zip.start_file(path, options).expect("zip entry");
+        zip.write_all(&bytes).expect("zip bytes");
+    }
+    zip.finish().expect("finish zip").into_inner()
+}
+
+/// Fix round 1 (the coordinator's ruling (a), item 1): an online observation of the wide frame
+/// under the instance's rule (by 1734 on the safe area, insets of 30) judges as a page recognition
+/// does. A home page that holds the unread probe in `optional` is recognised, and one that forbids
+/// it beside a probe the frame does not show is no match, each a complete observation (before, the
+/// page's evaluation error left both partial); one that forbids it beside its colour depends on it,
+/// and the observation is partial, its page an error.
+#[test]
+fn s4b_an_online_observation_judges_a_page_by_an_unplaced_target_only_where_its_match_does() {
+    let png = frame(WIDE, &SHOWN)
+        .encode_png_fast()
+        .expect("the frame's PNG");
+    let observe = |rule: Value| {
+        crate::PreparedPageObservation::load("node.a", &observation_package(rule), &[], None)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "the package is admitted for online observation: {error} ({})",
+                    error.cause()
+                )
+            })
+            .with_display_layout(Some(by_factor(1734, "safe_area")), Some(SAFE_AREA))
+            .evaluate_frames(
+                &[png.as_slice()],
+                FrameIdentity {
+                    kind: FrameKind::Rgb8,
+                    sha256: "0".repeat(64),
+                    width: WIDE.0,
+                    height: WIDE.1,
+                },
+                crate::ObservationMode::Inspect,
+            )
+            .unwrap_or_else(|error| panic!("the observation: {error} ({})", error.cause()))
+            .status
+    };
+    assert_eq!(
+        observe(json!({"required": [PAGE], "optional": [LOW]})),
+        PageObservationStatus::Recognized
+    );
+    assert_eq!(
+        observe(json!({"required": [ABSENT], "forbidden": [LOW]})),
+        PageObservationStatus::NoMatch
+    );
+    assert_eq!(
+        observe(json!({"required": [PAGE], "forbidden": [LOW]})),
+        PageObservationStatus::Partial
+    );
 }
