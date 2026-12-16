@@ -1054,12 +1054,14 @@ model-398 §16 item 2).
   key and waits `wake_settle_ms`; a keyguard without a credential gets one dismissal under
   `dismiss`, or waits for a person under `wait`.
 - Workflow #515 NO-WAKE (`actingd-config` 53): the wake key above is sent only under
-  `screen_asleep` `wake`. Under `wait`, the default, a screen that is not awake gets nothing: the
-  run does not start, or ends before the input, with `device_asleep`, and the handset holds
+  `screen_asleep` `wake`. Under `wait`, the default, a screen that is not awake gets nothing: at
+  a run's start the run does not start (`device_asleep`), and the handset holds
   (`device_state:asleep`) until a sample reads its screen awake; no sample and no start gate reads
-  the two screen-timeout settings, so every input of a run is preceded by the screen check.
-  Changing the default moved no running instance: no production instance was a bound handset
-  when it changed.
+  the two screen-timeout settings. Before an input of a run nothing is sent to the handset: the
+  latest reading the Runtime keeps of the screen (the start gate's, or a later sample's, at most
+  `fact_ttl_ms` old; none or an older one counts as awake) decides, and one that found it not
+  awake ends the run `device_asleep` before the input. Changing the default moved no running
+  instance: no production instance was a bound handset when it changed.
 - On no power source below `battery_min_percent`, at or above `thermal_hold_at`, and (with
   `in_use_gate`) another application in front at a run's start, the handset holds; a thermal hold
   lifts only below `thermal_resume_below`, an in-use hold only at a sample after

@@ -257,9 +257,11 @@ device-state command. In order:
 Workflow #515 NO-WAKE: steps 2 and 4 are as written under `device_state.screen_asleep = wake`.
 Under `wait`, the default, a screen that is not awake gets nothing in step 2: the run does not
 start (`device_asleep`, warning, `planned_stop`), the handset holds (`device_state:asleep`) and the
-next sample that reads its screen awake lifts the hold; step 4 is not done, and every input of the
-run is preceded by the screen check, which ends the run `device_asleep` before the input when the
-screen went dark.
+next sample that reads its screen awake lifts the hold; step 4 is not done. The keepalive below
+then sends nothing to the handset: before each input it reads the latest reading the Runtime keeps
+of the screen (the start gate's, or a later sample's power read, at most
+`device_state.fact_ttl_ms` old; none or an older one counts as awake), and one that found the
+screen not awake ends the run `device_asleep` before the input.
 
 A read that fails or answers an unknown shape is `device_state_unreadable`. A refusal ends the
 run before its first step with its own code (not fatal), and no input reaches the device;

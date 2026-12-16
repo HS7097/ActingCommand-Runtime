@@ -27,14 +27,14 @@
 //! - **Keepalive.** Inside a run, an input that comes later than the screen-off timeout less
 //!   `device_state.keepalive_margin_ms` after the last one is preceded by the screen check (§7.2).
 //! - **No wake** (Workflow #515 NO-WAKE, `device_state.screen_asleep`). Under `wake` everything
-//!   above is as it was. Under `wait` (the default) the screen check sends nothing to a screen that
-//!   is not awake: it ends `device_asleep`, which holds the handset (`asleep`) as `device_locked`
-//!   holds it, at the start gate before any input and before an input of a run, which then ends
-//!   and sends nothing more; the next sample that reads the screen awake lifts the hold, as one
+//!   above is as it was. Under `wait` (the default) the start gate's screen check sends nothing to
+//!   a screen that is not awake: it ends `device_asleep`, which holds the handset (`asleep`) as
+//!   `device_locked` holds it; the next sample that reads the screen awake lifts the hold, as one
 //!   that reads no keyguard lifts `locked`. The two screen-timeout settings, read only for the
-//!   keepalive's wake, are read neither by a sample nor by the start gate. Without the timeout the
-//!   Runtime cannot tell when the screen may have gone off, so every input of a run is preceded by
-//!   the screen check.
+//!   keepalive's wake, are read neither by a sample nor by the start gate. Before an input of a
+//!   run nothing reaches the handset: the check reads the latest reading the machine keeps of the
+//!   screen (the start gate's, or a later sample's power read, at most `fact_ttl_ms` old), and one
+//!   that found it not awake ends the run `device_asleep` and holds the handset, no input sent.
 //! - **Never.** Nothing here changes a setting of the handset, presses the power key or enters a
 //!   credential (§7.7); no record names a device serial: a handset is its label
 //!   `handset:<alias>`.
@@ -143,6 +143,11 @@ struct Handset {
     /// Whether the last sample had a read that failed (`device_state_unreadable` is recorded
     /// once per failing streak).
     unreadable: bool,
+    /// Workflow #515 NO-WAKE: the latest reading of the screen, when it was taken and whether it
+    /// was awake: a sample's power read, or the start gate that passed (its screen check found
+    /// the screen awake). Kept in memory only; the check before an input under `wait` reads it
+    /// instead of the handset.
+    screen_read: Option<(u64, bool)>,
 }
 
 /// The level of a thermal status read on a handset.
@@ -209,6 +214,15 @@ impl Handset {
             screen_off_timeout_ms: None,
             last_interaction_ms: None,
             unreadable: false,
+            screen_read: None,
+        }
+    }
+
+    /// Workflow #515 NO-WAKE: the screen read awake (`awake`) or not at `at_ms`; a reading older
+    /// than the one kept (a sample whose pass began before a start gate passed) changes nothing.
+    fn screen_seen(&mut self, at_ms: u64, awake: bool) {
+        if self.screen_read.is_none_or(|(kept_ms, _)| at_ms >= kept_ms) {
+            self.screen_read = Some((at_ms, awake));
         }
     }
 
@@ -398,7 +412,11 @@ impl HoldMachine {
         {
             changes.extend(handset.set(false, HoldEntry::Locked));
         }
-        // Workflow #515 NO-WAKE: a person woke the handset.
+        // Workflow #515 NO-WAKE: the reading the check before an input reads under `wait`, and a
+        // person who woke the handset.
+        if let Some(screen) = sample.screen {
+            handset.screen_seen(now_ms, screen == ScreenState::Awake);
+        }
         if handset.holds.contains(&DeviceHold::Asleep)
             && sample
                 .screen
@@ -497,7 +515,8 @@ impl HoldMachine {
         handset.set(in_use, HoldEntry::InUse).into_iter().collect()
     }
 
-    /// The start gate passed at `now_ms`, having read the screen-off timeout (or not).
+    /// The start gate passed at `now_ms`, having read the screen-off timeout (or not). Workflow
+    /// #515 NO-WAKE: its screen check found the screen awake, the latest reading of it.
     pub(super) fn gate_passed(
         &mut self,
         instance_id: InstanceId,
@@ -507,6 +526,37 @@ impl HoldMachine {
         if let Some(handset) = self.handsets.get_mut(&instance_id) {
             handset.last_interaction_ms = Some(now_ms);
             handset.screen_off_timeout_ms = screen_off_timeout_ms;
+            handset.screen_seen(now_ms, true);
+        }
+    }
+
+    /// Workflow #515 NO-WAKE, the check before an input under `wait`: whether the latest reading
+    /// of the screen (a sample's, or the start gate's) found it not awake and is at most
+    /// `fresh_ms` old at `now_ms`. No reading, or an older one, counts as awake: the start gate
+    /// read the screen awake before the run's first step. Nothing reaches the handset.
+    pub(super) fn read_asleep(&self, instance_id: InstanceId, now_ms: u64, fresh_ms: u64) -> bool {
+        self.handsets
+            .get(&instance_id)
+            .and_then(|handset| handset.screen_read)
+            .is_some_and(|(at_ms, awake)| !awake && now_ms.saturating_sub(at_ms) <= fresh_ms)
+    }
+
+    /// Workflow #515 NO-WAKE: the check before an input under `wait` found the latest reading not
+    /// awake: `asleep` enters the hold.
+    pub(super) fn hold_asleep(&mut self, instance_id: InstanceId) -> Vec<HoldChange> {
+        self.handsets
+            .get_mut(&instance_id)
+            .and_then(|handset| handset.set(true, HoldEntry::Asleep))
+            .into_iter()
+            .collect()
+    }
+
+    /// Workflow #515 NO-WAKE, tests only: what a sample's power read at `now_ms` leaves of the
+    /// screen, without the rest of a sample.
+    #[cfg(test)]
+    pub(super) fn screen_seen(&mut self, instance_id: InstanceId, now_ms: u64, awake: bool) {
+        if let Some(handset) = self.handsets.get_mut(&instance_id) {
+            handset.screen_seen(now_ms, awake);
         }
     }
 
@@ -637,6 +687,30 @@ impl RuntimeHost {
         Ok(lock(&shared.device_states, DeviceStateLocation::Read)?
             .machine
             .times(instance_id))
+    }
+
+    /// Workflow #515 NO-WAKE: a call, for a capture hook inside a run, that leaves in the machine
+    /// what a sample's power read of the handset `instance_id` at that moment (`awake` or not)
+    /// leaves, without reading the handset.
+    pub(crate) fn device_state_screen_seen_for_test(
+        &self,
+        instance_id: InstanceId,
+        awake: bool,
+    ) -> RuntimeHostResult<Box<dyn FnOnce() + Send>> {
+        let shared = Arc::clone(self.shared.as_ref().ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeHostClosed,
+                DeviceStateLocation::Read,
+                RuntimeErrorCode::RuntimeUnavailable,
+            )
+        })?);
+        Ok(Box::new(move || {
+            let now_ms = shared.monotonic_ms().expect("the Runtime clock");
+            lock(&shared.device_states, DeviceStateLocation::Apply)
+                .expect("the device-state machine")
+                .machine
+                .screen_seen(instance_id, now_ms, awake);
+        }))
     }
 }
 
@@ -1566,9 +1640,12 @@ impl HostShared {
     /// run with its code, before the input. Any other instance, and an input within the time,
     /// pass untouched. Workflow #437 AG-1 (the coordinator's ruling 2): the input is the last
     /// interaction of the device's other members too, and the check's `locked` theirs as well.
-    /// Workflow #515 NO-WAKE: under `device_state.screen_asleep` `wait` the timeout is not read,
-    /// so every input is preceded by the check, which sends nothing to a screen that is not awake:
-    /// the run ends `device_asleep` before the input, and the handset holds `asleep`.
+    /// Workflow #515 NO-WAKE: all of this under `device_state.screen_asleep` `wake`. Under `wait`
+    /// nothing reaches the handset here: the check reads only the latest reading the machine keeps
+    /// of the screen (the start gate's, or a later sample's power read, at most
+    /// `device_state.fact_ttl_ms` old), and one that found it not awake ends the run
+    /// `device_asleep` before the input, the handset (and the device's other members) holding
+    /// `asleep`.
     pub(super) fn device_state_keepalive(
         &self,
         instance_id: InstanceId,
@@ -1585,7 +1662,7 @@ impl HostShared {
         let config = self.device_state_config().map_err(run_failure)?;
         let others = self.device_state_others(instance_id).map_err(run_failure)?;
         let now_ms = self.monotonic_ms().map_err(run_failure)?;
-        let due = {
+        let (due, asleep) = {
             let mut states =
                 lock(&self.device_states, DeviceStateLocation::Apply).map_err(run_failure)?;
             let due = states
@@ -1594,20 +1671,57 @@ impl HostShared {
             for (member, _) in &others {
                 states.machine.interacted(*member, now_ms);
             }
-            due
+            let asleep = config.screen_asleep == AsleepScreenAction::Wait
+                && states
+                    .machine
+                    .read_asleep(instance_id, now_ms, config.fact_ttl_ms);
+            (due, asleep)
         };
-        // Workflow #515 NO-WAKE: under `wait` no timeout is read, so every input is checked.
-        if !due && config.screen_asleep == AsleepScreenAction::Wake {
-            return Ok(());
+        match config.screen_asleep {
+            AsleepScreenAction::Wake if due => self.checked_screen(
+                instance_id,
+                instance_alias,
+                token,
+                connection_id,
+                &config,
+                DeviceStateLocation::Keepalive,
+            ),
+            AsleepScreenAction::Wait if asleep => {
+                self.asleep_before_input(instance_id, instance_alias, &others)
+            }
+            AsleepScreenAction::Wake | AsleepScreenAction::Wait => Ok(()),
         }
-        self.checked_screen(
-            instance_id,
-            instance_alias,
-            token,
-            connection_id,
-            &config,
+    }
+
+    /// Workflow #515 NO-WAKE: the check before an input under `wait` found the latest reading of
+    /// the screen not awake: `asleep` holds the handset and the device's other members (each of
+    /// them recording its own `device_asleep`), and the run ends `device_asleep` before the input.
+    fn asleep_before_input(
+        &self,
+        instance_id: InstanceId,
+        instance_alias: &str,
+        others: &[(InstanceId, String)],
+    ) -> Result<(), RequestFailure> {
+        let (changes, member_changes) = {
+            let mut states =
+                lock(&self.device_states, DeviceStateLocation::Apply).map_err(run_failure)?;
+            let changes = states.machine.hold_asleep(instance_id);
+            let member_changes = others
+                .iter()
+                .map(|(member, alias)| {
+                    (*member, alias.clone(), states.machine.hold_asleep(*member))
+                })
+                .collect::<Vec<_>>();
+            (changes, member_changes)
+        };
+        self.apply_hold_changes(instance_id, instance_alias, &changes, false)
+            .map_err(run_failure)?;
+        self.apply_member_changes(&member_changes)
+            .map_err(run_failure)?;
+        Err(device_state_failure(
+            Outcome::new(DeviceStateCode::DeviceAsleep).device_label(handset_label(instance_alias)),
             DeviceStateLocation::Keepalive,
-        )
+        ))
     }
 }
 

@@ -652,35 +652,27 @@ fn no_wake_t1_a_dark_screen_holds_the_run_until_a_sample_reads_it_awake() {
     run.close();
 }
 
-// Workflow #515 NO-WAKE, the check before an input under `wait`: no screen-off timeout is read, so
-// every input of a run is preceded by the screen check. A screen that went dark after the start
-// gate ends the run `device_asleep` before its first input: no wake key, no input after it, no
-// screen-timeout setting read, and the handset holds `asleep` until a sample reads it awake. A
-// run then completes, each input preceded by a power read.
+// Workflow #515 NO-WAKE, the check before an input under `wait`: nothing reaches the handset; the
+// check reads only the latest reading the machine keeps of the screen. A sample's reading of a
+// dark screen taken in the run, after the start gate (left here by the run's first capture), ends
+// the run `device_asleep` before its first input: no command beyond the start gate's reads, no
+// input, and the handset holds `asleep` until a sample reads it awake. A run then completes with
+// one power read, the start gate's, however many inputs it sends, and no screen-timeout setting
+// is read.
 #[test]
 fn no_wake_t2_a_screen_that_goes_dark_in_a_run_ends_it_before_the_next_input() {
     let run = handset_host(&json!({}));
-    // The start gate's power read finds the screen awake, every later one dark.
-    run.handset.script(|state| {
-        state.screen = "Asleep";
-        state.awake_power_reads = 1;
-    });
+    let read_dark = run
+        .host
+        .device_state_screen_seen_for_test(run.handset_id, false)
+        .expect("the device-state machine");
+    *run.state.capture_hook.lock().expect("capture hook") = Some(read_dark);
     let refused = assert_refused(&run.run_handset(), DeviceStateCode::DeviceAsleep);
     assert_eq!(
         outcome_str(&refused, "device_label"),
         Some(label().as_str())
     );
-    let times = run
-        .host
-        .device_state_times_for_test(run.handset_id)
-        .expect("the machine")
-        .expect("the handset");
-    assert!(times.last_interaction_ms.is_some(), "the start gate passed");
-    assert_eq!(
-        run.power_reads(),
-        2,
-        "the start gate's and the check's before the first input"
-    );
+    assert_eq!(run.power_reads(), 1, "the start gate's read alone");
     assert_eq!(run.inputs(), 0, "no input after the check");
     assert!(run.handset.actions().is_empty(), "nothing is sent");
     assert_eq!(
@@ -688,16 +680,16 @@ fn no_wake_t2_a_screen_that_goes_dark_in_a_run_ends_it_before_the_next_input() {
         (false, "device_state:asleep".to_owned())
     );
 
-    run.handset.script(|state| state.screen = "Awake");
+    // The handset's screen is awake: the next sample lifts the hold.
     run.host.device_state_sample_for_test().expect("a sample");
     assert!(last_availability(&run.events(), POLICY_INSTANCE_ALIAS).0);
     let (reads, inputs) = (run.power_reads(), run.inputs());
     assert_completed(&run.run_handset());
-    let inputs = run.inputs() - inputs;
-    assert!(inputs > 0, "the run sent its inputs");
-    assert!(
-        run.power_reads() - reads > inputs,
-        "the start gate's power read and one before each input"
+    assert!(run.inputs() > inputs, "the run sent its inputs");
+    assert_eq!(
+        run.power_reads() - reads,
+        1,
+        "the start gate's read alone, none before an input"
     );
     assert!(run.handset.actions().is_empty(), "nothing is sent");
     assert_eq!(run.settings_reads(), 0, "no screen-timeout setting is read");

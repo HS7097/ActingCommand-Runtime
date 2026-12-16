@@ -428,3 +428,53 @@ fn no_wake_an_asleep_handset_holds_until_a_sample_reads_the_screen_awake() {
     );
     assert_eq!(machine.hold(handset), None);
 }
+
+// Workflow #515 NO-WAKE, the check before an input under `wait`: it reads only the latest reading
+// of the screen the machine keeps. No reading yet, or a start gate that passed (its check found
+// the screen awake), is awake; a later sample that read the screen dark is not, while it is at
+// most the given age, and counts as awake once older; a newer reading replaces it, an older one
+// (a sample whose pass began before the gate passed) does not. `asleep` then enters the hold.
+#[test]
+fn no_wake_the_check_before_an_input_reads_the_latest_screen_reading_only() {
+    const FRESH_MS: u64 = 180_000;
+    let config = defaults();
+    let handset = instance();
+    let mut machine = machine(handset, &config);
+    assert!(!machine.read_asleep(handset, 0, FRESH_MS), "no reading yet");
+
+    machine.gate_passed(handset, 1_000, None);
+    assert!(
+        !machine.read_asleep(handset, 2_000, FRESH_MS),
+        "the gate read it awake"
+    );
+    let dark = Sample {
+        screen: Some(ScreenState::Asleep),
+        ..Sample::default()
+    };
+    let (changes, _) = machine.on_sample(handset, 3_000, &config, &dark, false);
+    assert!(changes.is_empty(), "a sample enters no hold");
+    assert!(machine.read_asleep(handset, 4_000, FRESH_MS));
+    assert!(machine.read_asleep(handset, 3_000 + FRESH_MS, FRESH_MS));
+    assert!(
+        !machine.read_asleep(handset, 3_001 + FRESH_MS, FRESH_MS),
+        "too old a reading counts as awake"
+    );
+    // A sample whose power read failed leaves the reading as it is.
+    machine.on_sample(handset, 5_000, &config, &Sample::default(), true);
+    assert!(machine.read_asleep(handset, 6_000, FRESH_MS));
+
+    // A reading older than the kept one changes nothing; a newer one replaces it.
+    machine.screen_seen(handset, 2_500, true);
+    assert!(machine.read_asleep(handset, 6_000, FRESH_MS));
+    machine.gate_passed(handset, 7_000, None);
+    assert!(!machine.read_asleep(handset, 8_000, FRESH_MS));
+    machine.screen_seen(handset, 9_000, false);
+    assert!(machine.read_asleep(handset, 10_000, FRESH_MS));
+
+    assert_eq!(
+        machine.hold_asleep(handset),
+        [HoldChange::Entered(HoldEntry::Asleep)]
+    );
+    assert_eq!(machine.hold(handset), Some(DeviceHold::Asleep));
+    assert!(machine.hold_asleep(handset).is_empty(), "held already");
+}
