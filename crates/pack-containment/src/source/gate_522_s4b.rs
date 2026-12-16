@@ -334,13 +334,18 @@ fn s4b_the_source_gate_refuses_any_other_word_and_the_member_where_this_slice_ta
         at("/control_points/0/display_anchor", "unknown_field")
     );
 
+    // A page's `required` names at least one template target (`parse_pack_loading` answers
+    // `loading_page_invalid` otherwise), so the copy declares a spinner beside the probe.
     let copy = |probe: Value| {
         let copy = json!({
             "schema_version": "actingcommand.pack-loading.v1",
             "coordinate_space": {"width": 64, "height": 24},
             "max_ms": 30000,
+            "anchors": [{"id": "loading/spinner", "template": "loading/spinner.png",
+                         "region": rect(0, 8, 8, 8), "threshold": 0.8}],
             "color_probes": [probe],
-            "pages": [{"id": "transition", "required": ["loading/backdrop"]}]
+            "pages": [{"id": "transition",
+                       "required": ["loading/spinner", "loading/backdrop"]}]
         });
         let bytes = serde_json::to_vec(&copy).expect("the copy's JSON");
         let copy = actingcommand_contract::parse_pack_loading(&bytes).expect("a loading copy");
