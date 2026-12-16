@@ -580,7 +580,7 @@ fn acipb_wire_8_a_frame_is_one_command_its_geometry_the_headers() {
         Some(CaptureFrameTransform::Identity)
     );
     let observed = capture
-        .observe_geometry(std::time::Instant::now())
+        .observe_geometry(samples::unreached_deadline())
         .expect("the display's geometry");
     assert_eq!(observed, frame.geometry);
     assert_eq!(launcher.launches(), 1);
