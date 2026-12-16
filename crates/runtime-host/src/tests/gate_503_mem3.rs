@@ -328,7 +328,7 @@ fn hold_claim_granted(host: &RuntimeHost) -> (mpsc::Receiver<()>, mpsc::Sender<(
     (at_rx, go_tx)
 }
 
-/// One `ConfigureSettings` of `key` to `value`, as `actingctl config set` sends it; completed.
+/// One `ConfigureSettings` of `key` to `value`, as the Lab's `config set` sends it; completed.
 fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
     let receipt = send(
         host,

@@ -155,7 +155,8 @@ pub(crate) static UNDO_FLAGS: FlagLists = FlagLists {
 /// ([`planned`]).
 pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result<Answer, Outcome> {
     let flags = Flags::parse_by(words, &UNDO_FLAGS)?;
-    // Workflow #463 S3-18: `actingctl install undo` keeps its face: `--plan` is unknown to it.
+    // Workflow #463 S3-18: the installer's own face (`actingctl install undo`'s until Workflow #434
+    // LAB-7) keeps its words: `--plan` is unknown to it.
     let plan_only = flags.switch(PLAN_FLAG);
     if plan_only && !face.rescue() {
         return Err(cli_line::usage_invalid(

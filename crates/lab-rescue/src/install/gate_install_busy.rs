@@ -193,7 +193,7 @@ fn caveats(answer: &super::Answer) -> Vec<String> {
         .collect()
 }
 
-/// `release-hold` of `reason` on `root`, as `actingctl install` runs it.
+/// `release-hold` of `reason` on `root`, as the installer's own face runs it.
 fn release_hold(host: &FakeHost, root: &Path, reason: &str) -> super::Answer {
     run(
         host,

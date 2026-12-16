@@ -152,7 +152,7 @@ fn mem4_host(
     .expect("runtime host")
 }
 
-/// One `ConfigureSettings` of `key` to `value`, as `actingctl config set` sends it; completed.
+/// One `ConfigureSettings` of `key` to `value`, as the Lab's `config set` sends it; completed.
 fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
     let receipt = send(
         host,
@@ -738,7 +738,7 @@ fn mem4_7_either_key_0_leaves_the_gate_and_its_records_as_they_were() {
 }
 
 // The share's keys are read at every tick of the waiting claim: B, held by A's share at 20 GiB,
-// goes on at its next tick once an instruction, as `actingctl config set` sends it, sets
+// goes on at its next tick once an instruction, as the Lab's `config set` sends it, sets
 // `start_ramp_reserve_bytes` to 0, its ready line naming the reserve alone.
 #[test]
 fn mem4_8_an_instruction_sets_the_share_at_the_next_tick() {

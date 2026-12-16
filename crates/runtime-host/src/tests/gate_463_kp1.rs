@@ -148,8 +148,8 @@ fn table_without_key() -> EmulatorCapabilityProfile {
     .expect("a capability table")
 }
 
-// The run, sent as `actingctl task-run` sends it, on the device instance whose table says its input
-// sends no key: it ends Failed with the code, its receipt and its failed terminal naming `back`
+// The run, sent as the Lab's `run start` sends it, on the device instance whose table says its
+// input sends no key: it ends Failed with the code, its receipt and its failed terminal naming `back`
 // (`pack_operation_id`). The device took no input, and the ledger holds no input record (intent,
 // commit or failure) and no effect intent of the run.
 #[test]
