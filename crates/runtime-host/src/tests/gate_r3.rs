@@ -30,7 +30,8 @@ use super::*;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, ConfigParameterSource, ConfigSettingChange, FactScalar, FactValue,
-    RuntimeConfigManifest, RuntimeFactScope, RuntimeLifecyclePhase, config_parameters_fact_key,
+    RuntimeConfigManifest, RuntimeFactScope, RuntimeLifecyclePhase, config_parameter_fact_section,
+    config_parameters_fact_key,
 };
 use actingcommand_host_metrics::NetworkConnectivity;
 use actingcommand_runtime_config::{
@@ -160,11 +161,12 @@ fn fact_rows(host: &RuntimeHost, key: &str) -> Option<Vec<BTreeMap<String, FactS
         })
 }
 
-/// The `config.parameters.instance` row of `key`: its value, source and whether it is settable;
-/// none when the section has no row of the key.
+/// The row of `key` in its instance's `config.parameters.instance.<instance id>` (Workflow #515
+/// INSTANCE-FACTS): its value, source and whether it is settable; none when the fact has no row of
+/// the key.
 fn instance_row(host: &RuntimeHost, key: &str) -> Option<(FactScalar, String, bool)> {
-    let rows = fact_rows(host, &config_parameters_fact_key("instance"))
-        .expect("config.parameters.instance");
+    let fact_key = config_parameters_fact_key(config_parameter_fact_section(key));
+    let rows = fact_rows(host, &fact_key).unwrap_or_else(|| panic!("{fact_key}"));
     rows.into_iter()
         .find(|row| row.get("key") == Some(&FactScalar::String(key.to_owned())))
         .map(|row| {

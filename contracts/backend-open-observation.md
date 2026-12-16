@@ -165,7 +165,7 @@ reads such an event.
 `ConfigureSettings` that switched an instance's touch and capture backends
 ([runtime-config.md](runtime-config.md), "Switching an instance's backends") records one
 `runtime.lifecycle_observed` with the action `device.backend_switched`, after
-`host.config_overrides` and `config.parameters.instance` and before the command's
+`host.config_overrides` and the instance's `config.parameters.instance.<instance id>` and before the command's
 `command.validated`, only when the switch committed:
 
 ```text

@@ -4,8 +4,9 @@
 // §9.3, "Taking an application over"): the rows `takeover` and `handback`, served by the CLI
 // module's code (`lab_ops::core_ops`) on the runtime client's scripted Runtime (loopback, a
 // temporary state root). Each scripted status carries the moment the Runtime's clock sampled it,
-// as the Runtime's status does: a later status is the clock moved on. The facts read answers
-// `config.parameters.instance` with the device group rows of the configuration in effect. The
+// as the Runtime's status does: a later status is the clock moved on. The facts read answers each
+// application's own `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS) with
+// the device group row of the configuration in effect. The
 // Runtime's own lift of a hold at its deadline is PAUSE-EXPIRY's and tested there (runtime-host,
 // `gate_pause_expiry`); here the requests carry the deadline, and a status sampled at it shows the
 // holds gone. Every request frame of every connection is written down in order. No device, no
@@ -63,7 +64,7 @@ use actingcommand_contract::{
     RuntimeRequest, RuntimeResult, RuntimeStateSource, SchedulingDrainSummary,
     SchedulingPauseExpectation, SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
     SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck, SchedulingResumeTouchCheck,
-    config_parameters_fact_key,
+    config_instance_parameters_fact_key,
 };
 use actingcommand_lab_ops::core_ops::{self, Caller};
 use actingcommand_lab_ops::front::{Connection, Front};
@@ -220,9 +221,10 @@ fn status_at(
     }
 }
 
-/// The answer to a read of the Runtime's facts: `config.parameters.instance` with one
-/// `instance.<instance id>.device_group` row for each of `apps` that names a group, by prefix or
-/// whole as asked.
+/// The answer to a read of the Runtime's facts: for each of `apps` its own
+/// `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS), holding its
+/// `instance.<instance id>.device_group` row when it names a group and no row otherwise, by prefix
+/// or whole as asked.
 fn configuration(
     apps: Vec<App>,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
@@ -230,25 +232,43 @@ fn configuration(
         let RuntimeOperation::RuntimeFactSnapshot { key_prefixes } = request.operation() else {
             panic!("a read of the Runtime's facts: {:?}", request.operation());
         };
-        let rows = apps
+        let records = apps
             .iter()
-            .filter_map(|app| {
-                app.group.map(|group| {
-                    BTreeMap::from([
-                        (
-                            "key".to_owned(),
-                            FactScalar::String(format!("instance.{}.device_group", app.id_text())),
-                        ),
-                        ("value".to_owned(), FactScalar::String(group.to_owned())),
-                        (
-                            "source".to_owned(),
-                            FactScalar::String(ConfigParameterSource::Explicit.as_str().to_owned()),
-                        ),
-                        ("settable".to_owned(), FactScalar::Boolean(false)),
-                    ])
-                })
+            .map(|app| {
+                let rows = app
+                    .group
+                    .map(|group| {
+                        BTreeMap::from([
+                            (
+                                "key".to_owned(),
+                                FactScalar::String(format!(
+                                    "instance.{}.device_group",
+                                    app.id_text()
+                                )),
+                            ),
+                            ("value".to_owned(), FactScalar::String(group.to_owned())),
+                            (
+                                "source".to_owned(),
+                                FactScalar::String(
+                                    ConfigParameterSource::Explicit.as_str().to_owned(),
+                                ),
+                            ),
+                            ("settable".to_owned(), FactScalar::Boolean(false)),
+                        ])
+                    })
+                    .into_iter()
+                    .collect();
+                RuntimeFactRecord {
+                    scope: RuntimeFactScope::Runtime,
+                    key: config_instance_parameters_fact_key(&app.id_text()),
+                    value: FactValue::RecordList(rows),
+                    observed_at_unix_ms: 1,
+                    source: OriginModule::Runtime,
+                    ttl_ms: None,
+                }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let total = u32::try_from(records.len()).expect("a few records");
         let snapshot = RuntimeFactSnapshot {
             schema_version: RUNTIME_FACT_SCHEMA_VERSION.to_owned(),
             ledger_position: 9,
@@ -256,21 +276,14 @@ fn configuration(
             snapshot_id: 9,
             part: 1,
             parts: 1,
-            records: vec![RuntimeFactRecord {
-                scope: RuntimeFactScope::Runtime,
-                key: config_parameters_fact_key("instance"),
-                value: FactValue::RecordList(rows),
-                observed_at_unix_ms: 1,
-                source: OriginModule::Runtime,
-                ttl_ms: None,
-            }],
+            records,
         };
         ScriptedAnswer::completed(
             request,
             RuntimeResult::RuntimeFactSnapshot {
                 snapshot,
                 config_version: Some(4),
-                records_total: key_prefixes.as_ref().map(|_| 1),
+                records_total: key_prefixes.as_ref().map(|_| total),
             },
         )
     }

@@ -17,7 +17,8 @@
 //!   the closed session is pressed on; a frame reference a client still holds from it is refused
 //!   `input_frame_unavailable` by the Runtime.
 //! - The instance listing's `runtime_backends` column: the backends in effect as the Runtime
-//!   reports them (`config.parameters.instance`), never the Lab file's.
+//!   reports them (each instance's own `config.parameters.instance.<instance id>`, Workflow #515
+//!   INSTANCE-FACTS), never the Lab file's.
 //! - #479 TPL-LIVE: the template allowance in effect for an instance, read from the Runtime the
 //!   same way ([`instance_templates`]), which the Lab's live forms that judge templates on the
 //!   Runtime's frames themselves judge under. Workflow #392 DA-2b-C1b: with it, from the same
@@ -30,7 +31,7 @@ use crate::state_roots::runtime_state_root;
 use crate::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions, runtime_slice_cli};
 use actingcommand_contract::{
     CONFIG_PARAMETERS_FACT_PREFIX, ConfigSettingChange, FactScalar, FactValue, InstanceId,
-    RuntimeFactScope, config_parameters_fact_key,
+    RuntimeFactScope, config_instance_parameters_fact_key,
 };
 use actingcommand_lab_ops::runtime_facts;
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, RuntimeFactRead};
@@ -250,7 +251,7 @@ fn refusal(alias: &str, error: RuntimeClientError) -> CliError {
 /// allowance in effect for the Runtime instance `alias`, which a Lab form that captures its frames
 /// through the Runtime and judges templates on them itself judges under: `Status` names the
 /// instance's registry id and `RuntimeFactSnapshot` its configuration in effect
-/// (`config.parameters.instance`), read by the configuration's own reading
+/// (its own `config.parameters.instance.<instance id>`), read by the configuration's own reading
 /// (`actingcommand_lab::instance_template_allowance`), so that it is the value the Runtime
 /// prepares the instance's runs and observations with. Two general reads on the Lab channel, which
 /// record nothing. It is never read as none when it cannot be read: a Runtime that does not answer
@@ -551,25 +552,26 @@ fn read_runtime_backends() -> CliOutcome<RuntimeBackends> {
         config_version,
         ..
     } = configuration_in_effect(&client).map_err(runtime_slice_cli::map_runtime_error)?;
-    let section = config_parameters_fact_key("instance");
-    let rows: Vec<&BTreeMap<String, FactScalar>> = match snapshot
-        .records
-        .iter()
-        .find(|record| record.scope == RuntimeFactScope::Runtime && record.key == section)
-    {
-        None => Vec::new(),
-        Some(record) => match &record.value {
-            FactValue::RecordList(rows) => rows.iter().collect(),
-            _ => {
-                return Err(CliError::device(format!(
-                    "the Runtime's {section} is not a record list"
-                )));
-            }
-        },
-    };
     let mut instances = BTreeMap::new();
     for registered in status.instances() {
         let instance_id = instance_id_text(&registered.instance_id())?;
+        // Workflow #515 INSTANCE-FACTS: the instance's own record of its parameters.
+        let section = config_instance_parameters_fact_key(&instance_id);
+        let rows: Vec<&BTreeMap<String, FactScalar>> = match snapshot
+            .records
+            .iter()
+            .find(|record| record.scope == RuntimeFactScope::Runtime && record.key == section)
+        {
+            None => Vec::new(),
+            Some(record) => match &record.value {
+                FactValue::RecordList(rows) => rows.iter().collect(),
+                _ => {
+                    return Err(CliError::device(format!(
+                        "the Runtime's {section} is not a record list"
+                    )));
+                }
+            },
+        };
         let mut members = Map::new();
         for member in [TOUCH_MEMBER, CAPTURE_MEMBER] {
             let key = backend_key(&instance_id, member);

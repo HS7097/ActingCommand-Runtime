@@ -47,7 +47,7 @@ use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
     CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
     ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung,
-    RuntimeConfigManifest, config_parameter_section,
+    RuntimeConfigManifest, config_parameter_fact_section, config_parameter_section,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -384,13 +384,23 @@ impl Setting {
 }
 
 /// What one `ConfigureSettings` leads to: the configuration afterwards, each changed key as it
-/// is in effect afterwards (the receipt, §5.6) and the sections whose `config.parameters.<section>`
-/// fact changes.
+/// is in effect afterwards (the receipt, §5.6), the sections it checked whole (§5.3) and (Workflow
+/// #515 INSTANCE-FACTS) the fact sections whose `config.parameters.<fact section>` fact it records
+/// again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedSettings {
     pub config: EffectiveConfig,
     pub settings: Vec<ConfiguredSetting>,
+    /// The sections whose whole-section checks the change passed: each changed key's section
+    /// (`config_parameter_section`, `instance` for every per-instance key) and the section of each
+    /// key whose default is a changed key.
     pub sections: BTreeSet<String>,
+    /// Workflow #515 INSTANCE-FACTS: the fact sections (`config_parameter_fact_section`) whose
+    /// fact the change records again: each changed key's (one instance's own for a per-instance
+    /// key, so a change of one instance's key records that instance's fact alone), and for a
+    /// changed key that is the default of a per-instance key the fact of every instance that has
+    /// that key, an exact key's otherwise.
+    pub fact_sections: BTreeSet<String>,
 }
 
 /// One instruction value a start did not restore as it was (§5.7): `config_override_superseded`,
@@ -1104,6 +1114,7 @@ impl EffectiveConfig {
         let mut next = self.clone();
         let mut seen = BTreeSet::new();
         let mut sections = BTreeSet::new();
+        let mut fact_sections = BTreeSet::new();
         for change in changes {
             if !seen.insert(change.key.as_str()) {
                 return Err(ConfigFailure::invalid_value(
@@ -1143,13 +1154,29 @@ impl EffectiveConfig {
                 }
             };
             sections.insert(config_parameter_section(&change.key).to_owned());
+            fact_sections.insert(config_parameter_fact_section(&change.key).to_owned());
             // A key whose default is the changed one changes with it (§5.5 `section:`).
             for row in rows() {
                 if matches!(row.default, DefaultSource::Section(key) if key == change.key) {
-                    sections.insert(match row.name {
-                        KeyName::PerInstance(_) => INSTANCE_SECTION.to_owned(),
-                        KeyName::Exact(name) => config_parameter_section(name).to_owned(),
-                    });
+                    match row.name {
+                        KeyName::PerInstance(_) => {
+                            sections.insert(INSTANCE_SECTION.to_owned());
+                            // Workflow #515 INSTANCE-FACTS: the key falls to every instance, so
+                            // the fact of every instance that has it is recorded again.
+                            fact_sections.extend(
+                                next.settings
+                                    .iter()
+                                    .filter(|setting| setting.row.name == row.name)
+                                    .map(|setting| {
+                                        config_parameter_fact_section(&setting.key).to_owned()
+                                    }),
+                            );
+                        }
+                        KeyName::Exact(name) => {
+                            sections.insert(config_parameter_section(name).to_owned());
+                            fact_sections.insert(config_parameter_fact_section(name).to_owned());
+                        }
+                    }
                 }
             }
         }
@@ -1194,6 +1221,7 @@ impl EffectiveConfig {
             config: next,
             settings,
             sections,
+            fact_sections,
         })
     }
 

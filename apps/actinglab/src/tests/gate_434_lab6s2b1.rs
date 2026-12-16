@@ -50,7 +50,7 @@ use actingcommand_contract::{
     EventActor, EventPayload, EventQuery, EventSource, EventType, FactScalar, FactValue,
     OriginModule, ProjectedEvent, ProjectionPayload, ProjectionProfile, RuntimeConfigManifest,
     RuntimeControlPlaneStatus, RuntimeOperation, RuntimeRequest, RuntimeResult,
-    SchedulingPauseScope, config_parameter_section, config_parameters_fact_key,
+    SchedulingPauseScope, config_parameter_fact_section, config_parameters_fact_key,
 };
 use actingcommand_lab_ops::core_ops::{self, Caller};
 use actingcommand_lab_ops::front::{self, Connection, Front};
@@ -550,7 +550,7 @@ fn lab7_config_set_of_an_unknown_key_is_refused_whole() {
         .expect("the runtime fact snapshot");
     drop(reader);
     drop(state_root);
-    let section = config_parameters_fact_key(config_parameter_section(&cooldown));
+    let section = config_parameters_fact_key(config_parameter_fact_section(&cooldown));
     let Some(FactValue::RecordList(rows)) = snapshot
         .records
         .iter()

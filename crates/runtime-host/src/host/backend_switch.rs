@@ -23,7 +23,7 @@
 //!   backends (`ExecutionKernel::switch_instance_backends`, the registration's own checks), and a
 //!   connection preparation opens and self-checks them on the switch's key
 //!   (`PreparationPurpose::Switch`: its failure starts no ladder). Passed, the settings commit
-//!   under the gate (`host.config_overrides`, `config.parameters.instance`,
+//!   under the gate (`host.config_overrides`, `config.parameters.instance.<instance id>`,
 //!   `device.backend_switched`, `command.validated`). Failed, or refused by the ledger: the
 //!   candidate session closes, the registration takes the previous backends and they are
 //!   prepared again (that preparation may start a ladder); the request is refused
@@ -458,8 +458,8 @@ impl HostShared {
     /// The settings commit of a switch whose candidate passed (design HS-M §3.2 step 4): under
     /// the gate the changes apply again over the configuration in effect now (no version is
     /// compared; the instance's backend keys change only under the switch's claim), then
-    /// `host.config_overrides`, `config.parameters.instance`, `device.backend_switched` and
-    /// `command.validated` are recorded and the values take effect.
+    /// `host.config_overrides`, the instance's `config.parameters.instance.<instance id>`,
+    /// `device.backend_switched` and `command.validated` are recorded and the values take effect.
     fn commit_switch(
         &self,
         changes: &[ConfigSettingChange],

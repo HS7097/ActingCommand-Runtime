@@ -420,6 +420,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   request member `PauseScheduling.expires_at_unix_ms`, which only a tool's instance hold with a
 ///   deadline sends (a request without it is byte for byte that of 27), and the status member
 ///   `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui`, so [18, 28].
+///   Workflow #515 INSTANCE-FACTS raises `max` to 29: each instance's parameter rows are a runtime
+///   fact of their own, `config.parameters.instance.<instance id>`, in place of the one
+///   `config.parameters.instance` (recorded empty at the first start), the rows themselves as they
+///   were; no request or answer shape changes, so `min` stays: [18, 29].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -432,7 +436,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 15]),
     ("package", [3, 49]),
-    ("runtime-client", [18, 28]),
+    ("runtime-client", [18, 29]),
     ("runtime-outcomes", [1, 1]),
 ];
 

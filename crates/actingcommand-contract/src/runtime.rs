@@ -175,7 +175,11 @@ pub use pool_view::*;
 // a deadline sends (a request without it is byte for byte that of 27), and the status member
 // `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui` (nor one that
 // came `via` the UI), so the console gets every answer as before; `min` stays 18, declared
-// [18, 28].
+// [18, 28]. Revision 29 (Workflow #515 INSTANCE-FACTS): each instance's parameter rows are the
+// runtime fact `config.parameters.instance.<instance id>` of their own (`runtime_fact.rs`), in
+// place of the one `config.parameters.instance`, which a reader of 28 or lower reads and finds
+// empty; the rows and every request and answer shape are as before; `min` stays 18, declared
+// [18, 29].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";

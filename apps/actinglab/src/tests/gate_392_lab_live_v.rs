@@ -20,7 +20,8 @@
 // - `lab_live_v3_the_variants_are_read_as_the_runtime_holds_them`: the reading takes a fact without
 //   the instance's row (as a Runtime that does not know the key, before `actingd-config` 47, holds
 //   none) as none, and the row's names in order; it refuses, never reading them as none, a
-//   `config.parameters.instance` that is no record list, a row that does not read back, a value
+//   fact of the instance (`config.parameters.instance.<instance id>`, Workflow #515
+//   INSTANCE-FACTS) that is no record list, a row that does not read back, a value
 //   that is no list, an empty list, a name that breaks the rule and a name written twice.
 // A Runtime host runs in the test over one fake instance whose 64 x 16 frames show the entry page's
 // marker (page A's once it was tapped), a button and the patterned badge of TPL-LIVE's gate with
@@ -32,7 +33,7 @@ use super::*;
 use actingcommand_contract::{
     ApplicationLifecycleAction, BackendOpenEntry, ConfigParameter, ConfigParameterSource,
     ConfigSettingChange, FactScalar, FactValue, FencedWrite, OriginModule, RuntimeConfigManifest,
-    RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot, config_parameters_fact_key,
+    RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot, config_instance_parameters_fact_key,
 };
 use actingcommand_device::{
     CaptureBackendName, DeviceCloseAuthority, DeviceResourceCloseOutcome, Frame, OpenedBackend,
@@ -808,11 +809,12 @@ fn snapshot(records: Vec<RuntimeFactRecord>) -> RuntimeFactSnapshot {
     }
 }
 
-/// The Runtime's `config.parameters.instance` holding `rows`.
-fn instance_section(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
+/// The Runtime's fact of the instance whose registry id is `id`,
+/// `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS), holding `rows`.
+fn instance_section(id: &str, rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
     RuntimeFactRecord {
         scope: RuntimeFactScope::Runtime,
-        key: config_parameters_fact_key("instance"),
+        key: config_instance_parameters_fact_key(id),
         value: FactValue::RecordList(rows),
         observed_at_unix_ms: 1,
         source: OriginModule::Runtime,
@@ -820,7 +822,8 @@ fn instance_section(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecor
     }
 }
 
-/// One row of `config.parameters.instance`: `key` set by an instruction at `value`.
+/// One row of an instance's `config.parameters.instance.<instance id>`: `key` set by an
+/// instruction at `value`.
 fn parameter_row(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
     BTreeMap::from([
         ("key".to_owned(), FactScalar::String(key.to_owned())),
@@ -846,10 +849,13 @@ fn read(
 
 /// A row of [`INSTANCE`]'s variants holding the JSON text `text`, as the Runtime records a list.
 fn variants_row(text: &str) -> RuntimeFactRecord {
-    instance_section(vec![parameter_row(
-        &format!("instance.{INSTANCE}.execution.template_variants"),
-        FactScalar::String(text.to_owned()),
-    )])
+    instance_section(
+        INSTANCE,
+        vec![parameter_row(
+            &format!("instance.{INSTANCE}.execution.template_variants"),
+            FactScalar::String(text.to_owned()),
+        )],
+    )
 }
 
 #[test]
@@ -858,15 +864,23 @@ fn lab_live_v3_the_variants_are_read_as_the_runtime_holds_them() {
     let other = format!("instance.{OTHER_INSTANCE}.execution.template_variants");
     let allowance = format!("instance.{INSTANCE}.execution.template_allowance_milli");
 
-    // No fact, and a fact without the instance's row (its allowance's and another instance's
-    // variants, as a Runtime that does not know the key holds them, or one whose instance names
-    // none): none.
+    // No fact, and a fact without the instance's row (its allowance's, as a Runtime that does not
+    // know the key holds them, or one whose instance names none) beside another instance's fact
+    // with its variants (Workflow #515 INSTANCE-FACTS: each instance's rows are its own fact):
+    // none.
     assert_eq!(read(Vec::new()).ok(), Some(Vec::new()));
-    let others = instance_section(vec![
-        parameter_row(&allowance, FactScalar::Integer(30)),
-        parameter_row(&other, FactScalar::String(r#"["phone"]"#.to_owned())),
-    ]);
-    assert_eq!(read(vec![others]).ok(), Some(Vec::new()));
+    let own = instance_section(
+        INSTANCE,
+        vec![parameter_row(&allowance, FactScalar::Integer(30))],
+    );
+    let others = instance_section(
+        OTHER_INSTANCE,
+        vec![parameter_row(
+            &other,
+            FactScalar::String(r#"["phone"]"#.to_owned()),
+        )],
+    );
+    assert_eq!(read(vec![own, others]).ok(), Some(Vec::new()));
     // The instance's row: its names, in order.
     assert_eq!(
         read(vec![variants_row(r#"["tablet","phone"]"#)]).ok(),
@@ -874,7 +888,7 @@ fn lab_live_v3_the_variants_are_read_as_the_runtime_holds_them() {
     );
 
     // A fact that is no record list, and a row that does not read back as a parameter row.
-    let mut no_list = instance_section(Vec::new());
+    let mut no_list = instance_section(INSTANCE, Vec::new());
     no_list.value = FactValue::Integer(30);
     let mut no_source = parameter_row(&key, FactScalar::String(r#"["phone"]"#.to_owned()));
     assert!(no_source.remove("source").is_some());
@@ -882,7 +896,7 @@ fn lab_live_v3_the_variants_are_read_as_the_runtime_holds_them() {
         ("no record list", vec![no_list]),
         (
             "a row without its source",
-            vec![instance_section(vec![no_source])],
+            vec![instance_section(INSTANCE, vec![no_source])],
         ),
     ] {
         let refusal = read(records).expect_err(case);

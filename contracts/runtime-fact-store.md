@@ -172,7 +172,11 @@ The target of [Ledger observer](ledger-observer.md) for this store (LEDG ยง3.1โ€
 **Capacity of `config.parameters`.** The one-revision v0.12.0 configuration adds about 170 keys;
 the row budget is booked in [the v0.12.0 register](v012-register.md#51-capacity-of-configparameters).
 Since Workflow #387 D1b the rows are one `config.parameters.<section>` fact per section, each
-at most 256 rows ([runtime-config.md](runtime-config.md)).
+at most 256 rows ([runtime-config.md](runtime-config.md)). Since Workflow #515 INSTANCE-FACTS
+(`runtime-client` 29) the per-instance rows are one fact per instance,
+`config.parameters.instance.<instance id>` (`config_parameter_fact_section`), so their number
+does not grow with the instances; a record list past 256 rows is refused naming its `fact_key` and
+its rows (`count` against `limit_count`).
 
 ## Startup replay
 
@@ -627,7 +631,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
     ignored override is never silent (`contracts/actingd-check-config.md`,
     "Environment overrides").
   - `config.parameters.<section>` rows (the section is the key's first
-    segment, `top_level` for a key without a dot): `key` (string), `value`
+    segment, `top_level` for a key without a dot; since Workflow #515
+    INSTANCE-FACTS a per-instance key `instance.<instance id>.<member>` is a
+    row of its instance's own `config.parameters.instance.<instance id>`, the
+    row itself as before, and the bound of 256 parameters holds per fact):
+    `key` (string, the whole key), `value`
     (the effective scalar: `string`, `integer`, `boolean` or `duration_ms`),
     `source` (`explicit` for a value set in the configuration file, `default`
     for a library default, `instruction` for a value a `ConfigureSettings`

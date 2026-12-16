@@ -82,7 +82,7 @@ fn assert_backends(assembly: &RuntimeAssembly, id: InstanceId, touch: &str, capt
 }
 
 #[test]
-fn hs1_backend_rows_in_manifest() {
+fn hs1_backend_rows_in_manifest_in_each_instance_own_fact() {
     let root = TempDir::new().expect("tempdir");
     let (first, second, fixture) = (instance_id(), instance_id(), instance_id());
     let assembly = configuration(
@@ -120,8 +120,18 @@ fn hs1_backend_rows_in_manifest() {
     for member in [TOUCH_BACKEND, CAPTURE_BACKEND] {
         assert!(row(&assembly, fixture, member).is_none(), "{member}");
     }
-    // The rows are the `instance` section's.
-    assert!(assembly.manifest.parameter_sections().contains(&"instance"));
+    // Workflow #515 INSTANCE-FACTS (renamed from `hs1_backend_rows_in_manifest`, which pinned the
+    // one `instance` section): each device instance's rows are its own fact section,
+    // `instance.<instance id>`, and no fact section is the `instance` section whole.
+    let sections = assembly.manifest.parameter_sections();
+    for id in [first, second] {
+        let own = format!(
+            "instance.{}",
+            manifest::instance_id_text(id).expect("the id's text")
+        );
+        assert!(sections.contains(&own.as_str()), "{own}: {sections:?}");
+    }
+    assert!(!sections.contains(&"instance"), "{sections:?}");
 }
 
 #[test]

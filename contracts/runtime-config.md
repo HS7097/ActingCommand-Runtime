@@ -32,7 +32,7 @@ configuration facts recorded. Workflow #513 B1-3a (since 0.12.137): so does the 
 emulator or fixture instance in no device group removed from the file, once the instance is paused
 at `released` and quiet: its instruction values are dropped as a start of the file drops them
 (`config_override_dropped`), `host.config_overrides` recorded again without them, and the
-instance's rows leave `config.parameters.instance`. Any other change of the file still takes effect
+instance's own `config.parameters.instance.<instance id>` is recorded empty. Any other change of the file still takes effect
 at the next start.
 
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
@@ -849,7 +849,7 @@ later row (a row twice; a `none` with an `allow` of the same need; two `paramete
 capability and parameter with different values); a row whose names the bound packages do not
 declare is not refused here but is a check-config note `policy_remedy_declaration_unusable` and, at use, a stop for a person
 (slices R4 and R7). The section rows are recorded in `config.parameters.scheduling`, the
-per-instance rows in `config.parameters.instance`. The four keys raise `actingd-config` to
+per-instance rows in `config.parameters.instance.<instance id>`. The four keys raise `actingd-config` to
 revision 6 in the release that carries them (once per release, whichever slice of the release
 needs it first): v0.12.3 declares [5, 6]. The chain depth (3) is no key.
 
@@ -1471,7 +1471,7 @@ effect: each wake lead is shorter than `idle.min_gap_ms` (`section_check` on the
 an instance whose action in effect is `stop_emulator` is one whose emulator the Runtime starts
 (`instance.<id>.start_emulator` true; `section_check` on `instance.<id>.idle.action`), since its
 wake starts the emulator through that configured start. The rows are those of
-`config.parameters.idle` and, per instance, `config.parameters.instance`. IDLE-2 (since 0.12.54):
+`config.parameters.idle` and, per instance, `config.parameters.instance.<instance id>`. IDLE-2 (since 0.12.54):
 while the action in effect is `auto` (the section's, or an instance's), the whole-section check also
 holds `idle.return_home_min_gap_ms` ≤ `idle.min_gap_ms` ≤ `idle.stop_emulator_min_gap_ms`
 (`section_check` on `return_home_min_gap_ms` when it is above the gap, on
@@ -1480,7 +1480,7 @@ holds `idle.return_home_min_gap_ms` ≤ `idle.min_gap_ms` ≤ `idle.stop_emulato
 which is no error. Both thresholds' defaults are starting values, to be measured on an
 experimental instance; the wake leads' defaults and `idle.action`'s default (`close_app`) do not
 change. `actingd check-config` lists both keys with the others, and `config.parameters.idle` and
-`config.parameters.instance` carry their rows. `actingd-config` revision 28
+`config.parameters.instance.<instance id>` carry their rows. `actingd-config` revision 28
 ([component-interfaces.md](component-interfaces.md)) adds the value and the two keys: a build
 before IDLE-2 refuses a file that names any of them.
 
@@ -2067,7 +2067,7 @@ file that names neither keeps its revision.
 A value of another type is `config_value_invalid` (`wrong_type`); an empty directory or an interval
 outside its range is `out_of_range`, at start, in `check-config` and in `ConfigureSettings`. The
 rows are those of `config.parameters.display_safe_area` and, per instance,
-`config.parameters.instance`. What the declarations hold, which insets a frame takes and how a
+`config.parameters.instance.<instance id>`. What the declarations hold, which insets a frame takes and how a
 broken declaration is refused (`display_map_unresolved` with its `display_problem`) is
 [display-adapter.md](display-adapter.md) section 9.
 
@@ -2246,7 +2246,7 @@ switch's key opens and self-checks them, reading the emulator status first, as a
 but its failure starts no recovery ladder. (4) Passed: under the settings' gate the changes apply
 again over the configuration in effect (no version is compared: the instance's backend keys change
 only under the switch's claim, and every other key keeps its value), then `host.config_overrides`,
-`config.parameters.instance`, `device.backend_switched`
+`config.parameters.instance.<instance id>`, `device.backend_switched`
 ([backend-open-observation.md](backend-open-observation.md)) and `command.validated` are recorded,
 the values take effect and the receipt is Completed with the new `config_version`. The kept session
 follows the multi-Nemu gate as after every preparation. (5) Failed, or the ledger refused
@@ -2355,7 +2355,7 @@ without a receipt is reported as every Runtime-backed Lab command reports it (`r
 `device_error`). `--dry-run` refuses it (`dry_run_unsupported`) before any connection. No MCP tool
 forwards it. The Lab's instance listing, `session instance list` and
 `session instance registry`, gains the column `runtime_backends`, read from the Runtime (`Status` and
-`RuntimeFactSnapshot`'s `config.parameters.instance`), never from the Lab's file: per listed
+`RuntimeFactSnapshot`'s `config.parameters.instance.<instance id>`), never from the Lab's file: per listed
 instance whose id is a registered alias `{registered: true, instance_id, touch_backend,
 capture_backend}`, each `{value, source}` or null when the Runtime reports no row of the key;
 `{registered: false}` otherwise; and beside the list `runtime_backends_read`, `{read: true,
@@ -2576,7 +2576,7 @@ frame's size, and no package changes.
   (planned or pressed), `wait --capture` and `recover --capture`, and their MCP tools, judge under
   the instance's allowance in effect, the value its runs are prepared with: read from the Runtime
   (`Status` for the instance's id, `RuntimeFactSnapshot` for its row of this key in
-  `config.parameters.instance`, an instruction's value included) by the configuration's own
+  `config.parameters.instance.<instance id>`, an instruction's value included) by the configuration's own
   reading, and taken by the evaluator's own rule. An answer judged under an
   allowance above 0 carries `template_allowance_milli`, and its template evaluations `allowance`;
   with none every answer is as before. An allowance that cannot be read refuses the form before
@@ -2697,12 +2697,12 @@ side names them; the Runtime derives none from a device.
   it is prepared for such an instance, each template by the same choice (the layout probe searches
   with the image so chosen), and an answer given the option carries `template_variants`, the names
   given; without it every answer is as before.
-- **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance` and the
+- **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance.<instance id>` and the
   run's admitted content hash say which image each template was read from.
 - **Live.** Workflow #392 (0.12.139; the coordinator's rulings of 12-06, item 9): the Lab's forms of
   "Template allowance", "Live" (`do --capture --dry-run`, `ensure --capture`, `wait --capture`,
   `recover --capture`, and their MCP tools) read the instance's variants in effect from the same
-  reads as its allowance (its row of this key in `config.parameters.instance`, by the
+  reads as its allowance (its row of this key in `config.parameters.instance.<instance id>`, by the
   configuration's own reading) and read each template for them as the host does (a loose pack of
   `recover` below its `--pack-root`). Without the row (an instance that names none, or a Runtime
   before 0.12.138, which renders none) every answer is as before; a row that does not read back
@@ -2919,11 +2919,12 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 | `config.catalog` (Workflow #389 MCP-9a, register A5) | one, the active policy catalog generation: `catalog_id`, `catalog_version` (decimal text), `catalog_hash`, `activated_event_id` (the event id of the `catalog.activated` or `catalog.rolled_back` record that made it active), and when known `approval_id` and `approval_disposition` (the latest approval decision whose target is that generation), `previous_catalog_id` and `previous_catalog_version` (decimal text; the generation that record replaced); no fact while no generation is active | at start, after each committed catalog transition and after each approval decision, each time only when it changed |
 | `config.catalog_warnings` (#428 CW-1, register §1.290, since 0.12.47) | the compile warnings of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "The scheduler workbench"): one count row `{warning, game?, count}` per warning code and game (`count` an integer), then one place row `{warning, game?, pointer}` per warning, `pointer` its JSON pointer in that game's `schedule.json`; at most 256 rows, never cut silently (fix 1): past them the place rows are cut first, then the count rows, and the last row `{counts_omitted, places_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a warning | by the scheduler workbench after each composition the active generation holds, only when it changed; recorded empty once the active generation has none |
 | `config.catalog_provenance` (#428 SCHED-C1b, register §1.299, since 0.12.53) | who wrote the values of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): one count row `{game, kind, origin, count}` per game, kind (`fixed_value`: a judged rule's fixed value; `valuation`: a pool's declared valuation block) and origin (`pack`: no origin member; `model`: the origin member `"model"`) that has at least one value (`count` an integer), in the order game, kind, origin; then one id row `{game, kind, origin, id}` per rule or pool, `id` its id in that game's `schedule.json`, in the same order and each list in file order; at most 256 rows, never cut silently, as `config.catalog_warnings`: the id rows are cut first, then the count rows, and the last row `{counts_omitted, ids_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a fixed value or a declared valuation; no record of its own | by the scheduler workbench where and when it records `config.catalog_warnings` (also after a composition whose rules digest is the active one's, so when only an origin changed), only when it changed; recorded empty once the active generation has none |
-| `config.parameters.<section>` | one per key of the section, in manifest order: `key`, `value`, `source` (`explicit`, `default`, `discovered`, `instruction`), `settable`; the section is the key's first segment, `top_level` for a key without a dot; at most 256 rows each | at start, each section; again when an instruction changes a key of it; a section an earlier start recorded and this one has not is recorded empty |
+| `config.parameters.<section>` | one per key of the section, in manifest order: `key`, `value`, `source` (`explicit`, `default`, `discovered`, `instruction`), `settable`; the section is the key's first segment, `top_level` for a key without a dot; at most 256 rows each. Workflow #515 INSTANCE-FACTS (`runtime-client` 29): the per-instance keys `instance.<instance id>.<member>` are one fact per instance, `config.parameters.instance.<instance id>`, holding that instance's rows alone (the row's `key` is still the whole key, its members as before), so the number of instances adds no rows to one fact; there is no `config.parameters.instance` of every instance any more | at start, each section and each instance's fact; again when an instruction changes a key of it: a key of one instance records that instance's fact alone, a section key that is the default of every instance's key (a `section:` default) the section's fact and every instance's; a section or an instance's fact an earlier start recorded and this one has not is recorded empty (so the one `config.parameters.instance` of a build before 29 is recorded empty at the first start of a build of 29 or later, and a start of an older build records each instance's fact empty) |
 | `host.config_overrides` | one per instruction value: `config_key`, `value_json`, `base_json`, `base_source` (`explicit` or `default`), `set_unix_ms`, `set_in_owner_epoch`, `request_id`; `channel` from U-2 on | at every `ConfigureSettings`, and at start when it held rows (tagged, `tag.workbench_patterns`) |
 
 The Lab's `config` returns `config.subsystems`, `config.selection` when recorded and
-every `config.parameters.<section>` in key order, and (Workflow #429 R-4, since 0.12.36) the
+every `config.parameters.<section>` in key order (each instance's own fact among them), and
+(Workflow #429 R-4, since 0.12.36) the
 settings' version `config_version` read with them. `check-config` reads only the files: its
 report carries `config_selection` and names `instruction_values` in `not_checked`.
 
@@ -3139,7 +3140,7 @@ later key of that tier needs the limit raised first.
 ### The console's device backends group (#402 HS-2)
 
 #402 HS-2 (design HS-M §6, handed to the console's settings page, Workflow #429; since 0.12.39). No
-wire shape is new: the group reads `config.parameters.instance` and `config_version` and writes
+wire shape is new: the group reads every `config.parameters.instance.<instance id>` and `config_version` and writes
 `ConfigureSettings` with `expected_version`; the receipts and refusals are the existing shapes with
 the one new code and the words above.
 

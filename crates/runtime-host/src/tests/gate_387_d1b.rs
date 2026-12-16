@@ -29,7 +29,7 @@ use actingcommand_contract::outcome::Detail;
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
     ConfiguredSetting, FactScalar, RuntimeConfigManifest, RuntimeOperationKind, RuntimePayload,
-    config_parameters_fact_key,
+    config_instance_parameters_fact_key, config_parameters_fact_key,
 };
 use actingcommand_runtime_config::frame_retention::EVIDENCE_MAX_AGE_DAYS;
 use actingcommand_runtime_config::performance::pacing::{
@@ -151,9 +151,10 @@ fn snapshot_version(client: &mut TestClient) -> u64 {
     *version
 }
 
-/// One key's `config.parameters.<section>` row: `(value, source, settable)`.
+/// One key's `config.parameters.<fact section>` row: `(value, source, settable)` (Workflow #515
+/// INSTANCE-FACTS: an instance's key in the instance's own fact).
 fn reported(client: &mut TestClient, key: &str) -> (FactScalar, String, bool) {
-    let section = actingcommand_contract::config_parameter_section(key);
+    let section = actingcommand_contract::config_parameter_fact_section(key);
     let rows = fact_rows(client, &config_parameters_fact_key(section))
         .unwrap_or_else(|| panic!("no config.parameters.{section}"));
     let row = rows
@@ -292,7 +293,8 @@ fn d1_m3_a_settable_key_changes_at_once_with_its_command_and_two_value_records()
         (FactScalar::Integer(120), "instruction".to_owned(), true)
     );
     // The command record, and between its receipt and its validation the two value records:
-    // `host.config_overrides` and the changed section.
+    // `host.config_overrides` and the changed fact (Workflow #515 INSTANCE-FACTS: the instance's
+    // own).
     let commands = command_records(projected_events(
         &mut client,
         EventQuery {
@@ -322,7 +324,7 @@ fn d1_m3_a_settable_key_changes_at_once_with_its_command_and_two_value_records()
     assert_eq!(
         between(recorded_facts(
             &mut client,
-            &config_parameters_fact_key("instance")
+            &config_instance_parameters_fact_key(&id)
         )),
         1
     );
@@ -370,7 +372,7 @@ fn d1_m4_one_invalid_change_refuses_the_whole_request_with_one_rejected_command(
     let mut client = TestClient::connect(&host);
     let overrides_before = recorded_facts(&mut client, CONFIG_OVERRIDES_FACT_KEY).len();
     let sections_before =
-        recorded_facts(&mut client, &config_parameters_fact_key("instance")).len();
+        recorded_facts(&mut client, &config_instance_parameters_fact_key(&id)).len();
 
     // A valid change and one of the wrong type; then a valid one and one out of range.
     for invalid in [set(&enabled, json!("off")), set(&enabled, json!(1))] {
@@ -436,7 +438,7 @@ fn d1_m4_one_invalid_change_refuses_the_whole_request_with_one_rejected_command(
         overrides_before
     );
     assert_eq!(
-        recorded_facts(&mut client, &config_parameters_fact_key("instance")).len(),
+        recorded_facts(&mut client, &config_instance_parameters_fact_key(&id)).len(),
         sections_before
     );
     drop(client);
@@ -855,9 +857,10 @@ fn away() -> Value {
             "until_unix_ms": 1_800_003_600_000_u64}])
 }
 
-/// Whether `config.parameters.<section>` has a row of `key`.
+/// Whether `config.parameters.<fact section>` has a row of `key` (Workflow #515 INSTANCE-FACTS:
+/// an instance's key in the instance's own fact).
 fn has_row(client: &mut TestClient, key: &str) -> bool {
-    let section = actingcommand_contract::config_parameter_section(key);
+    let section = actingcommand_contract::config_parameter_fact_section(key);
     fact_rows(client, &config_parameters_fact_key(section))
         .unwrap_or_default()
         .iter()

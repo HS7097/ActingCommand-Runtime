@@ -9257,12 +9257,15 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "fact_key": "optional",
+        "count": "optional",
+        "limit_count": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Event or record sanitization refused a value: runtime fact record list too large.",
+      "description": "Event or record sanitization refused a value: runtime fact record list too large. Workflow #515 INSTANCE-FACTS: where the Runtime refuses a record it was about to record (record_runtime_fact, and an instance change's candidate_invalid cause), the values name it: fact_key the record's key, count its rows against limit_count, the row bound 256; or, when its rows are within that bound, count the fields of its widest row against limit_count, the field bound 64. Since that slice each instance's configuration rows are their own fact, config.parameters.instance.<instance id>, so the number of instances no longer adds to one record.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
