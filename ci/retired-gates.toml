@@ -3944,9 +3944,9 @@ covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::
 [[retired]]
 fragment = "exec"
 test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_an_ask_that_pressed_nothing_after_a_hello_is_asked_again_up_to_three"
-ruling = "Workflow #515 ACIPB-T1A (the coordinator's ruling of 12-16 on the hello whose input is not available: its cause kept, never asked again, the layer above holds it and no phone is woken)"
-reason = "Renamed: the test asked again a gesture whose hello said input is not available; since this slice that ask is never repeated."
-covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_an_ask_that_pressed_nothing_is_asked_again_up_to_three_but_not_on_a_sleeping_phone, in the exec.toml row of Workflow #437 InputBridge S1a: two binds refused then done, three refused and no fourth, a down refused for a binding lost asked again, a sleeping phone not."
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's ruling of 12-16 on the hello whose input is not available: its cause kept, never asked again, the layer above holds it and no phone is woken; and the coordinator's work order of 12-16 on its review: without a new frame nothing is pressed again, only the session's transport before the binding asked again)"
+reason = "Renamed: the test asked again two refused binds and a gesture whose hello said input is not available; since this slice neither is ever repeated: a bind refused, a binding lost at the down and any other answer of the module end as they are, and only a bind not answered, a session ended in its answer's place or an answer unreadable is asked again."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_three, in the exec.toml row of Workflow #437 InputBridge S1a: a bind not answered and a session ended in its place then done, three answered under another id and no fourth; a bind refused, a down refused for each of the four words of a binding lost (its one down sent once) and a sleeping phone not asked again."
 
 [[retired]]
 fragment = "exec"

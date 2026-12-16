@@ -1441,42 +1441,91 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
     }
 }
 
-/// The coordinator's rulings of 12-06, 25: an ask known to have pressed nothing after a hello the
-/// Runtime read is asked again by a new session that binds again, each started after the last
-/// ended; two binds refused and the third done is done, with two records (asks 2 and 3, each the
-/// failed ask's cause); three refused end with the third's failure and no fourth ask. Workflow
-/// #515 ACIPB-T1A: a down refused because the binding was lost (FOCUS_CHANGED, not executed) is
-/// asked again and done after one record; a hello whose input is not available (the phone sleeps)
-/// is not asked again: the layer above holds it, and the Runtime wakes no phone.
+/// The coordinator's rulings of 12-06, 25, narrowed by Workflow #515 ACIPB-T1A's fix (the
+/// coordinator's work order of 12-16 on its review: without a new frame nothing is pressed again):
+/// only an ask whose session's transport failed before the binding, no answer of the module read,
+/// is asked again, by a new session that binds again, each started after the last ended: a bind
+/// whose answer did not come within 2 s (the child ended), then a session that ended in the bind
+/// answer's place, then the third done is done, with two records (asks 2 and 3, each the failed
+/// ask's cause); three binds answered under another id (unreadable) end with the third's failure
+/// and no fourth ask. Never asked again, one session each: a bind refused (FOCUS_UNAVAILABLE, kept
+/// alive: the application not in front); a down refused, not executed, because the binding was
+/// lost (FOCUS_CHANGED and STALE_BINDING_GENERATION as the samples give them,
+/// LAYOUT_OR_DEVICE_CHANGED and FOCUS_UNAVAILABLE in the first's place), its one down sent once;
+/// and a hello whose input is not available (the phone sleeps: the layer above holds it, and the
+/// Runtime wakes no phone).
 #[test]
-fn ib_s1a_6_an_ask_that_pressed_nothing_is_asked_again_up_to_three_but_not_on_a_sleeping_phone() {
-    let refused_bind = || Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]);
-    let unavailable = Script::starting(Start::Hello {
+fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_three() {
+    let before = InputBridgeStep::BeforeDown;
+    let rejected = InputBridgeDisposition::RejectedNotExecuted;
+    let other_id = || {
+        Script::session(vec![Reply::Line {
+            after: ANSWER_AFTER,
+            line: answer(samples::BOUND, "r9"),
+        }])
+    };
+    let focus_changed_as = |word: InputBridgeFailureWord| {
+        samples::DOWN_FOCUS_CHANGED.replace(
+            "\"code\":\"FOCUS_CHANGED\"",
+            &format!("\"code\":\"{}\"", word.spelling()),
+        )
+    };
+    let lost = [
+        (
+            samples::DOWN_FOCUS_CHANGED.to_owned(),
+            InputBridgeFailureWord::FocusChanged,
+            0,
+        ),
+        (
+            samples::STALE_BINDING.to_owned(),
+            InputBridgeFailureWord::StaleBindingGeneration,
+            1,
+        ),
+        (
+            focus_changed_as(InputBridgeFailureWord::LayoutOrDeviceChanged),
+            InputBridgeFailureWord::LayoutOrDeviceChanged,
+            0,
+        ),
+        (
+            focus_changed_as(InputBridgeFailureWord::FocusUnavailable),
+            InputBridgeFailureWord::FocusUnavailable,
+            0,
+        ),
+    ];
+    let mut scripts = vec![
+        Script::session(vec![Reply::Silent]),
+        Script::session(vec![Reply::End {
+            after: ms(30),
+            exit: 1,
+        }]),
+        gesture_session(0),
+        other_id(),
+        other_id(),
+        other_id(),
+        Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]),
+    ];
+    scripts.extend(
+        lost.iter().map(|(line, _, _)| {
+            Script::session(vec![Reply::done(samples::BOUND), Reply::done(line)])
+        }),
+    );
+    scripts.push(Script::starting(Start::Hello {
         at: HELLO_AT,
         line: samples::HELLO.replace("\"input_available\":true", "\"input_available\":false"),
-    });
-    let focus_lost = Script::session(vec![
-        Reply::done(samples::BOUND),
-        Reply::done(samples::DOWN_FOCUS_CHANGED),
-    ]);
-    let launcher = ScriptedLauncher::with(vec![
-        refused_bind(),
-        refused_bind(),
-        gesture_session(0),
-        refused_bind(),
-        refused_bind(),
-        refused_bind(),
-        unavailable,
-        focus_lost,
-        gesture_session(0),
-    ]);
+    }));
+    let launcher = ScriptedLauncher::with(scripts);
     let source = source(&launcher);
-    let rejected = InputBridgeDisposition::RejectedNotExecuted;
-    let bind_refused = InputBridgeTouchFailure::answered(
-        InputBridgeStep::BeforeDown,
-        refused(Some(InputBridgeFailureWord::FocusUnavailable), rejected, 0),
-    );
 
+    let no_answer = failure(
+        before,
+        InputBridgeTouchProblem::NoAnswerInTime,
+        child(InputBridgeChildProblem::NoAnswerInTime),
+    );
+    let ended = failure(
+        before,
+        InputBridgeTouchProblem::SessionEnded,
+        child(InputBridgeChildProblem::AnswerIncomplete),
+    );
     let end = gesture_on(&source, FRAME, &tap(1200, 540));
     assert_eq!(end.result, Ok(()));
     assert_eq!(
@@ -1484,18 +1533,19 @@ fn ib_s1a_6_an_ask_that_pressed_nothing_is_asked_again_up_to_three_but_not_on_a_
         [
             InputBridgeAskedAgain {
                 attempts: 2,
-                failure: bind_refused,
+                failure: no_answer,
             },
             InputBridgeAskedAgain {
                 attempts: 3,
-                failure: bind_refused,
+                failure: ended,
             },
         ]
     );
     for index in 0..2 {
         assert_eq!(launcher.lines(index), [ping_line("r1"), bind_line("r2")]);
-        assert_eq!(launcher.ended_by_runtime(index), None);
     }
+    assert_eq!(launcher.ended_by_runtime(0), Some(ms(2_711)));
+    assert_eq!(launcher.ended_by_runtime(1), None);
     assert_eq!(
         launcher.lines(2),
         [
@@ -1507,15 +1557,64 @@ fn ib_s1a_6_an_ask_that_pressed_nothing_is_asked_again_up_to_three_but_not_on_a_
     );
 
     let end = gesture_on(&source, FRAME, &tap(1200, 540));
-    assert_eq!(end.result, Err(bind_refused));
+    assert_eq!(
+        end.result,
+        Err(failure(
+            before,
+            InputBridgeTouchProblem::AnswerUnreadable,
+            Some(InputBridgeProblem::Unreadable(
+                InputBridgeUnreadable::IdMismatch
+            )),
+        ))
+    );
     assert_eq!(end.asked_again.len(), 2);
     assert_eq!(launcher.launches(), 6, "no fourth ask");
 
     let end = gesture_on(&source, FRAME, &tap(1200, 540));
     assert_eq!(
         end.result,
+        Err(InputBridgeTouchFailure::answered(
+            before,
+            refused(Some(InputBridgeFailureWord::FocusUnavailable), rejected, 0),
+        ))
+    );
+    assert!(end.asked_again.is_empty());
+    assert_eq!(launcher.launches(), 7, "a bind refused is not asked again");
+    assert_eq!(launcher.lines(6), [ping_line("r1"), bind_line("r2")]);
+
+    for (index, (_, word, generation)) in lost.into_iter().enumerate() {
+        let end = gesture_on(&source, FRAME, &tap(1200, 540));
+        let expected = InputBridgeTouchFailure::answered(
+            InputBridgeStep::Down,
+            refused(Some(word), rejected, generation),
+        );
+        assert_eq!(end.result, Err(expected), "{word:?}");
+        assert_eq!(
+            (expected.class, expected.problem),
+            (
+                InputBridgeTouchClass::PressedNothing,
+                InputBridgeTouchProblem::BindingLost
+            ),
+            "{word:?}"
+        );
+        assert!(end.asked_again.is_empty(), "{word:?}");
+        assert_eq!(launcher.launches(), 8 + index, "{word:?}: one session");
+        assert_eq!(
+            launcher.lines(7 + index),
+            [
+                ping_line("r1"),
+                bind_line("r2"),
+                down_line("r3", (1200, 540))
+            ],
+            "{word:?}: its one down sent once"
+        );
+    }
+
+    let end = gesture_on(&source, FRAME, &tap(1200, 540));
+    assert_eq!(
+        end.result,
         Err(failure(
-            InputBridgeStep::BeforeDown,
+            before,
             InputBridgeTouchProblem::InputUnavailable,
             Some(InputBridgeProblem::InputUnavailable),
         ))
@@ -1523,23 +1622,9 @@ fn ib_s1a_6_an_ask_that_pressed_nothing_is_asked_again_up_to_three_but_not_on_a_
     assert!(end.asked_again.is_empty());
     assert_eq!(
         launcher.launches(),
-        7,
+        12,
         "a sleeping phone is not asked again"
     );
-
-    let end = gesture_on(&source, FRAME, &tap(1200, 540));
-    assert_eq!(end.result, Ok(()));
-    assert_eq!(
-        end.asked_again,
-        [InputBridgeAskedAgain {
-            attempts: 2,
-            failure: InputBridgeTouchFailure::answered(
-                InputBridgeStep::Down,
-                refused(Some(InputBridgeFailureWord::FocusChanged), rejected, 0),
-            ),
-        }]
-    );
-    assert_eq!(launcher.launches(), 9);
     assert!(launcher.each_after_the_last_ended());
 }
 
@@ -2070,7 +2155,6 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
         "Try again",
         "neutral_touch",
     ];
-    let refused_bind = || Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]);
     let unknown_word = samples::BIND_FOCUS_UNAVAILABLE
         .replace(
             "\"code\":\"FOCUS_UNAVAILABLE\"",
@@ -2081,9 +2165,11 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
             "NEUTRAL-ERROR-TEXT",
         );
     let launcher = ScriptedLauncher::with(vec![
-        refused_bind(),
-        refused_bind(),
-        refused_bind(),
+        Script::session(vec![Reply::End {
+            after: ms(30),
+            exit: 1,
+        }]),
+        Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]),
         Script::session(vec![
             Reply::done(samples::BOUND),
             Reply::done(samples::DOWN_REJECTED_L3),
@@ -2114,8 +2200,10 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
         to: (800, 540),
         duration_ms: 80,
     };
-    // Three binds refused (two asks again), a down refused, a move cancelled, a bind answered
-    // with a word not known, a child that ended with its standard error, and a busy handshake.
+    // A session ended in the bind's place, then a bind refused (one ask again: Workflow #515
+    // ACIPB-T1A's fix asks again only the session's transport), a down refused, a move cancelled,
+    // a bind answered with a word not known, a child that ended with its standard error, and a
+    // busy handshake.
     let mut seen = Vec::new();
     for gesture in [
         tap(1200, 540),
@@ -2156,7 +2244,7 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
             assert!(!debug.contains(text), "{text} in {debug}");
         }
     }
-    assert_eq!(launcher.launches(), 9);
+    assert_eq!(launcher.launches(), 8);
 }
 
 /// The coordinator's rulings of 12-06, 29: the open's self-check runs the policy's, the controlled

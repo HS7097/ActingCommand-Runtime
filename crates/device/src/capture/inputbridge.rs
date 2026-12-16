@@ -38,7 +38,8 @@
 //!   closed cause ([`class`]).
 //! - **One gesture** is one session: hello, bind, the frame's size checked, then its plan's
 //!   down, moves and up at their times on the child's own clock, then the close; an ask known
-//!   to have pressed nothing after a hello is asked again by a new session ([`gesture`]).
+//!   to have pressed nothing after a hello is asked again by a new session ([`gesture`]; since
+//!   Workflow #515 ACIPB-T1A's fix, only when the session's transport failed before the binding).
 //! - **The open's self-check** runs the policy's, the controlled root's and the touch channel's
 //!   status and judges them ([`check`]).
 //!
@@ -57,6 +58,12 @@
 //! - **The session's exit** is one of 0, 2, 3 and 4, the one its answers call for ([`run`]).
 //! - **The steps** of a session (open, bind with its checks of package and user, one gesture,
 //!   close) are each a function of their own; the gesture of S1a chains them ([`gesture`]).
+//! - **Its fix** (the coordinator's work order of 12-16 on its review: without a new frame nothing
+//!   is pressed again): an answer of the module is never asked again, a bind refused or a binding
+//!   lost among them; a session that ended at the handshake is read by its exit (2 another
+//!   writer's seat), never asked again; a frame that failed once something may have been pressed
+//!   closes its session in the step; a session whose connection is closing is written nothing
+//!   more ([`gesture`], [`run`]).
 
 pub mod answer;
 pub mod check;
@@ -105,7 +112,7 @@ pub const INPUTBRIDGE_ASK_WAITS_MS: [u64; 2] = [200, 400];
 /// S1a (rulings of 12-06, 25): a gesture that has used more than this when an ask fails asks no
 /// more: the longest an ask that pressed nothing takes by the session's own waits (its hello, the
 /// handshake's answer since Workflow #515 ACIPB-T1A, the bind's answer and its close), so that a
-/// first ask that pressed nothing is always asked again. This is the slice's own bound, as long as
+/// first ask that may be asked again always is. This is the slice's own bound, as long as
 /// nothing calls the gesture (the coordinator's ruling on PR 2094): the slice that wires it in
 /// (S1b) has its caller pass the input's own time limit instead.
 pub const INPUTBRIDGE_ASK_AGAIN_WITHIN_MS: u64 =

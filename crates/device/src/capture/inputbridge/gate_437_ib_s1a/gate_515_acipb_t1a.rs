@@ -24,7 +24,7 @@ use super::super::run::{InputBridgeChildProblem, InputBridgeProblem};
 use super::{
     FRAME, HELLO_AT, PACKAGE, Reply, Script, ScriptedLauncher, Start, answer, bind_line,
     busy_session, child, closed_by, down_line, failure, frame_line, gesture_on, gesture_session,
-    lock, ms, once, ping_line, refused, request_id, samples, source, tap,
+    lock, move_line, ms, once, ping_line, refused, request_id, samples, source, tap, up_line,
 };
 
 /// The hello is the module's own first line, read with its `ok` and the versions it supports; the
@@ -770,4 +770,259 @@ fn t1a_9_another_package_or_another_user_bound_presses_nothing() {
             "case {index}"
         );
     }
+}
+
+/// Workflow #515 ACIPB-T1A's fix (the coordinator's work order of 12-16 on its review): a session
+/// that ends after its hello and before the handshake's answer is read by its exit marker, even
+/// through a source that asks again. No line after the hello and exit 2 (as the module ends while
+/// another writer holds the seat), whether the ping was written or the module had ended before it
+/// could be, is `TouchOwnerBusy`; exit 1, an output that ended with no marker (its child then
+/// ended by the Runtime) and a ping not answered within 2 s (the child ended) are
+/// `HandshakeRefused`, the handshake not done. The runner's cause is beside, nothing was pressed,
+/// and none is asked again: one child each, nothing but the ping sent.
+#[test]
+fn t1a_10_a_session_that_ends_at_the_handshake_is_read_by_its_exit_and_never_asked_again() {
+    let hello_then_end = |after_ms: u64, exit: i32| {
+        Script::starting(Start::Lines {
+            lines: vec![(HELLO_AT, samples::HELLO.to_owned())],
+            end: (HELLO_AT + ms(after_ms), exit),
+        })
+    };
+    let ping_answered = |reply: Reply| Script {
+        replies: vec![reply],
+        ..Script::starting(Start::Hello {
+            at: HELLO_AT,
+            line: samples::HELLO.to_owned(),
+        })
+    };
+    let launcher = ScriptedLauncher::with(vec![
+        hello_then_end(1, 2),
+        hello_then_end(0, 2),
+        hello_then_end(1, 1),
+        ping_answered(Reply::Gone { after: ms(1) }),
+        ping_answered(Reply::Silent),
+    ]);
+    let source = source(&launcher);
+    let before = InputBridgeStep::BeforeDown;
+    let ended = |exit| Some(InputBridgeProblem::HandshakeEnded { exit });
+    let cases = [
+        (
+            failure(before, InputBridgeTouchProblem::TouchOwnerBusy, ended(2)),
+            1,
+            None,
+        ),
+        (
+            failure(before, InputBridgeTouchProblem::TouchOwnerBusy, ended(2)),
+            0,
+            None,
+        ),
+        (
+            failure(before, InputBridgeTouchProblem::HandshakeRefused, ended(1)),
+            1,
+            None,
+        ),
+        (
+            failure(
+                before,
+                InputBridgeTouchProblem::HandshakeRefused,
+                child(InputBridgeChildProblem::AnswerIncomplete),
+            ),
+            1,
+            Some(ms(700)),
+        ),
+        (
+            failure(
+                before,
+                InputBridgeTouchProblem::HandshakeRefused,
+                child(InputBridgeChildProblem::NoAnswerInTime),
+            ),
+            1,
+            Some(ms(2_699)),
+        ),
+    ];
+    for (index, (expected, sent, ended_by_runtime)) in cases.into_iter().enumerate() {
+        let end = gesture_on(&source, FRAME, &tap(1200, 540));
+        assert_eq!(end.result, Err(expected), "case {index}");
+        assert_eq!(
+            expected.class,
+            InputBridgeTouchClass::PressedNothing,
+            "case {index}"
+        );
+        assert!(end.asked_again.is_empty(), "case {index}");
+        assert_eq!(end.closing, None, "case {index}");
+        assert!(end.unconfirmed.is_none(), "case {index}");
+        assert_eq!(launcher.launches(), index + 1, "case {index}: one child");
+        let lines = launcher.lines(index);
+        assert_eq!(lines.len(), sent, "case {index}");
+        assert!(
+            lines.iter().all(|line| *line == ping_line("r1")),
+            "case {index}"
+        );
+        assert_eq!(
+            launcher.ended_by_runtime(index),
+            ended_by_runtime,
+            "case {index}"
+        );
+    }
+}
+
+/// Workflow #515 ACIPB-T1A's fix: once a frame failed after something may have been pressed, the
+/// gesture's step closes the session itself and hands back the ask's end, never the session: a
+/// move cancelled and cleaned (the gesture lifted), a down answered UNKNOWN
+/// (TRANSPORT_UNKNOWN_OUTCOME, its connection closing: not known) and an up done with a contact
+/// still down (not known) each end with the failure, its class unchanged. The session's input was
+/// closed (so that the phone cancels a contact left down) and its end read with the exit its
+/// answers call for (2, 4 and 0: nothing met), the child not ended by the Runtime, and no request
+/// was written after the failing frame.
+#[test]
+fn t1a_11_a_frame_that_failed_after_the_press_closes_its_session_in_the_step() {
+    let still_down =
+        samples::UP_DONE.replace("\"active_pointer_count\":0", "\"active_pointer_count\":1");
+    let launcher = ScriptedLauncher::with(vec![
+        Script::session(vec![
+            Reply::done(samples::BOUND),
+            Reply::done(samples::DOWN_DONE),
+            Reply::done(samples::MOVE_FOCUS_CHANGED),
+        ]),
+        Script::session(vec![
+            Reply::done(samples::BOUND),
+            Reply::closing(&samples::closing("TRANSPORT_UNKNOWN_OUTCOME"), 4),
+        ]),
+        Script::session(vec![
+            Reply::done(samples::BOUND),
+            Reply::done(samples::DOWN_DONE),
+            Reply::done(&still_down),
+        ]),
+    ]);
+    let source = source(&launcher);
+    let swipe = InputBridgeGesture::Swipe {
+        from: (300, 540),
+        to: (800, 540),
+        duration_ms: 80,
+    };
+    let cases = [
+        (
+            swipe,
+            InputBridgeTouchFailure::answered(
+                InputBridgeStep::AfterDown,
+                refused(
+                    Some(InputBridgeFailureWord::FocusChanged),
+                    InputBridgeDisposition::CancelledCleaned,
+                    0,
+                ),
+            ),
+            InputBridgeTouchClass::Lifted,
+            vec![
+                ping_line("r1"),
+                bind_line("r2"),
+                down_line("r3", (300, 540)),
+                move_line("r4", (400, 540)),
+            ],
+        ),
+        (
+            tap(1200, 540),
+            InputBridgeTouchFailure::answered(
+                InputBridgeStep::Down,
+                closed_by(
+                    Some(InputBridgeFailureWord::TransportUnknownOutcome),
+                    InputBridgeDisposition::Unknown,
+                ),
+            ),
+            InputBridgeTouchClass::Unknown,
+            vec![
+                ping_line("r1"),
+                bind_line("r2"),
+                down_line("r3", (1200, 540)),
+            ],
+        ),
+        (
+            tap(1200, 540),
+            failure(
+                InputBridgeStep::AfterDown,
+                InputBridgeTouchProblem::StillPressed,
+                None,
+            ),
+            InputBridgeTouchClass::Unknown,
+            vec![
+                ping_line("r1"),
+                bind_line("r2"),
+                down_line("r3", (1200, 540)),
+                up_line("r4", (1200, 540)),
+            ],
+        ),
+    ];
+    for (index, (gesture, expected, class, lines)) in cases.into_iter().enumerate() {
+        let session = inputbridge_open(&source).expect("a session");
+        let (session, bound) = inputbridge_bind(session, PACKAGE, None, FRAME).expect("bound");
+        let plan = InputBridgePlan::of(&gesture, FRAME).expect("a plan");
+        let InputBridgeStepFailed::Over(end) =
+            inputbridge_stroke(session, &bound, &plan).expect_err("a frame failed")
+        else {
+            panic!("case {index}: the session is closed in the step, never handed back");
+        };
+        assert_eq!(end.failure, Some(expected), "case {index}");
+        assert_eq!(expected.class, class, "case {index}");
+        assert_eq!(end.closing, None, "case {index}");
+        assert!(end.unconfirmed.is_none(), "case {index}");
+        assert_eq!(launcher.lines(index), lines, "case {index}");
+        let state = launcher.state(index);
+        let state = lock(&state);
+        assert!(state.input_closed, "case {index}");
+        assert_eq!(state.ended_by_runtime, None, "case {index}");
+    }
+    assert_eq!(launcher.launches(), 3);
+}
+
+/// Workflow #515 ACIPB-T1A's fix: once an answer said the session's connection is closing, nothing
+/// more is written to it. A down refused with DISPATCH_FAILED, closing (nothing pressed: the step
+/// hands the session back, closing), then an unbind asked of it is refused unwritten
+/// (`RequestNotWritten`): the module's own end is read (at 40 ms after that answer), nothing left
+/// unconfirmed, the child not ended by the Runtime, and the session's lines stop at the down.
+#[test]
+fn t1a_12_nothing_is_written_to_a_session_whose_connection_is_closing() {
+    let launcher = ScriptedLauncher::with(vec![Script::session(vec![
+        Reply::done(samples::BOUND),
+        Reply::closing(&samples::closing("DISPATCH_FAILED"), 3),
+    ])]);
+    let session = inputbridge_open(&source(&launcher)).expect("a session");
+    let (session, bound) = inputbridge_bind(session, PACKAGE, None, FRAME).expect("bound");
+    let tapped = InputBridgePlan::of(&tap(1200, 540), FRAME).expect("a tap");
+    let InputBridgeStepFailed::Running { session, failure } =
+        inputbridge_stroke(session, &bound, &tapped).expect_err("a fatal word")
+    else {
+        panic!("nothing pressed: the session is handed back");
+    };
+    assert_eq!(
+        failure,
+        InputBridgeTouchFailure::answered(
+            InputBridgeStep::Down,
+            closed_by(
+                Some(InputBridgeFailureWord::DispatchFailed),
+                InputBridgeDisposition::RejectedNotExecuted,
+            ),
+        )
+    );
+    assert_eq!(failure.class, InputBridgeTouchClass::PressedNothing);
+    assert!(session.closing());
+    let unwritten = (*session)
+        .unbind(bound.binding_generation)
+        .expect_err("a closing session takes no request");
+    assert_eq!(
+        unwritten.problem,
+        InputBridgeProblem::Child(InputBridgeChildProblem::RequestNotWritten)
+    );
+    assert!(unwritten.unconfirmed.is_none());
+    assert_eq!(
+        launcher.lines(0),
+        [
+            ping_line("r1"),
+            bind_line("r2"),
+            down_line("r3", (1200, 540))
+        ]
+    );
+    let state = launcher.state(0);
+    let state = lock(&state);
+    assert!(state.input_closed);
+    assert_eq!(state.ended_by_runtime, None);
+    assert_eq!(state.now, ms(775));
 }

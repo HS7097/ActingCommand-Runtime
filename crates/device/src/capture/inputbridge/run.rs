@@ -31,6 +31,11 @@
 //! close reads is the one its answers call for ([`InputBridgeSession::expected_exit`]): 0 when
 //! every request was done, 2 after a refusal that kept the connection alive, and after a closing
 //! answer 2 for `BUSY`, 4 for an outcome its transport lost and 3 for any other word.
+//!
+//! ACIPB-T1A's fix (the coordinator's work order of 12-16 on its review): a session that ends
+//! after its hello and before the handshake's answer keeps the exit its marker gives
+//! ([`InputBridgeProblem::HandshakeEnded`]); once an answer said the connection is closing, no
+//! request is written to the session any more: its end is read instead.
 
 use super::answer::{
     InputBridgeAnswer, InputBridgeBound, InputBridgeCapabilities, InputBridgeConnection,
@@ -97,6 +102,10 @@ pub enum InputBridgeProblem {
     /// ACIPB-T1A: the handshake was refused, its words beside: the module's own line under
     /// `__v2_init__` (`BUSY` among them), or a failing answer to the handshake's `ping`.
     HandshakeRefused { failure: InputBridgeFailure },
+    /// ACIPB-T1A's fix: the session's child ended by itself after its hello and before the
+    /// handshake's answer, its exit marker in the answer's place, with this exit status (2 as the
+    /// module ends while another writer holds the seat, with or without a `BUSY` line).
+    HandshakeEnded { exit: i32 },
 }
 
 /// A command of the set that gave nothing the Runtime reads: its one cause, and the end of the
@@ -596,7 +605,8 @@ impl InputBridgeSession {
     /// [`InputBridgeProblem::HandshakeRefused`], with what of the end could not be confirmed. A
     /// ping that could not be written still reads the line the module left before it ended (a
     /// refused handshake ends the child before it reads its input); any other end ends the child,
-    /// its cause given.
+    /// its cause given. ACIPB-T1A's fix: an exit marker in the answer's place is a session that
+    /// ended at the handshake, its exit kept ([`InputBridgeProblem::HandshakeEnded`]).
     pub fn handshake(mut self) -> Result<Self, InputBridgeRefused> {
         let (id, written) = self.send(&InputBridgeRequest::Ping);
         let not_written = InputBridgeProblem::Child(InputBridgeChildProblem::RequestNotWritten);
@@ -606,7 +616,7 @@ impl InputBridgeSession {
             Err(problem) => return Err(self.refuse(InputBridgeProblem::Child(problem))),
         };
         if is_exit_marker(&answer) {
-            return Err(self.ended_before(answer));
+            return Err(self.ended_in_handshake(answer));
         }
         let read = read_inputbridge_handshake_answer(&answer, &id);
         if !written && !matches!(read, Ok(InputBridgeAnswer::Failed(_))) {
@@ -692,7 +702,8 @@ impl InputBridgeSession {
     }
 
     /// ACIPB-T1A: whether an answer said the session's connection is closing: the module ends it,
-    /// and it takes no request more.
+    /// and it takes no request more (ACIPB-T1A's fix: nothing more is written to it; a request asked
+    /// of it reads its end instead, [`InputBridgeChildProblem::RequestNotWritten`]).
     pub const fn closing(&self) -> bool {
         self.ending.is_some()
     }
@@ -724,7 +735,8 @@ impl InputBridgeSession {
     /// Sends `request` as one line under the session's next `id` and reads its one answer line
     /// within the bounds' answer wait with `read`. A request not written, an answer that does not
     /// come and one `read` refuses end the child, its cause given. ACIPB-T1A: a failing answer
-    /// read is noted for the exit the session's close calls for.
+    /// read is noted for the exit the session's close calls for. ACIPB-T1A's fix: a session whose
+    /// connection is closing is written nothing ([`Self::unwritten_closing`]).
     fn exchange<T>(
         mut self,
         request: &InputBridgeRequest,
@@ -733,6 +745,9 @@ impl InputBridgeSession {
             &InputBridgeRequestId,
         ) -> Result<InputBridgeAnswer<T>, InputBridgeUnreadable>,
     ) -> Result<(Self, InputBridgeAnswer<T>), InputBridgeRefused> {
+        if self.ending.is_some() {
+            return Err(self.unwritten_closing());
+        }
         let (id, written) = self.send(request);
         if !written {
             return Err(self.refuse(InputBridgeProblem::Child(
@@ -778,6 +793,36 @@ impl InputBridgeSession {
                 InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete).after(elapsed)
             }
             Err(refused) => refused,
+        }
+    }
+
+    /// ACIPB-T1A's fix: the child ended after its hello and before the handshake's answer, its exit
+    /// `marker` in the answer's place: [`InputBridgeProblem::HandshakeEnded`] with the exit the
+    /// marker says, its end read as a close reads one, with what of that end could not be
+    /// confirmed.
+    fn ended_in_handshake(self, marker: Vec<u8>) -> InputBridgeRefused {
+        let said = split_inputbridge_exit(&marker).map(|(_, exit)| exit);
+        let Ok(exit) = said else {
+            return self.ended_before(marker);
+        };
+        let problem = InputBridgeProblem::HandshakeEnded { exit };
+        let mut rest = marker;
+        rest.push(b'\n');
+        match self.tail(rest) {
+            Ok((_, elapsed)) => InputBridgeRefused::of(problem).after(elapsed),
+            Err(closed) => InputBridgeRefused { problem, ..closed },
+        }
+    }
+
+    /// ACIPB-T1A's fix: a request asked of a session whose connection is closing: nothing is
+    /// written; the session's end is read as a close reads one, the module ending it by itself:
+    /// [`InputBridgeChildProblem::RequestNotWritten`], with what of that end could not be
+    /// confirmed.
+    fn unwritten_closing(self) -> InputBridgeRefused {
+        let problem = InputBridgeProblem::Child(InputBridgeChildProblem::RequestNotWritten);
+        match self.tail(Vec::new()) {
+            Ok((_, elapsed)) => InputBridgeRefused::of(problem).after(elapsed),
+            Err(closed) => InputBridgeRefused { problem, ..closed },
         }
     }
 
