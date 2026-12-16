@@ -73,8 +73,9 @@ pub(crate) const RULER_DASH_PX: i64 = 4;
 /// #463 S1-R: the ruler's coordinate space, as the answer names it: the stored frame's own pixels,
 /// in which `record mark` takes a box's corners and the step table holds a press's point.
 pub(crate) const RULER_SPACE: &str = "frame_pixels";
-/// #463 S1-R: the built-in digits, `0` to `9`, each five rows of three cells, `#` drawn.
-pub(crate) const DIGITS: [[&str; 5]; 10] = [
+/// #463 S1-R: the built-in digits, `0` to `9`, each five rows of three cells, `#` drawn. #517
+/// SHEET: public, so that actinglab writes the time of each frame of a sheet in the same font.
+pub const DIGITS: [[&str; 5]; 10] = [
     ["###", "#.#", "#.#", "#.#", "###"],
     [".#.", "##.", ".#.", ".#.", "###"],
     ["###", "..#", "###", "#..", "###"],
