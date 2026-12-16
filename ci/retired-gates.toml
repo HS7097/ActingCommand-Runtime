@@ -3902,3 +3902,25 @@ test = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_re
 ruling = "#402 SCRCPY-EMU (Runtime 0.12.170; the coordinator's work order of 12-16 under the owner's direction that scrcpy is tried on an emulator first; contracts/component-interfaces.md, the actingd-config row of revision 52; contracts/device-binding.md, Backends)"
 reason = "Its requirement changed on purpose: it pinned that an emulator has no scrcpy capture (backend_kind_unsupported for the capture key). An emulator now has every capture backend, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_admitted_kind, in the host.toml row of #402 SCRCPY-EMU: the host's emulator rules have every touch and capture backend; scrcpy capture on an emulator, with no device or kind emulator, passes the whole-instance check beside adb_shell_input, maatouch and minitouch and is refused beside nemu_ipc touch as backend_pair_required for the touch key; Nemu capture beside every touch backend and adb or DroidCast capture beside maatouch still pass. A handset's kind refusals stay in hs1_handset_nemu_refused_kind, in the HS-1 row."
+
+# Workflow #515 ACIPB-T4: exec.toml, the rows of Workflow #437 IB-S0 and IB-S1a.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_1_each_command_is_its_one_adb_command_line"
+ruling = "Workflow #515 ACIPB-T4 (the coordinator's work order of 12-16, item 5: the frame's command is one exec-out string that ends with 2>/dev/null, so that the phone's shell drops its standard error)"
+reason = "Renamed: the test pinned the frame's adb arguments as exec-out followed by the command's words one by one, which the Runtime no longer sends; it now pins the one string with the redirection."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on_the_phone, in the same exec.toml row (Workflow #437 IB-S0, test 1), and acipb_t4_5_the_one_frame_is_one_exec_out_string_whose_errors_the_phone_drops in the exec.toml row of Workflow #515 ACIPB-T4."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_13_each_check_that_does_not_pass_has_its_own_cause"
+ruling = "Workflow #515 ACIPB-T4 (the owner's ruling: whether this backend is used is its handshake's alone; the coordinator's work order of 12-16 as he amended it: the self-check holds a phone back only for a quarantine said in so many words and notes everything else)"
+reason = "Renamed: the test asserted that the policy OFF, the root not at its baseline, the display not calibrated, another or no schema, another touch status word, exit 1 and a child that never ends each fail the self-check and stop it; each now lets the phone pass with a note, and only the two touch quarantines still fail it."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_13_a_quarantine_has_its_own_cause_and_every_other_check_is_noted, in the same exec.toml row (Workflow #437 IB-S1a, test 13), and acipb_t4_1 and acipb_t4_2 in the exec.toml row of Workflow #515 ACIPB-T4."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_14_the_policys_schema_is_pinned_by_its_ending_alone"
+ruling = "Workflow #515 ACIPB-T4 (the owner's ruling: whether this backend is used is its handshake's alone; the coordinator's work order of 12-16, item 2: another schema version no longer makes an answer unreadable)"
+reason = "Renamed: the test asserted that a schema other than the pinned one makes the answer unreadable; the policy's is still known by its ending alone and the others whole, but another is now said to be another and the answer read all the same."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_14_a_schema_is_known_by_the_policys_ending_or_whole_and_another_is_read_all_the_same, in the same exec.toml row (Workflow #437 IB-S1a, test 14), and the SchemaOther notes of acipb_t4_1 in the exec.toml row of Workflow #515 ACIPB-T4."

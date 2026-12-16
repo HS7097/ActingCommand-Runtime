@@ -8,11 +8,11 @@
 //! length out of range, fewer or more bytes than the header announces, a payload that is no PNG,
 //! a PNG of another size than the header's.
 //!
-//! Whether a landscape frame's header gives the picture already turned upright, and whether the
-//! module's closing summary can follow the frame on the output, wait for the samples of the
-//! phones (the coordinator's rulings of 12-06, 12): until then bytes after the payload are a cause
-//! of their own and the rotation is only read, never applied. The picture itself is not decoded
-//! here.
+//! Workflow #515 ACIPB-T4: the module's closing summary goes to its standard error, which the
+//! phone's shell drops ([`super::command`]): nothing follows the frame on the output, and bytes
+//! after the payload stay a cause of their own. Whether a landscape frame's header gives the
+//! picture already turned upright is still not checked on this version of the phones: the rotation
+//! is only read, never applied. The picture itself is not decoded here.
 
 /// The header's length in bytes.
 pub const INPUTBRIDGE_FRAME_HEADER_BYTES: usize = 40;
