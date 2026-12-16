@@ -5,8 +5,9 @@
 //!
 //! Workflow #434 LAB-4: moved unchanged from actingctl's `install::state` (the document, its
 //! kinds and [`unfinished_operation`]) and `install::journal` (the operation id's form), so that
-//! actingwatch's own tick reads it as actingctl's does. `actingctl install` still writes the
-//! document through these types and reads them from here.
+//! actingwatch's own tick reads it as actingctl's did. The installer (the Lab's rescue module;
+//! `actingctl install` until Workflow #434 LAB-7) writes the document through these types and
+//! reads them from here.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,8 +18,8 @@ use std::path::Path;
 pub const OPERATION_PREFIX: &str = "op-";
 
 /// The schema of an operation's journal, `install\operations\op-<ms>.json`. C3 fix round 1 (the
-/// coordinator's ruling on the review of C3, M1): moved here from actingctl's `install::journal`
-/// unchanged, so that row 7a″ reads the journal of an unfinished placement
+/// coordinator's ruling on the review of C3, M1): moved here from the installer's
+/// `install::journal` unchanged, so that row 7a″ reads the journal of an unfinished placement
 /// ([`unfinished_operation`]) by the schema the installer writes it with.
 pub const OPERATION_SCHEMA: &str = "actingcommand.install-operation.v1";
 
@@ -70,9 +71,9 @@ pub fn operation_ms(operation_id: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// Workflow #421 INST-1, watchdog row 7a″: `current.json` of `root` as the watchdog and
-/// `actingctl start` read it. `None` when there is none, or when it names an unfinished
-/// `release stage` or `adopt`, which change only `install\` (review S1 F7: the row is for the
+/// Workflow #421 INST-1, watchdog row 7a″: `current.json` of `root` as the watchdog and a manual
+/// start (the Lab's `restart`; `actingctl start` until Workflow #434 LAB-7) read it. `None` when
+/// there is none, or when it names an unfinished `release stage` or `adopt`, which change only `install\` (review S1 F7: the row is for the
 /// operations that swap program files, an update or a rollback and their undo); otherwise the
 /// unfinished operation's id when the file can be read and names one, `Some(None)` when it
 /// cannot. C3 fix round 1 (the coordinator's ruling on the review of C3, M1): `None` too when it
@@ -172,7 +173,7 @@ fn owes_only_its_release(root: &Path, operation_id: &str) -> bool {
 }
 
 /// A file of the installer read whole and parsed, a leading UTF-8 byte order mark skipped (as
-/// actingctl's `install::files::read_json` reads it); `None` when it cannot be read or is not
+/// the installer's `install::files::read_json` reads it); `None` when it cannot be read or is not
 /// this shape.
 fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     let bytes = std::fs::read(path).ok()?;

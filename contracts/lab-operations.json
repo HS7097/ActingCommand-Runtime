@@ -88,7 +88,7 @@
       "runtime": "optional",
       "entries": ["lab", "ui"],
       "requests": ["Status", "MonitorStatus", "QueryEvents", "PerformanceStatus", "FactRefreshStatus", "ScheduleExplanation", "RuntimeFactSnapshot", "StartReport"],
-      "source": ["actingctl overview", "actingctl status", "actingctl monitor-status", "actingctl emulator status", "actingctl perf-status", "actingctl fact-refresh", "MCP ac_overview", "actinglab status", "actinglab session status", "actinglab lab status", "acui: workbench status and start report reads (crates/acui-source/src/workbench.rs)"],
+      "source": ["actinglab status", "actinglab session status", "actinglab lab status", "acui: workbench status and start report reads (crates/acui-source/src/workbench.rs)"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "#469 F1 (0.12.62): an instance row's run, a brief run status, carries failure_values in its terminal beside failure_code, absent when there are none; #463 S3-3 (0.12.63): that terminal also carries outcome_key, the key of the package's mapping the run completed on, absent when the terminal has no scheduling disposition; #480 PG-2e (0.12.75): an instance row's pause carries pause_mode and, before released, in_the_way, as the Runtime answers them (absent from a Runtime before 0.12.75); #511 HOSTDESK-1 (0.12.114): the block emulator_host is where the emulator host program runs, the Status member the Runtime read for that answer (contracts/emulator-control.md, Where the emulator host runs), absent where the Runtime has no emulator host to read; sections takes emulator_host; #511 HOSTDESK-2 (0.12.114, the same block's shape changed in place): {observed_at_unix_ms, placement {host {kind not_running, on_desktop {desktop} or unreadable {cause, desktop?, os_error?}}, emulators [{desktop, instance_indices, unnumbered}], service_duplicated, runtime_desktop?}, next_start foreground or background, background_desktop, mismatch? host_on_other_desktop or emulators_on_other_desktop}; next_start is the configuration key emulator_host.next_start, which config set changes; FGBG-1 (runtime-client 25): the block also carries pending_move? {to, running [{alias, held_by person, tool, operator, not_autostarted, run or none}], unmanaged, phase waiting} while the host program runs on another desktop than next_start's (contracts/emulator-control.md, What a move waits for), which the read asks (Status.with_pending_move) only of a Runtime whose manifest in the program root declares runtime-client 25 or later; #479 TPL-ALLOW (0.12.116): an instance row carries template_allowance_milli, the instance's template allowance in thousandths (its key instance.<id>.execution.template_allowance_milli in config.parameters.instance, which config set changes), where its configuration sets one; absent, the instance has none"
@@ -109,7 +109,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["RuntimeFactSnapshot", "InstanceFactSnapshot", "Status"],
-      "source": ["actingctl facts", "actingctl status --config", "MCP ac_facts", "actinglab session instance registry (its backend column)"],
+      "source": ["actinglab session instance registry (its backend column)"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "#503 FACT-P (0.12.105; contracts/instance-fact-store.md, The frame bound with long lists; fix round 1): with instance, InstanceFactSnapshot is read without its member page first, as before, and an answer that fits one frame is answered as it is, one instant's view; only when that read is refused instance_fact_snapshot_too_large_for_frame is it read in pages (page, runtime-client 16), every page from the first to the last after the page before's next cursor, with the prefix when one is given, and the whole view is answered as before: the pages' records in their order, records_total and records_kept as before, read_at_unix_ms the last page's; each page reads the store as it is then, and when the pages disagree (a view count or records_total that differs, a record observed after the first page was read) the answer carries the warning instance_facts_view_changed, whose way to one instant is the read without pages narrowed by key_prefix; a Runtime before 0.12.105 sees the member only after it refused the read without it, and the page it drops answers that refusal, the drop its related failure, never runtime_operation_unsupported on top. FACT-PREFIX (runtime-client 27; contracts/runtime-fact-store.md, Read operation): with program and a prefix, and with config, RuntimeFactSnapshot asks key_prefixes (the prefix; config.subsystems, config.selection and config.parameters.) of a Runtime whose program root's manifest declares runtime-client 27, so that a store past one frame is answered, and records_total counts the store; of any other Runtime it reads the whole store and keeps the prefix itself, as before; program without a prefix reads the whole store, refused past one frame as before"
@@ -127,7 +127,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ScheduleExplanation", "Status"],
-      "source": ["actingctl schedule", "MCP ac_schedule", "acui: workbench schedule read (crates/acui-source/src/workbench.rs)"],
+      "source": ["acui: workbench schedule read (crates/acui-source/src/workbench.rs)"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "LAB-1b moved its remaining read into lab-ops: `schedule::explanation` (actingctl schedule and MCP ac_schedule); requests add Status, which resolves <inst>"
@@ -148,7 +148,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["RoutineSummary", "Status"],
-      "source": ["actingctl routine-summary", "MCP ac_routine_summary"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -186,7 +185,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["QueryEvents", "Status"],
-      "source": ["actingctl events", "MCP ac_events", "acui: ledger window, online reads (crates/acui-source/src/lib.rs)"],
+      "source": ["acui: ledger window, online reads (crates/acui-source/src/lib.rs)"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -211,7 +210,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["QueryEvents", "Status"],
-      "source": ["actingctl runs", "MCP ac_runs", "actinglab run list"],
+      "source": ["actinglab run list"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "#469 F1 (0.12.62): a row whose terminal outcome carries values that codes mode keeps (codes, locations, vocabulary words) has them as failure_values beside failure_code, by key; absent when there are none; Workflow #501 L-1 (ledger revision 14): after origin, a run one or more of whose steps an external runner performed has external, the tags those steps' starts recorded, each {runner, device_access}, sorted and without repeats, and no probe summary (run show and run evidence carry those); a native run has none and its row is unchanged, byte for byte"
@@ -229,7 +228,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["QueryEvents", "ReadMaterial"],
-      "source": ["MCP ac_get_run", "actinglab lab receipt"],
+      "source": ["actinglab lab receipt"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `run_show` (the run a handle or run_id names, the full read and the answer of MCP ac_get_run); waiting on the run and the jobs of the MCP process stay with MCP; LAB-2 dropped from_step: the read answers the run whole and holds no steps (run evidence --from-step pages them); #469 F1 (0.12.62): the run's terminal carries failure_values beside failure_code, the values codes mode keeps of the terminal outcome, absent when there are none; #463 S3-3 (0.12.63): the run's terminal carries outcome_key, the business end it finished on (the key of the package's mapping whose target or ending page it completed on, as the host wrote it on the terminal), absent for a failed or cancelled run and a package without mappings; #482 6a (0.12.111; contracts/resource-readings.md, What the Lab shows of a miss): for a run with a terminal the row also reads its task diagnostic stream (its artifact.verified among the run's own records up to the terminal, then the stream whole through ReadMaterial, at most 8 MiB, within 4 s) and answers each contained_task_resource_reading_unresolved row of it in unresolved_readings, in the order the run wrote them, each {step_index?, reading_id, fact_key, reading_problem, count?, ...} (the step the run was in, then the warning's values); a stream that could not be read answers unresolved_readings_unread with the read's outcome; without either the answer is unchanged, byte for byte; read only: the run's end and its failure count are not changed; #482 K1-V (0.12.113; contracts/resource-readings.md, What the Lab shows of a pass-over): the same read answers each contained_task_resource_reading_passed_over row (a read_list step's list) and selection_passed_over row (a select step) whose count is not 0 in passed_over, in the order the run wrote them, each {step_index?, step_kind (list or select), reading_id and fact_key or pack_operation_id, count, passed_over_positions?, passed_over_slots?} (the step the run was in, the kind of step, then the note's values); a note that passed over nothing is not listed; a stream that could not be read, or a line of a step's start or of such a note that does not decode, answers passed_over_unread with the read's outcome, as unresolved_readings_unread; without either the answer is unchanged, byte for byte; Workflow #501 L-1 (ledger revision 14): a run one or more of whose steps an external runner performed carries external, the tags those steps' starts recorded, each {runner, device_access}, sorted and without repeats, and external_probes, each such step whose information probe was on as {step_index, probe}, the probe summary its effect recorded, as recorded, in the order the steps started (the read follows each such step by its action id to its task.effect_completed; for the external step the run ended in, started last and never finished, whose program did not exit on its own and so has no effect, the probe summary the run's failed or cancelled terminal recorded in its external_result); a native run's answer is unchanged, byte for byte, and its read reads nothing more"
@@ -250,7 +249,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["QueryEvents"],
-      "source": ["actingctl run evidence", "MCP ac_run_evidence", "actinglab lab evidence"],
+      "source": ["actinglab lab evidence"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "Workflow #501 L-1 (ledger revision 14): a step an external runner performed carries external {runner, device_access}, as its start recorded it, after page in its whole, referenced and summary rows alike, and after it, when its information probe was on, probe, the probe summary its effect recorded, as recorded (the read takes the run's task.effect_completed records too), or, for the external step the run ended in whose program did not exit on its own and so has no effect, the one the run's failed or cancelled terminal recorded, beside the run's failure; a native step's rows are unchanged, byte for byte"
@@ -271,7 +270,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ReadMaterial", "QueryEvents"],
-      "source": ["MCP ac_material", "acui: material read (crates/acui-source/src/lib.rs)"],
+      "source": ["acui: material read (crates/acui-source/src/lib.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `material` (the ref, the QueryEvents page that finds the material again, the text read and the whole read MCP ac_material and ac_observe share); the export directory and the call budget stay with MCP; requests add QueryEvents, the page that resolves the ref"
@@ -292,7 +291,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["QueryEvents", "ScheduleExplanation", "Status", "RuntimeFactSnapshot"],
-      "source": ["actingctl diagnose", "MCP ac_diagnose"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "#469 F1 (0.12.62): each runs row, a brief run status, carries failure_values in its terminal beside failure_code, absent when there are none; runs_grouped still groups by catalog_task_id, failure_code and final_page"
@@ -321,7 +319,7 @@
       "new": "#467 RPT-1 (contracts/problem-report.md)",
       "slice": "RPT-1",
       "status": "planned",
-      "notes": "RPT-1 builds the view errors while the Runtime runs; the views package and run (RPT-2), the part that needs no Runtime with the log tails, the configuration and the plan (RPT-3) and the tool on actingctl mcp-serve (RPT-4) come later. It replaces actinglab's placeholder report export --last-error, which RPT-1 deleted. writes is false: it changes nothing of the Runtime or the installation and writes one archive into out, as material with out writes its file"
+      "notes": "RPT-1 builds the view errors while the Runtime runs; the views package and run (RPT-2), the part that needs no Runtime with the log tails, the configuration and the plan (RPT-3) and an MCP tool of its own (RPT-4) come later. It replaces actinglab's placeholder report export --last-error, which RPT-1 deleted. writes is false: it changes nothing of the Runtime or the installation and writes one archive into out, as material with out writes its file"
     },
     {
       "name": "targets",
@@ -336,7 +334,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ResourceTargetView", "Status"],
-      "source": ["MCP ac_resources_list", "MCP ac_targets_get"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `targets` (the view and the answers of MCP ac_resources_list and ac_targets_get); requests add Status, which resolves <inst>"
@@ -357,7 +354,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ApplyResourceTargets", "ResourceTargetView", "Status"],
-      "source": ["MCP ac_targets_set", "actingctl agent-apply-resource-targets"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `targets` (the policy file of actingctl agent-apply-resource-targets, the document MCP ac_targets_set builds, the request, its answer and a refusal's values); requests add ResourceTargetView and Status, with which MCP resolves <inst> and reads its policy_instance; Workflow #455 T1-R (0.12.60): entries add ui, since ApplyResourceTargets is on the UI list"
@@ -379,7 +375,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["EditResourceTarget"],
-      "source": [],
       "new": "#429 R-13c (EditResourceTarget)",
       "slice": "R-13c",
       "status": "reserved",
@@ -398,7 +393,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["InstanceFactSnapshot", "Status"],
-      "source": ["actingctl remedy get", "MCP ac_remedy_get"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "#503 FACT-P (0.12.105): the InstanceFactSnapshot asks the key_prefix session.remedy.choices (runtime-client 7) and keeps that key's records, so an instance whose other facts pass one frame is answered"
@@ -419,7 +413,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["PublishFacts", "Status"],
-      "source": ["actingctl remedy set", "MCP ac_remedy_set"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -436,7 +429,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["PublishFacts", "Status", "InstanceFactSnapshot"],
-      "source": ["actingctl remedy lift"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "MCP gains it (ac_remedy_set has no lift today). #503 FACT-P (0.12.105): the InstanceFactSnapshot asks the key_prefix session.remedy.choices (runtime-client 7) and keeps the instance's own record of that key, so an instance whose other facts pass one frame is lifted"
@@ -455,7 +447,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ObserveReadonly", "ReadMaterial", "Status"],
-      "source": ["actingctl observe", "actingctl observe --export", "MCP ac_observe", "actinglab capture", "actinglab runtime observe", "acui: preview refresh (crates/acui-source/src/workbench/preview.rs)"],
+      "source": ["actinglab capture", "actinglab runtime observe", "acui: preview refresh (crates/acui-source/src/workbench/preview.rs)"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "LAB-1b moved its observation into lab-ops: `observe_export::observe` (actingctl observe, observe --export and MCP ac_observe)"
@@ -475,7 +467,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["CaptureSequence", "Status"],
-      "source": ["actingctl stream", "actinglab stream", "actinglab session stream"],
+      "source": ["actinglab stream", "actinglab session stream"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `frames` (the capture of actingctl stream and its defaults); LAB-2: requests add Status, the read that resolves <inst>"
@@ -491,7 +483,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["DiscoverInstances"],
-      "source": ["actingctl emulator discover", "acui: instance discovery (crates/acui-source/src/lib.rs)", "acsetup: instance step, through an actingctl child"],
+      "source": ["acui: instance discovery (crates/acui-source/src/lib.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `emulators::discover` (actingctl emulator discover)"
@@ -511,7 +503,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["PauseScheduling", "Status"],
-      "source": ["actingctl pause", "MCP ac_pause", "acui: global pause (crates/acui-source/src/workbench.rs)"],
+      "source": ["acui: global pause (crates/acui-source/src/workbench.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `scheduling` (the scope, the defaults of both front ends, the request and MCP's answer); requests add Status, with which MCP resolves <inst>. #480 PG-2c (0.12.73): a person's or an agent's pause, pause_mode stand always (`scheduling::pause_standing`); when the receipt's outcome carries a cause (scheduling_pause_standing: the stage and what is in the way), the answer's outcome runtime_scheduling_paused carries that outcome as its cause, exit 0"
@@ -531,7 +523,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ResumeScheduling", "Status"],
-      "source": ["actingctl resume", "MCP ac_resume", "acui: conditional resume (crates/acui-source/src/lib.rs)"],
+      "source": ["acui: conditional resume (crates/acui-source/src/lib.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `scheduling` (the scope, the request, MCP's resume of the pause it read and its answer); requests add Status, with which MCP resolves <inst>. #480 PG-2d (0.12.74): the row reads the receipt's outcome too (`scheduling::resume_as`, `scheduling::resume_expected_as`); when it carries a cause, one of two (scheduling_resume_without_reconnect: a person's pause lifted before it was quiet, no reconnect ran; #479 F-2, scheduling_resume_without_backend: an instance whose device system has no backend in this build, an iOS handset, resumed with no reconnect attempted), the answer's outcome runtime_scheduling_resumed carries that outcome as its cause, exit 0; the parameters are unchanged. #479 PERSON (0.12.116, fix round 1): the switch dealt_with is how a person ends an instance's wait for a person (health.application.person_required naming a page, the candidates' why person_required_pending): the request carries ResumeScheduling.person_dealt_with (runtime-client 19, `scheduling::resume_dealt_with_as`); the instance resumes even when it is not paused (the reconnect and its self-check run), its pause is lifted too when one holds it, and its fact becomes the empty text; an instance that waits for no person, or no instance named, is refused person_required_not_waiting. Without the switch the request and the answer are revision 18's byte for byte and end no wait (a tool's release of its own hold never sends it); the answer is unchanged"
@@ -547,7 +539,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["RuntimeFactSnapshot"],
-      "source": ["actingctl status --config", "MCP ac_facts (scope config)", "acui: settings page read (crates/acui-source/src/workbench.rs)"],
+      "source": ["acui: settings page read (crates/acui-source/src/workbench.rs)"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "LAB-2 corrected its params from the code that serves it (`facts::read`, actingctl status --config): the configuration read has no instance and no prefix"
@@ -566,7 +558,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ConfigureSettings"],
-      "source": ["actingctl config set", "MCP ac_config_set", "actinglab session backend", "acui: settings and rules (crates/acui-source/src/workbench.rs, workbench/rules.rs)"],
+      "source": ["actinglab session backend", "acui: settings and rules (crates/acui-source/src/workbench.rs, workbench/rules.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `configure` (the changes of actingctl config set and of MCP ac_config_set, the request and its answer)"
@@ -585,7 +577,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ConfigureSettings"],
-      "source": ["actingctl config clear"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `configure` (the changes of actingctl config clear, the request and its answer)"
@@ -601,7 +592,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["RuntimeFactSnapshot"],
-      "source": ["actingctl perf-preset get", "MCP ac_perf_preset (read)"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -618,7 +608,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["RuntimeFactSnapshot", "ConfigureSettings"],
-      "source": ["actingctl perf-preset set", "MCP ac_perf_preset (set)", "acui: top bar preset, through ConfigureSettings"],
+      "source": ["acui: top bar preset, through ConfigureSettings"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -638,7 +628,7 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["ConfigureMonitor", "Status"],
-      "source": ["actingctl monitor-set", "actinglab session monitor-policy"],
+      "source": ["actinglab session monitor-policy"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `configure` (the policy of actingctl monitor-set, its defaults and the request); LAB-2: requests add Status, the read that resolves <inst>"
@@ -656,7 +646,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["ClearMonitor", "Status"],
-      "source": ["actingctl monitor-clear"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `configure::clear_monitor` (actingctl monitor-clear); LAB-2: requests add Status, the read that resolves <inst>"
@@ -676,7 +665,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["PublishFacts", "Status"],
-      "source": ["actingctl task-offset"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `scheduling::offset` (the scope, the record and the publication of actingctl task-offset); requests add Status, which names the instance or the game"
@@ -694,7 +682,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["PublishFacts"],
-      "source": ["actingctl agent-publish-facts"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `fact_publish` (the file of actingctl agent-publish-facts and its publication)"
@@ -713,7 +700,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["RecordClientAction", "RuntimeFactSnapshot"],
-      "source": ["actingctl evidence confirm-read", "MCP ac_evidence_confirm_read"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "LAB-6S1b: requests added DeclareGovernanceIdentity, the identity card the row declared before its confirmation (crates/lab-ops evidence_read), which the row's code sent since LAB-1 and the table left out; the kind therefore left not_exposed. Workflow #434 LAB-6S4a (0.12.63) deletes the kind and takes it off this row: the row sends no identity card, the confirmation is the first request of its interaction"
@@ -732,7 +718,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ControlEmulatorInstance", "Status"],
-      "source": ["actingctl emulator start", "MCP ac_emulator (start)", "acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
+      "source": ["acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `emulators` (the action words, the control, the wait of actingctl emulator start and MCP ac_emulator's answer); requests add Status, with which MCP resolves <inst>; #511 HOSTDESK-2 (0.12.114): Denied emulator_control_host_split or emulator_control_host_misplaced, nothing driven, while where the emulator host program runs is a danger state (contracts/emulator-control.md, Where the emulator host runs); #511 HOSTDESK-3 (0.12.115): a start that is not refused first places the emulator host program on the desktop emulator_host.next_start names when it may (started there, or replaced back to back while no emulator runs), never refusing the start; what the placement did is a runtime.failed record under the instance (emulator_host_started, emulator_host_replaced, emulator_host_placement_failed, emulator_host_breakaway_refused, emulator_host_updater_running, emulator_host_placement_spaced; #511 HOSTDESK-HELD: emulator_host_placement_held), not the receipt; HOSTDESK-HELD: a placement held only by a busy process (a run of the vendor's command line, or an emulator's virtual machine on its way out) waits for it, up to a third of emulator_host.placement_wait_ms, and the whole placement takes at most emulator_host.placement_wait_ms, so the start may take up to that much longer, beside a wait behind another start's placement or a withdrawal, which run one at a time"
@@ -752,7 +738,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ControlEmulatorInstance", "Status"],
-      "source": ["actingctl emulator stop", "MCP ac_emulator (stop)", "acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
+      "source": ["acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `emulators` (the action words, the control, the wait of actingctl emulator stop and MCP ac_emulator's answer); requests add Status, with which MCP resolves <inst>"
@@ -772,7 +758,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ControlEmulatorInstance", "Status"],
-      "source": ["actingctl emulator restart", "MCP ac_emulator (restart)", "acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
+      "source": ["acui: rescue bar (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `emulators` (the action words, the control, the wait of actingctl emulator restart and MCP ac_emulator's answer); requests add Status, with which MCP resolves <inst>; #511 HOSTDESK-2 (0.12.114): Denied emulator_control_host_split or emulator_control_host_misplaced, its Stop not driven either, while where the emulator host program runs is a danger state (contracts/emulator-control.md, Where the emulator host runs); #511 HOSTDESK-3 (0.12.115): a restart that is not refused first places the emulator host program on the desktop emulator_host.next_start names when it may, before its Stop (while its emulator still runs this leaves the host program as it is), never refusing the restart; what the placement did is a runtime.failed record under the instance, not the receipt"
@@ -790,7 +776,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["SelfCheckInstance", "Status"],
-      "source": ["actingctl selfcheck", "acui: rescue bar reconnect and check (crates/acui-source/src/workbench/device.rs)"],
+      "source": ["acui: rescue bar reconnect and check (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "MCP gains it; LAB-1b moved its code into lab-ops: `emulators::self_check` and the failure of a check that did not pass (actingctl selfcheck); LAB-2 dropped wait: the self-check answers when it ends, and no source bounds it; LAB-2: requests add Status, the read that resolves <inst>"
@@ -813,7 +799,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ApplicationLifecycle", "ObserveReadonly", "Status"],
-      "source": ["MCP ac_app (launch)", "actinglab session app launch", "actinglab session instance app launch", "acui: rescue bar game start and restart (crates/acui-source/src/workbench/device.rs)"],
+      "source": ["actinglab session app launch", "actinglab session instance app launch", "acui: rescue bar game start and restart (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `apps::run`, the operation MCP ac_app runs (its actions and actinglab's session app command line, `apps::App`), with `lab_child`, which starts that actinglab child and reads its envelope into the answer; MCP keeps its arguments, its job and its tool error; the session command itself is actinglab's (LAB-2); LAB-2: actinglab's CLI module serves it with its own session app, in process; wait dropped, since session app bounds its request itself; #463 S1-3 (contracts/lab-recording.md, Application steps): with record, each screen is one capture through the Runtime as capture --record takes it, the ObserveReadonly read; the Lab's MCP server writes the command line from these parameters itself, and `apps::App::recorded` of crates/lab-ops (record, after_ms and still_max_ms on the child's line) has no caller in the product; no request kind is new to the Runtime; these core rows take record, after_ms, interval_ms, still_ms and still_max_ms (the slice's ruling 4 replaces the coordinator's ruling of 2026-11-11, L5C-7, that kept record off the core rows), so actinglab's `own_flags::DECLARED_EXCEPTIONS` is empty; round 2: the screen before is captured immediately before the operation, as before a press; the train of stage one (S1-1, S1-2 and S1-3 joined): the screen after is captured until it is still, as after a press (contracts/lab-recording.md, Recording while playing, The screen after), with the operation's own defaults (2000, 1000, 2000, 30000: at most 31 captures), every capture kept, the bound of 120 intervals checked before the operation is sent, and record.warnings holding after_not_still as a press's answer does; #463 S1-7 (0.12.64; contracts/lab-recording.md, A recording holds its instance): with --record (session app --record), one Status read before the operation, on a connection of its own: record.warnings instance_not_held when the instance's scheduling is not paused, instance_hold_unread when the read got no answer"
@@ -837,7 +823,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ApplicationLifecycle", "ObserveReadonly", "Status"],
-      "source": ["MCP ac_app (restart)", "actinglab session app restart", "actinglab session instance app restart", "acui: rescue bar game start and restart (crates/acui-source/src/workbench/device.rs)"],
+      "source": ["actinglab session app restart", "actinglab session instance app restart", "acui: rescue bar game start and restart (crates/acui-source/src/workbench/device.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `apps::run`, the operation MCP ac_app runs (its actions and actinglab's session app command line, `apps::App`), with `lab_child`, which starts that actinglab child and reads its envelope into the answer; MCP keeps its arguments, its job and its tool error; the session command itself is actinglab's (LAB-2); LAB-2: actinglab's CLI module serves it with its own session app, in process; wait dropped, since session app bounds its request itself; #463 S1-3 (contracts/lab-recording.md, Application steps): with record, each screen is one capture through the Runtime as capture --record takes it, the ObserveReadonly read; the Lab's MCP server writes the command line from these parameters itself, and `apps::App::recorded` of crates/lab-ops (record, after_ms and still_max_ms on the child's line) has no caller in the product; no request kind is new to the Runtime; these core rows take record, after_ms, interval_ms, still_ms and still_max_ms (the slice's ruling 4 replaces the coordinator's ruling of 2026-11-11, L5C-7, that kept record off the core rows), so actinglab's `own_flags::DECLARED_EXCEPTIONS` is empty; round 2: the screen before is captured immediately before the operation, as before a press; the train of stage one (S1-1, S1-2 and S1-3 joined): the screen after is captured until it is still, as after a press (contracts/lab-recording.md, Recording while playing, The screen after), with the operation's own defaults (2000, 1000, 2000, 30000: at most 31 captures), every capture kept, the bound of 120 intervals checked before the operation is sent, and record.warnings holding after_not_still as a press's answer does; #463 S1-7 (0.12.64; contracts/lab-recording.md, A recording holds its instance): with --record (session app --record), one Status read before the operation, on a connection of its own: record.warnings instance_not_held when the instance's scheduling is not paused, instance_hold_unread when the read got no answer"
@@ -861,7 +847,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ApplicationLifecycle", "ObserveReadonly", "Status"],
-      "source": ["MCP ac_app (stop)", "actinglab session app stop", "actinglab session instance app stop", "actinglab session app force-stop", "actinglab session instance app force-stop"],
+      "source": ["actinglab session app stop", "actinglab session instance app stop", "actinglab session app force-stop", "actinglab session instance app force-stop"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "LAB-1b moved its code into lab-ops: `apps::run`, the operation MCP ac_app runs (its actions and actinglab's session app command line, `apps::App`), with `lab_child`, which starts that actinglab child and reads its envelope into the answer; MCP keeps its arguments, its job and its tool error; the session command itself is actinglab's (LAB-2); LAB-2: actinglab's CLI module serves it with its own session app, in process; wait dropped, since session app bounds its request itself; #463 S1-3 (contracts/lab-recording.md, Application steps): with record, each screen is one capture through the Runtime as capture --record takes it, the ObserveReadonly read; the Lab's MCP server writes the command line from these parameters itself, and `apps::App::recorded` of crates/lab-ops (record, after_ms and still_max_ms on the child's line) has no caller in the product; no request kind is new to the Runtime; these core rows take record, after_ms, interval_ms, still_ms and still_max_ms (the slice's ruling 4 replaces the coordinator's ruling of 2026-11-11, L5C-7, that kept record off the core rows), so actinglab's `own_flags::DECLARED_EXCEPTIONS` is empty; round 2: the screen before is captured immediately before the operation, as before a press; the train of stage one (S1-1, S1-2 and S1-3 joined): the screen after is captured until it is still, as after a press (contracts/lab-recording.md, Recording while playing, The screen after), with the operation's own defaults (2000, 1000, 2000, 30000: at most 31 captures), every capture kept, the bound of 120 intervals checked before the operation is sent, and record.warnings holding after_not_still as a press's answer does; #463 S1-7 (0.12.64; contracts/lab-recording.md, A recording holds its instance): with --record (session app --record), one Status read before the operation, on a connection of its own: record.warnings instance_not_held when the instance's scheduling is not paused, instance_hold_unread when the read got no answer"
@@ -879,7 +865,7 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["RequestShutdown"],
-      "source": ["actingctl request-shutdown", "acui: launcher stop (crates/acui-source/src/lib.rs)", "acsetup: request-shutdown, through an actingctl child"],
+      "source": ["acui: launcher stop (crates/acui-source/src/lib.rs)"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "MCP gains it; LAB-1b moved its code into lab-ops: `shutdown` (actingctl request-shutdown and its wait, with the shutdown wait and the process probe moved from actingctl)"
@@ -898,7 +884,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["AgentWakeTest", "RuntimeFactSnapshot"],
-      "source": ["actingctl agent-wake-test"],
       "slice": "LAB-1b",
       "status": "planned",
       "notes": "MCP gains it (it had no tool before, agent-wake.md); LAB-1b moved its code into lab-ops: `wake_test` (actingctl agent-wake-test and the wake's row); requests add RuntimeFactSnapshot, which reads the row"
@@ -917,7 +902,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl capability-gap", "MCP ac_capability_gap"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -937,7 +921,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl devices list", "MCP ac_devices", "actinglab devices (retired)"],
+      "source": ["actinglab devices (retired)"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "#398 DB-2 (0.12.72; register section 1.467; contracts/device-binding.md, Choosing a device): where the program's place locates no state root the command line carries no module's state root and no module's root, the adb is that of root, else of the root the program runs from by its place (never an install selection), no binding is read and the answer says so (bindings_unread, why state_root_unknown, fix round 1: its cause the place's refusal); with config the bindings are those of the state root the candidate names, the line carrying neither the module's state root nor its root; root stands for the module's root. A row's device_key is the contract's fingerprint of the device's serial under key_salt or key_salt_env, else under the selected or candidate configuration's secret_fingerprint_salt, else absent; through MCP only the installation's secret makes it (tools::SUPPLIED leaves both salt forms out). Fix round 1: a selected configuration that cannot be read or decoded provides no secret: the rows carry no device_key and the answer says so (device_keys_unmade, why config_unreadable, its cause the reader's refusal); the listing is not refused for it. Workflow #479 F-2 (0.12.74; register section 1.482; contracts/device-binding.md, An iOS handset): after adb's rows come the phones acib, the install root's tools\\acib.exe, lists, each {device_key?, system: ios, transport, bound_alias?}, its key under the same salt by the same function, made by acib, to which a salt goes only as a variable of its own environment (fix round 1: and its own deadline, --timeout-ms 10000; the Lab waits 12 s at most and reads 64 KiB of each stream at most, ending the child past either, no_answer_in_time, answer_too_long); an adb row names no system (Android). With acib not installed and no iOS handset configured the answer is as before; otherwise an iOS listing acib did not give is the member ios_devices_unlisted {why} (ios_list_problem) beside adb's rows, and the listing answers. Workflow #479 G1 (0.12.115; contracts/device-binding.md, Choosing a device): a row, adb's or a phone's, names every alias the private file binds its device to, bound_aliases in the file's order, where bound_alias named the first alone; several only for the members of one device group"
@@ -962,7 +946,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl devices bind", "MCP ac_device_bind"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "LAB-5A fix 1: on the command line a further --root <r> still goes on to the command, as before LAB-5A; the command takes it only when the program runs outside an installed root (inside one, the located --root makes it repeated). #398 DB-2 fix round 1 (register section 1.467): it is the parameter root now, written where it went before, so that help devices bind names it and serve --stdio takes it; the MCP tool leaves it out (tools::SUPPLIED). #398 DB-1 (0.12.71; register section 1.460; contracts/device-binding.md, Choosing a device): with config the command line carries no module's state root, so that a root whose configuration is not switched in yet binds, and (fix round 1) no module's root: no install selection is read, the install root's adb is that of a further --root (taken inside an installed root too), else of the root the program runs from by its place (a slot's root too), and the answer adds config, the file as given; a file that cannot be read is config_read_failed, one that does not decode config_decode_failed, one without an absolute state_root install_state_root_unresolved. bound_via is not named via, actinglab's global option; the MCP tool leaves it out (tools::SUPPLIED), and one sent there is refused as unknown. #398 DB-2 (0.12.72; register section 1.467): device_key in place of handle (neither: handle required; both: --device-key conflicting), found in a fresh listing under key_salt or key_salt_env, else under the selected or candidate configuration's secret (neither: --key-salt required), no row with it device_key_unknown; every bind, by handle or by key, refuses a row adb reports in another state than device, or whose transport is not the one the handset declares (device_row_unbindable, device_row_problem state_not_device or transport_mismatch; fix round 1: state_not_device with device_link_state, the row's state as its word), before anything is written. Through MCP neither salt form is offered (tools::SUPPLIED). Workflow #479 F-2 (0.12.74; register section 1.482): an iOS handset (device.system ios) is bound by device_key alone: acib finds its phone under that salt and answers its key under the installation's secret, which the private file's iOS row holds; the answer is {alias, device_key, system: ios, restart_required}. A handle or an Android device's key for an iOS handset, and an iOS phone's key for an Android one, are device_row_unbindable system_mismatch; acib giving no list is device_ios_list_failed (ios_list_problem); a configuration without the secret device_binding_secret_missing. Workflow #479 G1 (0.12.115; contracts/device-binding.md, Choosing a device): a device another alias holds is bound only when every alias of it names, in the selected or candidate configuration the bind runs against, the device_group of the alias bound; nothing else of that configuration is looked at (the group's other rules are check-config's); otherwise device_bindings_invalid duplicate_serial, as before, and nothing is written"
@@ -981,7 +964,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl devices unbind", "MCP ac_device_unbind"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -999,7 +981,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl packs", "MCP ac_packs", "acui: task names, through an actingctl child (crates/acui-app/src/workbench/tools.rs)"],
       "slice": "LAB-1",
       "status": "planned",
       "notes": "Workflow #477 PC-1 (0.12.68; register section 1.438; contracts/pack-catalog.md): the display comes from a game root's pack-catalog.json, which replaced ui.json: each sound game root of standard_packs carries ui (the file's display part as a client reads it, {groups, packs}), display and index ({producing, consuming}, pool to packages, computed, never stored); each composed installation row ui (its package's display), display and catalog ({consumes, produces}). A root without the file answers as before; a file wrong in its business part adds standard_pack_root_invalid warnings and changes no row; a display defect is standard_pack_catalog_display_invalid and that package shows with its id; a root that still holds ui.json gets standard_pack_ui_retired, and nothing reads that file"
@@ -1020,7 +1001,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl codes", "MCP ac_outcome_code", "actinglab explain", "acui: embedded code table"],
+      "source": ["actinglab explain", "acui: embedded code table"],
       "slice": "LAB-1",
       "status": "planned"
     },
@@ -1037,7 +1018,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["AcquirePlayerHold"],
-      "source": [],
       "new": "#429 R-7b (player-hold.md)",
       "slice": "R-7b",
       "status": "reserved",
@@ -1056,7 +1036,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["ReleasePlayerHold"],
-      "source": [],
       "new": "#429 R-7b (player-hold.md)",
       "slice": "R-7b",
       "status": "reserved",
@@ -1076,7 +1055,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["RunInstanceTask"],
-      "source": [],
       "new": "#429 R-5 (RunInstanceTask)",
       "slice": "R-18",
       "status": "reserved",
@@ -1097,7 +1075,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["StopInstanceRun", "Status"],
-      "source": [],
       "new": "#429 R-6 (StopInstanceRun)",
       "slice": "R-6",
       "status": "planned",
@@ -1116,7 +1093,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["PackScheduleView", "Status"],
-      "source": [],
       "new": "#429 R-8 (PackScheduleView; runtime-interface.md plans pack-schedule)",
       "slice": "R-8",
       "status": "planned",
@@ -1138,7 +1114,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["EditPackSchedule", "Status"],
-      "source": [],
       "new": "#429 R-8 (EditPackSchedule; runtime-interface.md plans pack-schedule set)",
       "slice": "R-8",
       "status": "planned",
@@ -1158,7 +1133,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["GoalView", "Status"],
-      "source": [],
       "new": "#463 V3, #455 G-R2b (GoalView)",
       "slice": "463-V3",
       "status": "planned",
@@ -1178,7 +1152,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["GoalView", "Status"],
-      "source": [],
       "new": "#463 V3, #455 G-R2b (GoalView)",
       "slice": "463-V3",
       "status": "planned",
@@ -1200,7 +1173,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["EditGoal", "Status"],
-      "source": [],
       "new": "#463 V3, #455 G-R2b (EditGoal)",
       "slice": "463-V3",
       "status": "planned",
@@ -1221,7 +1193,6 @@
       "runtime": "required",
       "entries": ["lab", "ui"],
       "requests": ["EditGoal", "Status"],
-      "source": [],
       "new": "#463 V3, #455 G-R2b (EditGoal)",
       "slice": "463-V3",
       "status": "planned",
@@ -1260,7 +1231,6 @@
       "entries": ["lab"],
       "requests": [],
       "planned_requests": [],
-      "source": [],
       "new": "#410 item 4",
       "slice": "F-CRASH",
       "status": "reserved",
@@ -1286,7 +1256,7 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["RunContainedTask", "QueryEvents", "Status"],
-      "source": ["actingctl task-run", "MCP ac_run_pack", "actinglab lab run"],
+      "source": ["actinglab lab run"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "frames pinned Lab and kept (lab-two-entries.md section 2.4); LAB-2: requests add Status, the read that resolves <inst>; #463 S3-9 (0.12.68): variable, the values a direct run reads (runtime-interface.md, \"The variable values of a contained run\"): a value the package does not take is the Runtime's refusal run_variable_undeclared, run_variable_value_refused or run_variable_not_applying, before anything runs; #463 CH-1 (0.12.71): the run's admission record carries the values it was given and the content hash its admission measured (package-variables.md, \"The run's admission record\"); #482 T (0.12.110): prerequisite, the paths a direct run reads declared prerequisite layers at (runtime-interface.md, \"The prerequisite paths of a contained run\"); a scheduled run never reads them, and the run's records name each layer by its id as before, never where it was read"
@@ -1305,7 +1275,7 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["CancelContainedTask", "SafeReset", "QueryEvents", "Status"],
-      "source": ["MCP ac_stop_run", "actinglab run stop (runtime-interface.md)"],
+      "source": ["actinglab run stop (runtime-interface.md)"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "LAB-2: requests add QueryEvents and Status, the run's read and the status read that names its instance for the reset"
@@ -1323,7 +1293,7 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["SafeReset", "Status"],
-      "source": ["actingctl reset", "actinglab runtime reset"],
+      "source": ["actinglab runtime reset"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "LAB-2: requests add Status, the read that resolves <inst>"
@@ -1577,7 +1547,7 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["RunContainedLabOperation", "CaptureSequence", "ObserveReadonly", "Status", "RuntimeFactSnapshot"],
-      "source": ["actinglab do", "MCP ac_lab_do"],
+      "source": ["actinglab do"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "offline replay works without the Runtime (today's capability table). #463 L1 (contracts/lab-recording.md, One call per step): mark_request, mark_request_json, next_frame_after_ms and next_frame_out are read with record only; the next frame is one more capture through the Runtime, the CaptureSequence capture --record sends, not the operation's after frame; no request kind is new to the Runtime. Workflow #392 DA-5, the train (0.12.67; contracts/lab-recording.md, A recording's size): with record, before the press, one ObserveReadonly on a connection of its own, the frame the recording judges (fix round 1: its width and height as the Runtime's observation answers them, in the reference of the frame it committed; the frame is not read back); it is not stored, and one that cannot be taken is device_error with nothing pressed or written"
@@ -1724,7 +1694,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["DrillRecoveryLadder", "Status"],
-      "source": ["actingctl ladder-drill", "MCP ac_ladder_drill"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "LAB-2: requests add Status, the read that resolves <inst>"
@@ -1963,7 +1932,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["LoadPack"],
-      "source": [],
       "new": "runtime-interface.md, Pack load and unload (LoadPack)",
       "slice": "unnamed",
       "status": "reserved",
@@ -1982,7 +1950,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["UnloadPack"],
-      "source": [],
       "new": "runtime-interface.md, Pack load and unload (UnloadPack)",
       "slice": "unnamed",
       "status": "reserved",
@@ -1999,7 +1966,6 @@
       "entries": ["lab"],
       "requests": [],
       "planned_requests": ["ClearKeptFolder"],
-      "source": [],
       "new": "#375 R5e (ClearKeptFolder, planned in runtime-interface.md)",
       "slice": "unnamed",
       "status": "reserved",
@@ -2018,7 +1984,6 @@
       "runtime": "required",
       "entries": ["lab"],
       "requests": ["AcquireLease", "QueueLease", "PollQueuedLease", "RenewLease", "ReleaseLease", "Input", "RunContainedLabOperation"],
-      "source": [],
       "new": "#410 item 2",
       "slice": "F-BATCH",
       "status": "reserved",
@@ -2053,7 +2018,7 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["ObserveContainedPage"],
-      "source": ["actinglab observe", "MCP ac_lab_observe"],
+      "source": ["actinglab observe"],
       "slice": "LAB-2",
       "status": "planned"
     },
@@ -2083,7 +2048,7 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["InstanceFactSnapshot", "Status", "PauseScheduling"],
-      "source": ["actinglab record start", "actinglab session record start", "MCP ac_record_start"],
+      "source": ["actinglab record start", "actinglab session record start"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "#463 S1-7 (contracts/lab-recording.md, A recording holds its instance): one status read; an instance not paused is paused as the pause row pauses it (drain 300s), reason lab-record-<the session's started_at_unix_ms>, kept in the session header's hold; an instance paused by another party is held by that pause and nothing is sent (foreign); with force the replaced recording's own pause is taken over. Fix round 2 (0.12.64): the session header names the own hold before PauseScheduling is sent; a pause the Runtime refuses puts the header back and starts nothing; a pause without an answer that says it was not made leaves the header and fails with the hold in its details, so that record stop or record start --force releases it; nothing listening: nothing held, hold.warnings no_runtime_listening; a Runtime that listens but does not complete the handshake, or a status refused, starts nothing; force over a header that cannot be read: hold.warnings replaced_header_unread with replaced_header.path; the start waits as the pause waits, up to the drain, the pause's checkpoint grace (30s) and the IO timeout (5s). Today's MCP server runs this command too. Workflow #392 DA-5cd (0.12.67; contracts/lab-recording.md, A recording's size): before the status read, one InstanceFactSnapshot of the instance's display.frame_extent (the device frame of its latest contained task, read from memory, no device step); a display of another size than the base size 1280x720 is refused record_display_not_base (exit 3 on a --via line, 1 on actinglab's own line and through serve --stdio --front mcp; values frame_width, frame_height, base_width, base_height) before anything is written or paused; display_extent {width, height}, or null when the Runtime knows none or nothing listens. Fix round 1: the member is display_last_observed {width, height, observed_at_unix_ms}, the display a task last observed, not the display now; the start writes the base size in the recording's header (base_size), and the recording's first frame of another size is refused record_display_not_base before it is stored, so the start's check is an early warning. #480 PG-2a (0.12.73; contracts/lab-recording.md, A recording holds its instance): a pause the Runtime refuses is one whose receipt is Denied (refused before its gate closed); after a Failed one (a stage's failure) one more Status on the same connection: no pause with the hold's reason (none, or another party's), the header put back and nothing started; the hold's reason shown (since 0.12.72 a shutdown can keep a failed pause, scheduling_pause_kept_at_shutdown) or a read that fails, the header left and the start failed with the hold in its details. PG-2a fix round 1: after a Failed receipt that is fatal to the connection (host_halted) no Status is sent, since the client sends nothing more on that connection, and the header is left; every start failure that leaves the header after the pause was sent (these, and a pause without a receipt) carries details.instance, details.hold and details.pause_found: hold_shown (the status shows the hold's reason) or pause_unread (the instance's pause not read: the read failed, got no answer or could not be sent, or the pause got no receipt); the put-back carries details.instance and no pause_found. #463 PRIV-3 (0.12.74; contracts/lab-recording.md, A recording's destination): destination is stored on the recording as its member destination only when it is local (a public recording does not write it, so a recording made before it loads as public and is written byte for byte as it was); lab_recording.destination answers it in its word, as record status (lab.destination) and record stop (lab.destination) do"
@@ -2162,7 +2127,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab record mark", "actinglab session record mark", "MCP ac_record_mark"],
+      "source": ["actinglab record mark", "actinglab session record mark"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "#463 S2-7 (0.12.68; contracts/lab-recording.md, Transitions, Steps, frames and remediation): the request form's page transition takes frame_id (in place of frame) and sample_frame_ids (beside samples), frames this recording already stored, read as stored with their sha256 checked and taken by the function that takes a file's frame, no file copied; one the recording does not hold is record_frame_unknown (exit 3, details step and frame_id), frame with frame_id validation_failed. drop_step on a step before the last effective one is taken when the stored frames do not contradict that its press changed nothing (its frame before and after it, and the next step's frame before its press, the same screen by the frame-change measure stage one calls a screen still by, at most 1500 milli; fix round 1: by two comparisons, the whole frame and the neighbourhood of the press, its rectangle grown by one cell of the whole-frame grid on every side; a change smaller than the measure sees, such as one confined to a cell or two of the whole frame away from the press, is not seen, and whether the press mattered is the agent's judgement); otherwise record_drop_unproven (exit 3) with drop_problem frames_not_recorded, screen_changed or next_screen_differs, and for the last two drop_comparison frame or press_region; the last effective step is dropped as before. The request form's step_action restore_step gives back a dropped step (record_step_not_found for a step that is no dropped step; record_mark_id_conflict or record_asset_name_conflict when another mark took one of its ids or asset names since, by the check a new mark takes; fix round 1: record_mark_rejected with reuse_source_missing or forbidden_source_missing when a mark it reuses or forbids is gone since). The train's fix round (0.12.68; contracts/lab-recording.md, Steps, frames and remediation; the coordinator's ruling): drop_step of a step that holds a choice (marked as holding one, or refined by a select), the last effective step too, is record_select_invalid with select_problem drop_of_choice (exit 3, details step), checked before anything else of the drop, since a press that chose the item already selected changes nothing on the screen and still matters to a run handed another value; to_transition of such a step, once every other condition of the conversion is met, is record_select_invalid with transition_of_choice; nothing is written, and the choice is withdrawn first (choice false where the step carries the mark, clear_select where a select refines it). Exit 1 for every refusal on actinglab's own line and through serve --stdio --front mcp. #463 S2-8' (0.12.70; contracts/lab-recording.md, Folding swipes into a scrolling search): the step action fold_scan {step: b, first: a} (--fold-scan b --fold-first a) folds the swipes a..b-1 recorded before the press b into its scrolling search, on an active recording or (fix round 1) on a stopped one as an amendment, as a mark after stop (amended_at_unix_ms set, the next record stop generates again; every other step operation stays recording_stopped there): each folded swipe stays in the file whole with folded_into b and is no effective step (no page, no operation, no regression case, no item of record ready), and b holds scan_fold {first, axis, moves [{step, direction forward|back}], folded_at_unix_ms}; unfold_scan {step: b} (--unfold-scan b) takes both off, the step table byte for byte as before the fold but for updated_at_unix_ms. Refusals, nothing written, all record_scan_invalid (exit 3) with scan_problem: fold_range_invalid (first not below step; a step of the range unknown, dropped, converted or in a fold already; b no executed tap; a step between no executed swipe), inserted_in_range (fix round 1: a step of the range an optional step inserted after the stop), would_lose_marks, would_lose_page, would_lose_optional, would_lose_choice, would_lose_transition (a folded step's own marks, page name, optional flag, choice, transition), would_lose_inserted (fix round 1: an optional step inserted after a folded swipe after the stop, not given up), move_axis_unclear (a swipe whose move along one axis is not at least twice its move across, or along another axis than the first), move_after_back (a swipe forward after one back), not_folded (unfold_scan of a step that holds no fold), step_in_fold (another step action naming a folded swipe or its press step, or marks or a transition on a folded swipe). A fold no scrolling select reads yet is record ready's item scan_without_select and refuses record stop (scan_not_selected). #463 S2-9a (0.12.70; contracts/lab-recording.md, A scrolling choice: reading the list to its end): the request's select on a press step that holds a fold may declare rows {row, anchor, name, click?} and scan {list, start, end?, stop: end, numbers?} in place of slots, every region the agent's on the list's first screen (the end mark on the last screen after a forward swipe); the Lab measures the scan's numbers from those regions and the demonstration, keeps each with what it was measured from, and takes a number of scan.numbers in its place (origin given); refusals record_select_invalid (exit 3) scan_without_fold, rows_with_slots, confirm_with_rows, scan_stop_missing, scan_region_outside_frame, scan_region_outside_list, scan_region_outside_row, scan_number_not_measured; the self-test reads every screen by the kernel's dry run, checks the start and end marks, the press and the content steps, and runs the kernel's offline entry dry_run_scan_decide over the forward screens for the pressed name and a name no screen shows (record_mark_rejected reasons select_name_unread, self_test_error, scan_rows_not_found, scan_start_mark_missing, scan_start_mark_repeated, scan_end_mark_missing, scan_end_mark_lost, select_pressed_absent, select_press_mismatch, scan_step_outside_window, scan_coverage_incomplete, scan_position_unread, scan_decision_mismatch, scan_absent_not_empty); without an OCR model lab_ocr_unavailable. unfold_scan is refused scan_selected while such a select stands; a select without end is record ready's item scan_end_not_recorded and refuses record stop (end_not_recorded). #463 S2-9b (0.12.70; contracts/lab-recording.md, A scrolling choice: straight to the wanted item): scan.stop wanted, the wanted item known and the list swiped straight to it; end may be left out; record stop generates the scan with early_stop upper_bound and, without end, neither end nor on_empty (on_empty_key beside it is record_select_invalid on_empty_without_end, exit 3), and the numbers the first kind takes from the screens up to the list's end derived from what the screens show (origin derived, beside measured, default and given): trailing gap the list's length, anchors (b / e + 2) per column, max_viewports 2V + 2, return viewports 2V, max_ms; the offline entry over the forward screens must stop early on the pressed name (scan_coverage_incomplete otherwise); without end no absent name is run, a smallest content step above twice the position tolerance plus one is record_mark_rejected scan_min_step_too_large, and the self-check selects refuses a wanted default no forward screen shows (record_step_self_mismatch scan_default_not_shown); record review's scan adds when_absent {kind, end_declared, run: ends_normally with outcome_key, or fails with fails_with selection_scan_early_stop_unreached; #482 L1: or ends_loop where the select opens each round of the recording's loop}. #463 S2-9a fix round 1 (0.12.70): an end mark that passes on a forward screen before the last one is record_mark_rejected scan_end_mark_early (one that passes and then not stays scan_end_mark_lost); a first swipe whose finger moves along the list more than its length less a row's, less one, is record_select_invalid scan_swipe_too_long (details swipe, displacement_px, most_px, hint), before any probe; every number of scan.numbers carries origin measured, default, derived or given and from, the contract's table naming each constant and formula. #463 KR-1 (0.12.70; contracts/lab-recording.md, Key steps): key (the request form's key {\"key\": \"back\"} | false | null; --key back, --no-key) makes the step's one effect the back key, declared after the fact and never sent while recording, on the active or the stopped recording: on a step without an effect it is declared; a click of any form, executed or declared, is replaced only with replace_click (record_step_effect_exists otherwise) and kept whole inside the key, the step's frames standing, and key false gives it back exactly (recording.json byte for byte but for updated_at_unix_ms); record_key_invalid (exit 3) with key_problem word_unknown, with_click, with_application, with_retry, application_entry, application_step, holds_choice or step_not_effective, nothing written. Its guard (fix round 1) is a click step's: the click_guard it names, else its page's first template, colour or colour digest, or check mark; only a page of text or value-test marks alone leaves it none, and then record ready lists it (key_guard_missing) and record stop refuses it (guard_missing). key false gives back the click and the click guard the step had when the key was declared. optional_after takes key in place of click, exactly one (both with_click; neither record_optional_after_invalid no_effect, which replaces no_click). drop_step of a key step before the last is record_drop_unproven with drop_problem key_declared (take the key back first). A key of any other shape is validation_failed, its text saying the three forms. The train of 0.12.70 (contracts/lab-recording.md, Key steps; Folding swipes into a scrolling search): a key on a folded swipe is the fold's record_scan_invalid step_in_fold; on the press step of a fold record_key_invalid holds_fold (unfold first), on one whose scrolling select reads the fold holds_choice; a fold over a key step, or onto a press whose effect is a key, is fold_range_invalid; while a key stands, remove of the guard it gives back is record_mark_in_use. #463 SEL-2L-a (0.12.74; contracts/lab-recording.md, Reading names by detecting blocks): a select's read may declare blocks (detect) and line_merge ({gap_factor: n} or none), together (one without the other validation_failed, exit 2, naming the missing member), not written when absent, so a select without them is byte for byte as before; record stop then generates the select's fixed_slots layout with shared_ocr over the bounding rectangle of the slots' name boxes, its members the read's, every slot target served by it (one that would not be is refused rather than generated), and the self-test, record ready and record stop read it through the same probe, the provider asked for the shared read alone. #463 SEL-2L-rows (0.12.74): a scrolling select's read takes the two members too: record stop then generates its repeated_anchor layout with shared_ocr over the list, its readable band, after its features, its members the read's, the row's name target served by it (one that would not be is refused rather than generated); the self-test, record ready and record stop read every screen through the same probe, a row the band's edge cuts not read; such a package needs package 20, which standard-pack build counts (record stop writes no interfaces.json). The message of record_mark_rejected counts marks on both sides, the refused ones by their distinct ids (a select refused on many frames, screens or rows counts once); details.marks keeps every refusal. #463 SEL-GRID G2 (0.12.76; contracts/lab-recording.md, Reading names by detecting blocks, The lines of a name box and The refusal lists the blocks): a select's read that declares blocks and line_merge may declare lines {max, line_height} too (lines without blocks validation_failed, exit 2; its bounds, max 1 to 3 and line_height at least 8, the kernel's admission of the probe, record_select_invalid kernel_refused), not written when absent; record stop writes it into the shared read it generates, after line_merge, of a select of fixed slots or of rows, and the self-test, record ready, record stop and the fold's offline entry read through the same probe; such a package needs package 21, which standard-pack build counts. Every select_name_unread refusal lists what the refused slot's or row's read saw: blocks [{rect, height, text, strips?: [{rect, height, text}]}] and, when any, below_floor [{rect, height}]; its cause is the identity feature's reason, or beyond_distance for a reading that passed the confidence and matched no name within max_distance (which the feature keeps as low_confidence). No code or reason is added. OCR-BAND (contracts/lab-recording.md, Reading names by detecting blocks; contracts/selection-graph.md, A band of one line): the read's lines may also declare band_height (its bounds, 8 to line_height, the kernel's admission of the probe, record_select_invalid kernel_refused), not written when absent; record stop writes it into the generated lines as declared, the self-checks read through the same probe, a block of one line taller than the band is read by its middle band and its refusal lists that band as the block's one strip; such a package needs package 42, which standard-pack build counts. No code or reason is added."
@@ -2181,7 +2146,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab record status", "actinglab session record status", "MCP ac_record_status"],
+      "source": ["actinglab record status", "actinglab session record status"],
       "slice": "LAB-2",
       "status": "planned"
     },
@@ -2211,7 +2176,7 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "ResumeScheduling"],
-      "source": ["actinglab record stop", "actinglab session record stop", "MCP ac_record_stop"],
+      "source": ["actinglab record stop", "actinglab session record stop"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "#463 S1-7 (contracts/lab-recording.md, A recording holds its instance): once a stop that is no dry run has ended the recording, the recording's own pause is found by its reason in one status read and resumed by the pause the status shows (its owner epoch and revision), another party's never; a refused stop sends nothing and keeps the hold; a release that fails or no Runtime answering keeps it: the stop stands and the answer is the release's failure with hold kept and (fix round 2, 0.12.64) next.release, record stop again, which can release only the recording's own pause. #463 S2-1b (0.12.67): without game and server, after what the recording holds and the Lab's instance configuration, the instance's row of policy.facts.instances in the configuration of the installation the program runs from gives them, as record ready reads them; a given one and the recording's always win; fix round 1: the row gives both or neither (the other one only when its value of the one given is that one), and the configuration is opened only when the others do not give both. Workflow #392 DA-5cd (0.12.67; contracts/lab-recording.md, A recording's size): a recording whose frames are not the base size (its header's base_size and frames of another size, or, without one, frames of a larger display of the base size's ratio) is refused record_size_not_base (its dry run and the regeneration of a stopped recording marked again too) before anything is planned or written, the recording and its session staying active and the hold kept. #463 S2-10 (0.12.70; contracts/lab-recording.md, Regression cases written with the package): the last self-check, cases, makes the package's regression cases (one per step with a press and a page, on the frame its press was sent on; one for the final screen; one per ending), each a black canvas with exactly the regions the recognition targets of the case's own page read pasted where they are (#482 CROP: nothing another page reads; fix round 3: the whole frame where a target of its page reads it, each such case warned record_case_whole_frame, exit 0), runs each on the final package with the one runner of contracts/resource-regression-case.md and writes those that do not miss beside the package, lab/out/<package_id>.cases/<case id>/ (case.json, scene.png), the set replaced whole and an earlier one kept; a real miss (its page not recognised, a target it expects failing) is the refusal record_case_failed (exit 3, regression_problem) and nothing is written; a page recognised beside another page of the package is no miss (the coordinator's ruling, R2's ruling 4 as precedent): the case is written without expect.observe, the targets its page requires passing and (fix round 3) those it forbids failing, run again first, and warned record_case_page_ambiguous with the other pages (exit 0; a page with no target to pin gives no case, warned record_case_ambiguous_not_written, exit 0); lab.cases answers the directory, status, counts by kind, ids, the cases not proven with the runner's reasons, the warnings (record_cases_ocr_unavailable once when no case's page was judged for want of a text-recognition model, then each case's: record_case_page_ambiguous or record_case_ambiguous_not_written, record_case_bare_canvas, record_case_whole_frame) and limits [self_agreement] with its text; under the dry run nothing is written, lab.cases lists what would be and would_write names the cases' directory and each case; the package is byte for byte what it was. #463 RM-1 (0.12.72; contracts/lab-recording.md, Self-checks, item 11): a template mark a page requires that passes on the page's own frames, or one it forbids that misses there, by less than template_margin_bound, and the one template mark an arrival gate, an optional step's page, the skip target, an ending's page or the usual ending's page is told from a screen it must not pass on by, missing there by less than it, is the warning record_template_near_threshold {code, side (template_threshold_side: passes, misses), check, the members that check names its place by, mark_id, frame_id, score, threshold, margin, bound}, in lab.warnings after the other warnings (its dry run too); the fact only, exit 0, never written into the package's provenance. #463 SC-1 (0.12.73; contracts/lab-recording.md, Self-checks, item 8): a select step's page that passes beside another page of the package on a frame of the step before it (a frame the select's confirmation can meet that is not its own) is refused record_step_self_mismatch with reason select_page_passes_on_other_frame (exit 3), naming the select step, the frame and whose it is, and the other page; on a frame after its press (a later step's, a later page transition's, an ending's) it is the warning record_select_page_passes_after_press {code, step, record_index, page, frames, frame_step?, frame_record_index?, frame_transition?, frame_outcome_key?, other_page, other_step?, other_record_index?, other_transition?, other_outcome_key?, after_press}, one for each select step, owner of the frames and other page, with every such frame, in lab.warnings after the warnings the provenance records and before record_template_near_threshold (its dry run too); the fact only, exit 0, never written into the package's provenance. #463 PRIV-3 (0.12.74; contracts/lab-recording.md, A recording's destination, and Regression cases written with the package): a local recording's package carries provenance.destination: local in its entry task, a public one's no mark (no mark means public; admission asks of provenance only that it is an object or null, so no interface revision moves); destination, given on an open or a stopped recording with another word than the recording's, changes it and generates again (lab.status regenerated on a stopped one), the same word or none changes nothing (already_generated); lab.destination answers the word. A public recording's scenes hold no pixel of a value reading (a reading of the one list of the package's read regions, asked with the entry task's reading declarations): a reading of a fixed rectangle is not pasted and its reach is filled with the canvas colour after every patch, a reading confined to a rectangle (a repeated_anchor row in its band) is withheld by that bound, a layout's shared read that is a reading is withheld whole; scene_construction lists only what is pasted; lab.withheld [{x, y, width, height, targets, forbidden?}] names each withheld rectangle with the reading targets it belongs to and the targets a page forbids that read inside it, as facts, never a value or a pixel. A reading nothing confines (full_frame, a relative region, a repeated_anchor layout without a band) or confined only to the whole frame is record_case_reading_unbounded (exit 3, details.target), one for each such target, no case made and nothing written. Amendment 1: a public package may read a value in a page or as a guard; a target that needs a withheld reading by declaration (a reading target, a value test with such a side, a check with such a member) is left out of its case's expect.recognize and named in lab.readings_left_out [{case, page, targets, page_judged, forbidden_left_out?}], a page that requires one has its case made without the page judgement, and a page with nothing else to pin gives no case, the warning record_case_reading_not_written (exit 0); a case that fails where a failed check's target needs no reading and reads inside a withheld rectangle (a box drawn over a reading) is record_case_reading_withheld (exit 3, record_case_failed's details and withheld, each {target, withheld, readings}); fix round 1, one cause: so is a judged page that fails because a target it forbids, which needs no reading, passes on the canvas colour inside a withheld rectangle, and, before any case and whether or not one would pass, a picture the package keeps itself (a template's crop, a colour digest's cells) that meets a withheld rectangle (details target and withheld, its entry with kept, the picture's rectangle); no other kind of target keeps a pixel of a frame; every other failure is record_case_failed. lab.withheld and lab.readings_left_out are present only when they hold something. A local recording's scenes are as before"
@@ -2231,7 +2196,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab record candidates", "actinglab session record candidates", "MCP ac_record_candidates"],
+      "source": ["actinglab record candidates", "actinglab session record candidates"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "#463 L1: MCP ac_record_candidates (author tier) runs this command, its arguments the command's flags"
@@ -2268,7 +2233,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab record amend", "actinglab session record amend", "MCP ac_record_amend"],
+      "source": ["actinglab record amend", "actinglab session record amend"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "#463 L1: MCP ac_record_amend (author tier) runs this command, its arguments the command's flags"
@@ -2312,7 +2277,7 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["RunContainedLabOperation"],
-      "source": ["actinglab record step", "actinglab session record step", "MCP ac_record_step"],
+      "source": ["actinglab record step", "actinglab session record step"],
       "slice": "LAB-2",
       "status": "planned",
       "notes": "#463 L1: MCP ac_record_step (author tier) runs this command, its arguments the command's flags; the tool records no client.action of its own"
@@ -2331,7 +2296,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab record draft", "MCP ac_binding_draft"],
+      "source": ["actinglab record draft"],
       "slice": "LAB-5",
       "status": "planned",
       "notes": "LAB-2 moved it to LAB-5: its source is MCP's ac_binding_draft (package preflight and an actingd check-config child), no command of actinglab; LAB-5 builds it with MCP from the table. LAB-5A: writes false: its only code, MCP ac_binding_draft, changes nothing (readOnlyHint true): it reads the record stop answer, runs package preflight and actingd check-config, which only read, and exports check-config's report as a read exports its answer. LAB-5G4c: a command of actinglab since then, actinglab record draft, on the command line and in serve --stdio (the coordinator's ruling 3 of 6775192250 on board #434), MCP's ac_binding_draft ported and kept until LAB-7; its first step, package preflight, runs in actinglab's own process, and check-config stays the installation's actingd child; the new MCP server refuses its call until its serve children (LAB-5G4b)"
@@ -2353,7 +2318,7 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "ResumeScheduling"],
-      "source": ["actinglab record archive", "actinglab session record archive", "MCP ac_record_archive"],
+      "source": ["actinglab record archive", "actinglab session record archive"],
       "new": "#449",
       "slice": "REC-ARCH",
       "status": "planned",
@@ -2374,7 +2339,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab record reopen", "actinglab session record reopen", "MCP ac_record_reopen"],
+      "source": ["actinglab record reopen", "actinglab session record reopen"],
       "new": "#449",
       "slice": "REC-ARCH",
       "status": "planned",
@@ -2403,7 +2368,7 @@
       "new": "#463",
       "slice": "463-S21",
       "status": "planned",
-      "notes": "#463 S2-1 (0.12.65; contracts/lab-recording.md, What a recording still lacks: record ready): every pre-check of record stop the recording fails, at once, each with its word (what) and the code record stop answers for it; once none fails, the self-checks record stop runs, on the package it would generate, written nowhere, and the refusal of the first that refuses; record stop answers the first failed pre-check as before, with details.missing_total and details.hint record ready. The first-generation MCP server (actingctl mcp-serve) has no such tool. #463 S2-1b (0.12.67): game, server and locale are taken as record stop takes them: the one given, else what the recording holds, else (game and server) the Lab's instance configuration, else (game and server) the instance's row of policy.facts.instances in the configuration of the installation the program runs from (none outside an installation, or where that configuration cannot be read or binds no such instance: the part is missing, nothing is refused); sources names where each came from, a word of ready_source (command_line, recording, lab_config, installation_config) or null when it is not known; the hint of a missing one names both ways: record ready with it to check, record stop with it to build. Fix round 1: the row gives both or neither (the other one only when its value of the one given is that one), the configuration opened only when the others do not give both; a packaged recording's sources name what its package holds, and a given part with another value is the warning record_stop_option_conflict {code, field, recorded, given}, the refusal record stop would give it. Workflow #392 DA-5cd (0.12.67; contracts/lab-recording.md, A recording's size): a recording whose frames are not the base size is listed first as missing size_not_base, its item's code record_size_not_base (the refusal record stop gives it), and no self-check runs. #463 S2-6 (0.12.68): a step marked as holding a choice that no select refines yet is the item select_unrefined (code record_select_invalid, which record stop refuses with choice_not_refined), on its step and the frame its press was sent on, in the order of the other items. #463 S2-1c (0.12.68; contracts/lab-recording.md, What a recording still lacks and Self-checks): once no pre-check fails, every failure each self-check meets, not only the first, one item each (what the check, code the one record stop answers for it, the step it is about and in details the frames, page, target or ending), in the order the checks run, within a check by step and then by frame; a check runs after a failed one when it reads nothing the failed one gave (none after frames or admission, final_package only when none failed); checks[{check, complete, reason?}] says for each check that ran whether its items are all it has, reason a word of ready_check_stop: whole_package (admission and final_package judge the package as one and list their first refusal) or check_error (an error that is none of the check's verdicts ends it); record stop answers the first failure, with the code it answered before. #463 S2-10 (0.12.70; contracts/lab-recording.md, Regression cases written with the package): the eighth and last self-check, cases, runs after final_package (checks_after names it too); every regression case made from the recording that misses on the package is one item, what cases, code record_case_failed, its step and frame, and in details case (its id), page (fix round 3: as the page detection names it, <game>/<page>), frames and checks (the runner's failed checks); a case whose page is recognised beside another page is no item but the warning record_case_page_ambiguous, or record_case_ambiguous_not_written when it has no target to pin, as record stop names it; it writes nothing. #463 RM-1 (0.12.72): once every self-check passed, warnings lists record stop's record_template_near_threshold after record stop's other warnings, with template_margin_bound as record stop takes it; status, missing and checks are what they are without it. Fix round 2: also when every self-check before cases passed and cases failed (a case that misses, or an error that ends the check), beside its failures in missing; on a packaged recording no self-check runs and template_margin_bound is taken, its range is checked (outside 0 to 1 validation_failed) and it has no effect. #463 SC-1 (0.12.73; contracts/lab-recording.md, Self-checks, item 8): a frame of the step before a select step on which the select step's page passes beside another page is the item selects (code record_step_self_mismatch, the select step, in details the frame and the select step's page), which record stop refuses with reason select_page_passes_on_other_frame; warnings lists record stop's record_select_page_passes_after_press (one for each select step, owner of the frames and other page, with every such frame) when and where it lists record_template_near_threshold, before them; status, missing and checks are what they are without it"
+      "notes": "#463 S2-1 (0.12.65; contracts/lab-recording.md, What a recording still lacks: record ready): every pre-check of record stop the recording fails, at once, each with its word (what) and the code record stop answers for it; once none fails, the self-checks record stop runs, on the package it would generate, written nowhere, and the refusal of the first that refuses; record stop answers the first failed pre-check as before, with details.missing_total and details.hint record ready. The first-generation MCP server (actingctl mcp-serve, deleted by LAB-7) had no such tool. #463 S2-1b (0.12.67): game, server and locale are taken as record stop takes them: the one given, else what the recording holds, else (game and server) the Lab's instance configuration, else (game and server) the instance's row of policy.facts.instances in the configuration of the installation the program runs from (none outside an installation, or where that configuration cannot be read or binds no such instance: the part is missing, nothing is refused); sources names where each came from, a word of ready_source (command_line, recording, lab_config, installation_config) or null when it is not known; the hint of a missing one names both ways: record ready with it to check, record stop with it to build. Fix round 1: the row gives both or neither (the other one only when its value of the one given is that one), the configuration opened only when the others do not give both; a packaged recording's sources name what its package holds, and a given part with another value is the warning record_stop_option_conflict {code, field, recorded, given}, the refusal record stop would give it. Workflow #392 DA-5cd (0.12.67; contracts/lab-recording.md, A recording's size): a recording whose frames are not the base size is listed first as missing size_not_base, its item's code record_size_not_base (the refusal record stop gives it), and no self-check runs. #463 S2-6 (0.12.68): a step marked as holding a choice that no select refines yet is the item select_unrefined (code record_select_invalid, which record stop refuses with choice_not_refined), on its step and the frame its press was sent on, in the order of the other items. #463 S2-1c (0.12.68; contracts/lab-recording.md, What a recording still lacks and Self-checks): once no pre-check fails, every failure each self-check meets, not only the first, one item each (what the check, code the one record stop answers for it, the step it is about and in details the frames, page, target or ending), in the order the checks run, within a check by step and then by frame; a check runs after a failed one when it reads nothing the failed one gave (none after frames or admission, final_package only when none failed); checks[{check, complete, reason?}] says for each check that ran whether its items are all it has, reason a word of ready_check_stop: whole_package (admission and final_package judge the package as one and list their first refusal) or check_error (an error that is none of the check's verdicts ends it); record stop answers the first failure, with the code it answered before. #463 S2-10 (0.12.70; contracts/lab-recording.md, Regression cases written with the package): the eighth and last self-check, cases, runs after final_package (checks_after names it too); every regression case made from the recording that misses on the package is one item, what cases, code record_case_failed, its step and frame, and in details case (its id), page (fix round 3: as the page detection names it, <game>/<page>), frames and checks (the runner's failed checks); a case whose page is recognised beside another page is no item but the warning record_case_page_ambiguous, or record_case_ambiguous_not_written when it has no target to pin, as record stop names it; it writes nothing. #463 RM-1 (0.12.72): once every self-check passed, warnings lists record stop's record_template_near_threshold after record stop's other warnings, with template_margin_bound as record stop takes it; status, missing and checks are what they are without it. Fix round 2: also when every self-check before cases passed and cases failed (a case that misses, or an error that ends the check), beside its failures in missing; on a packaged recording no self-check runs and template_margin_bound is taken, its range is checked (outside 0 to 1 validation_failed) and it has no effect. #463 SC-1 (0.12.73; contracts/lab-recording.md, Self-checks, item 8): a frame of the step before a select step on which the select step's page passes beside another page is the item selects (code record_step_self_mismatch, the select step, in details the frame and the select step's page), which record stop refuses with reason select_page_passes_on_other_frame; warnings lists record stop's record_select_page_passes_after_press (one for each select step, owner of the frames and other page, with every such frame) when and where it lists record_template_near_threshold, before them; status, missing and checks are what they are without it"
     },
     {
       "name": "record frames",
@@ -2455,7 +2420,7 @@
       "new": "#463",
       "slice": "463-S22",
       "status": "planned",
-      "notes": "#463 S2-2 (0.12.68; contracts/lab-recording.md, Reviewing a recording step by step: record review): offline, under no lock; nothing recorded is written. The recording is the one record ready reads; each effective step, or the one step names, as the step table holds it: before the frame the press happened on (its before_frame, else the step's live primary frame), press its click's region, gesture and execution or its application operation, after the frame its execution or receipt names with the still and waited_ms of its after_capture, between the frames stored between the two under the step after, marks its own marks, missing its items of record ready (the same function, given the game, server and locale as record ready takes them). A member the step table does not hold is absent: it holds no note, no frame change and no list of the frames of the same screen. Without no_preview each screen's preview is written to the recording's lab/preview/ as s<nn>-before.png and s<nn>-after.png: a copy of the stored frame with the press (a cross and a ring for a tap, an arrow for a swipe, a ring for a long press) and the declared boxes drawn (recognize boxes green, the press box orange, other marks' regions blue; on the after copy the next step's), written through a temporary file and a rename once every frame drawn on matched its sha256 (otherwise record_frame_hash_mismatch and no preview is written); no stored frame is written and none carries a box. steps_total counts the effective steps, answered or not, so that a long recording is read one step at a time with step. Under actinglab's --dry-run the form without no_preview is refused dry_run_unsupported. The first-generation MCP server (actingctl mcp-serve) has no such tool. Fix round 1 (0.12.68): game, server and locale are taken as record ready takes them, so that a recording without a locale of its own is reviewed with its self-checks' items on their steps; an application operation's outcome is the archive manifest's judgement (executed with its completed receipt, indeterminate with attempts and no completed receipt, declared otherwise); a frame whose file is not there has path null and is named once in the warning frame_file_missing, as record frames answers it; step evaluates the recording's whole readiness on every call (its self-checks too); previews are written anew on every call and never removed by the tool. #463 stage two, train (0.12.68; S2-2, S2-7, S2-6 and S2-1c in one pull request): missing is every item of record ready that names the step, a pre-check's (S2-6's select_unrefined among them) or, once no pre-check fails, each self-check failure (S2-1c); an item that names no step is no step's; choice is the step's choice mark (S2-6) as the step table holds it, on a step marked as holding a choice; a step dropped before the last (S2-7) is not listed, and one restore_step gave back is. #463 RM-1 (0.12.72): steps[].warnings, the warnings record_template_near_threshold of record ready whose record_index is the step's, present only when there is one; fix round 2: on a packaged recording, which runs no self-check, template_margin_bound is taken, its range is checked (outside 0 to 1 validation_failed) and it has no effect. #463 SC-1 (0.12.73; contracts/lab-recording.md, Self-checks, item 8): steps[].warnings holds two kinds: those record_template_near_threshold and, at a select step, the warnings record_select_page_passes_after_press of record ready whose record_index is that step's (one for each owner of the frames and other page, with every such frame), in record ready's order. #463 S1-R (0.12.74; contracts/lab-recording.md, A ruler on the pictures a recording hands back): a preview is a copy of the stored frame decoded at its own size, so its pixels are the space record mark takes a box's corners in; with ruler every preview of the call carries the ruler, drawn first and under the boxes and the press, and is written beside the plain previews under a name that says it is ruled (s<nn>-<before|after>-ruled-<edges|grid>.png, so that it is never taken for the plain preview of the same step, and a preview without it keeps its name and its bytes), and the answer says what the ruler is in ruler; such a call writes only the ruled previews: the plain previews are written only by a call without ruler; the stored frames are never written and no offline tool reads a preview as a frame; without ruler every preview and the answer are byte for byte as before; ruler beside no_preview is validation_failed (details{argument: ruler, reason: previews_only}) before anything is read; another word is refused by the closed list's rule through MCP and serve --stdio, and on actinglab's command line, which hands the flag on as written, as record mark's --transition answers another word there (validation_failed, its text naming the words)"
+      "notes": "#463 S2-2 (0.12.68; contracts/lab-recording.md, Reviewing a recording step by step: record review): offline, under no lock; nothing recorded is written. The recording is the one record ready reads; each effective step, or the one step names, as the step table holds it: before the frame the press happened on (its before_frame, else the step's live primary frame), press its click's region, gesture and execution or its application operation, after the frame its execution or receipt names with the still and waited_ms of its after_capture, between the frames stored between the two under the step after, marks its own marks, missing its items of record ready (the same function, given the game, server and locale as record ready takes them). A member the step table does not hold is absent: it holds no note, no frame change and no list of the frames of the same screen. Without no_preview each screen's preview is written to the recording's lab/preview/ as s<nn>-before.png and s<nn>-after.png: a copy of the stored frame with the press (a cross and a ring for a tap, an arrow for a swipe, a ring for a long press) and the declared boxes drawn (recognize boxes green, the press box orange, other marks' regions blue; on the after copy the next step's), written through a temporary file and a rename once every frame drawn on matched its sha256 (otherwise record_frame_hash_mismatch and no preview is written); no stored frame is written and none carries a box. steps_total counts the effective steps, answered or not, so that a long recording is read one step at a time with step. Under actinglab's --dry-run the form without no_preview is refused dry_run_unsupported. The first-generation MCP server (actingctl mcp-serve, deleted by LAB-7) had no such tool. Fix round 1 (0.12.68): game, server and locale are taken as record ready takes them, so that a recording without a locale of its own is reviewed with its self-checks' items on their steps; an application operation's outcome is the archive manifest's judgement (executed with its completed receipt, indeterminate with attempts and no completed receipt, declared otherwise); a frame whose file is not there has path null and is named once in the warning frame_file_missing, as record frames answers it; step evaluates the recording's whole readiness on every call (its self-checks too); previews are written anew on every call and never removed by the tool. #463 stage two, train (0.12.68; S2-2, S2-7, S2-6 and S2-1c in one pull request): missing is every item of record ready that names the step, a pre-check's (S2-6's select_unrefined among them) or, once no pre-check fails, each self-check failure (S2-1c); an item that names no step is no step's; choice is the step's choice mark (S2-6) as the step table holds it, on a step marked as holding a choice; a step dropped before the last (S2-7) is not listed, and one restore_step gave back is. #463 RM-1 (0.12.72): steps[].warnings, the warnings record_template_near_threshold of record ready whose record_index is the step's, present only when there is one; fix round 2: on a packaged recording, which runs no self-check, template_margin_bound is taken, its range is checked (outside 0 to 1 validation_failed) and it has no effect. #463 SC-1 (0.12.73; contracts/lab-recording.md, Self-checks, item 8): steps[].warnings holds two kinds: those record_template_near_threshold and, at a select step, the warnings record_select_page_passes_after_press of record ready whose record_index is that step's (one for each owner of the frames and other page, with every such frame), in record ready's order. #463 S1-R (0.12.74; contracts/lab-recording.md, A ruler on the pictures a recording hands back): a preview is a copy of the stored frame decoded at its own size, so its pixels are the space record mark takes a box's corners in; with ruler every preview of the call carries the ruler, drawn first and under the boxes and the press, and is written beside the plain previews under a name that says it is ruled (s<nn>-<before|after>-ruled-<edges|grid>.png, so that it is never taken for the plain preview of the same step, and a preview without it keeps its name and its bytes), and the answer says what the ruler is in ruler; such a call writes only the ruled previews: the plain previews are written only by a call without ruler; the stored frames are never written and no offline tool reads a preview as a frame; without ruler every preview and the answer are byte for byte as before; ruler beside no_preview is validation_failed (details{argument: ruler, reason: previews_only}) before anything is read; another word is refused by the closed list's rule through MCP and serve --stdio, and on actinglab's command line, which hands the flag on as written, as record mark's --transition answers another word there (validation_failed, its text naming the words)"
     },
     {
       "name": "package check",
@@ -2470,7 +2435,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab package check", "MCP ac_pack_check"],
+      "source": ["actinglab package check"],
       "slice": "LAB-2",
       "status": "planned"
     },
@@ -2652,7 +2617,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": [],
       "new": "#463 V3 (what a package offers to set by name)",
       "slice": "463-V3",
       "status": "planned",
@@ -2692,7 +2656,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": [],
       "new": "#393 (the view layer)",
       "slice": "F-VIEW",
       "status": "reserved",
@@ -2711,7 +2674,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": [],
       "new": "#393 (the view layer)",
       "slice": "F-VIEW",
       "status": "reserved",
@@ -2734,7 +2696,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actinglab resource catalog", "MCP ac_catalog_check"],
+      "source": ["actinglab resource catalog"],
       "slice": "LAB-2",
       "status": "planned"
     },
@@ -2880,7 +2842,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": [],
       "new": "#408 (the converter)",
       "slice": "F-MPE",
       "status": "reserved",
@@ -3019,7 +2980,7 @@
       "new": "#463 S3-14 (one read of where each pack of a game root stands)",
       "slice": "463-S3-14",
       "status": "planned",
-      "notes": "Workflow #463 S3-14 (0.12.68; contracts/standard-pack-schedule.md, Where a pack stands): read only and offline, by the functions that judge each part, never a copy: the readiness by its one function (as standard-pack ready calls it, with no installation, so a pack is ready_to_place at best), the content hash prefix as the trial names a content (12 hex digits), the trials of that content by the trial's own reader, enabled.state from the classification the readiness's S2 reads; it writes nothing, starts nothing and reads no installation, no secret and no Runtime. The placement journals are not read: every pack answers authorization not_recorded with authorization_unrecorded journals_not_read, and no authorization is ever inferred; reading them, and an installation's readings, are a later slice's (S3-15). Through MCP it is served by a serve child, whose answer over the budget is written whole to the export directory (answer_exported); package_id reads one pack. A passed trial is not an authorization, and enabled is what the root's schedule says, not who authorized it. The train of S3-12 and S3-14 (0.12.68; register §1.446, Train): the content is named by the trial module's content_hash_prefix_of over the directory read as a trial reads one, and the trial is the trial module's one summary (trial_summary, each record judged by PackTrialRecord::passed), so adopt and this row answer one shape; a pack whose trial records the reader refuses answers trial_not_read and the other packs are answered; stage_state says only what the row knows (not_judged when the composer refuses schedule.json, supporting for a supporting part no rule names); held shows a pack's hold whenever schedule.json holds it; the journals are not read because their reader is private to the rescue module (install::journal) and that crate is built for Windows only. Workflow #463 S3-15a (0.12.69; register §1.451; contracts/standard-pack-schedule.md, Where a pack stands): installation reads the installation actinglab runs from, still writing nothing and reaching no Runtime: first the rescue module's check of the root (lab-rescue rescue::placements_enabling: the root compared, as written then resolved, with the configuration's standard_packs.root and the game; a refusal before anything is read or started), then one run of the installation's own actingd suspended started as diagnose starts it (lab-ops diagnose SuspensionReport::start, the generation selected now, ended at diagnose's CLI budget), and while it runs every journal by the journal's own reader (InstalledGameRoot::placements: per package the newest pack_place of the game that finished with every pack_item step done, was neither undone nor rolled back and names it in its input enabled) and the composed bindings as actingctl packs reads them (task_ids per package.<package_id>), then its report read by the function a diagnosis reads it with (SuspensionReport::document); a report not read or bindings not read leave every pack's pairs a word, the outcome in the root's installation in the line's detail, and the journals answered all the same; a pack the bindings bind no task to answers no_task_bound; the report's warning ledger_read_incomplete is passed on in installation.report_warnings, and warnings holds the composition's warnings that concern the game (fix round 1, register §1.451). The tool never infers an authorization. Served where the rescue module is built: actinglab on Windows, its command line and its serve child (so ac_standard_pack_status of the Lab's MCP server, through a serve child); elsewhere installation is refused package_status_installation_unbuilt. The readiness items of an installation (I1 to I6) and place --plan's readiness are not read here"
+      "notes": "Workflow #463 S3-14 (0.12.68; contracts/standard-pack-schedule.md, Where a pack stands): read only and offline, by the functions that judge each part, never a copy: the readiness by its one function (as standard-pack ready calls it, with no installation, so a pack is ready_to_place at best), the content hash prefix as the trial names a content (12 hex digits), the trials of that content by the trial's own reader, enabled.state from the classification the readiness's S2 reads; it writes nothing, starts nothing and reads no installation, no secret and no Runtime. The placement journals are not read: every pack answers authorization not_recorded with authorization_unrecorded journals_not_read, and no authorization is ever inferred; reading them, and an installation's readings, are a later slice's (S3-15). Through MCP it is served by a serve child, whose answer over the budget is written whole to the export directory (answer_exported); package_id reads one pack. A passed trial is not an authorization, and enabled is what the root's schedule says, not who authorized it. The train of S3-12 and S3-14 (0.12.68; register §1.446, Train): the content is named by the trial module's content_hash_prefix_of over the directory read as a trial reads one, and the trial is the trial module's one summary (trial_summary, each record judged by PackTrialRecord::passed), so adopt and this row answer one shape; a pack whose trial records the reader refuses answers trial_not_read and the other packs are answered; stage_state says only what the row knows (not_judged when the composer refuses schedule.json, supporting for a supporting part no rule names); held shows a pack's hold whenever schedule.json holds it; the journals are not read because their reader is private to the rescue module (install::journal) and that crate is built for Windows only. Workflow #463 S3-15a (0.12.69; register §1.451; contracts/standard-pack-schedule.md, Where a pack stands): installation reads the installation actinglab runs from, still writing nothing and reaching no Runtime: first the rescue module's check of the root (lab-rescue rescue::placements_enabling: the root compared, as written then resolved, with the configuration's standard_packs.root and the game; a refusal before anything is read or started), then one run of the installation's own actingd suspended started as diagnose starts it (lab-ops diagnose SuspensionReport::start, the generation selected now, ended at diagnose's CLI budget), and while it runs every journal by the journal's own reader (InstalledGameRoot::placements: per package the newest pack_place of the game that finished with every pack_item step done, was neither undone nor rolled back and names it in its input enabled) and the composed bindings as the Lab's packs reads them (task_ids per package.<package_id>), then its report read by the function a diagnosis reads it with (SuspensionReport::document); a report not read or bindings not read leave every pack's pairs a word, the outcome in the root's installation in the line's detail, and the journals answered all the same; a pack the bindings bind no task to answers no_task_bound; the report's warning ledger_read_incomplete is passed on in installation.report_warnings, and warnings holds the composition's warnings that concern the game (fix round 1, register §1.451). The tool never infers an authorization. Served where the rescue module is built: actinglab on Windows, its command line and its serve child (so ac_standard_pack_status of the Lab's MCP server, through a serve child); elsewhere installation is refused package_status_installation_unbuilt. The readiness items of an installation (I1 to I6) and place --plan's readiness are not read here"
     },
     {
       "name": "standard-pack catalog",
@@ -3389,7 +3350,6 @@
       "entries": ["lab"],
       "requests": [],
       "planned_requests": [],
-      "source": [],
       "new": "#410 item 5",
       "slice": "F-A11Y",
       "status": "reserved",
@@ -3407,7 +3367,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": ["Status", "StartReport"],
-      "source": ["actingctl start", "actingctl install start", "acui: launcher start, actingd --config (crates/acui-app/src/launcher.rs)"],
+      "source": ["acui: launcher start, actingd --config (crates/acui-app/src/launcher.rs)"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install start on a single-location root (journalled with the initiator, its post-start checks; the memory guard waits, then reports), actingctl start on an A/B root"
@@ -3423,7 +3383,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": ["Status", "RequestShutdown"],
-      "source": ["actingctl restart"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: actingctl restart for the root (its configuration on a single-location root)"
@@ -3441,7 +3400,6 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "RuntimeFactSnapshot", "PauseScheduling", "RequestShutdown", "ScheduleExplanation"],
-      "source": ["actingctl install stop"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install stop; the hold's reason is lab-down-<ms> unless --reason names one; every pause found is kept and listed. LAB-3 fix 1: a --reason an instance shows already refuses hold_not_owned before anything is paused (no existing pause is ever adopted); a global pause is kept and listed"
@@ -3459,7 +3417,7 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl watchdog status", "script rd-1108/dml_switch.ps1 (its wait for watchdog_alive)", "acui: settings page watchdog status, through an actingctl child (crates/acui-app/src/workbench/tools.rs)"],
+      "source": ["script rd-1108/dml_switch.ps1 (its wait for watchdog_alive)"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "links crates/watchdog from LAB-4. LAB-3: crates/watchdog's status of the root; --wait reads it again every 500 ms and refuses runtime_not_running when the Runtime is not alive at its end"
@@ -3480,10 +3438,10 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "RuntimeFactSnapshot", "PauseScheduling", "RequestShutdown", "ScheduleExplanation", "StartReport", "ResumeScheduling"],
-      "source": ["actingctl install release stage", "actingctl install update plan", "actingctl install update apply", "actingctl install release-hold", "script rd-1031/deploy-v01244/deploy.ps1"],
+      "source": ["script rd-1031/deploy-v01244/deploy.ps1"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "always detached through MCP (it replaces the programs MCP runs). LAB-6S0: served by actinglab-mcp on Windows; the front gives detach true, the answer is at once (detached, the run's pid and log, next op status) and the detached run journals Lab-MCP (the marker of lab-two-entries.md section 4.2); until LAB-7 production deploys through actingctl install. LAB-3: --dir's release-facts.json is passed when present; without --dir the target names a kept build (a commit prefix of 8 hex digits or more, or a recorded tag); without a running Runtime only stage, plan and the files; the hold's reason is lab-deploy-<ms> (LAB-3 fix 1: no --reason, as section 7's form; the release hands back only what its own pause step paused). #503 INST-DISK (0.12.132; contracts/install-cli.md, \"The state disk before a restart\"): with a Runtime running, its plan step (install update plan --preview, --plan included) and its detached form, before it detaches, refuse a state disk below the configuration's soft line (capacity_thresholds.soft_bytes, 2 GiB by default): state_disk_low with path, free_bytes and limit_bytes, or state_disk_unreadable, before anything is paused, closed or swapped. #503 INST-KEEP (0.12.133; contracts/install-cli.md, \"What an update keeps\"): its apply ends, once it succeeded, with the step prune: with a running Runtime after the start and the post-start check (one that only mismatches counts as passed), without one after the update records the state, and before the module's alive either way; the kept builds beyond the 10 listed last set aside and removed but the live build and its rollback targets, entries of state.json's builds whose folder is gone dropped, the renamed program files removed but the update's own, the live build's operation's and the newest operation's before it; what stays (held, failed, a reparse point, an unreadable probe) is a note of the apply's done, which stands; nothing is pruned by an apply refused, interrupted or rolled back"
+      "notes": "always detached through MCP (it replaces the programs MCP runs). LAB-6S0: served by actinglab-mcp on Windows; the front gives detach true, the answer is at once (detached, the run's pid and log, next op status) and the detached run journals Lab-MCP (the marker of lab-two-entries.md section 4.2); since LAB-7 (0.12.64), which deleted actingctl, production deploys through this row (contracts/install-cli.md, A deploy since LAB-7). LAB-3: --dir's release-facts.json is passed when present; without --dir the target names a kept build (a commit prefix of 8 hex digits or more, or a recorded tag); without a running Runtime only stage, plan and the files; the hold's reason is lab-deploy-<ms> (LAB-3 fix 1: no --reason, as section 7's form; the release hands back only what its own pause step paused). #503 INST-DISK (0.12.132; contracts/install-cli.md, \"The state disk before a restart\"): with a Runtime running, its plan step (install update plan --preview, --plan included) and its detached form, before it detaches, refuse a state disk below the configuration's soft line (capacity_thresholds.soft_bytes, 2 GiB by default): state_disk_low with path, free_bytes and limit_bytes, or state_disk_unreadable, before anything is paused, closed or swapped. #503 INST-KEEP (0.12.133; contracts/install-cli.md, \"What an update keeps\"): its apply ends, once it succeeded, with the step prune: with a running Runtime after the start and the post-start check (one that only mismatches counts as passed), without one after the update records the state, and before the module's alive either way; the kept builds beyond the 10 listed last set aside and removed but the live build and its rollback targets, entries of state.json's builds whose folder is gone dropped, the renamed program files removed but the update's own, the live build's operation's and the newest operation's before it; what stays (held, failed, a reparse point, an unreadable probe) is a note of the apply's done, which stands; nothing is pruned by an apply refused, interrupted or rolled back"
     },
     {
       "name": "rollback",
@@ -3500,10 +3458,9 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "RuntimeFactSnapshot", "PauseScheduling", "RequestShutdown", "ScheduleExplanation", "StartReport", "ResumeScheduling"],
-      "source": ["actingctl install rollback plan", "actingctl install rollback apply"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "always detached through MCP. LAB-6S0: served by actinglab-mcp on Windows; the front gives detach true, the answer is at once (detached, the run's pid and log, next op status) and the detached run journals Lab-MCP (the marker of lab-two-entries.md section 4.2); until LAB-7 production rolls back through actingctl install. LAB-3: without --to the build the live one replaced; without a running Runtime only the plan and the files. #503 INST-DISK (0.12.132; contracts/install-cli.md, \"The state disk before a restart\"): with a Runtime running, its plan step (install rollback plan --preview, --plan included) and its detached form, before it detaches, refuse a state disk below the configuration's soft line: state_disk_low or state_disk_unreadable, before the gate and anything paused, closed or swapped"
+      "notes": "always detached through MCP. LAB-6S0: served by actinglab-mcp on Windows; the front gives detach true, the answer is at once (detached, the run's pid and log, next op status) and the detached run journals Lab-MCP (the marker of lab-two-entries.md section 4.2); since LAB-7 (0.12.64), which deleted actingctl, production rolls back through this row. LAB-3: without --to the build the live one replaced; without a running Runtime only the plan and the files. #503 INST-DISK (0.12.132; contracts/install-cli.md, \"The state disk before a restart\"): with a Runtime running, its plan step (install rollback plan --preview, --plan included) and its detached form, before it detaches, refuse a state disk below the configuration's soft line: state_disk_low or state_disk_unreadable, before the gate and anything paused, closed or swapped"
     },
     {
       "name": "undo",
@@ -3519,7 +3476,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install undo"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install undo; the journal's undo record carries the initiator. #463 S3-18 (0.12.69): the undo of a pack_place operation computes, before its first step and by the placement plan's own judgement, the packages it makes enter or leave scheduling, from the game root as it is to the game root as it leaves it, and answers them as schedule_changes (packages, enters, leaves, content_only, unread; no list when the game root as it leaves it cannot be read); the warning install_caveat_noted undo_enters_scheduling names the packages that enter (names), undo_scheduling_unknown says that no list is known (the failure as its cause); the undo record gains schedule_changes {enters, leaves}, null when not known, which op status shows, a record an earlier build wrote loading without it; plan answers the same without undoing; the undo asks for no authorization, whether it must is open; the undo of every other kind is unchanged"
@@ -3539,7 +3495,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install status"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install status. #453 S12 fix 1: the switch state_root_installation is the module's own, never handed to install status; without it the row starts no process and answers what install status answers; with it and no unfinished operation, also state_root from the live build's check-config --install-root <root> (contracts/install-cli.md, The Lab's rescue module)"
@@ -3557,7 +3512,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install resume"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install resume; a resumed operation keeps the rules of the face it began with (its journal's initiator)"
@@ -3573,7 +3527,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install leftovers"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install leftovers. #503 INST-KEEP (0.12.133): it deletes nothing; it lists every kept name the installer reads (.old-, .rolledback-, .abandoned-, .prev-, .finished-, .part, and a build folder an update's prune set aside, <commit>.pruning-<ms>, whatever their stamp) below the program folders, directly in the root, install\\ and install\\builds\\, and in the state root's private folder; after an update that is what that update's step prune kept or left (held, failed, linked)"
@@ -3591,7 +3544,6 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "ScheduleExplanation"],
-      "source": ["actingctl install guards"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install guards; every pause found on an instance is known; count is how many rows the operation would note (none refuses)"
@@ -3609,7 +3561,6 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "ResumeScheduling", "ScheduleExplanation"],
-      "source": ["actingctl install release-hold"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install release-hold. LAB-3 fix 1 and 2: only a hold a rescue operation's journal in this root recorded in its pause step, and of it only the instances that step paused, each while its pause shows that reason, in any owner epoch (the Runtime's restore numbers the pauses anew); any other reason refuses hold_not_owned and nothing is resumed; a hold that stays answers kept: true with the ways out in next"
@@ -3632,10 +3583,10 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install new", "acsetup: first-install wizard"],
+      "source": ["acsetup: first-install wizard"],
       "slice": "S4",
       "status": "planned",
-      "notes": "#453 S4 (0.12.60; contracts/install-cli.md, Fresh root): the module's own command; actingctl install new is not built and actingctl install gains nothing. The one rescue row served without a located root: it acts on the root it names, so the release's own program and the Lab's MCP server run it before any root exists. Refused before anything is written: a new root or a state root that exists and is not empty (root_not_empty, state_root_not_empty), a build that does not verify (release_check_failed with the release reader's failures, or build_invalid, also for a build whose Runtime member has no actingd.config.first.json), an empty actingd-config edge between the running installer and the build (interface_edge). One journal of kind new (off the watchdog's pass list): copy_build, verify_tree, place_build, stage_file and swap_file for each file of the build into runtime and tools, verify_tree, write_config (the template filled with state_root, a 32-byte salt from the operating system's generator, lab_module_authoring and mumu_root when given, checked by the new live build's check-config with --install-root before it is renamed into place; a refusal ends the operation refused with the part kept), create_state_root (the folder, empty), create_vision_root (fix round 1: the default vision root <new_root>\\vision, empty, when the template names no vision root of its own), record_state; a refusal after the release was unpacked names its work folder (work_dir); no installation identity and no state-root record (the first start's, #453 S11); with watchdog, watchdog install last; resume and undo by install resume and install undo of the root (undo sets aside, deletes nothing)"
+      "notes": "#453 S4 (0.12.60; contracts/install-cli.md, Fresh root): the module's own command, which no other installer command has. The one rescue row served without a located root: it acts on the root it names, so the release's own program and the Lab's MCP server run it before any root exists. Refused before anything is written: a new root or a state root that exists and is not empty (root_not_empty, state_root_not_empty), a build that does not verify (release_check_failed with the release reader's failures, or build_invalid, also for a build whose Runtime member has no actingd.config.first.json), an empty actingd-config edge between the running installer and the build (interface_edge). One journal of kind new (off the watchdog's pass list): copy_build, verify_tree, place_build, stage_file and swap_file for each file of the build into runtime and tools, verify_tree, write_config (the template filled with state_root, a 32-byte salt from the operating system's generator, lab_module_authoring and mumu_root when given, checked by the new live build's check-config with --install-root before it is renamed into place; a refusal ends the operation refused with the part kept), create_state_root (the folder, empty), create_vision_root (fix round 1: the default vision root <new_root>\\vision, empty, when the template names no vision root of its own), record_state; a refusal after the release was unpacked names its work folder (work_dir); no installation identity and no state-root record (the first start's, #453 S11); with watchdog, watchdog install last. Workflow #434 LAB-7: an interrupted operation (and a second new into its folder, refused root_not_empty) answers, once the configuration is written, next with <new_root>\\tools\\actinglab.exe op resume <id> and undo <id> (undo sets aside, deletes nothing); before the configuration is written, and when check-config refused it, no command, only move_aside (the new root's folder and why: every row but new finds its root through the configuration)"
     },
     {
       "name": "release verify",
@@ -3653,7 +3604,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install release verify"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install release verify"
@@ -3675,7 +3625,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install release stage"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install release stage; its journal carries the initiator"
@@ -3691,7 +3640,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install adopt"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: install adopt; its journal carries the initiator"
@@ -3729,10 +3677,10 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "RuntimeFactSnapshot", "PauseScheduling", "RequestShutdown", "ScheduleExplanation", "StartReport", "ResumeScheduling"],
-      "source": ["script rd-1108/dml_switch.ps1 restore", "actingctl install config restore"],
+      "source": ["script rd-1108/dml_switch.ps1 restore"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "LAB-3: config replace with the kept file (operation install_config_restore); actingctl install config restore (INST-3) is not built. LAB-5B1c: declares sha as config replace does: config replace's path read it for this row since LAB-3 (the table follows the code). Workflow #453 S3: without a running Runtime, as config replace, the swap only after the update path's stopped rule under the writer lock: an actingd under the root runtime_running, the state root's owner lock held owner_lock_held, a probe that cannot decide processes_unreadable; undo and op resume of such an operation take the writer lock and the same stopped rule first. #503 INST-DISK (0.12.132): with a Runtime running, before the hold, a state disk below the configuration's soft line refuses state_disk_low or state_disk_unreadable, as config replace"
+      "notes": "LAB-3: config replace with the kept file (operation install_config_restore); the installer's install config restore (INST-3) is not built. LAB-5B1c: declares sha as config replace does: config replace's path read it for this row since LAB-3 (the table follows the code). Workflow #453 S3: without a running Runtime, as config replace, the swap only after the update path's stopped rule under the writer lock: an actingd under the root runtime_running, the state root's owner lock held owner_lock_held, a probe that cannot decide processes_unreadable; undo and op resume of such an operation take the writer lock and the same stopped rule first. #503 INST-DISK (0.12.132): with a Runtime running, before the hold, a state disk below the configuration's soft line refuses state_disk_low or state_disk_unreadable, as config replace"
     },
     {
       "name": "config file show",
@@ -3745,10 +3693,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config show"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config show (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config show (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "config file diff",
@@ -3761,10 +3708,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config diff"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config diff (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config diff (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "config file set",
@@ -3777,10 +3723,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config set"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config set (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config set (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "config file bind",
@@ -3793,10 +3738,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config bind"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config bind (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config bind (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "config file policy",
@@ -3809,10 +3753,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config policy"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config policy (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config policy (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "config file lab-options",
@@ -3827,10 +3770,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config lab-options"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config lab-options (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config lab-options (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "config file commit",
@@ -3846,10 +3788,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config commit"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config commit (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config commit (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "config file discard",
@@ -3862,10 +3803,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install config discard"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, actingctl install config discard (INST-3), is not built; the slice that builds it opens the row"
+      "notes": "the configuration file's candidate, not a run-time setting (those are config set). LAB-3: not served yet: its source, the installer's install config discard (INST-3), is not built; the slice that builds it opens the row"
     },
     {
       "name": "instance add",
@@ -3891,10 +3831,9 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "RuntimeFactSnapshot", "ApplyInstanceChange", "PauseScheduling", "RequestShutdown", "ScheduleExplanation", "StartReport", "ResumeScheduling"],
-      "source": ["actingctl install instance add"],
       "slice": "INST-5",
       "status": "planned",
-      "notes": "INST-5 first slice (an emulator instance; a handset, remove and INST-3's candidate commands later): the entry and its policy.facts.instances row written together until INST-R, a minted instance_id no present or journalled instance used; the entry's application_id the one given, else the one the game's root declares for the server (Workflow #452); the candidate beside the live file is committed by config replace's path (journal kind config_replace with the input instance_add and the initiator; actingd.config.json.prev-<ms> kept); after the start the new instance is paused with the reason instance.added, then the hold is handed back. Workflow #453 S3: with the Runtime stopped the instance is written to start paused: after the update path's stopped rule (runtime_running, owner_lock_held, processes_unreadable, before the candidate is written and again under the writer lock), the new entry, and no other, declares start_paused true and the swap alone commits it (steps check_config and swap, runtime_running false, no pause_added); the Runtime's next start holds it with instance.added until a person resumes it; undo and op resume of such an operation take the writer lock and the same stopped rule first. A live build before 0.12.60 refuses the member (config_refused_by_target). Not used on the production root before LAB-7; the source command actingctl install instance add is not built. Workflow #479 INST-H (0.12.117; contracts/install-cli.md, Instances, the first slice, A handset): handset ios in place of mumu_index, touch_backend and capture_backend (one beside it actingctl_usage_invalid conflicting; like, device_group, device_key and key_salt_env without it conflicting), device_key required (the key's form, else unusable): the entry {alias, instance_id, application_id, device {kind handset, system ios}}, then device_group and idle {action none} when a group is given, then the like entry's startup_package and recognition_package (an alias no entry of the same game has: instance_invalid with aliases and game), then start_paused as an emulator's; the application id declared for iOS. Under the writer lock the private binding file's part (device-bindings part beside the file, devices bind's rules and refusals by key, bound_via cli) is staged and check-config judges the candidate with it (--device-bindings), before anything live changes; the operation swaps the configuration, then the binding file (its own stage_file and swap_file steps, the file kept as .prev-<ms>); a failure of the second swap puts the first back (swap_not_reversed when it cannot). An emulator's candidate, journal input and answer are those of before. Workflow #479 INST-HA (0.12.126; contracts/install-cli.md, Instances, the first slice, An Android handset): handset android, an Android handset: mumu_index beside it conflicting, touch_backend and capture_backend required (no default; their values judged by check-config, as an emulator's); the entry {alias, instance_id, application_id, touch_backend, capture_backend, device {kind handset, transport usb}}, the configuration contract's Android handset, then the like entry's two members and start_paused as an emulator's; the application id declared for Android; its private row the Android row of the device whose adb row carries device_key, by devices bind's rules (an iOS phone's key device_row_unbindable system_mismatch, a key no row carries device_key_unknown), staged, judged and swapped as an iOS handset's. Workflow #437 AG-2 (0.12.135; the coordinator's rulings of 12-05): device_group beside it as beside handset ios (device_group and idle {action none} after device); the dry run picks the path as for any Android handset: the first member of its group passes, and the dry run of a member added to a group that has one is refused unsupported_change, which takes the restart path with the same candidate and binding part (the configuration first); nothing asks whether the entry names a startup package (check-config names a member without one once a second joins). An iOS handset's and an emulator's candidate, journal input and answer are those of before. Workflow #513 B0 (0.12.129; contracts/install-cli.md, Instances, the first slice, An emulator like another): like beside the emulator's three parameters (conflicting before) names an emulator's entry (no device, or device kind emulator) whose policy.facts.instances row is of the same game and server; the new entry takes its startup_package, recognition_package, resource_package and start_emulator, each only when that entry names it, in that order after instance_index, touch_backend and capture_backend and before start_paused, and nothing else of it; an alias no entry has, an entry of another game or server and a handset's entry are instance_invalid with aliases and game, before anything is written; added and the journal input name like and copied (the members taken, by name). Without like an emulator's candidate, journal input and answer are those of before; a handset's like is unchanged. Workflow #513 B1-2 (0.12.132; contracts/install-cli.md, Instances, the first slice, Without a restart; the coordinator's rulings 27 to 31, and 32 to 38 of fix round 1): with a running Runtime whose root's Runtime manifest declares runtime-client 21 or later, an emulator's candidate starts paused (start_paused true, in added and the journal input too) and after check-config its dry run (ApplyInstanceChange with the part; the client waits 30 s for its receipt, an apply 180 s, each plus its IO timeout) picks the path: the one instance added is applied without a restart (one config_replace journal with no hold, S0 or guards: stage_file, swap_file, then apply_change, the apply of the new file's hash, then one read of Status and one of the fact snapshot checking bindings, pauses and config; no PauseScheduling, RequestShutdown or start; steps check_config, dry_run, apply); not_single_instance, subsystems_changed or unsupported_change, or a dry run the Runtime does not know (runtime_operation_unsupported), take the restart path above with the same candidate, whose new entry the new Runtime holds instance.added at its start (no PauseScheduling of the new instance, pause_added already_paused, the post-start row pauses naming it in start_paused); another refusal is config_refused_by_target (the Runtime's refusal the cause) and a dry run with no answer runtime_not_running, nothing swapped or journalled. Under the writer lock, before any operation opens (the restart path of a Runtime that declares less and the stopped path too), a live file changed since the candidate was composed is config_base_changed, nothing held, swapped or journalled. A refused apply is recorded in the step's evidence first, then puts the file back and ends config_refused_by_target unless the Runtime uses the new file already; the restart path follows for unsupported_change alone; a file another hand replaced since the swap is left as it is and the operation ends refused with swap_not_reversed naming the files. An apply with no answer (a dropped connection too) is install_operation_interrupted, the file in place, for op resume (it keeps the first run's record and adds its own to resumed: a refusal recorded puts the file back and ends refused, naming instance add again in next for unsupported_change; none answering, the stopped rule and done unchecked, its post_check the step's record and next up, then undo; the new file in use is checked; the old one gets the apply again); a check that fails is post_check_failed with failed_checks, the file kept; undo after the apply was sent is change_applied while a Runtime answers, and puts the file back once none runs (the stopped rule) or after a refusal. An iOS handset's candidate, and every candidate for a Runtime that declares less, is that of before. Workflow #513 B1-H2 (0.12.134; contracts/install-cli.md, Instances, the first slice, An Android handset without a restart; the coordinator's rulings of 12-05): handset android takes the same dry run, its candidate starting paused, the dry run naming no binding; a Runtime before 0.12.134 answers unsupported_change and the restart path follows with the same candidate and binding part, in its order (configuration first). Without a restart the writer lock taken to stage the binding part is the one held (no second take), the live binding file is checked against the part's version before the operation opens (bindings_changed, nothing journalled), and the journal stages both parts, swaps the binding file first and the configuration after it, then apply_change (its intent naming bindings_swap); a stop between the two swaps resumes by swapping the configuration in and sending the apply, and undoes by putting the binding file back. The checks stay three; their record carries the handset's link (device.link) and unwatched has next name selfcheck (emu selfcheck <alias>). A refused apply puts both back, configuration first; unsupported_change then takes the restart path with the same pair of parts; next naming instance add again names the command and the alias alone. Fix round 1: a binding file another hand replaced since its swap is left and the configuration put back all the same; a configuration so replaced leaves both; either ends config_refused_by_target (swap_not_reversed naming each such file) with nothing unfinished and no restart, files listing both files as they are now, next naming undo. devices bind or unbind alone still takes effect at the next start, and every dry run until then is unsupported_change. #503 INST-DISK (0.12.132; contracts/install-cli.md, \"The state disk before a restart\"): on the restart path, after check-config and the writer lock and before the hold, a state disk below the configuration's soft line refuses state_disk_low (path, free_bytes, limit_bytes) or state_disk_unreadable, the staged candidate kept; the path without a restart reads no disk"
+      "notes": "INST-5 first slice (an emulator instance; a handset, remove and INST-3's candidate commands later): the entry and its policy.facts.instances row written together until INST-R, a minted instance_id no present or journalled instance used; the entry's application_id the one given, else the one the game's root declares for the server (Workflow #452); the candidate beside the live file is committed by config replace's path (journal kind config_replace with the input instance_add and the initiator; actingd.config.json.prev-<ms> kept); after the start the new instance is paused with the reason instance.added, then the hold is handed back. Workflow #453 S3: with the Runtime stopped the instance is written to start paused: after the update path's stopped rule (runtime_running, owner_lock_held, processes_unreadable, before the candidate is written and again under the writer lock), the new entry, and no other, declares start_paused true and the swap alone commits it (steps check_config and swap, runtime_running false, no pause_added); the Runtime's next start holds it with instance.added until a person resumes it; undo and op resume of such an operation take the writer lock and the same stopped rule first. A live build before 0.12.60 refuses the member (config_refused_by_target). Not used on the production root before LAB-7; the model's install instance add (INST-5 in full) is not built. Workflow #479 INST-H (0.12.117; contracts/install-cli.md, Instances, the first slice, A handset): handset ios in place of mumu_index, touch_backend and capture_backend (one beside it actingctl_usage_invalid conflicting; like, device_group, device_key and key_salt_env without it conflicting), device_key required (the key's form, else unusable): the entry {alias, instance_id, application_id, device {kind handset, system ios}}, then device_group and idle {action none} when a group is given, then the like entry's startup_package and recognition_package (an alias no entry of the same game has: instance_invalid with aliases and game), then start_paused as an emulator's; the application id declared for iOS. Under the writer lock the private binding file's part (device-bindings part beside the file, devices bind's rules and refusals by key, bound_via cli) is staged and check-config judges the candidate with it (--device-bindings), before anything live changes; the operation swaps the configuration, then the binding file (its own stage_file and swap_file steps, the file kept as .prev-<ms>); a failure of the second swap puts the first back (swap_not_reversed when it cannot). An emulator's candidate, journal input and answer are those of before. Workflow #479 INST-HA (0.12.126; contracts/install-cli.md, Instances, the first slice, An Android handset): handset android, an Android handset: mumu_index beside it conflicting, touch_backend and capture_backend required (no default; their values judged by check-config, as an emulator's); the entry {alias, instance_id, application_id, touch_backend, capture_backend, device {kind handset, transport usb}}, the configuration contract's Android handset, then the like entry's two members and start_paused as an emulator's; the application id declared for Android; its private row the Android row of the device whose adb row carries device_key, by devices bind's rules (an iOS phone's key device_row_unbindable system_mismatch, a key no row carries device_key_unknown), staged, judged and swapped as an iOS handset's. Workflow #437 AG-2 (0.12.135; the coordinator's rulings of 12-05): device_group beside it as beside handset ios (device_group and idle {action none} after device); the dry run picks the path as for any Android handset: the first member of its group passes, and the dry run of a member added to a group that has one is refused unsupported_change, which takes the restart path with the same candidate and binding part (the configuration first); nothing asks whether the entry names a startup package (check-config names a member without one once a second joins). An iOS handset's and an emulator's candidate, journal input and answer are those of before. Workflow #513 B0 (0.12.129; contracts/install-cli.md, Instances, the first slice, An emulator like another): like beside the emulator's three parameters (conflicting before) names an emulator's entry (no device, or device kind emulator) whose policy.facts.instances row is of the same game and server; the new entry takes its startup_package, recognition_package, resource_package and start_emulator, each only when that entry names it, in that order after instance_index, touch_backend and capture_backend and before start_paused, and nothing else of it; an alias no entry has, an entry of another game or server and a handset's entry are instance_invalid with aliases and game, before anything is written; added and the journal input name like and copied (the members taken, by name). Without like an emulator's candidate, journal input and answer are those of before; a handset's like is unchanged. Workflow #513 B1-2 (0.12.132; contracts/install-cli.md, Instances, the first slice, Without a restart; the coordinator's rulings 27 to 31, and 32 to 38 of fix round 1): with a running Runtime whose root's Runtime manifest declares runtime-client 21 or later, an emulator's candidate starts paused (start_paused true, in added and the journal input too) and after check-config its dry run (ApplyInstanceChange with the part; the client waits 30 s for its receipt, an apply 180 s, each plus its IO timeout) picks the path: the one instance added is applied without a restart (one config_replace journal with no hold, S0 or guards: stage_file, swap_file, then apply_change, the apply of the new file's hash, then one read of Status and one of the fact snapshot checking bindings, pauses and config; no PauseScheduling, RequestShutdown or start; steps check_config, dry_run, apply); not_single_instance, subsystems_changed or unsupported_change, or a dry run the Runtime does not know (runtime_operation_unsupported), take the restart path above with the same candidate, whose new entry the new Runtime holds instance.added at its start (no PauseScheduling of the new instance, pause_added already_paused, the post-start row pauses naming it in start_paused); another refusal is config_refused_by_target (the Runtime's refusal the cause) and a dry run with no answer runtime_not_running, nothing swapped or journalled. Under the writer lock, before any operation opens (the restart path of a Runtime that declares less and the stopped path too), a live file changed since the candidate was composed is config_base_changed, nothing held, swapped or journalled. A refused apply is recorded in the step's evidence first, then puts the file back and ends config_refused_by_target unless the Runtime uses the new file already; the restart path follows for unsupported_change alone; a file another hand replaced since the swap is left as it is and the operation ends refused with swap_not_reversed naming the files. An apply with no answer (a dropped connection too) is install_operation_interrupted, the file in place, for op resume (it keeps the first run's record and adds its own to resumed: a refusal recorded puts the file back and ends refused, naming instance add again in next for unsupported_change; none answering, the stopped rule and done unchecked, its post_check the step's record and next up, then undo; the new file in use is checked; the old one gets the apply again); a check that fails is post_check_failed with failed_checks, the file kept; undo after the apply was sent is change_applied while a Runtime answers, and puts the file back once none runs (the stopped rule) or after a refusal. An iOS handset's candidate, and every candidate for a Runtime that declares less, is that of before. Workflow #513 B1-H2 (0.12.134; contracts/install-cli.md, Instances, the first slice, An Android handset without a restart; the coordinator's rulings of 12-05): handset android takes the same dry run, its candidate starting paused, the dry run naming no binding; a Runtime before 0.12.134 answers unsupported_change and the restart path follows with the same candidate and binding part, in its order (configuration first). Without a restart the writer lock taken to stage the binding part is the one held (no second take), the live binding file is checked against the part's version before the operation opens (bindings_changed, nothing journalled), and the journal stages both parts, swaps the binding file first and the configuration after it, then apply_change (its intent naming bindings_swap); a stop between the two swaps resumes by swapping the configuration in and sending the apply, and undoes by putting the binding file back. The checks stay three; their record carries the handset's link (device.link) and unwatched has next name selfcheck (emu selfcheck <alias>). A refused apply puts both back, configuration first; unsupported_change then takes the restart path with the same pair of parts; next naming instance add again names the command and the alias alone. Fix round 1: a binding file another hand replaced since its swap is left and the configuration put back all the same; a configuration so replaced leaves both; either ends config_refused_by_target (swap_not_reversed naming each such file) with nothing unfinished and no restart, files listing both files as they are now, next naming undo. devices bind or unbind alone still takes effect at the next start, and every dry run until then is unsupported_change. #503 INST-DISK (0.12.132; contracts/install-cli.md, \"The state disk before a restart\"): on the restart path, after check-config and the writer lock and before the hold, a state disk below the configuration's soft line refuses state_disk_low (path, free_bytes, limit_bytes) or state_disk_unreadable, the staged candidate kept; the path without a restart reads no disk"
     },
     {
       "name": "instance device",
@@ -3938,7 +3877,7 @@
       "entries": ["lab"],
       "requests": ["Status", "RuntimeFactSnapshot", "ScheduleExplanation", "ApplyInstanceChange", "PauseScheduling", "ResumeScheduling"],
       "source": [],
-      "new": "#513 B1-3b (an instance removed while the Runtime runs, without a restart; actingctl install instance remove of INST-5 is not built)",
+      "new": "#513 B1-3b (an instance removed while the Runtime runs, without a restart; the installer's install instance remove of INST-5 is not built)",
       "slice": "B1-3b",
       "status": "planned",
       "notes": "Workflow #513 B1-3b (0.12.139; contracts/install-cli.md, Configuration, instances, packs and a fresh root, Removing an instance; the coordinator's rulings of 12-04 to 12-06): without a restart only. The candidate is the live file without the instance's entry and its policy.facts.instances row, every other member as it was, staged beside the live file (an alias the file has not, or an entry without its row, is instance_invalid with nothing written). With no Runtime answering runtime_not_running, with a root whose Runtime manifest declares runtime-client below 21 interface_edge (edges, nothing asked), with a dry run (ApplyInstanceChange with the part) refused not_single_instance, subsystems_changed or unsupported_change (a handset, a device group's member, an installed Runtime, an instance the Runtime does not hold) or not known (runtime_operation_unsupported) config_refused_by_target with that answer as its cause: each holds, swaps and journals nothing and has next name config replace of the candidate, the restart path, while the live file is still the one the candidate was composed from (fix round 1: else config_base_changed with no way out; the candidate, written whole with every other value and the members' order unchanged, is to be used at once); another dry run refusal is config_refused_by_target, a dry run with no answer runtime_not_running. Then under the writer lock one config_replace journal (input instance_remove: the alias, its id, game, server and the members instance add takes again): the hold of that one instance (the reason instance.removing, drained to released; no global pause, no other instance; another party's pause of it kept and none set), in its pause step a live file changed since the candidate was composed is config_base_changed with the pause handed back; stage_file, swap_file (the live file kept as .prev-<ms>), then apply_change (intent remove true): the apply of the new file's hash and one read of Status and of the fact snapshot checking the alias not registered (bindings), no pause row of it (pauses, also the snapshot's host.scheduling_pause, which missing or unread fails it, pause_rows_unread) and config.selection the new file's hash (config); a check that fails is post_check_failed with failed_checks, the file kept; done, no hold stays (it went with the instance); steps check_config, dry_run, pause, apply. A refused apply (instance_not_quiet among them) is recorded first, then the file is put back unless the Runtime uses the new file (then checked as applied), then the operation's own pause handed back (hold; another party's left), the operation ending config_refused_by_target, next naming config replace for a problem the restart path answers; no retry. An apply with no answer leaves the file and the pause, the journal unfinished, next naming op resume: the new file in use is checked and ended; the old file in use holds the target again when nothing holds it (instance.removing, recorded in the step before the pause is asked, so release-hold knows it) and sends the apply; with no Runtime answering a recorded refusal puts the file back and ends with it (the pause kept, next release-hold), else the step is done unchecked (next up alone). undo before the apply is sent puts the file back, hands the pause back, then records the pause step undone; with no Runtime the step stays as it was and the hold kept (next release-hold, which hands it back once a Runtime runs). It is refused change_applied once the apply was sent (answered or not, the operation ended or not) whether a Runtime runs or not, and before it while an answering Runtime uses the new file (config.selection); next names op resume of an unfinished operation and instance add again of an ended one (a new instance; what the fact store keeps by the alias stays)."
@@ -3962,10 +3901,10 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "RuntimeFactSnapshot", "PauseScheduling", "ResumeScheduling", "ScheduleExplanation"],
-      "source": ["script rd-1027/hotplace-r10/hotplace.ps1 (steps S4 to S8b)", "actingctl install pack plan", "actingctl install pack place"],
+      "source": ["script rd-1027/hotplace-r10/hotplace.ps1 (steps S4 to S8b)"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the games come from the bundle; no game is named in code. LAB-3: journal kind pack_place with a pack_item step per item; the instances bound to the bundle's game are held; idle within install.hot.idle_wait_ms; the composition waited for within standard_packs.check_interval_ms plus install.hot.idle_wait_ms; actingctl install pack plan|place (INST-4) is not built. LAB-3 fix 1: an instance of the game already paused by another party is kept, not held; not idle in time hands the operation's own pauses back at once; the release resumes only what its pause step paused. #444 NOTICES-2: the package edge is checked before the layout; the notices directory is one item, kind notices, placed first and set aside (retire) when a later bundle carries none. #451 LOAD-P (0.12.59): the loading templates directory loading/ is taken exactly for the templates the zip's own loading.json declares (an undeclared or deeper member, or one without loading.json, pack_invalid naming it; a declared template missing, loading_template_invalid; a pack named loading beside it, loading_pack_name; all before the hold) and is one item, kind loading, placed after the packs and before the root files and set aside (retire) when a later bundle carries none; no package revision moves. #453 S5 (0.12.59): the instances the running Runtime binds to the bundle's game are journalled as the input bound; the composition is waited for only when schedule.json changes and bound is not empty, with none bound it passes at its first read expecting the catalog unchanged; a journal without bound keeps the wait. #453 S6 (0.12.59): runtime optional: with no Runtime answering, under the writer lock and the stopped rule the update applies after its close and install start before it spawns (owner_lock_held, runtime_running, processes_unreadable), the same plan and plan id placed without a hold (the input cold; pack_item steps, none waiting, and post_check; no pause, no release_hold, no schedule read): the checks rerun, standard_pack_check, check_config (the live build's check-config of the live configuration) and composition not_evaluated; a failed check post_check_failed with the items placed and next naming undo. #453 S6 fix 1 (0.12.59): the cold journal also records bound, the instances the configuration's policy.facts.instances binds to the game; check_config also fails on a note of check-config that names the placed game (game_notes), and with bound empty says composition not_previewed; the composition is judged at the next start (next composition_at_start, up); a failed check closes its post_check step done with game, checks and failed, with a Runtime or without one; undo and op resume of a cold operation take the writer lock and the same stopped rule first. #453 S6 fix 2 (0.12.59): check_config judges the game from check-config's report, which the outcome's bounds do not cut, and fails on the game's root or tables (game_root), a composition problem naming the game (composition_problems), one naming no game (composition_refused, every placement) and a rule_id_conflict recorded on another game (collisions, collision_cause not_told); an outcome cut (notes cut, causes_total) whose entry of the game lists no table fails with game_tables not_judged; with bound empty next names composition_at_start_once_bound (up), the composition first judged at the first start after an instance is bound to the game. #463 S3-1 (0.12.64): the plan's member schedule_changes says which packages the placement makes enter or leave scheduling, read only (the plan document, the plan id, the items and every check unchanged): the packages of the bundle's game classified on the installed game root and on the zip's root by the contract crate's own standard_pack_maintenance_packages and classify_standard_pack_packages; packages, each package whose part or pack content changes or that a list names, with before and after (state scheduled, held with its reason and reference, maintenance_role, unclassified, absent or unread; roles, readiness's words startup, return_home, recognition, features, edge, chain, handler, then_run) and content (its pack item's new, replace or unchanged); enters, leaves and content_only, sorted package ids; unread, only when the installed root or the zip's root could not be read, each with the failure as a warning, nothing refused; it replaces the boolean of the same name, whose file is the item schedule.json. #463 S3-1 fix round 2 (0.12.64): enters, scheduled after and not before, or a role word after it did not hold before, whichever root file gives it (a package of a server no instance is bound to is listed too); only a composed side counts (its root holds a schedule.json that the contract crate's reader and the composer's reference check validate_standard_pack_schedule_references take): a side without schedule.json counts no package as scheduled or holding a role for enters, leaves and content_only, packages still showing what its root files say; a side whose schedule.json the reader or that check refuses is unread; an unread installed side counts nothing before; with the zip's side unread the answer carries packages and unread and none of the three lists (enters None); the roles found by standard_pack_maintenance_packages on the entries of one use or on one list at a time; the installed root's files read as readiness reads them, at most 32 MiB (foreign_os_error, io_kind file_too_large, beyond). #463 S3-1 fix round 3 (0.12.64): enters lists the packages that, by the schedule, the root files and the prerequisite chains of the two sides, will be dispatched or used after the placement and were not before. A package that is a layer of the prerequisite chain of a package that is scheduled or holds one of readiness's words (control.json's prerequisite_package_id, the package looked up in the side's registry, at most three layers, as the host resolves it when a run is prepared; read by the plan's own zip reader and bounded file read, the rescue module linking neither the host nor the execution kernel) holds the plan's own role prerequisite, not one of readiness's, and enters, leaves or is content_only as for any role; roles in this order: startup, return_home, recognition, features, edge, chain, handler, then_run, prerequisite; a layer the registry does not list, or one already in the chain, ends it and counts nothing (the host refuses that run; in that case, and with a fourth layer, the plan still counts the package that starts the chain and the layers before its end as used, so the lists hold more than what runs, as for a root the composer would refuse); an installed control.json that cannot be read leaves the installed side unread. The plan does not run the composer: a root the composer would refuse for another reason than the reader's and the reference check's (in its read_game: a member whose subsystem requires does not name, a subsystem this Runtime does not name, a member only the composer writes, a limited that is not true or sits on a maintenance rule, a realization, limited or fixed-value mark on a rule of a maintenance-role package, a timeline event that invalidates the application update fact; after it: a package another game's rules already name or an id two composed items share, rule_id_conflict, and the compile of the joined catalog) is counted as composed, so the lists then say more than will happen; for a game bound to an instance the placement's own post check fails in that case (the composer leaves out a game no instance is bound to, and the post check does not judge it), and a placement made while a Runtime runs keeps its hold. #463 S3-2 (0.12.64): a placement whose plan changes something (not --plan, not a plan that changes nothing) is placed only under the authorization it names, judged after the plan and before the hold, any pause and any write, with a Runtime and without one alike, in this order: no authorization or a blank one, install_refusal place_authorization_missing; one over 1024 bytes or with a control character, actingctl_usage_invalid unusable naming --authorization; a plan that answers no enters (enters None: the zip's side unread), place_enables_unknown with the plan's schedule_changes beside it, whose unread says why (an installed root that cannot be read refuses nothing: it counts nothing before); enables not exactly the plan's enters (a name missing, one too many, one given twice, or any when nothing enters), place_enables_mismatch with the answer's expected and given, each sorted; each refusal with plan_id and game. The journal's inputs record authorization as given and enabled, the sorted enters, empty when none; op status shows them; a journal an earlier build began has neither member, which reads as not recorded. The tool records the reference and grants nothing; enables is the caller's statement that it knows what it enables; a plan that lists enters is not an authorization; no default, variable or switch places without them. Workflow #477 PC-1 (0.12.68; register section 1.438): pack-catalog.json is a root file, placed last and set aside (retire) when a later bundle carries none, its plan item listed like the other root files with its digest; a zip whose pack-catalog.json the contract crate's reader refuses in its business part (against the zip's bundle.json and schedule.json) is refused pack_invalid caused by standard_pack_root_invalid at its pointer, before anything is held or written; ui.json is no root file any more: a zip that carries one is refused pack_invalid naming it, and an installed one is set aside by every placement. #453 S5b (0.12.73; register section 1.474): with a Runtime, when schedule.json changes and bound is not empty, the checks run the live build's check-config of the live configuration with --install-root, for the expected digest alone (fix round 1: its result is no row; the rows rerun, standard_pack_check and composition) and the row composition compares rules digests, not catalogs: expected, the digest check-config's preview standard_pack_schedule.rules_digest gives for the installation as placed (the workbench's composer and inputs but the catalog version, which the digest does not cover); the Runtime's, the rules_digest of the composition record standard-packs.json of the generation its latest evaluation ran under (policy/catalogs/generations/<hex> below the state root, written once; fix round 1: the layout the contract crate's constants give both the daemon and the rescue module); expected unchanged when the expected digest is the one of the generation read before the hold, else new; pass once the Runtime's digest is the expected one (catalog_hash, catalog_before, expected, rules_digest; with unchanged also schedule_changed_rules_unchanged true, at the first read), read every 500 ms within standard_packs.check_interval_ms plus install.hot.idle_wait_ms; else fail with catalog_hash, waited_ms, expected and the three digests rules_digest_before, rules_digest_expected and rules_digest; with no digest from check-config (fix round 1) the row has catalog_before, expected unknown, rules_digest_expected null and the cause (check_config, the code of check-config's outcome, and problems, its preview's as they are; or failure when it did not answer) and fails only when the placed game is the cause: check-config's outcome names it (value game) or a problem of the preview's refused composition does, judged as the stopped row check_config judges them (composition_problems; one naming no game, composition_refused; a rule_id_conflict on another game, collisions with collision_cause not_told); anything else (another game's schedule.json refused, check-config refused for another game or none, unanswered, no policy) is not_evaluated, not a failed row; an unreadable catalog or record not_evaluated. With bound empty, the file unchanged, without a Runtime and in a journal without bound the row is as before. The coordinator's ruling of 12-08 on the Lab's gaps, second slice (0.12.145; no interface revision moves): C1, an activation the Runtime commits between check-config's reads of the ledger and of the State is read again in check-config's own preview (its fix round 1), so the row knows no code of the Runtime's for it and judges an answer without a digest as before. C2, check: the plan, then, when it changes nothing, rerun (answered by the plan), standard_pack_check and, with a Runtime, composition (the catalog read now as catalog_before, no schedule_changed_rules_unchanged), without one check_config and composition not_evaluated, as the step check; no writer lock, journal, hold or write; a failed row ends post_check_failed with the rows as checks; a plan that changes something is actingctl_usage_invalid unusable naming --check beside the plan. D2, the plan holds the variables the zip's packs declare (each control.json's variables read by the contract crate's reader against its provides; a declaration that does not read counts none) to each other and to the zip's goals.json by the contract crate's judge_root_variables: the first variable_conflict or variable_out_of_limits is pack_invalid caused by standard_pack_root_invalid at the pack's control.json below the zip with its json_pointer, game and package_id, before the hold; variable_cap_range, which needs the execution kernel's reading of caps, is the post check's standard-pack check, which since D1 fails on every problem of the root check of variables"
+      "notes": "the games come from the bundle; no game is named in code. LAB-3: journal kind pack_place with a pack_item step per item; the instances bound to the bundle's game are held; idle within install.hot.idle_wait_ms; the composition waited for within standard_packs.check_interval_ms plus install.hot.idle_wait_ms; the installer's install pack plan|place (INST-4) is not built. LAB-3 fix 1: an instance of the game already paused by another party is kept, not held; not idle in time hands the operation's own pauses back at once; the release resumes only what its pause step paused. #444 NOTICES-2: the package edge is checked before the layout; the notices directory is one item, kind notices, placed first and set aside (retire) when a later bundle carries none. #451 LOAD-P (0.12.59): the loading templates directory loading/ is taken exactly for the templates the zip's own loading.json declares (an undeclared or deeper member, or one without loading.json, pack_invalid naming it; a declared template missing, loading_template_invalid; a pack named loading beside it, loading_pack_name; all before the hold) and is one item, kind loading, placed after the packs and before the root files and set aside (retire) when a later bundle carries none; no package revision moves. #453 S5 (0.12.59): the instances the running Runtime binds to the bundle's game are journalled as the input bound; the composition is waited for only when schedule.json changes and bound is not empty, with none bound it passes at its first read expecting the catalog unchanged; a journal without bound keeps the wait. #453 S6 (0.12.59): runtime optional: with no Runtime answering, under the writer lock and the stopped rule the update applies after its close and install start before it spawns (owner_lock_held, runtime_running, processes_unreadable), the same plan and plan id placed without a hold (the input cold; pack_item steps, none waiting, and post_check; no pause, no release_hold, no schedule read): the checks rerun, standard_pack_check, check_config (the live build's check-config of the live configuration) and composition not_evaluated; a failed check post_check_failed with the items placed and next naming undo. #453 S6 fix 1 (0.12.59): the cold journal also records bound, the instances the configuration's policy.facts.instances binds to the game; check_config also fails on a note of check-config that names the placed game (game_notes), and with bound empty says composition not_previewed; the composition is judged at the next start (next composition_at_start, up); a failed check closes its post_check step done with game, checks and failed, with a Runtime or without one; undo and op resume of a cold operation take the writer lock and the same stopped rule first. #453 S6 fix 2 (0.12.59): check_config judges the game from check-config's report, which the outcome's bounds do not cut, and fails on the game's root or tables (game_root), a composition problem naming the game (composition_problems), one naming no game (composition_refused, every placement) and a rule_id_conflict recorded on another game (collisions, collision_cause not_told); an outcome cut (notes cut, causes_total) whose entry of the game lists no table fails with game_tables not_judged; with bound empty next names composition_at_start_once_bound (up), the composition first judged at the first start after an instance is bound to the game. #463 S3-1 (0.12.64): the plan's member schedule_changes says which packages the placement makes enter or leave scheduling, read only (the plan document, the plan id, the items and every check unchanged): the packages of the bundle's game classified on the installed game root and on the zip's root by the contract crate's own standard_pack_maintenance_packages and classify_standard_pack_packages; packages, each package whose part or pack content changes or that a list names, with before and after (state scheduled, held with its reason and reference, maintenance_role, unclassified, absent or unread; roles, readiness's words startup, return_home, recognition, features, edge, chain, handler, then_run) and content (its pack item's new, replace or unchanged); enters, leaves and content_only, sorted package ids; unread, only when the installed root or the zip's root could not be read, each with the failure as a warning, nothing refused; it replaces the boolean of the same name, whose file is the item schedule.json. #463 S3-1 fix round 2 (0.12.64): enters, scheduled after and not before, or a role word after it did not hold before, whichever root file gives it (a package of a server no instance is bound to is listed too); only a composed side counts (its root holds a schedule.json that the contract crate's reader and the composer's reference check validate_standard_pack_schedule_references take): a side without schedule.json counts no package as scheduled or holding a role for enters, leaves and content_only, packages still showing what its root files say; a side whose schedule.json the reader or that check refuses is unread; an unread installed side counts nothing before; with the zip's side unread the answer carries packages and unread and none of the three lists (enters None); the roles found by standard_pack_maintenance_packages on the entries of one use or on one list at a time; the installed root's files read as readiness reads them, at most 32 MiB (foreign_os_error, io_kind file_too_large, beyond). #463 S3-1 fix round 3 (0.12.64): enters lists the packages that, by the schedule, the root files and the prerequisite chains of the two sides, will be dispatched or used after the placement and were not before. A package that is a layer of the prerequisite chain of a package that is scheduled or holds one of readiness's words (control.json's prerequisite_package_id, the package looked up in the side's registry, at most three layers, as the host resolves it when a run is prepared; read by the plan's own zip reader and bounded file read, the rescue module linking neither the host nor the execution kernel) holds the plan's own role prerequisite, not one of readiness's, and enters, leaves or is content_only as for any role; roles in this order: startup, return_home, recognition, features, edge, chain, handler, then_run, prerequisite; a layer the registry does not list, or one already in the chain, ends it and counts nothing (the host refuses that run; in that case, and with a fourth layer, the plan still counts the package that starts the chain and the layers before its end as used, so the lists hold more than what runs, as for a root the composer would refuse); an installed control.json that cannot be read leaves the installed side unread. The plan does not run the composer: a root the composer would refuse for another reason than the reader's and the reference check's (in its read_game: a member whose subsystem requires does not name, a subsystem this Runtime does not name, a member only the composer writes, a limited that is not true or sits on a maintenance rule, a realization, limited or fixed-value mark on a rule of a maintenance-role package, a timeline event that invalidates the application update fact; after it: a package another game's rules already name or an id two composed items share, rule_id_conflict, and the compile of the joined catalog) is counted as composed, so the lists then say more than will happen; for a game bound to an instance the placement's own post check fails in that case (the composer leaves out a game no instance is bound to, and the post check does not judge it), and a placement made while a Runtime runs keeps its hold. #463 S3-2 (0.12.64): a placement whose plan changes something (not --plan, not a plan that changes nothing) is placed only under the authorization it names, judged after the plan and before the hold, any pause and any write, with a Runtime and without one alike, in this order: no authorization or a blank one, install_refusal place_authorization_missing; one over 1024 bytes or with a control character, actingctl_usage_invalid unusable naming --authorization; a plan that answers no enters (enters None: the zip's side unread), place_enables_unknown with the plan's schedule_changes beside it, whose unread says why (an installed root that cannot be read refuses nothing: it counts nothing before); enables not exactly the plan's enters (a name missing, one too many, one given twice, or any when nothing enters), place_enables_mismatch with the answer's expected and given, each sorted; each refusal with plan_id and game. The journal's inputs record authorization as given and enabled, the sorted enters, empty when none; op status shows them; a journal an earlier build began has neither member, which reads as not recorded. The tool records the reference and grants nothing; enables is the caller's statement that it knows what it enables; a plan that lists enters is not an authorization; no default, variable or switch places without them. Workflow #477 PC-1 (0.12.68; register section 1.438): pack-catalog.json is a root file, placed last and set aside (retire) when a later bundle carries none, its plan item listed like the other root files with its digest; a zip whose pack-catalog.json the contract crate's reader refuses in its business part (against the zip's bundle.json and schedule.json) is refused pack_invalid caused by standard_pack_root_invalid at its pointer, before anything is held or written; ui.json is no root file any more: a zip that carries one is refused pack_invalid naming it, and an installed one is set aside by every placement. #453 S5b (0.12.73; register section 1.474): with a Runtime, when schedule.json changes and bound is not empty, the checks run the live build's check-config of the live configuration with --install-root, for the expected digest alone (fix round 1: its result is no row; the rows rerun, standard_pack_check and composition) and the row composition compares rules digests, not catalogs: expected, the digest check-config's preview standard_pack_schedule.rules_digest gives for the installation as placed (the workbench's composer and inputs but the catalog version, which the digest does not cover); the Runtime's, the rules_digest of the composition record standard-packs.json of the generation its latest evaluation ran under (policy/catalogs/generations/<hex> below the state root, written once; fix round 1: the layout the contract crate's constants give both the daemon and the rescue module); expected unchanged when the expected digest is the one of the generation read before the hold, else new; pass once the Runtime's digest is the expected one (catalog_hash, catalog_before, expected, rules_digest; with unchanged also schedule_changed_rules_unchanged true, at the first read), read every 500 ms within standard_packs.check_interval_ms plus install.hot.idle_wait_ms; else fail with catalog_hash, waited_ms, expected and the three digests rules_digest_before, rules_digest_expected and rules_digest; with no digest from check-config (fix round 1) the row has catalog_before, expected unknown, rules_digest_expected null and the cause (check_config, the code of check-config's outcome, and problems, its preview's as they are; or failure when it did not answer) and fails only when the placed game is the cause: check-config's outcome names it (value game) or a problem of the preview's refused composition does, judged as the stopped row check_config judges them (composition_problems; one naming no game, composition_refused; a rule_id_conflict on another game, collisions with collision_cause not_told); anything else (another game's schedule.json refused, check-config refused for another game or none, unanswered, no policy) is not_evaluated, not a failed row; an unreadable catalog or record not_evaluated. With bound empty, the file unchanged, without a Runtime and in a journal without bound the row is as before. The coordinator's ruling of 12-08 on the Lab's gaps, second slice (0.12.145; no interface revision moves): C1, an activation the Runtime commits between check-config's reads of the ledger and of the State is read again in check-config's own preview (its fix round 1), so the row knows no code of the Runtime's for it and judges an answer without a digest as before. C2, check: the plan, then, when it changes nothing, rerun (answered by the plan), standard_pack_check and, with a Runtime, composition (the catalog read now as catalog_before, no schedule_changed_rules_unchanged), without one check_config and composition not_evaluated, as the step check; no writer lock, journal, hold or write; a failed row ends post_check_failed with the rows as checks; a plan that changes something is actingctl_usage_invalid unusable naming --check beside the plan. D2, the plan holds the variables the zip's packs declare (each control.json's variables read by the contract crate's reader against its provides; a declaration that does not read counts none) to each other and to the zip's goals.json by the contract crate's judge_root_variables: the first variable_conflict or variable_out_of_limits is pack_invalid caused by standard_pack_root_invalid at the pack's control.json below the zip with its json_pointer, game and package_id, before the hold; variable_cap_range, which needs the execution kernel's reading of caps, is the post check's standard-pack check, which since D1 fails on every problem of the root check of variables"
     },
     {
       "name": "pack remove",
@@ -3981,10 +3920,9 @@
       "runtime": "optional",
       "entries": ["lab"],
       "requests": ["Status", "PauseScheduling", "ResumeScheduling"],
-      "source": ["actingctl install pack remove"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "LAB-3: not served yet: its source, actingctl install pack remove (INST-4), is not built; the slice that builds it opens the row"
+      "notes": "LAB-3: not served yet: its source, the installer's install pack remove (INST-4), is not built; the slice that builds it opens the row"
     },
     {
       "name": "pack restore",
@@ -3998,10 +3936,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl install pack restore"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "LAB-3: not served yet: its source, actingctl install pack restore (INST-4), is not built; the slice that builds it opens the row"
+      "notes": "LAB-3: not served yet: its source, the installer's install pack restore (INST-4), is not built; the slice that builds it opens the row"
     },
     {
       "name": "unlock",
@@ -4017,7 +3954,7 @@
       "source": ["actingd unlock-owner", "acui: launcher unlock, actingd unlock-owner (crates/acui-app/src/launcher.rs)"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the caller passes no confirmation; the initiator is recorded (lab-two-entries.md section 5). LAB-3: the live build's actingd unlock-owner with the initiator as --actor and actingd's --confirm-resources-released, which goes with LAB-7"
+      "notes": "the caller passes no confirmation; the initiator is recorded (lab-two-entries.md section 5). LAB-3: the live build's actingd unlock-owner with the initiator as --actor. LAB-7: actingd's --confirm-resources-released is gone; running unlock-owner is the confirmation"
     },
     {
       "name": "state-root claim",
@@ -4155,10 +4092,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl watchdog install"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the Lab's own command, with its rescue module (coordinator's ruling, #434 6743701251); it links crates/watchdog (LAB-4) and registers the task as actingctl watchdog install does; tools\\actingwatch.exe install answers the same since LAB-4. LAB-3: built (crates/lab-rescue, from crates/watchdog)"
+      "notes": "the Lab's own command, with its rescue module (coordinator's ruling, #434 6743701251); it links crates/watchdog (LAB-4) and registers the task; tools\\actingwatch.exe install answers the same since LAB-4. LAB-3: built (crates/lab-rescue, from crates/watchdog)"
     },
     {
       "name": "watchdog uninstall",
@@ -4171,10 +4107,9 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl watchdog uninstall"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "the Lab's own command, with its rescue module (coordinator's ruling, #434 6743701251); it links crates/watchdog (LAB-4) and removes the task as actingctl watchdog uninstall does; tools\\actingwatch.exe uninstall answers the same since LAB-4. LAB-3: built (crates/lab-rescue, from crates/watchdog)"
+      "notes": "the Lab's own command, with its rescue module (coordinator's ruling, #434 6743701251); it links crates/watchdog (LAB-4) and removes the task; tools\\actingwatch.exe uninstall answers the same since LAB-4. LAB-3: built (crates/lab-rescue, from crates/watchdog)"
     },
     {
       "name": "agent add",
@@ -4195,7 +4130,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl agent-channel add"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: agent-channel add with the located state root"
@@ -4213,7 +4147,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl agent-channel remove"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: agent-channel remove with the located state root"
@@ -4229,7 +4162,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl agent-channel list"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: agent-channel list with the located state root"
@@ -4247,7 +4179,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl agent-channel claude-hook"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: agent-channel claude-hook with the located state root; on the command line without --json it prints as the command does (nothing, or its one stderr line and exit 2)"
@@ -4265,7 +4196,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl agent-channel claude-register"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: agent-channel claude-register with the located state root"
@@ -4281,7 +4211,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl agent-channel notice"],
       "slice": "LAB-3",
       "status": "planned",
       "notes": "LAB-3: agent-channel notice; its text as it is on the command line without --json"
@@ -4300,7 +4229,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl mcp-config"],
       "slice": "LAB-5",
       "status": "planned"
     },
@@ -4317,7 +4245,6 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": ["actingctl mcp-entry list"],
       "slice": "LAB-5",
       "status": "planned"
     },
@@ -4325,7 +4252,7 @@
       "name": "mcp plan",
       "module": "rescue",
       "params": [
-        {"name": "entry_protocol", "form": "option", "type": "unsigned", "required": true, "note": "the entry's protocol: 2, the second generation's; another is refused (protocol 1 is actingctl mcp-entry plan's)"},
+        {"name": "entry_protocol", "form": "option", "type": "unsigned", "required": true, "note": "the entry's protocol: 2, the second generation's; another is refused (protocol 1 was the first generation's, deleted by LAB-7)"},
         {"name": "current_build", "form": "option", "type": "string", "required": false, "note": "the commit of the entry's current child; switch is true when the installed build is another"}
       ],
       "help": "Tells the second generation of the MCP entry which build is installed and which server program of it to start.",
@@ -4335,11 +4262,10 @@
       "runtime": "offline",
       "entries": ["lab"],
       "requests": [],
-      "source": [],
       "new": "#434 LAB-5G5b (the MCP entry's second generation, entry_protocol 2)",
       "slice": "LAB-5",
       "status": "planned",
-      "notes": "LAB-5G5b: the plan actingcommand-mcp-entry-g2 asks as actinglab.exe --json mcp plan --entry-protocol 2; the rules of actingctl mcp-entry plan hold; a build whose manifests list no actinglab-mcp.exe refuses mcp_server_not_in_build; crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json is the sample both programs test against"
+      "notes": "LAB-5G5b: the plan actingcommand-mcp-entry-g2 asks as actinglab.exe --json mcp plan --entry-protocol 2; the rules of the first generation's plan hold (contracts/install-cli.md, The MCP entry); a build whose manifests list no actinglab-mcp.exe refuses mcp_server_not_in_build; crates/lab-rescue/tests/fixtures/mcp-plan-entry-protocol-2.json is the sample both programs test against"
     }
   ]
 }

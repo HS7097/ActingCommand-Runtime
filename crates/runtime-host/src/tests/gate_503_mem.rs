@@ -171,7 +171,7 @@ fn id_text(instance: InstanceId) -> String {
     }
 }
 
-/// One `ConfigureSettings` of `key` to `value`, as `actingctl config set` sends it; completed.
+/// One `ConfigureSettings` of `key` to `value`, as the Lab's `config set` sends it; completed.
 fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
     let receipt = send(
         host,
@@ -691,7 +691,7 @@ fn mem_7_a_configuration_without_the_keys_holds_at_the_defaults() {
     host.close().expect("close host");
 }
 
-// Both keys are set while the Runtime runs, as `actingctl config set` sends them, and take effect
+// Both keys are set while the Runtime runs, as the Lab's `config set` sends them, and take effect
 // at the next tick of the waiting claim, without a restart: a lower reserve lets A go on with the
 // read it has (its ready line names the new reserve), and a spacing of 0 lets B go on at once.
 #[test]

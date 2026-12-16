@@ -132,7 +132,7 @@ pub(super) fn hostdesk_host(
     .expect("runtime host")
 }
 
-/// One emulator control of `A` as `actingctl emulator <action>` sends it: its receipt and, when
+/// One emulator control of `A` as the Lab's `emu <action>` sends it: its receipt and, when
 /// it was refused, its failure outcome.
 fn control_with_outcome(
     host: &RuntimeHost,
@@ -226,7 +226,7 @@ pub(super) fn manifest(instance: InstanceId) -> RuntimeConfigManifest {
     }
 }
 
-/// One `ConfigureSettings` of `key` to `value`, as `actingctl config set` sends it.
+/// One `ConfigureSettings` of `key` to `value`, as the Lab's `config set` sends it.
 pub(super) fn configure(
     host: &RuntimeHost,
     key: &str,

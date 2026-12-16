@@ -34,8 +34,8 @@
 //!   preparation's emulator status read (#411 A48: no emulator process, a state that could not be
 //!   read on a pending binding, a device not recognized) enters only once a later step of a
 //!   preparation of it fails: the emulator watch, the idle wake and a person's resume own those.
-//! - **The probe** is the device self-check a person's `actingctl selfcheck` runs (a preparation
-//!   on the instance's key: it closes a retained session, reads the emulator status first, opens
+//! - **The probe** is the device self-check a person's `emu selfcheck` (the Lab's) runs (a
+//!   preparation on the instance's key: it closes a retained session, reads the emulator status first, opens
 //!   the backends and checks capture and input; no game input, no application launch, no emulator
 //!   start), as the Runtime's own recovery preparation, as #411 A38's fence recheck runs it: it
 //!   starts no ladder, and direction ① counts none of its records. It runs on a self-check claim
@@ -707,7 +707,7 @@ impl HostShared {
     }
 
     /// Queues one probe on a self-check claim of the instance's queue (as a person's
-    /// `actingctl selfcheck` waits for the key; no new claim kind).
+    /// `emu selfcheck` waits for the key; no new claim kind).
     fn queue_unavailable_probe(
         &self,
         instance_id: InstanceId,
@@ -812,8 +812,8 @@ impl HostShared {
     }
 
     /// A granted probe on the instance's worker: the preparation and self-check a person's
-    /// `actingctl selfcheck` makes, on the claim's key, as the Runtime's own recovery preparation
-    /// (no ladder starts from it, and direction ① counts none of its records), then the key's
+    /// `emu selfcheck` (the Lab's) makes, on the claim's key, as the Runtime's own recovery
+    /// preparation (no ladder starts from it, and direction ① counts none of its records), then the key's
     /// release. A passing self-check made the instance available on its way (the gate); a failing
     /// one is recorded, the next probe counts its interval from now, and a recovery the
     /// cool-down held back whose cool-down has ended is admitted. A probe superseded while its

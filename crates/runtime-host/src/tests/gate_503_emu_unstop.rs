@@ -308,7 +308,7 @@ pub(super) fn stop_wait_expired(state: &FakeState) {
         .script_read(running_state(FAKE_EMULATOR_PORT));
 }
 
-/// `actingctl emulator <action>` of the instance; its receipt.
+/// the Lab's `emu <action>` of the instance; its receipt.
 fn control(host: &RuntimeHost, action: EmulatorInstanceAction, connection: u64) -> RuntimeReceipt {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     host.process_request_for_test(

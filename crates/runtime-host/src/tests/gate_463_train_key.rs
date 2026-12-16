@@ -5,7 +5,7 @@
 //! run through every layer a host test reaches. The package is KP-1's source package
 //! (`gate_463_kp1::write_package`: `open` taps from `home` into `list`, `back` presses the back key
 //! from `list` to `done`, guarded by a mark on the list), loaded by the host from its directory as
-//! the product loads one, and run directly as `actingctl task-run` sends it, on the test's manual
+//! the product loads one, and run directly as the Lab's `run start` sends it, on the test's manual
 //! clock. The instance's capability table is the one the Runtime's own registry declares for its
 //! input (`capability_profile`), read from a registry of the instance's backends.
 //!

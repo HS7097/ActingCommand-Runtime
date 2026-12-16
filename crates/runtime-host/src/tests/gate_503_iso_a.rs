@@ -162,7 +162,7 @@ fn assert_worker_runs(host: &RuntimeHost, alias: &str) {
     wait_until("the worker's payload", || done.load(Ordering::Acquire));
 }
 
-/// A person's self-check of `alias` (`actingctl selfcheck`), completed: its self-check.
+/// A person's self-check of `alias` (the Lab's `emu selfcheck`), completed: its self-check.
 fn self_check(host: &RuntimeHost, alias: &str) -> SchedulingResumeSelfCheck {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let receipt = host
