@@ -136,7 +136,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   are still read, so [5, 50]. SCAN-MEASURED and Workflow #501 P2 raise it to 51, sharing the
 ///   revision: the member `scan` (`measured_margin_milli`) of the `execution` section, and an
 ///   external runner's `device_access` `proxy` and its member `capture_interval_ms`; revisions 5
-///   to 50 are still read, so [5, 51].
+///   to 50 are still read, so [5, 51]. Workflow #515 T3 raises it to 52: an Android handset's
+///   entry members `android_user_id` and `launch_component`; revisions 5 to 51 are still read, so
+///   [5, 52].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -418,7 +420,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 51]),
+    ("actingd-config", [5, 52]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),

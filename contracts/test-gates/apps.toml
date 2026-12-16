@@ -3512,3 +3512,14 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t12_a_handback_without_its_takeover_id_is_refused_before_the_runtime",
 ]
 incident = ["517-TAKEOVER"]
+
+# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"; contracts/device-group.md, "The configuration form"; actingd-config 52): an Android handset's entry takes android_user_id and launch_component and its registration carries the user (0 when it names none); a launch component of another form is instance_config_invalid; an emulator or an iOS handset that names either is device_config_invalid android_handset_member, a fixture fixture_device_fields_forbidden; in one device group two members of one package under two Android users assemble and under one user (named or not) are application_shared on application_id. The Lab's instance add writes both beside --handset android, after the device, and names them in added; beside an emulator's three parameters or --handset ios either is conflicting, nothing written
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_t3::t3_config_an_android_handset_takes_its_user_and_launch_component",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_t3::t3_config_an_emulator_or_an_ios_handset_names_neither_member",
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_t3::t3_config_one_package_under_two_users_is_two_members_and_under_one_is_shared",
+    "actingcommand-lab-rescue::lib::install::gate_479_inst_h::t3_instance_add_writes_an_android_handsets_user_and_launch_component",
+]
+incident = ["#515"]

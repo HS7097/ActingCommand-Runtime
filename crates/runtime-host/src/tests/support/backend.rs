@@ -2181,9 +2181,12 @@ impl ExecutionBackendProvider for FakeProvider {
             Some(foreground) => foreground,
             None => (!android_down).then(|| assigned.clone()),
         };
+        // Workflow #515 T3: the fake reaches no Android handset, so neither side carries a user.
         Ok(crate::ForegroundApplicationObservation {
             foreground,
+            foreground_user: None,
             assigned,
+            assigned_user: None,
         })
     }
 

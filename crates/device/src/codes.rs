@@ -583,6 +583,12 @@ actingcommand_contract::outcome_locations! {
         AdbEnsureDeviceGetState => "adb_ensure_device_get_state",
         AdbInputBoundsValidate => "adb_input_bounds_validate",
         AdbInputRotationResolve => "adb_input_rotation_resolve",
+        /// Workflow #515 T3: an Android handset's launch found no launcher activity of the
+        /// package under the instance's Android user (`cmd package resolve-activity`).
+        AdbLaunchActivityResolve => "adb_launch_activity_resolve",
+        /// Workflow #515 T3: an Android handset's `am start` of the launcher activity reported an
+        /// error on its output.
+        AdbLaunchActivityStart => "adb_launch_activity_start",
         CaptureFrameLayout => "capture_frame_layout",
         CaptureScrcpyConfig => "capture_scrcpy_config",
         CaptureScrcpyConnect => "capture_scrcpy_connect",

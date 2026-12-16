@@ -193,6 +193,14 @@ pub(super) fn check_device(instance: &InstanceConfig) -> Result<DeviceKind, Devi
             return Err(refused(DeviceConfigProblem::DiscoveryKeyWithHandset));
         }
     }
+    // Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+    // handset"): the Android user and the launch component of the entry's application are an
+    // Android handset's members only; an emulator and an iOS handset name neither.
+    if (kind != DeviceKind::Handset || system != DeviceSystem::Android)
+        && (instance.android_user_id.is_some() || instance.launch_component.is_some())
+    {
+        return Err(refused(DeviceConfigProblem::AndroidHandsetMember));
+    }
     if system == DeviceSystem::Ios {
         // Workflow #479 F-2: an iOS handset has no backend in this build, so it names none.
         if instance.touch_backend.is_some() || instance.capture_backend.is_some() {

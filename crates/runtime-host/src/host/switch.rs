@@ -1035,10 +1035,11 @@ impl HostShared {
                 )));
             }
         };
-        let front = observation.foreground;
-        if front.as_deref() == Some(own.as_str()) {
+        // Workflow #515 T3: on an Android handset a member is its package under its Android user,
+        // so a clone of the same package under another user is another member (or none).
+        if observation.shows(&own, observation.assigned_user) {
             return Ok(Ok(ApplicationSwitch {
-                front,
+                front: observation.foreground,
                 stopped: Vec::new(),
                 started: false,
             }));
@@ -1049,22 +1050,22 @@ impl HostShared {
             .filter(|other| *other != member)
             .collect::<Vec<_>>();
         let mut in_front = None;
-        if let Some(front) = front.as_deref() {
+        if observation.foreground.is_some() {
             for other in &others {
                 let Some(registration) = self.switch_registration(*other)? else {
                     continue;
                 };
-                if self
-                    .execution()?
-                    .assigned_application_id(&registration.instance_alias)
-                    .as_deref()
-                    == Some(front)
+                let execution = self.execution()?;
+                let alias = &registration.instance_alias;
+                if let Some(application) = execution.assigned_application_id(alias)
+                    && observation.shows(&application, execution.assigned_android_user(alias))
                 {
                     in_front = Some(*other);
                     break;
                 }
             }
         }
+        let front = observation.foreground;
         let to_stop = in_front.map_or(others, |other| vec![other]);
         if let Some((_, need)) = startup
             && let Err(refusal) = self.borrowed_key_admits(token, connection_id, need)?

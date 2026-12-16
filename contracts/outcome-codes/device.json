@@ -1068,6 +1068,22 @@
       "since": "0.12.0",
       "description": "Device stage: the adb shell input backend resolving the display rotation at connect."
     },
+    "adb_launch_activity_resolve": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.170",
+      "description": "Device stage: an Android handset's launch read no launcher activity of the instance's package under its Android user (cmd package resolve-activity answered none of the package: not installed for that user, no launcher activity, or a chooser between several); nothing was started (Workflow #515 T3)."
+    },
+    "adb_launch_activity_start": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.170",
+      "description": "Device stage: an Android handset's am start of the launcher activity under the instance's Android user printed an Error: line, whatever its exit status (Workflow #515 T3)."
+    },
     "capture_frame_layout": {
       "owner": "device",
       "layer": "device",

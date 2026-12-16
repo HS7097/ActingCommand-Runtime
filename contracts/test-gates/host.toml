@@ -6545,3 +6545,12 @@ tests = [
     "actingcommand-runtime-config::lib::gate_diag_evict::diag_evict_the_age_has_no_default_is_settable_within_its_range_and_refused_outside_it",
 ]
 incident = ["DIAG-EVICT"]
+
+# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"): an Android handset's registration carries the Android user of its application (0 when its entry names none, 999 as named) and an emulator's none; an Android handset's foreground observation carries both users, so the owner's application is in front under u0 and not under a clone's u999 of the same package (and the clone's the other way round), another package is never the instance's, an emulator's compares the package alone as before, and no resumed activity is none in front
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::provider::gate_515_t3::t3_an_android_handset_carries_its_user_and_an_emulator_none",
+    "actingcommand-runtime-host::lib::provider::gate_515_t3::t3_a_clone_in_front_is_not_the_owners_application",
+]
+incident = ["#515"]

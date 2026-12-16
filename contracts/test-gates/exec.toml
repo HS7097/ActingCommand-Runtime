@@ -5855,3 +5855,16 @@ tests = [
     "actingcommand-runtime-host::lib::host::lab_operation::tests::scan_measured_a_lab_operations_step_takes_the_margin_in_effect",
 ]
 incident = []
+
+# Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"): through a scripted adb, an Android handset's launch resolves the launcher activity with cmd package resolve-activity --brief --user <user> -a MAIN -c LAUNCHER <package> and starts it with am start --user <user> -a MAIN -c LAUNCHER -f 0x10200000 -n <component>, every argument pinned for user 0 and user 999; a configured launch component is started without a resolve; a resolve that answers no launcher activity of the package (No activity found, a chooser, nothing) fails at stage adb_launch_activity_resolve and starts nothing; an Error: line of am start fails at stage adb_launch_activity_start whatever its exit status, and the Warning: of a task brought to the front is a success; a handset's stop is am force-stop --user <user> <package> and its restart the stop, half a second, the launch; an emulator's launch, stop and restart send the monkey and am force-stop of before and nothing else; the foreground's Android user is the u<user> of the resumed activity's record (u0 and a clone's u999 of one package); a launch component is <package>/<activity> of the entry's package and nothing else
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_515_t3::t3_handset_launch_resolves_under_its_user_then_starts_the_launcher_intent",
+    "actingcommand-device::lib::tests::gate_515_t3::t3_unresolved_launcher_activity_fails_at_its_stage_and_starts_nothing",
+    "actingcommand-device::lib::tests::gate_515_t3::t3_am_start_error_output_fails_and_a_task_brought_to_front_succeeds",
+    "actingcommand-device::lib::tests::gate_515_t3::t3_a_handset_stop_names_its_user_and_an_emulator_sends_the_commands_of_before",
+    "actingcommand-device::lib::tests::gate_515_t3::t3_foreground_reads_the_android_user_of_the_resumed_activity",
+    "actingcommand-device::lib::tests::gate_515_t3::t3_a_launch_component_names_its_package_and_an_activity_only",
+]
+incident = ["#515"]

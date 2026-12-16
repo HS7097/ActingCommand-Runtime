@@ -14,7 +14,8 @@ use actingcommand_contract::{
 use actingcommand_device::{
     AcibCaptureSource, AcibKeySalt, AdbConfig, CaptureBackendChoice, CaptureBackendConfig,
     CaptureBackendName, DeviceKind, DeviceSerial, DeviceTarget, EnvOverrides, Frame,
-    MaaTouchConfig, MinitouchConfig, PixelFormat, TouchBackendChoice, TouchBackendConfig,
+    HandsetApplication, MaaTouchConfig, MinitouchConfig, PixelFormat, TouchBackendChoice,
+    TouchBackendConfig,
 };
 use actingcommand_execution_kernel::PreparedContainedTask;
 use actingcommand_policy::{
@@ -152,6 +153,11 @@ mod gate_455_rr3b;
 // rule writes a negative fixed value beside a production of a priced pool.
 #[cfg(test)]
 mod gate_503_fixv;
+
+// Test-only: Workflow #515 T3, an Android handset's `android_user_id` and `launch_component`, their
+// refusal on every other kind, and one package under two Android users in one device group.
+#[cfg(test)]
+mod gate_515_t3;
 
 const CONFIG_SCHEMA_VERSION: &str = "actingcommand.actingd.config.v1";
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -1216,6 +1222,22 @@ struct InstanceConfig {
     // that names `system`, because the member denies unknown members (`config_decode_failed`).
     #[serde(default)]
     device: Option<device_binding::InstanceDeviceConfigFile>,
+    /// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+    /// handset"): the Android user the entry's package is installed for on an Android handset (`0`,
+    /// the phone's owner, when the entry names none; a clone's user, for example `999`). An
+    /// Android handset's member only (`device_config_invalid` `android_handset_member` beside any
+    /// other kind); read once at assembly, no manifest row.
+    // Interface anchor `actingd-config` revision 52: a Runtime before #515 T3 refuses an entry that
+    // names it, because the entry denies unknown members (`config_decode_failed`).
+    #[serde(default)]
+    android_user_id: Option<u32>,
+    /// Workflow #515 T3: the launcher activity of the entry's package on an Android handset,
+    /// `<package>/<activity>` (the package the entry's `application_id`), started as it is; when the
+    /// entry names none, the handset resolves it at each launch. An Android handset's member only,
+    /// as `android_user_id`; a value of another form is `instance_config_invalid`.
+    // Interface anchor `actingd-config` revision 52, as `android_user_id`.
+    #[serde(default)]
+    launch_component: Option<String>,
     /// Workflow #398 RD-1b: a handset's device from the private binding file, bound or unbound,
     /// set by `assemble`; `None` for an emulator.
     #[serde(skip)]
@@ -3271,6 +3293,20 @@ impl InstanceConfig {
             .application_id
             .filter(|value| !value.trim().is_empty())
             .ok_or(ActingdCode::ApplicationIdentityMissing.code())?;
+        // Workflow #515 T3: a launch component names the entry's own package and an activity
+        // (`<package>/<activity>`), nothing else; only an Android handset names one
+        // (`device_binding::check_device`).
+        if self.launch_component.as_deref().is_some_and(|component| {
+            !actingcommand_device::launch_component_of(component, &application_id)
+        }) {
+            return Err(ActingdCode::InstanceConfigInvalid.code());
+        }
+        // Workflow #515 T3: an Android handset's application, its Android user (`0` when the entry
+        // names none) and its launch component; an emulator's registration carries none.
+        let handset_application = self.handset.as_ref().map(|_| HandsetApplication {
+            user: self.android_user_id.unwrap_or_default(),
+            launch_component: self.launch_component.clone(),
+        });
         let mut adb = AdbConfig {
             adb_path,
             ..AdbConfig::default()
@@ -3366,6 +3402,10 @@ impl InstanceConfig {
             Some(handset) => registration.with_handset(handset),
             None => registration,
         })
+        .map(|registration| match handset_application {
+            Some(application) => registration.with_handset_application(application),
+            None => registration,
+        })
         .map_err(|_| ActingdCode::InstanceRegistrationInvalid.code())
     }
 
@@ -3436,6 +3476,8 @@ impl InstanceConfig {
             || self.shutdown_timeout_ms.is_some()
             || self.tap_hold_ms.is_some()
             || self.device.is_some()
+            || self.android_user_id.is_some()
+            || self.launch_component.is_some()
         {
             return Err(ActingdCode::FixtureDeviceFieldsForbidden.code());
         }
