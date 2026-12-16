@@ -3,8 +3,13 @@
 //! The closed command set (the coordinator's rulings of 12-06, 2): the only commands the Runtime
 //! sends an Android handset's InputBridge module. Each is one adb child: `adb -s <serial> shell -T
 //! '<command>; echo ac_inputbridge_rc=$?'`, or, for the frame, `adb -s <serial> exec-out
-//! <command>` with its arguments fixed. No other InputBridge command line can be built: the runner
-//! and the session take a command of this set and nothing else.
+//! '<command> 2>/dev/null'` with its arguments fixed. No other InputBridge command line can be
+//! built: the runner and the session take a command of this set and nothing else.
+//!
+//! Workflow #515 ACIPB-T4: `exec-out` gives the command's standard error on the same output as its
+//! standard output (a driver's line before the frame, the module's summary after it), so the frame's
+//! command is one string whose redirection the phone's shell carries out: what comes back is the
+//! command's standard output alone.
 //!
 //! Never sent: a change of the policy, adb-root other than its status, the root wrapper, `touch
 //! reset-quarantine`, `touch release` (it lifts every software contact, another party's too),
@@ -17,13 +22,17 @@ use crate::DeviceSerial;
 /// status, echoed after it and read back from the output, so that it never depends on adb passing
 /// it on (the foreground query's own marker is the precedent).
 pub const INPUTBRIDGE_EXIT_MARKER: &str = "ac_inputbridge_rc=";
+/// Workflow #515 ACIPB-T4: what follows the frame's command in its one string: the phone's shell
+/// drops its standard error.
+pub const INPUTBRIDGE_DROP_ERRORS: &str = "2>/dev/null";
 
 /// How adb carries a command of the set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputBridgeWay {
     /// `shell -T` (no terminal), the command followed by its exit marker.
     Shell,
-    /// `exec-out`: the output is the command's own bytes, and no exit status comes back.
+    /// `exec-out`: the command and [`INPUTBRIDGE_DROP_ERRORS`] in one string, so that the output
+    /// is the command's own standard output; no exit status comes back.
     ExecOut,
 }
 
@@ -41,7 +50,8 @@ pub enum InputBridgeCommand {
     TouchStatus,
     /// `/system/bin/inputbridge-ctl display-stream --status`.
     DisplayStatus,
-    /// `/system/bin/inputbridge-ctl display-stream --stream --frames 1 --format png`: one frame.
+    /// `/system/bin/inputbridge-ctl display-stream --stream --frames 1 --format png`: one frame,
+    /// its standard error dropped on the phone.
     OneFrame,
 }
 
@@ -94,13 +104,12 @@ impl InputBridgeCommand {
     }
 
     /// The arguments adb is given for it on the phone `serial`: the serial in its one place, after
-    /// `-s`.
+    /// `-s`, then the way and the command in one string.
     pub fn adb_arguments(self, serial: &DeviceSerial) -> Vec<String> {
         let mut arguments = vec!["-s".to_owned(), serial.adb_arg().to_owned()];
-        let words = self.device_words();
+        let command = self.device_words().join(" ");
         match self.way() {
             InputBridgeWay::Shell => {
-                let command = words.join(" ");
                 arguments.extend([
                     "shell".to_owned(),
                     "-T".to_owned(),
@@ -108,8 +117,10 @@ impl InputBridgeCommand {
                 ]);
             }
             InputBridgeWay::ExecOut => {
-                arguments.push("exec-out".to_owned());
-                arguments.extend(words.iter().copied().map(str::to_owned));
+                arguments.extend([
+                    "exec-out".to_owned(),
+                    format!("{command} {INPUTBRIDGE_DROP_ERRORS}"),
+                ]);
             }
         }
         arguments

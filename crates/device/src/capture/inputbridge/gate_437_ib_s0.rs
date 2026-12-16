@@ -460,11 +460,12 @@ impl Header {
 
 /// The coordinator's rulings of 12-06, 2: each command of the set is one adb command line, the
 /// serial after `-s` and nowhere else; a shell command runs without a terminal and ends with its
-/// exit marker; the frame goes through `exec-out` with its arguments fixed. The runner starts adb
-/// with exactly those arguments, a pipe for the input of the session alone, and the invocation's
+/// exit marker; the frame goes through `exec-out` with its arguments fixed, Workflow #515 ACIPB-T4:
+/// in one string that ends with the redirection of its standard error. The runner starts adb with
+/// exactly those arguments, a pipe for the input of the session alone, and the invocation's
 /// `Debug` shows the serial's label, never the serial.
 #[test]
-fn ib_s0_1_each_command_is_its_one_adb_command_line() {
+fn ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on_the_phone() {
     let serial = serial();
     let shell = |command: &str| {
         vec![
@@ -502,13 +503,7 @@ fn ib_s0_1_each_command_is_its_one_adb_command_line() {
                 "-s",
                 SERIAL,
                 "exec-out",
-                "/system/bin/inputbridge-ctl",
-                "display-stream",
-                "--stream",
-                "--frames",
-                "1",
-                "--format",
-                "png",
+                "/system/bin/inputbridge-ctl display-stream --stream --frames 1 --format png 2>/dev/null",
             ]
             .map(str::to_owned)
             .to_vec(),
