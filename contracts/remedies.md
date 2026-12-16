@@ -605,7 +605,7 @@ evaluation is byte-identical to one without remedies.
 | a hold | the blocked task's decision: `policy_remedy_waiting` | not persisted (a deferral), as every deferral |
 | stop, lift, expiry | `policy.planning_signal_observed`, kind `goal_missed`, `signal:remedy:*` | the code with its values |
 | the person's or agent's choice | `fact.published` of `session.remedy.choices` | rows, the writer's origin |
-| the configuration | `config.parameters.scheduling` and `config.parameters.instance` rows | as every key |
+| the configuration | `config.parameters.scheduling` and `config.parameters.instance.<instance id>` rows | as every key |
 | a refused admission | `policy.dispatch_rejected` | `policy_remedy_round_closed` |
 
 **No persisted ledger shape changes**: every record above exists; the new codes, keys and

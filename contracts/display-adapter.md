@@ -1165,7 +1165,7 @@ translation", below).
   `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels.
   Workflow #392 DA-2b-C1b (0.12.126; the coordinator's ruling): a client form reads its instance's
   own rule in effect from the Runtime's facts (`instance.<id>.display_layout.*` in
-  `config.parameters.instance`, by the configuration's own reading, from the `Status` and
+  `config.parameters.instance.<instance id>`, by the configuration's own reading, from the `Status` and
   `RuntimeFactSnapshot` it reads the template allowance from) and judges every frame set under it
   by the frame gate (`lab_display_map_under`, with no insets) before anything is decided. Under the
   identity and a pure scale it evaluates as before, byte for byte. Where the rule maps the frame by

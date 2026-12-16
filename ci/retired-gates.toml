@@ -3902,3 +3902,26 @@ test = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_re
 ruling = "#402 SCRCPY-EMU (Runtime 0.12.170; the coordinator's work order of 12-16 under the owner's direction that scrcpy is tried on an emulator first; contracts/component-interfaces.md, the actingd-config row of revision 52; contracts/device-binding.md, Backends)"
 reason = "Its requirement changed on purpose: it pinned that an emulator has no scrcpy capture (backend_kind_unsupported for the capture key). An emulator now has every capture backend, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_admitted_kind, in the host.toml row of #402 SCRCPY-EMU: the host's emulator rules have every touch and capture backend; scrcpy capture on an emulator, with no device or kind emulator, passes the whole-instance check beside adb_shell_input, maatouch and minitouch and is refused beside nemu_ipc touch as backend_pair_required for the touch key; Nemu capture beside every touch backend and adb or DroidCast capture beside maatouch still pass. A handset's kind refusals stay in hs1_handset_nemu_refused_kind, in the HS-1 row."
+
+# Workflow #515 INSTANCE-FACTS: host.toml, the row of #402 HS-1, whose assembly test the slice adapts and renames into its own row.
+[[retired]]
+fragment = "host"
+test = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_hs1::hs1_backend_rows_in_manifest"
+ruling = "Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; contracts/runtime-config.md, Records; contracts/component-interfaces.md, the runtime-client row of revision 29: each instance's parameter rows are a runtime fact of its own, config.parameters.instance.<instance id>)"
+reason = "Its requirement changed on purpose: beside the backend rows it pinned that they are the one instance section's (parameter_sections holding instance), whose one fact passed its row bound when a tenth instance was added; each instance's rows are now a fact section of their own and no fact section is the instance section whole."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_hs1::hs1_backend_rows_in_manifest_in_each_instance_own_fact, in the host.toml row of Workflow #515 INSTANCE-FACTS: the same backend rows by the device layer's names, explicit and settable, a fixture without them, each device instance's rows its own fact section instance.<instance id> and none the instance section."
+
+# Workflow #515 INSTANCE-FACTS: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client [18, 29]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_28"
+ruling = "Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 29: each instance's parameter rows a runtime fact of its own, declared [18, 29])"
+reason = "Renamed: the name gave the range [18, 28] the build declared at PAUSE-EXPIRY, while the test asserts [18, 29] since INSTANCE-FACTS (runtime-client max 29), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_29, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 29]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_28_and_its_rows_say_so"
+ruling = "Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 29: each instance's parameter rows a runtime fact of its own, declared [18, 29])"
+reason = "Renamed: the name gave the range [18, 28] and the row of revision 28, while the test asserts the declaration [18, 29] and the rows of revision 25 (its floor 18) and 29 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_29_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 29], the row of revision 25 says min is 18 and the row of revision 29 declares [18, 29]."

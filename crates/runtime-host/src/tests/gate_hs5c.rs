@@ -27,7 +27,7 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, InstanceStuckRecovery,
     RecoveryTriggerStage, RuntimeConfigManifest, RuntimeLifecyclePhase, RuntimePayload,
-    config_parameters_fact_key,
+    config_parameter_fact_section, config_parameters_fact_key,
 };
 use actingcommand_runtime_config::{CAPTURE_BACKEND, TOUCH_BACKEND, instance_key};
 use serde_json::{Value, json};
@@ -195,7 +195,8 @@ fn clear_request(ids: &IdentifierIssuer, node: &Node) -> RuntimeRequest {
     )
 }
 
-/// The value in effect of `key` and its source, from the Runtime's `config.parameters.instance`.
+/// The value in effect of `key` and its source, from the Runtime's fact of the key's instance,
+/// `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS).
 fn in_effect(host: &RuntimeHost, ids: &IdentifierIssuer, key: &str) -> (String, String) {
     let receipt = send(
         host,
@@ -205,15 +206,16 @@ fn in_effect(host: &RuntimeHost, ids: &IdentifierIssuer, key: &str) -> (String, 
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
         panic!("expected the runtime fact snapshot: {receipt:?}");
     };
+    let fact_key = config_parameters_fact_key(config_parameter_fact_section(key));
     let rows = snapshot
         .records
         .iter()
-        .find(|record| record.key == config_parameters_fact_key("instance"))
+        .find(|record| record.key == fact_key)
         .map(|record| match &record.value {
             ContractFactValue::RecordList(rows) => rows.clone(),
-            other => panic!("config.parameters.instance is a record list: {other:?}"),
+            other => panic!("{fact_key} is a record list: {other:?}"),
         })
-        .expect("config.parameters.instance");
+        .unwrap_or_else(|| panic!("{fact_key}"));
     let row = rows
         .iter()
         .find(|row| row.get("key") == Some(&FactScalar::String(key.to_owned())))

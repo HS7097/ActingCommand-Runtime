@@ -53,7 +53,8 @@
 //!   which the registry no longer admits the alias; then the configuration facts of the file
 //!   (`config.subsystems`, `config.selection`, a `config_override_dropped` note of each of its
 //!   instruction values, `host.config_overrides` when its rows changed, each
-//!   `config.parameters.<section>` that changed). `host.start_pause_applied` is not recorded again
+//!   `config.parameters.<fact section>` that changed, the removed instance's own empty).
+//!   `host.start_pause_applied` is not recorded again
 //!   (the coordinator's ruling 76): a start of the file keeps the row of an id it does not
 //!   configure until the fact's next record, which drops it (`start_pause.rs`), so the apply leaves
 //!   it as such a start does; recording it again would make a start after a removal stopped halfway

@@ -435,6 +435,10 @@ mod gate_503_factp;
 // FACT-PREFIX (`runtime-client` 27): the Runtime's own facts read by key prefixes, kept under the
 // write gate before the frame is measured, with the whole read's header and settings' version.
 mod gate_fact_prefix;
+// Workflow #515 INSTANCE-FACTS: each instance's parameter rows are a fact of their own, the old one
+// fact recorded empty at the first start; an instruction records only the facts it changes; a
+// record list past its bound is refused naming the record and its rows.
+mod gate_515_instance_facts;
 
 // #506 S3 (0.12.106; register §1.565): a run reads its dispatch's `spend_bounded` as the boolean
 // fact `session.dispatch.schedule.spend_bounded`; a task that does not opt in has none.

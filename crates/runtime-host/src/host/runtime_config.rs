@@ -7,9 +7,10 @@
 //! - A start restores the instruction values of `host.config_overrides` before any instance is
 //!   prepared, by the later-change-wins rule (§12 question 3), records each value not restored
 //!   as it was, and records `config.subsystems`, `config.selection`, the restored
-//!   `host.config_overrides` and one `config.parameters.<section>` per section.
+//!   `host.config_overrides` and one `config.parameters.<fact section>` per fact section
+//!   (Workflow #515 INSTANCE-FACTS: a section, or one instance's `instance.<instance id>`).
 //! - `ConfigureSettings` (a general instruction): the command record, then, all changes or
-//!   none, the new `host.config_overrides` and each changed `config.parameters.<section>`
+//!   none, the new `host.config_overrides` and each changed `config.parameters.<fact section>`
 //!   (§5.7), then the values take effect at once. A refusal leaves everything as it was and
 //!   records only `command.rejected`.
 //! - Workflow #389 MCP-9a (register A5): `config.catalog`, the active policy catalog generation,
@@ -103,8 +104,11 @@ impl HostShared {
             let stored = facts
                 .get(&RuntimeFactScope::Runtime, CONFIG_OVERRIDES_FACT_KEY)
                 .cloned();
-            // A section an earlier start recorded that this manifest no longer has is recorded
-            // empty, so no stale row is read as in effect.
+            // A fact section an earlier start recorded that this manifest no longer has is
+            // recorded empty, so no stale row is read as in effect. Workflow #515
+            // INSTANCE-FACTS: the sections are compared whole, so the one `instance` fact of a
+            // build before that slice, whose key is the start of every instance's own key now, is
+            // recorded empty at the first start of this build, after the instances' own facts.
             let sections = manifest.parameter_sections();
             let stale = facts
                 .records()
@@ -190,8 +194,9 @@ impl HostShared {
     /// back, in the start's order (their observation times are set when recorded): before the
     /// restore's notes, `config.subsystems` and `config.selection` of the file (`manifest`,
     /// `selection`); after them, `host.config_overrides` when its rows over the file (`applied`)
-    /// are not those in effect (`current`), and each `config.parameters.<section>` whose rows
-    /// differ, a section the file no longer has empty. Pure: the apply checks every record before
+    /// are not those in effect (`current`), and each `config.parameters.<fact section>` whose rows
+    /// differ (Workflow #515 INSTANCE-FACTS: an added instance's own fact, not every instance's), a
+    /// fact section the file no longer has empty. Pure: the apply checks every record before
     /// it records any ([`RuntimeFactRecord::validate`]).
     pub(super) fn applied_config_facts(
         manifest: &RuntimeConfigManifest,
@@ -525,7 +530,8 @@ impl HostShared {
     }
 
     /// Commits `applied` once its `host.config_overrides` is recorded (`persist_settings`): each
-    /// changed section's `config.parameters.<section>`, then (#402 HS-2) the switch's
+    /// changed fact section's `config.parameters.<fact section>` (Workflow #515 INSTANCE-FACTS:
+    /// `AppliedSettings::fact_sections`), then (#402 HS-2) the switch's
     /// `device.backend_switched` when the request switched an instance's backends, then
     /// `command.validated`, and the values take effect. Once `host.config_overrides` is recorded,
     /// a refused section record would leave the ledger apart from the values in effect, so it
@@ -538,7 +544,9 @@ impl HostShared {
         switched: Option<(EventLinksDraft, DeviceBackendSwitched)>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let in_effect = applied.config.manifest();
-        for section in &applied.sections {
+        // Workflow #515 INSTANCE-FACTS: the facts the change records again, not the sections it
+        // checked: one instance's own for a key of that instance.
+        for section in &applied.fact_sections {
             self.record_config_fact(in_effect.parameter_section_fact_record(
                 section,
                 0,

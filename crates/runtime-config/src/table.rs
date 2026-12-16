@@ -118,8 +118,10 @@ pub struct KeyRow {
     pub since: &'static str,
 }
 
-/// The first segment of every per-instance key: the section of the per-instance rows.
-pub const INSTANCE_SECTION: &str = "instance";
+/// The first segment of every per-instance key: the section of the per-instance rows (the contract
+/// crate's one spelling of it, whose `config_parameter_fact_section` gives each instance's rows a
+/// fact of their own, Workflow #515 INSTANCE-FACTS).
+pub const INSTANCE_SECTION: &str = actingcommand_contract::CONFIG_INSTANCE_SECTION;
 
 /// The per-instance key of `member` for the instance whose registry id is `instance_id`.
 pub fn instance_key(instance_id: &str, member: &str) -> String {

@@ -6,7 +6,8 @@
 // that take their frames through the Runtime and judge templates on them themselves, `do --capture
 // --dry-run`, `ensure --capture` with and without `--dry-run`, `wait --capture` and `recover
 // --capture`, judge under the instance's template allowance in effect, read from the Runtime's
-// configuration (`config.parameters.instance`) by the configuration's own reading, as the
+// configuration (the instance's `config.parameters.instance.<instance id>` since Workflow #515
+// INSTANCE-FACTS) by the configuration's own reading, as the
 // instance's runs judge; the answer names it (`template_allowance_milli`) when it is above 0.
 // - `tpl_live_t1_each_live_form_fails_without_and_passes_on_an_instance_of_thirty`: one frame and
 //   one badge template whose threshold is 0.024 above its score there. On an instance whose
@@ -20,7 +21,7 @@
 //   `allowance` anywhere.
 // - `tpl_live_t3_an_allowance_that_cannot_be_read_refuses_the_form`: the reading takes a fact
 //   without the instance's row as none and the row's value as the allowance, and refuses, never
-//   reading it as none, a `config.parameters.instance` that is no record list, a row that does not
+//   reading it as none, a fact of the instance that is no record list, a row that does not
 //   read back, a value of another type and one past the key's range; every form for an alias the
 //   Runtime has not registered is refused `instance_not_found` before anything is captured.
 // - `tpl_live_t4_a_capture_form_refuses_an_explicit_allowance`: beside `--capture`,
@@ -40,7 +41,7 @@ use crate::readonly_cli::{TEMPLATE_ALLOWANCE_FLAG, TEMPLATE_ALLOWANCE_MEMBER};
 use actingcommand_contract::{
     ApplicationLifecycleAction, BackendOpenEntry, ConfigParameter, ConfigParameterSource,
     ConfigSettingChange, FactScalar, FactValue, FencedWrite, OriginModule, RuntimeConfigManifest,
-    RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot, config_parameters_fact_key,
+    RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot, config_instance_parameters_fact_key,
 };
 use actingcommand_device::{
     CaptureBackendName, DeviceCloseAuthority, DeviceResourceCloseOutcome, Frame, OpenedBackend,
@@ -859,11 +860,12 @@ fn snapshot(records: Vec<RuntimeFactRecord>) -> RuntimeFactSnapshot {
     }
 }
 
-/// The Runtime's `config.parameters.instance` holding `rows`.
-fn instance_section(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
+/// The Runtime's fact of the instance whose registry id is `id`,
+/// `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS), holding `rows`.
+fn instance_section(id: &str, rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
     RuntimeFactRecord {
         scope: RuntimeFactScope::Runtime,
-        key: config_parameters_fact_key("instance"),
+        key: config_instance_parameters_fact_key(id),
         value: FactValue::RecordList(rows),
         observed_at_unix_ms: 1,
         source: OriginModule::Runtime,
@@ -871,7 +873,8 @@ fn instance_section(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecor
     }
 }
 
-/// One row of `config.parameters.instance`: `key` explicit and settable at `value`.
+/// One row of an instance's `config.parameters.instance.<instance id>`: `key` explicit and
+/// settable at `value`.
 fn parameter_row(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
     BTreeMap::from([
         ("key".to_owned(), FactScalar::String(key.to_owned())),
@@ -899,19 +902,26 @@ fn tpl_live_t3_an_allowance_that_cannot_be_read_refuses_the_form() {
     let key = format!("instance.{INSTANCE}.execution.template_allowance_milli");
     let other = format!("instance.{OTHER_INSTANCE}.execution.template_allowance_milli");
 
-    // No fact, or a fact without the instance's row: none, as the Runtime has none then.
+    // No fact, or no row of the instance (another instance's fact only, Workflow #515
+    // INSTANCE-FACTS: each instance's rows are its own fact): none, as the Runtime has none then.
     assert_eq!(read(Vec::new()).ok(), Some(0));
-    let others = instance_section(vec![parameter_row(&other, FactScalar::Integer(30))]);
+    let others = instance_section(
+        OTHER_INSTANCE,
+        vec![parameter_row(&other, FactScalar::Integer(30))],
+    );
     assert_eq!(read(vec![others]).ok(), Some(0));
-    // The instance's row: its value.
-    let rows = vec![
-        parameter_row(&other, FactScalar::Integer(20)),
-        parameter_row(&key, FactScalar::Integer(30)),
+    // The instance's row in its own fact, beside another instance's: its value.
+    let records = vec![
+        instance_section(
+            OTHER_INSTANCE,
+            vec![parameter_row(&other, FactScalar::Integer(20))],
+        ),
+        instance_section(INSTANCE, vec![parameter_row(&key, FactScalar::Integer(30))]),
     ];
-    assert_eq!(read(vec![instance_section(rows)]).ok(), Some(30));
+    assert_eq!(read(records).ok(), Some(30));
 
     // A fact that is no record list, and a row that does not read back as a parameter row.
-    let mut no_list = instance_section(Vec::new());
+    let mut no_list = instance_section(INSTANCE, Vec::new());
     no_list.value = FactValue::Integer(30);
     let mut no_source = parameter_row(&key, FactScalar::Integer(30));
     assert!(no_source.remove("source").is_some());
@@ -919,7 +929,7 @@ fn tpl_live_t3_an_allowance_that_cannot_be_read_refuses_the_form() {
         ("no record list", vec![no_list]),
         (
             "a row without its source",
-            vec![instance_section(vec![no_source])],
+            vec![instance_section(INSTANCE, vec![no_source])],
         ),
     ] {
         let refusal = read(records).expect_err(case);
@@ -931,10 +941,10 @@ fn tpl_live_t3_an_allowance_that_cannot_be_read_refuses_the_form() {
     }
 
     // A value of another type, and one past the key's range: the configuration's own refusal.
-    let word = instance_section(vec![parameter_row(
-        &key,
-        FactScalar::String("thirty".to_owned()),
-    )]);
+    let word = instance_section(
+        INSTANCE,
+        vec![parameter_row(&key, FactScalar::String("thirty".to_owned()))],
+    );
     let refusal = read(vec![word]).expect_err("a word");
     assert_eq!(refusal.code().as_str(), "config_value_invalid");
     assert_eq!(refusal.value("config_key"), Some(&json!(key)));
@@ -942,7 +952,7 @@ fn tpl_live_t3_an_allowance_that_cannot_be_read_refuses_the_form() {
         refusal.value("config_value_problem"),
         Some(&json!("wrong_type"))
     );
-    let past = instance_section(vec![parameter_row(&key, FactScalar::Integer(81))]);
+    let past = instance_section(INSTANCE, vec![parameter_row(&key, FactScalar::Integer(81))]);
     let refusal = read(vec![past]).expect_err("81");
     assert_eq!(refusal.code().as_str(), "config_value_invalid");
     assert_eq!(refusal.value("config_key"), Some(&json!(key)));

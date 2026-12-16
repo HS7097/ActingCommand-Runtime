@@ -124,7 +124,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record. The Lab's takeover and handback (#517 TAKEOVER, since 0.12.170): the snapshot of config.parameters.instance they read to learn the members of the application's device holds no such record; nothing was sent.",
+      "description": "status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record. The Lab's takeover and handback (#517 TAKEOVER, since 0.12.170): the snapshot of the instances' configuration facts they read to learn the members of the application's device holds no record of the application named, or, when that one names a device group, of another application of the status (since Workflow #515 INSTANCE-FACTS each instance's own config.parameters.instance.<instance id>); nothing was sent.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

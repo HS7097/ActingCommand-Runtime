@@ -73,8 +73,9 @@
 //! root declares `runtime-client` 25 or later, as Workflow #392 asks `DisplayRuleView`.
 //!
 //! #479 TPL-ALLOW (0.12.116): an instance row carries `template_allowance_milli`, the instance's
-//! template allowance in thousandths, from the configuration's facts (`config.parameters.instance`),
-//! where its configuration sets one; a row without it is an instance without one.
+//! template allowance in thousandths, from the configuration's facts (the instance's own
+//! `config.parameters.instance.<instance id>` since Workflow #515 INSTANCE-FACTS), where its
+//! configuration sets one; a row without it is an instance without one.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -1274,8 +1275,9 @@ pub(crate) fn handset_device(
 /// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the template allowance in
 /// effect for `instance_id`, in thousandths: the value of its key
 /// `instance.<instance id>.execution.template_allowance_milli` in the configuration's facts
-/// (`config.parameters.instance`), which the Runtime records again at each instruction; `None`
-/// where the configuration holds no row of it (the instance has none).
+/// (Workflow #515 INSTANCE-FACTS: the instance's own `config.parameters.instance.<instance id>`),
+/// which the Runtime records again at each instruction; `None` where the configuration holds no
+/// row of it (the instance has none).
 fn template_allowance_milli(facts: &RuntimeFactSnapshot, instance_id: InstanceId) -> Option<i64> {
     let id = match json!(instance_id) {
         Value::String(text) => text,
@@ -1285,9 +1287,7 @@ fn template_allowance_milli(facts: &RuntimeFactSnapshot, instance_id: InstanceId
         &id,
         actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI,
     );
-    let section = actingcommand_contract::config_parameters_fact_key(
-        actingcommand_runtime_config::INSTANCE_SECTION,
-    );
+    let section = actingcommand_contract::config_instance_parameters_fact_key(&id);
     facts
         .records
         .iter()
@@ -1317,17 +1317,16 @@ const BACKEND_SELFCHECK_CHECKED_AT: &str = "checked_at_unix_ms";
 
 /// FACT-PREFIX: the program facts the blocks read, as the prefixes of one read: the configuration
 /// the Runtime runs (`config.selection`), the active catalog with its compile warnings and its
-/// provenance, the instances' parameters (`config.parameters.instance`, the template allowance),
-/// and each instance's foreground package, device system, binding and backend self-checks.
+/// provenance, the instances' parameters (Workflow #515 INSTANCE-FACTS: every instance's own
+/// `config.parameters.instance.<instance id>`, the template allowance), and each instance's
+/// foreground package, device system, binding and backend self-checks.
 fn overview_fact_prefixes() -> [String; 9] {
     [
         CONFIG_SELECTION_FACT_KEY.to_owned(),
         CONFIG_CATALOG_FACT_KEY.to_owned(),
         actingcommand_contract::CONFIG_CATALOG_WARNINGS_FACT_KEY.to_owned(),
         actingcommand_contract::CONFIG_CATALOG_PROVENANCE_FACT_KEY.to_owned(),
-        actingcommand_contract::config_parameters_fact_key(
-            actingcommand_runtime_config::INSTANCE_SECTION,
-        ),
+        actingcommand_contract::CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX.to_owned(),
         APPLICATION_FOREGROUND_FACT_KEY.to_owned(),
         DEVICE_SYSTEM_FACT_KEY.to_owned(),
         DEVICE_BOUND_FACT_KEY.to_owned(),
@@ -1814,6 +1813,11 @@ pub(crate) fn parse_refusal(arguments: &[OsString]) -> Option<Outcome> {
 
 // Test-only: Workflow #389 MCP-9a (MCP-0 command table v1.1 §4.10; register A5), the catalog and
 // configuration generation blocks of the overview and the binding lines.
+// Workflow #515 INSTANCE-FACTS: the template allowance is read from the instance's own
+// configuration fact, which the overview's one fact read asks for by the instances' prefix.
+#[cfg(test)]
+mod gate_515_instance_facts;
+
 #[cfg(test)]
 mod tests {
     use super::*;

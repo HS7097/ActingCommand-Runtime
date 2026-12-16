@@ -374,6 +374,10 @@ mod gate_503_factp;
 // manifest declares `runtime-client` 27, and read them whole, as before, otherwise.
 #[path = "gate_fact_prefix.rs"]
 mod gate_fact_prefix;
+// Workflow #515 INSTANCE-FACTS: the instance listing and the live forms read each instance's own
+// configuration fact, never another's nor the one fact of a build before the split.
+#[path = "gate_515_instance_facts.rs"]
+mod gate_515_instance_facts;
 // Workflow #506 S1: the revision table counts a `linear_steps` task's `loop` as `package` 33, and
 // nothing else so.
 #[path = "gate_506_s1.rs"]
