@@ -4,8 +4,8 @@
 //! HS-1): the backends each kind of device has, which the host fills into the configuration's
 //! check context from the device layer's own rule (`backend_kind_rules`), refuse a backend the
 //! instance's kind does not have as `config_value_invalid` (`backend_kind_unsupported`) for its
-//! key: a handset's Nemu IPC (touch and capture) and DroidCast, an emulator's scrcpy. Every other
-//! backend of the kind passes. The ids are made up.
+//! key: a handset's Nemu IPC (touch and capture) and DroidCast. Every other backend of the kind
+//! passes; since #402 SCRCPY-EMU an emulator's scrcpy is one of them. The ids are made up.
 
 use actingcommand_contract::RuntimeConfigManifest;
 use actingcommand_runtime_config::{
@@ -108,26 +108,45 @@ fn hs1_handset_nemu_refused_kind() {
     }
 }
 
+/// #402 SCRCPY-EMU (adapted and renamed from `hs1_emulator_scrcpy_refused_kind`): the owner's
+/// direction is to try scrcpy on an emulator first, so an emulator has every capture backend,
+/// `scrcpy` too; Nemu touch still pairs only with Nemu capture.
 #[test]
-fn hs1_emulator_scrcpy_refused_kind() {
+fn hs1_emulator_scrcpy_admitted_kind() {
     let rules = crate::backend_kind_rules().emulator;
     for touch in TOUCH_BACKEND_TOKENS {
         assert!(rules.has_touch(touch), "an emulator's {touch}");
     }
     for capture in CAPTURE_BACKEND_TOKENS {
-        assert_eq!(
-            rules.has_capture(capture),
-            *capture != "scrcpy",
-            "an emulator's {capture}"
-        );
+        assert!(rules.has_capture(capture), "an emulator's {capture}");
     }
 
-    // scrcpy capture on an emulator, whether its entry names no `device` or `kind` `emulator`:
-    // refused for the capture key.
+    // scrcpy capture on an emulator, whether its entry names no `device` or `kind` `emulator`,
+    // passes beside every touch backend but Nemu's; beside Nemu touch it is refused for the
+    // touch key by the pair rule, not for its kind.
     for device in [None, Some(json!({"kind": "emulator"}))] {
-        let case = format!("scrcpy capture on an emulator, device {device:?}");
-        let refused = check(device, "adb_shell_input", "scrcpy").expect_err(&case);
-        assert_kind_refused(&refused, CAPTURE_BACKEND, &case);
+        for touch in ["adb_shell_input", "maatouch", "minitouch"] {
+            check(device.clone(), touch, "scrcpy").unwrap_or_else(|refused| {
+                panic!("an emulator's {touch} and scrcpy, device {device:?}: {refused:?}")
+            });
+        }
+        let case = format!("nemu_ipc touch beside scrcpy capture, device {device:?}");
+        let refused = check(device, "nemu_ipc", "scrcpy").expect_err(&case);
+        assert_eq!(
+            refused.failure_code(),
+            ConfigCode::ConfigValueInvalid,
+            "{case}"
+        );
+        assert_eq!(
+            refused.config_key(),
+            instance_key(INSTANCE, TOUCH_BACKEND),
+            "{case}"
+        );
+        assert_eq!(
+            refused.problem(),
+            Some(ConfigValueProblem::BackendPairRequired),
+            "{case}"
+        );
     }
 
     // Every touch backend beside Nemu capture, and adb or DroidCast capture beside touch other

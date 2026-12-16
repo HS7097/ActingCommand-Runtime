@@ -3954,3 +3954,11 @@ test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a
 ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 3 and 4: the fifteen words of version 2, the disposition and the connection; the cancellation's prefix no longer read)"
 reason = "Renamed: the test read a failing answer by REQUEST_FAILED, REJECTED_L3 and CANCELLED and a cancellation's word after L1_CANCELLED in its text; since version 2 it is read by its code, its disposition, its connection and its binding generation, its text never."
 covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connection, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+# host.toml, the row of #402 HS-1, whose emulator test #402 SCRCPY-EMU (actingd-config 52) adapts and renames into its own row.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_refused_kind"
+ruling = "#402 SCRCPY-EMU (Runtime 0.12.170; the coordinator's work order of 12-16 under the owner's direction that scrcpy is tried on an emulator first; contracts/component-interfaces.md, the actingd-config row of revision 52; contracts/device-binding.md, Backends)"
+reason = "Its requirement changed on purpose: it pinned that an emulator has no scrcpy capture (backend_kind_unsupported for the capture key). An emulator now has every capture backend, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_admitted_kind, in the host.toml row of #402 SCRCPY-EMU: the host's emulator rules have every touch and capture backend; scrcpy capture on an emulator, with no device or kind emulator, passes the whole-instance check beside adb_shell_input, maatouch and minitouch and is refused beside nemu_ipc touch as backend_pair_required for the touch key; Nemu capture beside every touch backend and adb or DroidCast capture beside maatouch still pass. A handset's kind refusals stay in hs1_handset_nemu_refused_kind, in the HS-1 row."

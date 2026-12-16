@@ -1617,7 +1617,7 @@ tests = [
 ]
 incident = ["#411 Lab L1"]
 
-# Workflow #411 Lab L4 (v0.12.x; register §1.120; no persisted ledger shape): the Lab names the backends the Runtime can use where the shape already exists; observe --capture --record stores the backend that captured the Runtime frame in recording.json (capture_backend, named as capture --record names it) where it stored null; capabilities lists scrcpy (device_kinds handset), keeps auto and auto-fastest as refused by actingd (declared_support false, status unavailable, reason_code capture_backend_must_be_explicit) and lists the four touch backends nemu_ipc, maatouch, minitouch and adb_shell_input with the Runtime input actions each performs (gestures), as declared support, unverified; schema control and session instance registry name the same explicit choices
+# Workflow #411 Lab L4 (v0.12.x; register §1.120; no persisted ledger shape): the Lab names the backends the Runtime can use where the shape already exists; observe --capture --record stores the backend that captured the Runtime frame in recording.json (capture_backend, named as capture --record names it) where it stored null; capabilities lists scrcpy (device_kinds handset, and emulator since #402 SCRCPY-EMU), keeps auto and auto-fastest as refused by actingd (declared_support false, status unavailable, reason_code capture_backend_must_be_explicit) and lists the four touch backends nemu_ipc, maatouch, minitouch and adb_shell_input with the Runtime input actions each performs (gestures), as declared support, unverified; schema control and session instance registry name the same explicit choices
 [[gate]]
 key = "98"
 coverage = "Y"
@@ -5869,5 +5869,20 @@ tests = [
     "actingcommand-runtime-config::lib::gate_scan_measured::scan_measured_another_margin_is_read_from_the_file_and_set_by_an_instruction",
     "actingcommand-runtime-config::lib::gate_scan_measured::scan_measured_a_margin_out_of_its_range_or_of_another_type_is_refused",
     "actingcommand-runtime-host::lib::host::lab_operation::tests::scan_measured_a_lab_operations_step_takes_the_margin_in_effect",
+]
+incident = []
+
+# Workflow #402 SCRCPY-STILL (0.12.170; contracts/backend-open-observation.md, "Stream backends and frame freshness", a still screen; contracts/runtime-config.md, "Backends"): over scripted streams, with no device: on a still screen a capture with a floor waits the quiet wait, sends exactly one video reset (the one byte 17) and takes the new session's key frame, which arrived after the input and is estimated encoded no earlier (t1); an answer to the reset that is old on purpose (arrived before the input, or after it but encoded before it) is not delivered, no second reset is sent and the capture ends capture_frame_stale after its whole wait (t2); a moving screen's frame within the quiet wait is taken with no reset (t3); captures in a row reset exactly one minimum interval apart, a capture whose wait ends before the interval allows one sends none and ends stale, and a reset with no session since stays in flight for a whole fresh wait (t4); a new session of the quarter-turned size goes on and one of another size ends the stream with scrcpy_video_size_mismatch for every capture after it (t5); the device's control-channel messages are dropped on their own thread, counted and never kept, while a capture takes its frame, and a failing channel ends the drain (t6); the control sender writes nothing but the reset byte and a refused reset ends the stream with scrcpy_stream_ended (t7); the server is started with control=true and cleanup=true and every other switch as before (t8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::scrcpy::tests::still_a_still_screen_gets_exactly_one_reset_and_the_new_session_frame_passes_both_checks",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_frames_after_a_reset_pass_the_same_two_checks_and_old_ones_end_stale",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_a_moving_screen_gets_its_frame_without_a_reset",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_captures_in_a_row_reset_no_more_often_than_the_minimum_interval",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_a_new_session_after_a_reset_is_judged_by_the_size_rule",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_device_messages_on_the_control_channel_are_dropped_and_never_hold_up_a_capture",
+    "actingcommand-device::lib::capture::scrcpy::tests::still_the_control_channel_sends_nothing_but_the_video_reset",
+    "actingcommand-device::lib::capture::scrcpy::tests::server_arguments_change_no_device_setting_and_never_downsample",
 ]
 incident = []

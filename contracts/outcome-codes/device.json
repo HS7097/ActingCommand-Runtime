@@ -1178,7 +1178,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: configuring or reading a scrcpy socket."
+      "description": "Device stage: configuring, reading or writing a scrcpy socket."
     },
     "capture_scrcpy_stream_decode": {
       "owner": "device",
@@ -1226,7 +1226,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: starting the scrcpy stream reader."
+      "description": "Device stage: starting the scrcpy stream reader or the reader of its control channel."
     },
     "capture_scrcpy_stream_state": {
       "owner": "device",

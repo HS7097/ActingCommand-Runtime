@@ -2166,8 +2166,8 @@ impl HostShared {
 /// #402 HS-1 (HS-M §2.1): the backends each kind of device has, by the device layer's own rule
 /// (`TouchBackendChoice::allowed_on`, `CaptureBackendChoice::allowed_on`, which actingd's device
 /// check applies to the file too): an emulator has every touch backend and every capture backend
-/// but `scrcpy`; a handset has no `nemu_ipc` and no `droidcast_raw`. The configuration's
-/// whole-instance backend check reads them from its check context, since
+/// (`scrcpy` too since #402 SCRCPY-EMU); a handset has no `nemu_ipc` and no `droidcast_raw`. The
+/// configuration's whole-instance backend check reads them from its check context, since
 /// `actingcommand-runtime-config` depends on the contract only; a fixture has none, by the check's
 /// own rule.
 pub fn backend_kind_rules() -> actingcommand_runtime_config::BackendKindRules {

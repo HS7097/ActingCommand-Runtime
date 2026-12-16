@@ -336,9 +336,10 @@ backend) forward it.
 A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures) acquires after
 the call, so every frame it returns meets any floor: `capture_fresh` is its
 `capture_timed`, the primed frame is returned exactly as before, and its frames
-carry no stream stamp. Nothing changes for emulators.
+carry no stream stamp. Nothing changes for an instance on a snapshot backend.
 
-A stream backend (`scrcpy`, real devices only, explicit selection only) keeps the
+A stream backend (`scrcpy`, explicit selection only; on a handset, and on an
+emulator since 0.12.170, #402 SCRCPY-EMU) keeps the
 latest decoded frame with a `FrameStreamStamp { sequence, device_pts_us,
 received_at }` (sequence 1, 2, … per open). It delivers a frame only when the
 frame is newer than `after_sequence` and, for `after`, arrived after it and was
@@ -349,6 +350,33 @@ within its `fresh_wait`, the capture fails with `capture_frame_stale` and the st
 makes no input. A stream that ended fails at once with `scrcpy_stream_ended`; it
 never falls back to another backend. A primed stream frame goes back through the
 backend's own check when a floor is given.
+
+A still screen (Workflow #402 SCRCPY-STILL, since 0.12.170). The scrcpy server
+sends a frame only when the screen changes, so a still screen sends none. A
+capture with a floor waits up to 200 ms (the device layer's `RESET_QUIET_WAIT`)
+for a frame that meets it; when none comes, the backend sends the server its video
+reset (the control message `RESET_VIDEO`, the only control message it ever sends),
+which restarts the server's capture session: a new session packet, the codec
+configuration and a key frame of the screen as it is. The capture then waits for a
+frame that meets the floor until `fresh_wait` has passed since it started, the
+reset's wait included, and fails `capture_frame_stale` as before when none does. A
+frame the reset brings passes the same checks as every other frame (newer than
+`after_sequence`; arrived after `after` and estimated encoded no earlier); none is
+let through because the backend asked for it. A capture sends at most one reset;
+a reset is never sent while the last one is in flight (no session started since
+it, for less than `fresh_wait`), nor within 1 s of the last one (`RESET_MIN_INTERVAL`);
+a capture that may not send one yet waits for the moment it may, within its
+`fresh_wait`. A capture without a floor never sends one. The session a reset
+starts is judged by the size rule below, as every session: the same size or its
+quarter turn goes on, any other ends the stream with `scrcpy_video_size_mismatch`.
+Sequences go on across sessions, and the offset window keeps its samples across
+them: the server sends the encoder's presentation times as they are, on the
+device's clock, with no origin of their own per session, and the estimate takes
+the smallest difference, so a sample of an earlier session can only move the
+estimated encode time earlier, never later. A reset the control socket refuses
+ends the stream (`scrcpy_stream_ended`). What the device sends on the control
+channel is read and dropped on a thread of its own; nothing of it is kept or
+logged, and the video never waits for it.
 
 A stream frame must show the logical display pixel for pixel. When the display's
 sides are not multiples of the encoder alignment, the stream encodes a centred
