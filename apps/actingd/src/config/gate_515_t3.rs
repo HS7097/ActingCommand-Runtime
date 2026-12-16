@@ -5,7 +5,7 @@
 // handset's entry takes `android_user_id` (the Android user its package is installed for, `0` when
 // it names none) and `launch_component` (`<package>/<activity>`):
 // - t3_config_members: an Android handset that names both assembles and its registration carries
-//   them; a launch component of another form is `instance_config_invalid`.
+//   them; a launch component of another form (a `$` in it too) is `instance_config_invalid`.
 // - t3_config_kinds: an emulator or an iOS handset that names either is refused by the existing
 //   rule for a device member its kind does not have (`device_config_invalid`,
 //   `android_handset_member`), and a fixture as for every device member.
@@ -117,7 +117,8 @@ fn config(root: &Path, instances: Vec<Value>) -> ActingdConfigFile {
 
 // An Android handset that names `android_user_id` and `launch_component` assembles, and its
 // registration carries the user (one that names neither carries `0`); a launch component that is
-// not `<package>/<activity>` of the entry's own package is `instance_config_invalid`.
+// not `<package>/<activity>` of the entry's own package, or has a `$` the phone's shell would
+// expand, is `instance_config_invalid`.
 #[test]
 fn t3_config_an_android_handset_takes_its_user_and_launch_component() {
     let root = TempDir::new().expect("tempdir");
@@ -140,6 +141,7 @@ fn t3_config_an_android_handset_takes_its_user_and_launch_component() {
         "com.example.other/.MainActivity",
         "com.example.app",
         "com.example.app/.Main;reboot",
+        "com.example.app/.Main$Inner",
     ] {
         let root = TempDir::new().expect("tempdir");
         bind(root.path(), &[CLONE]);

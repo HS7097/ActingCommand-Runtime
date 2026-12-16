@@ -55,13 +55,16 @@ One package may be installed on one phone under several Android users (the owner
 for example `999`); each installation is an application of its own. An Android handset's entry
 names which with two optional members: `android_user_id` (an integer, the user the package is
 installed for; absent, `0`) and `launch_component` (`<package>/<activity>`, the package the entry's
-`application_id`; any other form is `instance_config_invalid`). Neither is a key of the key table
+`application_id`, every character of both a letter, a digit, `.` or `_`; any other form is
+`instance_config_invalid`, a `$` too, since the phone's shell would expand it, so a nested class
+such as `.Outer$Inner` cannot be named). Neither is a key of the key table
 or a manifest row; both are read once at assembly.
 
 - **Launch.** The launcher activity is `launch_component` when the entry names one; otherwise one
   read-only `cmd package resolve-activity --brief --user <user> -a android.intent.action.MAIN -c
   android.intent.category.LAUNCHER <package>`, whose last line must be `<package>/<activity>` of the
-  package (`No activity found`, a chooser or another package's activity: the launch fails with
+  package in the same form (`No activity found`, a chooser, another package's activity or an
+  activity with a `$`: the launch fails with
   `application_backend_operation_failed`, device stage `adb_launch_activity_resolve`, and nothing is
   started). Then one `am start --user <user> -a android.intent.action.MAIN -c
   android.intent.category.LAUNCHER -f 0x10200000 -n <component>`: the launcher's own intent (action,

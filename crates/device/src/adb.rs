@@ -807,8 +807,9 @@ fn launch_application(
 
 /// Workflow #515 T3: whether `component` is a launch component of `package`:
 /// `<package>/<activity>`, the package `package` and the activity a class name (`.Short` or a full
-/// name), every character a letter, a digit, `.`, `_` or `$`. Nothing else reaches the device's
-/// shell, which takes the command as one line.
+/// name), every character a letter, a digit, `.` or `_`. Nothing else reaches the device's
+/// shell, which takes the command as one line; a `$` there would expand as a shell variable, so a
+/// nested class name (`Outer$Inner`) is not one.
 pub fn launch_component_of(component: &str, package: &str) -> bool {
     let Some((owner, activity)) = component.split_once('/') else {
         return false;
@@ -816,7 +817,7 @@ pub fn launch_component_of(component: &str, package: &str) -> bool {
     let class_name = |text: &str| {
         !text.is_empty()
             && text.chars().all(|character| {
-                character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '$')
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '_')
             })
     };
     owner == package && class_name(owner) && class_name(activity) && activity != "."

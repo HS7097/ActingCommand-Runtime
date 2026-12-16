@@ -174,14 +174,15 @@ fn t3_handset_launch_resolves_under_its_user_then_starts_the_launcher_intent() {
 
 /// A resolve whose answer is no launcher activity of the package (`No activity found`: not
 /// installed for that user, or no launcher activity; or the chooser of several, another package's
-/// activity) fails at stage `adb_launch_activity_resolve`, the answer in its text, and nothing is
-/// started.
+/// activity, an activity with a `$` the device's shell would expand) fails at stage
+/// `adb_launch_activity_resolve`, the answer in its text, and nothing is started.
 #[test]
 fn t3_unresolved_launcher_activity_fails_at_its_stage_and_starts_nothing() {
     for answer in [
         "No activity found\n",
         "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\nandroid/com.android.internal.app.ResolverActivity\n",
         "",
+        "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\ncom.example.app/.Main$Inner\n",
     ] {
         let mut adb = ScriptedAdb::answering([output(answer, "")]);
         let application = handset(999, None);
@@ -374,13 +375,13 @@ fn t3_foreground_reads_the_android_user_of_the_resumed_activity() {
 }
 
 /// A launch component names the entry's own package and an activity, nothing else the device's
-/// shell would read.
+/// shell would read (a `$` it would expand as a variable among them).
 #[test]
 fn t3_a_launch_component_names_its_package_and_an_activity_only() {
     for component in [
         COMPONENT,
         "com.example.app/com.example.app.MainActivity",
-        "com.example.app/.Main$Inner",
+        "com.example.app/.Main_Activity2",
     ] {
         assert!(launch_component_of(component, PACKAGE), "{component}");
     }
@@ -391,6 +392,8 @@ fn t3_a_launch_component_names_its_package_and_an_activity_only() {
         "com.example.app/.",
         "com.example.app/.Main;reboot",
         "com.example.app/.Main Activity",
+        "com.example.app/.Main$Inner",
+        "com.example.app/.Main$HOME",
         "/.MainActivity",
     ] {
         assert!(!launch_component_of(component, PACKAGE), "{component}");
