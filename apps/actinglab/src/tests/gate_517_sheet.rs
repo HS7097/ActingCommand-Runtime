@@ -534,7 +534,7 @@ fn sheet_517_each_cell_carries_its_time_and_an_empty_cell_is_black() {
         };
         let digits = u32::try_from(time.to_string().len()).expect("a count");
         let (inner_x, inner_y) = (x % WIDTH, y % HEIGHT);
-        if inner_x >= digits * 4 + 1 || inner_y >= 7 {
+        if inner_x > digits * 4 || inner_y >= 7 {
             assert_eq!(colour.0, FIRST, "the frame at {x},{y}");
         } else {
             assert!(
