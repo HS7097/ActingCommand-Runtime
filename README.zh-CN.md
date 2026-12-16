@@ -1,47 +1,97 @@
-<p align="right">🌐 <a href="./README.md">English</a> · <b>简体中文</b></p>
-
-# <img src="docs/assets/readme/actingcommand-icon.png" width="42" alt=""> ActingCommand Runtime
-
-Windows x64 上的 Rust 多实例自动化运行时。`actingd` 负责基于时钟与事实的任务调度、视觉执行和故障恢复，执行事件写入本地 SQLite 账本。`actinglab` 提供 CLI 与 stdio MCP 共用的操作接口。
+<p align="right"><a href="./README.md">English</a> · <strong>简体中文</strong></p>
 
 <div align="center">
 
-**首席执行官 兼 董事长** — HS7097<br/>
-**首席技术官 兼 首席架构师** — Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5<br/>
-**董事会秘书 兼 首席审计官** — Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon<br/>
-**首席技术工程师** — GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5<br/>
-**运维总监** — Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra<br/>
-**运维主管** — GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017<br/>
-**业务运营组长** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen
+<img src="docs/assets/readme/actingcommand-icon.png" width="64" alt="ActingCommand Runtime">
+
+<h1>ActingCommand Runtime</h1>
+
+<p><strong>Windows x64 Rust 多实例自动化运行时</strong><br/><code>actingd</code> 负责时钟与事实驱动的任务调度、视觉执行、故障恢复与本地 SQLite 账本；<code>actinglab</code> 提供 CLI 与 stdio MCP 统一操作面</p>
+
+<p>
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
+  <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
+  <img src="https://img.shields.io/badge/release-v0.12.167%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.167 pre-release">
+  <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
+</p>
+
+<p>
+  <a href="https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md">项目总览</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases">Runtime / Tools</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/blob/main/README.zh-CN.md">监控台</a> ·
+  <a href="distribution/windows/INSTALL.md">Windows 安装</a> ·
+  <a href="REFERENCE.zh-CN.md">详细参考</a> ·
+  <a href="contracts/">接口约定</a>
+</p>
 
 </div>
 
-[项目总览](https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md) · [Runtime / Tools](https://github.com/HS7097/ActingCommand-Runtime/releases) · [监控台](https://github.com/HS7097/ActingCommand-UI/blob/main/README.zh-CN.md)
+---
 
 ## 单根部署
 
-PowerShell · `.\release\`：同一版 Runtime / Tools 原始 ZIP 与 `SHA256SUMS`；`.\tools\`：已校验的 Tools 展开目录；`.\AC\`：新建或空目录。
+环境与目录约定（PowerShell）：`.\release\` 存放同一版 Runtime / Tools 原始 ZIP 与 `SHA256SUMS`；`.\tools\` 为经哈希校验的 Tools 展开目录；`.\AC\` 为新建或空目标根。
 
 ```powershell
 .\tools\actinglab.exe new "$PWD\AC" --build "$PWD\release"
 .\AC\tools\actinglab.exe status --sections install
 ```
 
-`new` 初始化配置和状态目录，不启动服务。设备绑定、标准包和视觉模型独立配置。配置就绪后用 `.\AC\tools\actinglab.exe up` 启动。
+- `new` 仅初始化配置与状态目录，不启动后台服务。
+- 设备绑定、标准包与视觉模型（OCR / ONNX Runtime）独立部署与配置。
+- 配置就绪后执行 `.\AC\tools\actinglab.exe up` 启动常驻调度。
+
+> [!WARNING]
+> 本版账本升级为**单向不可逆**。升级前请先查阅[发版说明](distribution/windows/RELEASE-NOTES.md)，切勿将旧版二进制直接覆盖回现有安装根。
+
+## 制品与接口兼容
 
 <details>
-<summary>发布文件、接口与搭配</summary>
+<summary><strong>v0.12.167（预发布 · 2026-12-15）制品清单与接口修订矩阵</strong></summary>
 
-写于 2026-12-15，对应当前发布 **v0.12.167**。
+<br/>
 
-- **发布。** 当前发布是 v0.12.167（预发布）。`actingcommand-runtime-<sha>.zip` 含后台程序、配置模板和安装说明；`actingcommand-tools-<sha>.zip` 含 Lab、MCP 服务、账本、看门狗和设备工具。识别模型与 ONNX Runtime 需另备。
-- **接口与搭配。** v0.12.167 声明 `actingd-config` [5, 49]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 27]、`package` [3, 48]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。各组件各自发版，能否搭配看各自声明的接口修订，不看版本号是否一致：最新的 UI v0.12.78 声明 `ledger` [3, 15]、`runtime-client` [12, 27]，可与本版搭配。
-- 本版账本升级是单向的。升级前请看[发版说明](distribution/windows/RELEASE-NOTES.md)，不要把旧版程序直接覆盖回来。
+- `actingcommand-runtime-<sha>.zip`：后台常驻程序 `actingcommand-actingd.exe`、配置模板与安装说明。
+- `actingcommand-tools-<sha>.zip`：Lab CLI（`actinglab.exe`）、MCP 服务（`actinglab-mcp.exe`）、账本工具、看门狗（`actingwatch.exe`）与设备工具。识别模型与 ONNX Runtime 需另备。
+
+各组件独立发版，兼容性由声明的接口修订范围决定，不要求版本号一致（最新 UI `v0.12.78` 声明 `ledger [3, 15]`、`runtime-client [12, 27]`，与本版兼容）：
+
+| 接口 | Runtime `v0.12.167` 修订范围 | 说明 |
+|---|---|---|
+| `actingd-config` | `[5, 49]` | 主配置契约 |
+| `install-selection` | `[1, 1]` | 安装根版本选择 |
+| `install-control` | `[0, 0]` | 安装控制面 |
+| `ledger` | `[3, 15]` | SQLite 事件账本（与 UI `v0.12.78` `[3, 15]` 匹配） |
+| `runtime-client` | `[18, 27]` | 本地 IPC 客户端协议（与 UI `v0.12.78` `[12, 27]` 匹配） |
+| `package` | `[3, 48]` | 标准包与任务包格式 |
+| `runtime-outcomes` | `[1, 1]` | 标准结果码集 |
+| `external-proxy` | `[1, 1]` | 外部后端代理契约 |
 
 </details>
 
-[Windows 安装说明](distribution/windows/INSTALL.md) · [详细参考](REFERENCE.zh-CN.md) · [MCP 手册](apps/actinglab-mcp/MANUAL.md) · [接口约定](contracts/) · [构建检查](https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml)
+## 参考与治理
 
-外部贡献请走 [Issues](https://github.com/HS7097/ActingCommand-Runtime/issues)。提交身份由 CI 白名单校验。
+- **核心文档**：[Windows 安装说明](distribution/windows/INSTALL.md) · [详细参考](REFERENCE.zh-CN.md) · [MCP 手册](apps/actinglab-mcp/MANUAL.md) · [接口约定](contracts/) · [构建检查](https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml)
+- **贡献约束**：外部提案与缺陷报告请走 [Issues](https://github.com/HS7097/ActingCommand-Runtime/issues)；提交作者与提交者身份由 CI 白名单校验。
+
+<details>
+<summary>项目编制（Project Roster）</summary>
+
+<br/>
+
+| 角色 | 成员 / 模型 |
+|---|---|
+| 首席执行官 兼 董事长 | HS7097 |
+| 首席技术官 兼 首席架构师 | Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5 |
+| 董事会秘书 兼 首席审计官 | Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon |
+| 首席技术工程师 | GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5 |
+| 运维总监 | Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra |
+| 运维主管 | GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017 |
+| 业务运营组长 | Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen |
+
+</details>
+
+---
 
 [AGPL-3.0-only](LICENSE) · [第三方声明](NOTICE.md) · [许可说明](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md)
