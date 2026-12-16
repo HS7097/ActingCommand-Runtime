@@ -702,9 +702,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // shared read's lines, LINEAR-IDENTITY 43, a `linear_steps` select step's own
     // `expect_identity`, MAINT-HOLD 44, a shared interrupt's result `maintenance`, LINEAR-AGAIN
     // 45, a `linear_steps` task's block gone through again, READ-LOUD 46, a list that only warns
-    // when it gives no reading, Workflow #501 S3 47, a `linear_steps` external step, and 48, an
-    // OCR region between two templates.
-    assert_eq!(own, [3, KEY_REVISION + 31]);
+    // when it gives no reading, Workflow #501 S3 47, a `linear_steps` external step, 48, an OCR
+    // region between two templates, and Workflow #522 S4b 49, a box's display anchor.
+    assert_eq!(own, [3, KEY_REVISION + 32]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));
     assert!(package_edge_holds(own, without_key));

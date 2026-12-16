@@ -13,7 +13,10 @@ Runtime slice #316-B3. Three things, all free of game knowledge:
 The pointer is always the instance configuration's `application_id`: one instance runs one
 application, assigned by a person or an agent, and packages never carry a package name. ADB is
 the baseline for all three (`am force-stop`, `monkey ... LAUNCHER`, `dumpsys activity
-activities`): a Nemu paired session, when one is open, neither starts applications nor
+activities`; Workflow #515 T3: on an Android handset `am force-stop --user`, `am start --user` of
+the launcher activity and the resumed activity's Android user too,
+[device-binding.md](device-binding.md), "The application commands of an Android handset"): a Nemu
+paired session, when one is open, neither starts applications nor
 answers the foreground question, and `device.connected` stays the only health anchor. A
 paired session does not need the application running (#402 HS-5a, since 0.12.40;
 [device-binding.md](device-binding.md), "Backends"): while the application's package has no
@@ -86,7 +89,8 @@ An operation carries exactly one effect: the existing `click` object, or
   entrance with the original structured path/reason, before parsing or packaging.
 - Execution resolves the instance's `application_id` and drives the existing
   `ApplicationLifecycle` path (`control_application`: adb `force-stop` for `stop`, `monkey`
-  launch for `launch`, both for `restart`) under the run's lease, with the task and run ids on
+  launch for `launch`, both for `restart`; on an Android handset under its Android user, Workflow
+  #515 T3) under the run's lease, with the task and run ids on
   every event. The step records no `task.effect_intent` (there is no input to sample); its
   chain is `task.step_started` -> `application.intent` -> `application.completed` ->
   `task.effect_completed`, then the ordinary post-step observation and `task.step_finished`.
@@ -254,10 +258,20 @@ device-state command. In order:
 4. `settings get system screen_off_timeout`, for the keepalive below; a failed read records
    `device_state_unreadable` and the run starts without the keepalive.
 
+Workflow #515 NO-WAKE: steps 2 and 4 are as written under `device_state.screen_asleep = wake`.
+Under `wait`, the default, a screen that is not awake gets nothing in step 2: the run does not
+start (`device_asleep`, warning, `planned_stop`), the handset holds (`device_state:asleep`) and the
+next sample that reads its screen awake lifts the hold; step 4 is not done. The keepalive below
+then sends nothing to the handset: before each input it reads the latest reading the Runtime keeps
+of the screen (the start gate's, or a later sample's power read, at most
+`device_state.fact_ttl_ms` old; none or an older one counts as awake), and one that found the
+screen not awake ends the run `device_asleep` before the input.
+
 A read that fails or answers an unknown shape is `device_state_unreadable`. A refusal ends the
 run before its first step with its own code (not fatal), and no input reaches the device;
 `device_locked`, `device_thermal_hold`, `device_battery_low` and `device_in_use` also hold the
-handset ([instance-fact-store.md](instance-fact-store.md), `device_state:<hold>`). The four are
+handset ([instance-fact-store.md](instance-fact-store.md), `device_state:<hold>`), as
+`device_asleep` does (Workflow #515 NO-WAKE, of the same class). The four are
 warnings of the ladder class `planned_stop` (`device_locked` since 0.12.62, Workflow #469 D4a):
 the run stops on purpose, so the errors view's run-recovery grouping counts their records as no
 failure of the run ([global-ledger-query.md](global-ledger-query.md)); a ladder rung whose run

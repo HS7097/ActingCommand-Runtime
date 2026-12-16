@@ -79,11 +79,12 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CandidateRect, CaptureExtent, CaptureGeometryObservation, CaptureGeometryUnknownReason,
-    CaptureInsets, DisplayMapKind, RecognizedTarget, StandardPackDisplayLayout,
+    CaptureInsets, DisplayAnchor, DisplayMapKind, DisplayScaleBy, RecognizedTarget,
+    StandardPackDisplayLayout,
 };
 use actingcommand_device::{Frame, PixelFormat};
 use actingcommand_display_adapter::{
-    DisplayCode, DisplayLocation, DisplayMap, DisplayMapError, DisplayMapUnresolved,
+    Anchor, DisplayCode, DisplayLocation, DisplayMap, DisplayMapError, DisplayMapUnresolved,
     DisplayObservation, DisplayProblem, DisplayRule, Rect, RegionClass,
 };
 use actingcommand_recognition::resample::resample_pixels;
@@ -258,6 +259,16 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
         let base = self.0.base();
         let anchors = self.0.anchor_area();
         let frame = self.0.frame_area();
+        // Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): and
+        // the rule's kind, since a search hint without an anchor is placed otherwise under a rule
+        // by `factor` (S3a) than under one by `height` or `width` that gives the same map, so two
+        // such scenes never share a placed copy.
+        let rule = match self.0.rule().map(|rule| rule.scale_by) {
+            None => 0,
+            Some(DisplayScaleBy::Height) => 1,
+            Some(DisplayScaleBy::Width) => 2,
+            Some(DisplayScaleBy::Factor) => 3,
+        };
         [
             i64::from(base.width()),
             i64::from(base.height()),
@@ -269,6 +280,7 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
             frame.y,
             frame.width,
             frame.height,
+            rule,
         ]
     }
 
@@ -276,11 +288,15 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
         &self,
         region: actingcommand_recognition::Rect,
         class: SceneRegionClass,
+        anchor: Option<DisplayAnchor>,
     ) -> Result<actingcommand_recognition::Rect, Outcome> {
         let class = match class {
             SceneRegionClass::SearchHint => RegionClass::SearchHint,
             SceneRegionClass::Positional => RegionClass::Positional,
         };
+        // Workflow #522 S4b: a region whose package declares its anchor is placed with it (the
+        // adapter's S4a placements: a search hint moved whole and never grown, a positional box
+        // wholly inside the scale frame or `outside_frame`); every other region as before.
         let placed = self
             .0
             .map_region(
@@ -290,7 +306,7 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
                     i64::from(region.width),
                     i64::from(region.height),
                 ),
-                None,
+                anchor.map(adapter_anchor),
                 class,
             )
             .map_err(|refused| refused.outcome())?;
@@ -311,6 +327,22 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
             width: narrow(placed.width)?,
             height: narrow(placed.height)?,
         })
+    }
+}
+
+/// Workflow #522 S4b: the display adapter's anchor of the word a package declares
+/// (`display_anchor`), the same pair of zones.
+fn adapter_anchor(anchor: DisplayAnchor) -> Anchor {
+    match anchor {
+        DisplayAnchor::TopLeft => Anchor::TopLeft,
+        DisplayAnchor::Top => Anchor::Top,
+        DisplayAnchor::TopRight => Anchor::TopRight,
+        DisplayAnchor::Left => Anchor::Left,
+        DisplayAnchor::Center => Anchor::Center,
+        DisplayAnchor::Right => Anchor::Right,
+        DisplayAnchor::BottomLeft => Anchor::BottomLeft,
+        DisplayAnchor::Bottom => Anchor::Bottom,
+        DisplayAnchor::BottomRight => Anchor::BottomRight,
     }
 }
 
@@ -341,7 +373,7 @@ pub(super) fn positional_scene_region(
     match scene.layout() {
         None => Ok(region),
         Some(layout) => layout
-            .place(region, SceneRegionClass::Positional)
+            .place(region, SceneRegionClass::Positional, None)
             .map_err(|refused| {
                 ContainedTaskError::new(DisplayCode::MapUnresolved.code()).with_values(refused)
             }),

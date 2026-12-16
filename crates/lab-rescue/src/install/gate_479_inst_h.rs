@@ -2539,3 +2539,94 @@ fn b0_e3_a_like_of_another_server_game_or_device_is_refused() {
     }
     assert_eq!(calls(&host), asked);
 }
+
+/// Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android
+/// handset"): beside `--handset android`, `--android-user-id` and `--launch-component` are written
+/// as the entry's `android_user_id` and `launch_component` after its device, and `added` names
+/// them; beside an emulator's three parameters or `--handset ios` either is `conflicting`, nothing
+/// written.
+#[test]
+fn t3_instance_add_writes_an_android_handsets_user_and_launch_component() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = installed(temp.path(), "android-user", &host);
+    *host.adb_listing.borrow_mut() = Some(ANDROID_LISTING.to_owned());
+    let device_key = android_key(&root);
+    let component = format!("{ANDROID_APPLICATION}/.MainActivity");
+
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        android_add(
+            ANDROID_PHONE,
+            &device_key,
+            json!({"android_user_id": 999, "launch_component": component}),
+        ),
+    );
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_command_done", "{line}");
+    let config = config_of(&root);
+    let entry =
+        member_of(&config, "/instances", "alias", ANDROID_PHONE).expect("the handset's entry");
+    assert_eq!(
+        names_of(entry),
+        [
+            "alias",
+            "instance_id",
+            "application_id",
+            "touch_backend",
+            "capture_backend",
+            "device",
+            "android_user_id",
+            "launch_component",
+            "start_paused",
+        ]
+    );
+    assert_eq!(entry["device"], android_device());
+    assert_eq!(entry["android_user_id"], json!(999));
+    assert_eq!(entry["launch_component"], json!(component));
+    assert_eq!(line["added"]["android_user_id"], json!(999), "{line}");
+    assert_eq!(
+        line["added"]["launch_component"],
+        json!(component),
+        "{line}"
+    );
+
+    let emulator_add = json!({
+        "alias": "neutral.c",
+        "game": GAME,
+        "server": SERVER,
+        "mumu_index": 2,
+        "touch_backend": "neutral-touch",
+        "capture_backend": "neutral-capture",
+        "android_user_id": 999,
+    });
+    for (params, flag) in [
+        (emulator_add, "--android-user-id"),
+        (
+            handset_add("neutral.iphone", json!({"launch_component": component})),
+            "--launch-component",
+        ),
+    ] {
+        let unchanged = (tree(&root), live_files(&state_of(&root)));
+        let (refused, exit) = rescue_line(&host, &root, "instance add", params);
+        assert_eq!(exit, 1, "{flag}: {refused}");
+        assert_eq!(
+            top_code(&refused),
+            "actingctl_usage_invalid",
+            "{flag}: {refused}"
+        );
+        assert_eq!(top_value(&refused, "argument"), flag, "{refused}");
+        assert_eq!(
+            top_value(&refused, "argument_problem"),
+            "conflicting",
+            "{refused}"
+        );
+        assert_eq!(
+            (tree(&root), live_files(&state_of(&root))),
+            unchanged,
+            "{flag}"
+        );
+    }
+}

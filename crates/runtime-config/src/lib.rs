@@ -125,7 +125,9 @@ pub use defaults::{
 };
 pub use device_group::{DEVICE_GROUP, DeviceAction};
 pub use device_link::{DeviceLinkConfig, DeviceLinkFile, OfflineAction};
-pub use device_state::{DeviceStateConfig, DeviceStateFile, KeyguardInsecureAction, ThermalLevel};
+pub use device_state::{
+    AsleepScreenAction, DeviceStateConfig, DeviceStateFile, KeyguardInsecureAction, ThermalLevel,
+};
 pub use display_layout::{
     InstanceDisplayLayoutFile, InstanceDisplayLayoutScaleFile, InstanceDisplayRule,
 };

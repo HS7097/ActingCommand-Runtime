@@ -1844,14 +1844,41 @@ impl fmt::Debug for ExternalRunnerDevice {
 
 /// One read-only foreground observation of a running instance (slice #316-B3): what Android
 /// reported as the resumed package, next to the application the instance is assigned.
+///
+/// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+/// handset"): on an Android handset an application is its package under its Android user, so the
+/// observation carries both users, and the assigned application is in front only when the package
+/// and the user are the same ([`Self::assigned_in_front`]): the same package under another user
+/// (a clone) is not. Every other instance (an emulator, an iOS handset, a fixture) carries no user
+/// on either side and compares the package alone, as before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForegroundApplicationObservation {
     /// The resumed package, or `None` when the device reported no resumed activity. Workflow #479
     /// G3: of an iOS handset, its assigned application when `acib front` answers `in_front` of it,
     /// else `None` (no other application is ever named).
     pub foreground: Option<String>,
+    /// Workflow #515 T3: the Android user the resumed activity runs under, on an Android handset
+    /// that reported one; `None` otherwise.
+    pub foreground_user: Option<u32>,
     /// The instance's configured `application_id`.
     pub assigned: String,
+    /// Workflow #515 T3: the Android user of the instance's application on an Android handset (its
+    /// `android_user_id`, `0` when the entry names none); `None` for every other instance.
+    pub assigned_user: Option<u32>,
+}
+
+impl ForegroundApplicationObservation {
+    /// Workflow #515 T3: whether `package` under `user` is what the device reports in front: the
+    /// same package and the same user (`None` beside `None` for an instance that carries none).
+    pub fn shows(&self, package: &str, user: Option<u32>) -> bool {
+        self.foreground.as_deref() == Some(package) && self.foreground_user == user
+    }
+
+    /// Workflow #515 T3: whether the instance's own application is in front ([`Self::shows`] of
+    /// `assigned` and `assigned_user`).
+    pub fn assigned_in_front(&self) -> bool {
+        self.shows(&self.assigned, self.assigned_user)
+    }
 }
 
 /// One on-demand instance discovery answer of a provider: the provider version and every
@@ -2125,6 +2152,14 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     /// the instance, the `assigned` of [`Self::observe_foreground_application`]. Reads memory
     /// only: no device is queried. Providers without an assigned application keep this `None`.
     fn assigned_application_id(&self, _instance_alias: &str) -> Option<String> {
+        None
+    }
+
+    /// Workflow #515 T3: the Android user of the instance's application when the instance is an
+    /// Android handset (its `android_user_id`, `0` when the entry names none), the
+    /// `assigned_user` of [`Self::observe_foreground_application`]. Reads memory only. `None` for
+    /// every other instance, and for providers without one.
+    fn assigned_android_user(&self, _instance_alias: &str) -> Option<u32> {
         None
     }
 

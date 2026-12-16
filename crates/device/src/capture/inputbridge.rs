@@ -33,7 +33,8 @@
 //!
 //! - **The readers** read a failing answer of the samples' shape (its `code` and, for a
 //!   cancellation, its known word; never its text), a bind's rotation, and the three status
-//!   answers of the open's self-check with their `schema` pinned ([`answer`]).
+//!   answers of the open's self-check ([`answer`]; Workflow #515 ACIPB-T4: whatever their
+//!   `schema`).
 //! - **The classes** of a gesture's failure follow how far its requests went, each failure one
 //!   closed cause ([`class`]).
 //! - **One gesture** is one session: hello, bind, the frame's size checked, then its plan's
@@ -73,6 +74,10 @@ pub mod frame;
 pub mod gesture;
 pub mod run;
 
+// Workflow #515 ACIPB-T4: the device crate's gate of this slice (exec gate map row "#515
+// ACIPB-T4").
+#[cfg(test)]
+mod gate_515_acipb_t4;
 // Workflow #437 InputBridge S0: the device crate's gate of this slice (exec gate map row "#437
 // IB-S0").
 #[cfg(test)]

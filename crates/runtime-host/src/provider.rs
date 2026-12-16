@@ -8,6 +8,9 @@ mod gate_hs4;
 // Workflow #463 KB-1 fix round 1: the registry's input hands a key on its frame on as one.
 #[cfg(test)]
 mod gate_463_kb1;
+// Workflow #515 T3: an Android handset's Android user in its registration and its foreground.
+#[cfg(test)]
+mod gate_515_t3;
 
 use crate::codes::{HostCode, HostLocation};
 use crate::{RuntimeClock, RuntimeHostError, RuntimeHostResult, SystemRuntimeClock};
@@ -22,12 +25,12 @@ use actingcommand_contract::{
 use actingcommand_device::{
     AcibCaptureSource, Adb, AdbConfig, CaptureBackend, CaptureBackendChoice, CaptureBackendConfig,
     DeviceError, DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceErrorSensitivity,
-    DeviceLocation, DeviceResult, DeviceTarget, InputBackend, ManagerVersionFailure,
-    MumuApplicationState, MumuDiscoveryReport, MumuManagerReads, MumuManagerVersion, NemuAppIndex,
-    NemuAppIndexProblem, NemuApplicationTarget, NemuInputConfig, NemuIpcSession,
-    NemuResolutionReason, NemuSessionBackends, PreparedSegmentedSwipePlan, SystemMumuManagerReads,
-    TouchBackendChoice, TouchBackendConfig, create_touch_backend_for_fenced_input,
-    discover_mumu_installation, mumu_state_wait,
+    DeviceLocation, DeviceResult, DeviceTarget, HandsetApplication, InputBackend,
+    ManagerVersionFailure, MumuApplicationState, MumuDiscoveryReport, MumuManagerReads,
+    MumuManagerVersion, NemuAppIndex, NemuAppIndexProblem, NemuApplicationTarget, NemuInputConfig,
+    NemuIpcSession, NemuResolutionReason, NemuSessionBackends, PreparedSegmentedSwipePlan,
+    SystemMumuManagerReads, TouchBackendChoice, TouchBackendConfig,
+    create_touch_backend_for_fenced_input, discover_mumu_installation, mumu_state_wait,
 };
 use actingcommand_device::{AdbDeviceStateShell, DeviceStateShell};
 use actingcommand_device::{AdbTrackDevices, DeviceSerial, TrackDevicesEvent, TrackDevicesStopper};
@@ -46,7 +49,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
 use std::time::Duration;
 
 /// Placeholder port of a pending discovery binding: never dispatched, because every path that
@@ -258,6 +260,10 @@ pub struct ExecutionBackendRegistration {
     /// every other registration, and for an iOS handset whose registration names none (its
     /// capture then answers `acib_missing`).
     ios_capture: Option<AcibCaptureSource>,
+    /// Workflow #515 T3: an Android handset's application, its Android user and its launch
+    /// component; the default (user `0`, no component) unless the registration names one. Only an
+    /// Android handset's application commands and foreground read it.
+    handset_application: HandsetApplication,
 }
 
 impl ExecutionBackendRegistration {
@@ -313,7 +319,16 @@ impl ExecutionBackendRegistration {
             nemu_app_index: None,
             handset: None,
             ios_capture: None,
+            handset_application: HandsetApplication::default(),
         })
+    }
+
+    /// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+    /// handset"): an Android handset's application, the Android user its package is installed for
+    /// and the launch component its entry names. Only an Android handset reads it.
+    pub fn with_handset_application(mut self, application: HandsetApplication) -> Self {
+        self.handset_application = application;
+        self
     }
 
     /// Workflow #398 RD-1b (model-398 v1.1 §3.1): marks the registration as a handset's. Its
@@ -475,6 +490,9 @@ struct ExecutionBackendEntry {
     /// gesture's press is not known to have ended. Every entry has one; only an iOS handset's is
     /// ever read.
     ios_touch: Arc<actingcommand_device::AcibTouchState>,
+    /// Workflow #515 T3: an Android handset's application (its Android user and launch
+    /// component), the registration's; read only while the endpoint is an Android handset's.
+    handset_application: HandsetApplication,
 }
 
 struct EntryEndpoint {
@@ -769,7 +787,19 @@ impl ExecutionBackendEntry {
             endpoint: Mutex::new(endpoint),
             ios_capture: registration.ios_capture,
             ios_touch: Arc::new(actingcommand_device::AcibTouchState::new()),
+            handset_application: registration.handset_application,
         })
+    }
+
+    /// Workflow #515 T3: the entry's application on an Android handset (bound or not), whose
+    /// application commands and foreground carry its Android user; `None` for an emulator and an
+    /// iOS handset, whose commands and foreground are as before.
+    fn android_handset_application(&self) -> Option<&HandsetApplication> {
+        matches!(
+            self.endpoint().handset(),
+            Some(HandsetEndpoint::Bound(_) | HandsetEndpoint::Unbound)
+        )
+        .then_some(&self.handset_application)
     }
 
     /// The guarded sections never panic, so a poisoned lock still holds a consistent state.
@@ -1212,20 +1242,17 @@ impl ExecutionBackendEntry {
         let serial = application_target.adb_arg();
         let adb = Adb::new(self.application_adb.clone());
         adb.ensure_device(&serial, application_target.connect)?;
-        match action {
-            ApplicationLifecycleAction::Launch => {
-                adb.launch_package(witness, &serial, &self.application_id)?;
-            }
-            ApplicationLifecycleAction::Stop => {
-                adb.force_stop(witness, &serial, &self.application_id)?;
-            }
-            ApplicationLifecycleAction::Restart => {
-                adb.force_stop(witness, &serial, &self.application_id)?;
-                thread::sleep(Duration::from_millis(500));
-                adb.launch_package(witness, &serial, &self.application_id)?;
-            }
-        }
-        Ok(())
+        // Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+        // handset"): an Android handset's commands run under its application's Android user; an
+        // emulator's are the commands of before, byte for byte (the stop, half a second, the
+        // launch for a restart).
+        adb.control_application(
+            witness,
+            &serial,
+            &self.application_id,
+            self.android_handset_application(),
+            action,
+        )
     }
 
     /// Workflow #479 IOS-APP (`contracts/device-binding.md`, "An iOS handset", "The application
@@ -1358,7 +1385,9 @@ impl ExecutionBackendEntry {
             };
             return Ok(ForegroundApplicationObservation {
                 foreground: in_front.then(|| self.application_id.clone()),
+                foreground_user: None,
                 assigned: self.application_id.clone(),
+                assigned_user: None,
             });
         }
         let application_target = {
@@ -1368,10 +1397,12 @@ impl ExecutionBackendEntry {
         };
         let serial = application_target.adb_arg();
         let adb = Adb::new(self.application_adb.clone());
-        Ok(ForegroundApplicationObservation {
-            foreground: adb.foreground_package(&serial, application_target.connect)?,
-            assigned: self.application_id.clone(),
-        })
+        let foreground = adb.foreground_package(&serial, application_target.connect)?;
+        Ok(android_foreground_observation(
+            foreground,
+            &self.application_id,
+            self.android_handset_application(),
+        ))
     }
 
     /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): the adb and the target the
@@ -2280,6 +2311,18 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
     }
 
+    /// Workflow #515 T3: an Android handset entry's Android user, from memory; `None` for an
+    /// emulator, an iOS handset and a fixture.
+    fn assigned_android_user(&self, instance_alias: &str) -> Option<u32> {
+        match &*self.registered(instance_alias)? {
+            RegistryEntry::Real(entry) => entry
+                .android_handset_application()
+                .map(|application| application.user),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => None,
+        }
+    }
+
     fn control_application(
         &self,
         witness: &FencedWrite,
@@ -2929,6 +2972,25 @@ fn validate_alias(alias: &str) -> RuntimeHostResult<()> {
         ));
     }
     Ok(())
+}
+
+/// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+/// handset"): the foreground observation of an instance reached through adb from what the device
+/// reported in front (`foreground`). On an Android handset (`handset`) both sides carry their
+/// Android user, so the same package under another user is not the instance's application; an
+/// emulator's carries none and compares the package alone, as before.
+fn android_foreground_observation(
+    foreground: Option<actingcommand_device::ForegroundActivity>,
+    application_id: &str,
+    handset: Option<&HandsetApplication>,
+) -> ForegroundApplicationObservation {
+    let foreground_user = handset.and(foreground.as_ref().map(|activity| activity.user));
+    ForegroundApplicationObservation {
+        foreground: foreground.map(|activity| activity.package),
+        foreground_user,
+        assigned: application_id.to_owned(),
+        assigned_user: handset.map(|application| application.user),
+    }
 }
 
 fn validate_application_id(application_id: &str) -> RuntimeHostResult<()> {

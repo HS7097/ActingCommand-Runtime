@@ -41,6 +41,9 @@ mod tests {
     // Workflow #501 S1: the process-tree runner through a fake system (its real trees are tested
     // in `process_tree.rs`, on the real clock).
     mod gate_501_s1;
+    // Workflow #515 T3: an Android handset's application commands and foreground under its
+    // Android user, and an emulator's commands as before, through a scripted adb.
+    mod gate_515_t3;
 }
 
 pub mod adb;

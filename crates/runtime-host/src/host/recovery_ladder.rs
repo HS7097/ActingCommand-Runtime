@@ -5515,13 +5515,15 @@ fn is_hold_interruption(reason: &str) -> bool {
 /// The skip a rung package's entry refusal stands for: a known unavailable capture or input
 /// channel, or an ADB baseline that does not answer. Workflow #398 RD-4 (model-398 §6.4, §6.5):
 /// a handset's device-state gate holding the run before its first step (a keyguard waiting for
-/// a person, heat, a low battery off power, another application in front) is the rung's entry
-/// held, `device_not_ready`, skipped or failed as `rules.entry_unavailable` says.
+/// a person, heat, a low battery off power, another application in front, and since Workflow #515
+/// NO-WAKE a screen that waits for a person to wake it) is the rung's entry held,
+/// `device_not_ready`, skipped or failed as `rules.entry_unavailable` says.
 fn recovery_entry_skip(code: &str) -> Option<RecoveryRungSkipReason> {
     if spelled(
         code,
         &[
             actingcommand_device::codes::DeviceStateCode::DeviceLocked.code(),
+            actingcommand_device::codes::DeviceStateCode::DeviceAsleep.code(),
             crate::codes::DeviceStateHostCode::ThermalHold.code(),
             crate::codes::DeviceStateHostCode::BatteryLow.code(),
             crate::codes::DeviceStateHostCode::InUse.code(),

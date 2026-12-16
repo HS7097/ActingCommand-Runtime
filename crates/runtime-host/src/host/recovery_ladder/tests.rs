@@ -965,6 +965,31 @@ fn d4a_a_locked_device_still_skips_its_rung_device_not_ready_and_starts_no_ladde
     assert!(bursts(defaults, &three).is_empty(), "three locked warnings");
 }
 
+// Workflow #515 NO-WAKE: `device_asleep`, a handset's start gate held by a screen that waits for a
+// person to wake it (`device_state.screen_asleep` `wait`), is of the ladder class `planned_stop`
+// as `device_locked` is, and the ladder does with it what it does with `device_locked`: a rung
+// whose entry it holds is skipped `device_not_ready`, and no trigger item of the defaults matches
+// it at any stage.
+#[test]
+fn no_wake_an_asleep_device_skips_its_rung_device_not_ready_and_starts_no_ladder() {
+    use actingcommand_contract::outcome::LadderClass;
+
+    let asleep = actingcommand_device::codes::DeviceStateCode::DeviceAsleep.as_str();
+    assert_eq!(ladder_class_of(asleep), Some(LadderClass::PlannedStop));
+    assert_eq!(
+        recovery_entry_skip(asleep),
+        Some(RecoveryRungSkipReason::DeviceNotReady)
+    );
+    let defaults = ladder(serde_json::json!({}));
+    for stage in RecoveryTriggerStage::ALL {
+        assert_eq!(
+            defaults.classify(stage, asleep),
+            TriggerVerdict::Unmatched,
+            "{stage:?}"
+        );
+    }
+}
+
 // Workflow #469 D4b (0.12.63; register §1.401; the owner's approval on board #469): a vision
 // provider failure met while the kernel evaluates a guard, a `when` or an expected identity now
 // ends its run with `contained_task_vision_provider_failed` (as one met at a page evaluation

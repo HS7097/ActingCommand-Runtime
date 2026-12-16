@@ -26,6 +26,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 | #522 S4a | the adapter's placements for a box or a point with an anchor, which no package can declare yet and no production caller gives (every one gives none, so every run is as before, byte for byte): a search hint moved whole with its anchor and never grown, cut to the frame; a positional box or an input box placed strictly, wholly inside the scale frame or `outside_frame`, never cut; an input's boxes and points given their anchors; a found box and a `target_center` tap brought back to the base in the given anchor's zones alone, never `between_zones` | sections 3, 4 and 10, 0.12.170 |
+| #522 S4b | a package declares a box's anchor on the recognition side (`display_anchor`, `package` 49): a recognition target's own box and its rectangular colour check are placed with it by S4a's placements; such a box that does not fit leaves its own target unread, and a page recognition judges a page by that target only where the page's match depends on it (fix round 1); the placed copies are kept per map and per kind of rule; a target without the member, every `click` and every input as before, byte for byte | sections 3, 4 and 8, 0.12.170 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
 | #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
 
@@ -167,6 +168,24 @@ frame–display check below.
   under `left` at 117 (203), y 200 under `center` at 151 (262); the box (600, 650, 40, 30) under
   `center` lands at 601 .. 631 down, past the frame's 623, so as a search hint it is
   (652, 601, 40, 22) and as a positional box `outside_frame`.
+- Workflow #522 S4b (0.12.170; `package` 49): a package declares a box's anchor on the recognition
+  side. A recognition target with a box of its own (a task file's `anchors[]`, `verify_templates[]`,
+  `color_probes[]` or `ocr_targets[]` entry whose `region` is of the mode `rect`; a recognition
+  pack's `template`, `color`, `color_digest`, `ocr` or `nn` target whose `region` is four numbers)
+  may write `display_anchor`, one of the nine words above, and so may its `color_check` given as a
+  rectangle, which without one of its own takes its target's
+  ([resource-declarations.md](resource-declarations.md), "A box's display anchor"). Recognition
+  places each such box with its anchor by S4a's placements: a search hint (a template's search
+  region, a region a text is located in) moved whole and never grown, a positional box (a colour
+  probe, a colour digest, a colour check, a plain text area, an NN region) wholly inside the scale
+  frame or `outside_frame` (section 8, "A declared anchor"). A box without the member, a target's
+  `click` (its input box is placed by the zones of its centre on both sides, as before), every
+  input and every box under the identity and a pure scale are placed as before, byte for byte. On
+  2400×1080 by the factor 1734 with insets of 30 left and right on the safe area a colour probe
+  (1254, 300, 20, 20) under `top` is read at (1306, 300, 20, 20) of the scale frame (its left edge
+  the device pixel 2265), a text area (512, 400, 60, 30) under `right` at (599, 351, 60, 30) (1039),
+  a search region (100, 200, 40, 40) under `left` at (117, 151, 40, 40) (203 across, 262 down), and
+  a colour check (1200, 650, 60, 40) under `bottom_right` at (1287, 553, 60, 40).
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
@@ -199,6 +218,14 @@ given by no build from 0.12.123 and stays registered for the records of the buil
 Workflow #522 S4a (0.12.170): with an anchor, which no package can declare yet, a box of either
 class moves whole with it; a search hint is cut to the frame and a positional box must lie wholly
 inside it or is `outside_frame` (section 3).
+
+Workflow #522 S4b (0.12.170): a recognition target's own box whose package declares its anchor
+(`display_anchor`, section 3) keeps its class below and moves whole with that anchor under every
+rule: a search hint is not grown by S3a and is cut to the frame, a positional box must lie wholly
+inside the scale frame, else its own target is left unread, which a page recognition depends on
+only where a page's match does (section 8, "A declared anchor"). Every
+box of a candidate layout, every input box and the kernel's own regions take no declared anchor in
+this slice and are placed as below.
 
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
@@ -428,6 +455,45 @@ DA-3.
   below). The Lab's dry runs map without a declaration and never meet a
   translation. The identity and a pure scale read as before, byte for byte: their scenes carry no
   map and the package's own evaluator reads them.
+- **A declared anchor** (Workflow #522 S4b, 0.12.170; fix round 1, the coordinator's ruling on the
+  independent review). A placed copy of a recognition pack places each box whose package declares
+  its anchor (`display_anchor`, section 3) with that anchor. Such a box that does not fit the scale
+  frame (a positional box not wholly inside it, a search hint with nothing inside it) leaves its
+  own target unread on that map: its refusal is `display_map_unresolved` (`outside_frame`, stage
+  `display_region_map`, the target's `target_id`), every read of that target there (by a check, a
+  guard, a reading, a field, a sample) is an evaluation error with that outcome, and every other
+  target of the pack is placed and read as before. A page recognition reads no such target and
+  judges a page by it only where the page's match depends on it: in `optional` never; in
+  `required`, and in an `any_of` group none of whose other targets passed, only while no other
+  target ruled the page out (a `required` target that did not pass, a `forbidden` one that passed,
+  a group of read targets none of which passed); in `forbidden` only while every `required` target
+  and every group passed. A page that does not depend on it is judged without it, with the match,
+  the results and the message of the same page without the target (its results leave it out); its
+  other targets are read in their order and with their skips as before, a located text that does
+  not fit staying lazy. A page that depends on it is undetermined, never a page that did not
+  match: a recognition with such a page, and no page that failed otherwise, ends with that target's
+  refusal, `display_map_unresolved` with its values (the first such page's); a page that failed
+  otherwise keeps its code, as does a check, a value test or a region relative to a match or between
+  two templates that reads such a target (its evaluation error fails its page, as before). The
+  table below says what each reader answers. A box without the member that does not fit still
+  refuses the whole copy, byte for byte as before: every target of the pack answers that refusal,
+  which names no `target_id`, and a page recognition fails `contained_task_recognition_failed`. A
+  placed copy is kept per map and per kind of rule the map was built by (no rule, `by` `height`,
+  `width` or `factor`): a search hint without an anchor is placed otherwise under a rule by
+  `factor` (S3a) than under one by `height` or `width` that gives the same map, so the two never
+  share a copy. Under the identity and a pure scale nothing is placed and the member reads nothing.
+
+  | Reader | A target its scene's placed copy leaves unread |
+  |---|---|
+  | A run's page recognition: its entry, a page frame and its samples, a navigation locate, a shared interrupt check of the package's pages | as above: not read; an undetermined page ends the recognition `display_map_unresolved` with the target's values |
+  | A step plan's look for another page on the frame it would pin | as a page recognition; an undetermined page is `check_failed`, as an error of that evaluation |
+  | A step's guard | `contained_task_guard_evaluation_failed`, the refusal in its detail's `cause=` (unchanged) |
+  | An operation's `when` | `contained_task_recognition_failed`, the refusal in its detail's `cause=` (unchanged) |
+  | `expect_after` | unknown, never gone (unchanged) |
+  | A reading's `when_seen` | not seen: the reading goes on to read its text, each recorded (unchanged) |
+  | An online observation (one the Runtime serves the Lab) | as a page recognition; an undetermined page is that page's error and the observation `partial` |
+  | The Lab's offline reads | a read of the target `validation_failed`, its values dropped (unchanged); the offline page detection as a page recognition, an undetermined page failing it as any page's error |
+
 - **Scans** (Workflow #392 DA-2b-S, 0.12.124; the owner's ruling of 2026-12-03). A select step's
   scan and a `read_list` step's scan (one session) run on a translated frame through the gate as on
   the base. The session reads the scale frame, where recognition finds the anchors, reads the
