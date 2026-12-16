@@ -529,6 +529,45 @@
       "notes": "LAB-1b moved its code into lab-ops: `scheduling` (the scope, the request, MCP's resume of the pause it read and its answer); requests add Status, with which MCP resolves <inst>. #480 PG-2d (0.12.74): the row reads the receipt's outcome too (`scheduling::resume_as`, `scheduling::resume_expected_as`); when it carries a cause, one of two (scheduling_resume_without_reconnect: a person's pause lifted before it was quiet, no reconnect ran; #479 F-2, scheduling_resume_without_backend: an instance whose device system has no backend in this build, an iOS handset, resumed with no reconnect attempted), the answer's outcome runtime_scheduling_resumed carries that outcome as its cause, exit 0; the parameters are unchanged. #479 PERSON (0.12.116, fix round 1): the switch dealt_with is how a person ends an instance's wait for a person (health.application.person_required naming a page, the candidates' why person_required_pending): the request carries ResumeScheduling.person_dealt_with (runtime-client 19, `scheduling::resume_dealt_with_as`); the instance resumes even when it is not paused (the reconnect and its self-check run), its pause is lifted too when one holds it, and its fact becomes the empty text; an instance that waits for no person, or no instance named, is refused person_required_not_waiting. Without the switch the request and the answer are revision 18's byte for byte and end no wait (a tool's release of its own hold never sends it); the answer is unchanged"
     },
     {
+      "name": "takeover",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
+        {"name": "minutes", "form": "option", "type": "integer", "required": false, "default": "30", "note": "2 to 240: the deadline is this many minutes after the Runtime's clock sampled the status the row reads; it changes nothing on a device a takeover holds already (no renewal)"}
+      ],
+      "help": "Takes an application over for some minutes: every application on its device is held from the scheduler until one deadline that ends the hold by itself.",
+      "output": "instance, expires_at_unix_ms (the deadline on the Runtime's clock; null when every member was borrowed) and members, each {alias, hold: taken, already_taken or borrowed; revision and expires_at_unix_ms of a takeover's pause; pause_reason of a borrowed one}; a member that could not be held fails the call with instance, member, expires_at_unix_ms, released and kept beside its outcome",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["Status", "RuntimeFactSnapshot", "PauseScheduling", "ResumeScheduling"],
+      "source": [],
+      "new": "#517 TAKEOVER (an agent holds the device of an application it plays by hand, until a deadline)",
+      "slice": "517-TAKEOVER",
+      "status": "planned",
+      "notes": "#517 TAKEOVER (0.12.170; contracts/lab-two-entries.md §9.3, Taking an application over; contracts/scheduling-pause.md, The Lab's holds and a pause with a deadline): one Status read and one RuntimeFactSnapshot of config.parameters.instance (by prefix where the install root's manifest declares runtime-client 27 or later, whole otherwise), whose rows instance.<instance id>.device_group name the members of the application's device: the application alone when its row names none; no device is asked. A snapshot without the record is config_facts_missing, a group row that is no text invalid_fact_snapshot_record, nothing sent. The deadline is minutes after the status's sample on the Runtime's clock (this process's clock for a status without one); minutes out of 2 to 240 is actingctl_usage_invalid out_of_range, one that is no whole number wrong_type, before the Runtime is reached. A member another party holds with a deadline refuses the takeover with scheduling_pause_held_until_deadline (pause_reason, due_at_unix_ms, alias), nothing sent. A member whose pause has the reason lab-takeover keeps it and its deadline (already_taken: no renewal), and the members held now take that deadline; a member another party holds without one (a person's pause, another tool's) is borrowed: nothing sent, and no row ever releases it. Every other member, the application named first and then the device's others in the status's order, is held one after another as a recording's hold holds its instance (PauseScheduling quiet_or_lift, drain 300000 ms, reason lab-takeover) with expires_at_unix_ms the deadline: the call waits as that hold waits for each (the drain, the 30 s grace and the IO timeout), and the Runtime lifts each hold at the deadline by itself. A pause that fails, or is answered with a cause, fails the call with its outcome and undoes it: each pause the call made, and the failed member's unless the Runtime denied it, is resumed by the pause the status shows with the reason (Status, ResumeScheduling with expected), and the line holds instance, member, expires_at_unix_ms, released and kept ({alias, outcome}: a pause that could not be released, which still ends at the deadline). Success is lab_operation_completed"
+    },
+    {
+      "name": "handback",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"}
+      ],
+      "help": "Hands an application taken over back before its deadline: only the takeover's own holds on its device are released, every other pause left as it is.",
+      "output": "instance and members, each {alias, release: resumed with the Runtime's resumed, already_gone (pause_reason when another party's pause stands there) or kept with its outcome}",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["Status", "RuntimeFactSnapshot", "ResumeScheduling"],
+      "source": [],
+      "new": "#517 TAKEOVER (the hand-back of a takeover before its deadline)",
+      "slice": "517-TAKEOVER",
+      "status": "planned",
+      "notes": "#517 TAKEOVER (0.12.170): the members as takeover reads them (Status, RuntimeFactSnapshot), then for each one Status read and, only when its pause has the reason lab-takeover, one ResumeScheduling expecting that pause's owner epoch and revision, as a recording's end releases its own hold: release resumed, with the Runtime's resumed. A member that shows no pause, or another party's (named by pause_reason and left as it is: a borrowed pause, or a person's pause that took the takeover's place), or whose resume the Runtime refuses because the pause changed since the read (scheduling_pause_owner_epoch_mismatch, scheduling_pause_revision_mismatch, scheduling_not_paused: it ended at its deadline or was replaced), is already_gone, no failure. Any other refusal, or no answer, keeps that pause (release kept with its outcome; it still ends at its deadline); every other member is asked all the same, and the line is the first such failure beside the members. Nothing goes back to a home page. Success is lab_operation_completed"
+    },
+    {
       "name": "config",
       "module": "core",
       "params": [],

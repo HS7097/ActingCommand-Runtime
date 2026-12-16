@@ -52,7 +52,7 @@ use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, material, material_export, observe_export, overview,
     packs, perf_preset, pools, remedy, report, routine_summary, run_evidence, run_list, run_show,
-    schedule, scheduling, shutdown, targets, unresolved_readings, wait, wake_test,
+    schedule, scheduling, shutdown, takeover, targets, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -216,6 +216,13 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
             Ok(exit) | Err(exit) => exit,
         };
     }
+    // #517 TAKEOVER: `takeover` refuses its minutes before it connects; both rows read the
+    // members of the device as the Runtime of the install root allows its facts to be read.
+    if name == takeover::TAKEOVER || name == takeover::HANDBACK {
+        return match takeover_line(name, params, &located, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
     let client = match connect(&state_root, caller.connection) {
         Ok(client) => client,
         Err(exit) => return exit,
@@ -329,6 +336,44 @@ fn report_line(
     )
     .map_err(|outcome| cli_line::refused(&outcome, None))?;
     Ok(report::line(&exported))
+}
+
+/// #517 TAKEOVER (`contracts/lab-two-entries.md` §9.3, "Taking an application over"):
+/// `takeover <inst> [--minutes <n>]` and `handback <inst>` (`name`). `minutes` (takeover only) is
+/// refused out of [`takeover::MIN_MINUTES`] to [`takeover::MAX_MINUTES`], or no whole number,
+/// before the Runtime is reached; then the row's steps on one connection (`takeover::take`,
+/// `takeover::hand_back`). Its answer beside `lab_operation_completed`; a refusal with what the
+/// call did beside its outcome.
+fn takeover_line(
+    name: &str,
+    params: Params<'_>,
+    place: &Place,
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<Exit, Exit> {
+    let minutes = if name == takeover::TAKEOVER {
+        Some(within(
+            params,
+            "minutes",
+            (takeover::MIN_MINUTES, takeover::MAX_MINUTES),
+            takeover::DEFAULT_MINUTES,
+        )?)
+    } else {
+        None
+    };
+    let selector = required_text(params, "instance")?;
+    let client = connect(state_root, connection)?;
+    let root = place.root.as_deref();
+    let answered = match minutes {
+        Some(minutes) => takeover::take(&client, selector, minutes, root),
+        None => takeover::hand_back(&client, selector, root),
+    };
+    Ok(match answered {
+        Ok(answer) => {
+            cli_line::success(answer, &Outcome::new(ActingctlCode::LabOperationCompleted))
+        }
+        Err(refusal) => refusal.into_exit(),
+    })
 }
 
 /// Workflow #467 RPT-1: the whole-number parameter `name`, `default` when it is absent, within

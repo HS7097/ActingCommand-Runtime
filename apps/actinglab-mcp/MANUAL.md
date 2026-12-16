@@ -302,8 +302,19 @@ naming this file.
   public projection; the client action the server records after a capture holds only ids.
 - A press holds its instance only while it is sent, and `ac_look` does not hold it at all.
   Between your calls the scheduler may dispatch a task to the instance, and a look then shows
-  that task's screen: pause the instance (`ac_pause`) before you play it by hand, and resume it
-  when you are done.
+  that task's screen: take the instance over (`ac_takeover`) before you play it by hand, and hand
+  it back (`ac_handback`) when you are done.
+- `ac_takeover` (#517 TAKEOVER) holds the scheduler off every application of the instance's
+  device until one deadline, `minutes` (2 to 240, default 30) after the Runtime's clock read the
+  status; the Runtime lifts each hold at that deadline by itself, so a takeover you forget ends
+  anyway. It answers `expires_at_unix_ms` and each member's `hold`: `taken`, `already_taken` (an
+  earlier takeover's: its deadline stays, there is no renewal) or `borrowed` (another party's
+  pause without a deadline, named by `pause_reason` and never released by you). Another party's
+  hold with a deadline refuses the whole takeover (`scheduling_pause_held_until_deadline`), and a
+  member that could not be held undoes the call. `ac_handback` resumes only the takeover's own
+  pauses; a member whose takeover already ended (its deadline, a person's pause in its place) is
+  `already_gone`, which is no failure. Neither waits for the deadline, and the hand-back does not
+  go back to a home page: leave the instance on a page the scheduler's next task can start from.
 
 ## 7 What is listed and what is refused
 

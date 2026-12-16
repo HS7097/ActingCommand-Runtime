@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 36] = [
+pub static READ_HERE: [Reads; 38] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -197,6 +197,9 @@ pub static READ_HERE: [Reads; 36] = [
     reads("goals clear", &["instance", "name", "expected_version"]),
     // POOL-VIEW: one application's pools read now.
     reads("pools", &["instance"]),
+    // #517 TAKEOVER: an application taken over until a deadline, and handed back.
+    reads("takeover", &["instance", "minutes"]),
+    reads("handback", &["instance"]),
     // Workflow #467 RPT-1: the problem report of the errors view.
     reads(
         "report export",

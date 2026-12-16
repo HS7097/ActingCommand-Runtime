@@ -23,7 +23,9 @@
 //! ([`release_recording_hold`]), and each `--record` press or application operation reads whether
 //! the instance is held ([`instance_scheduling_paused`]). PAUSE-EXPIRY fix round 1: `record start`
 //! reads the shown pause whole ([`instance_pause_shown`]) and borrows it only when it has no
-//! deadline; one with a deadline ends the start ([`held_until_deadline`]), nothing held.
+//! deadline; one with a deadline ends the start ([`held_until_deadline`]), nothing held. #517
+//! TAKEOVER: an agent's takeover (`crate::takeover`) takes and releases its holds through the same
+//! two functions, its pause with a deadline ([`pause_tool_hold`]).
 
 use crate::codes::ActingctlCode;
 use actingcommand_contract::codes::SharedCode;
@@ -202,12 +204,31 @@ pub fn pause_for_recording(
     alias: &str,
     hold: SchedulingPauseReason,
 ) -> Result<SchedulingPauseAnswer, RuntimeClientError> {
-    client.pause_scheduling_as(
-        pause_scope(Some(alias.to_owned())),
-        hold,
-        LAB_PAUSE_DRAIN_TIMEOUT_MS,
-        SchedulingPauseMode::QuietOrLift,
-    )
+    pause_tool_hold(client, alias, hold, None)
+}
+
+/// #517 TAKEOVER: a tool's hold of the instance `alias` on `client` for the tool's own reason
+/// `hold`, as [`pause_for_recording`] pauses it (the `pause` row's drain, `quiet_or_lift`, the same
+/// receipt wait), and with `expires_at_unix_ms` a deadline of the Runtime's clock at which the
+/// Runtime lifts it by itself (PAUSE-EXPIRY, `runtime-client` 28: the client's one call that writes
+/// the member). Without a deadline the request is the recording's, byte for byte.
+pub fn pause_tool_hold(
+    client: &RuntimeClient,
+    alias: &str,
+    hold: SchedulingPauseReason,
+    expires_at_unix_ms: Option<u64>,
+) -> Result<SchedulingPauseAnswer, RuntimeClientError> {
+    match expires_at_unix_ms {
+        None => client.pause_scheduling_as(
+            pause_scope(Some(alias.to_owned())),
+            hold,
+            LAB_PAUSE_DRAIN_TIMEOUT_MS,
+            SchedulingPauseMode::QuietOrLift,
+        ),
+        Some(deadline) => {
+            client.pause_scheduling_expiring_as(alias, hold, LAB_PAUSE_DRAIN_TIMEOUT_MS, deadline)
+        }
+    }
 }
 
 /// #480 PG-2c fix round 1 (item 9): whether a tool's hold's pause, answered Completed, did not get

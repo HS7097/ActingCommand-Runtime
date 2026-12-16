@@ -1183,13 +1183,15 @@ that has a deadline on an application it would hold depends on its operation:
 | a placement (only the applications bound to the bundle's game count) | refused |
 | `instance remove` (only the application removed counts) | refused |
 | a recording's start (`record start`) | refused |
+| an agent's takeover (`takeover`, #517 TAKEOVER, since 0.12.170; [lab-two-entries.md](lab-two-entries.md) §9.3, "Taking an application over") | refused, but a pause with the takeover's own reason `lab-takeover`, which it keeps as it is (no renewal) |
 
 A borrowed pause is safe because the Runtime stops anyway: a deadline not yet come is restored with
 its pause at the next start and still ends it, one come is not restored. A refused operation ends
 before it pauses or records anything, nothing changed: `runtime_stop_failed` in the rescue module,
 naming every application held so (`aliases`, `count`), with one cause
 `scheduling_pause_held_until_deadline` per application (`alias`, the pause's `pause_reason` and
-`due_at_unix_ms`); a recording's start fails with that code itself. A placement or a removal would
+`due_at_unix_ms`); a recording's start fails with that code itself, and so does a takeover, its
+`alias` the member of the device held so. A placement or a removal would
 be cut off in its middle when the pause ends; a build below 28 would restore the pause without its
 deadline, so that nothing ever ends it. The operation is asked again once the deadline has passed,
 or after a person paused that application (a person's pause takes the hold's place). The pause step

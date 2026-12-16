@@ -3485,3 +3485,17 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_392_da2b_c1b::brief_517_a_real_observation_releases_as_many_lab_pins_as_it_took",
 ]
 incident = ["517-BRIEF"]
+
+# #517 TAKEOVER (0.12.170; the coordinator's work order of 12-16; contracts/lab-two-entries.md §9.3, "Taking an application over"): on a scripted Runtime whose statuses carry the Runtime clock's sample, takeover holds every member of the application's device (the configuration facts' device_group rows) with the reason lab-takeover, quiet_or_lift, the 300000 ms drain and one deadline minutes after that sample (default 30, 2 and 240 taken, 1, 241 and no whole number refused before the Runtime is reached), and a handback whose status is sampled at the deadline finds them gone (already_gone); a person's pause is borrowed and stays through the handback, which resumes only the takeover's hold by the epoch and revision shown; another party's hold with a deadline refuses the whole takeover (scheduling_pause_held_until_deadline) after the two reads; a second member not held undoes the first; a second takeover keeps the deadline (no renewal); a handback after the deadline, after a person's pause took the hold's place, or with its resume refused as changed answers already_gone, exit 0.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t1_every_free_member_is_held_until_one_deadline_and_gone_after_it",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t2_a_persons_pause_is_borrowed_and_stays_through_the_handback",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t3_another_partys_hold_with_a_deadline_refuses_the_whole_takeover",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t4_a_second_member_not_held_releases_the_first",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t5_a_second_takeover_keeps_its_deadline_and_a_handback_releases_only_its_own",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t6_a_handback_after_the_deadline_or_a_displacement_answers_already_gone",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_517_takeover::takeover_517_t7_minutes_default_bounds_and_wrong_values",
+]
+incident = ["517-TAKEOVER"]
