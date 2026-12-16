@@ -147,7 +147,7 @@ pub use emulator_control::{
 pub use emulator_host::{EmulatorHostConfig, EmulatorHostFile};
 pub use execution::{
     CaptureCadenceConfig, ExecutionCaptureFile, ExecutionFile, InstanceExecutionCaptureFile,
-    InstanceExecutionFile, LoadingFile, LoadingModeConfig, SmoothedRetryFile,
+    InstanceExecutionFile, LoadingFile, LoadingModeConfig, ScanFile, SmoothedRetryFile,
 };
 pub use external_runners::{
     DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, ProbeLevel, RunnerFile,
@@ -288,6 +288,10 @@ mod gate_392_da_v;
 // Workflow #392 RM-1: the switch of the second comparison on a resampled frame, on by default.
 #[cfg(test)]
 mod gate_392_rm1;
+
+// SCAN-MEASURED: the margin a select's scan takes its later viewports' need at, 1500 by default.
+#[cfg(test)]
+mod gate_scan_measured;
 
 // Workflow #522 S1: an instance's rule that gives its factor, `display_layout.scale.factor_milli`.
 #[cfg(test)]

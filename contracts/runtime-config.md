@@ -1301,6 +1301,7 @@ keeps its revision.
 | `execution.capture.idle_ceiling_ms` | milliseconds `50..=60000`, the longest pause the back-off reaches unless the declared interval is longer | `5000` | yes |
 | `execution.capture.still_limit_ms` (STILL-1, since 0.12.37) | milliseconds, `0` or `30000..=1800000`: how long a wait may see unchanged frames it does not accept before it ends; `0` is off | `0` | yes |
 | `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.141) | boolean, whether a template of a `ccoeff_normed` package that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `false` | yes |
+| `execution.scan.measured_margin_milli` (SCAN-MEASURED, the release after 0.12.167) | integer `1000..=5000`, the margin in thousandths by which a select step's scan multiplies the longest projection it has measured to take the need of its later viewports ("A scan's need from what it measured" below) | `1500` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value of another type is
@@ -2736,6 +2737,31 @@ the coordinator's rulings of 12-06).
   going back.
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
   member before going back below 0.12.141.
+
+## A scan's need from what it measured (SCAN-MEASURED, the release after 0.12.167)
+
+`execution.scan.measured_margin_milli`, in the file the `execution` section's member
+`scan.measured_margin_milli` (`actingd-config` revision 51,
+[component-interfaces.md](component-interfaces.md)): the margin, in thousandths, by which a select
+step's scan multiplies the longest candidate projection it has measured to take the need it
+checks each later viewport against, where that is less than the layout's declared need
+([business-identity-consensus.md](business-identity-consensus.md), the select step's budget).
+
+```json
+{"execution": {"scan": {"measured_margin_milli": 2000}}}
+```
+
+- **The key** is a row of the key table (`execution::ROWS`, `SCAN_MEASURED_MARGIN_MILLI`):
+  integer `1000..=5000`, default `1500` from the defaults file, settable, host-wide only (no
+  per-instance form), console tier `hidden`. A value outside the range is `config_value_invalid`
+  (`out_of_range`, with `range_min` and `range_max`), another type `wrong_type`, at a start, in
+  check-config and in an instruction. `config.parameters.execution` records its row.
+- **When it takes effect.** The host hands it to the kernel with each step's pacing, so an
+  instruction takes effect at the next step. The first viewport a scan reads, a single-frame
+  select, its confirmation and a list reading are checked against the declared need whatever it
+  says; admission is unchanged.
+- **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
+  member before going back below this release.
 
 ## External runners (Workflow #501 S2, since 0.12.165)
 

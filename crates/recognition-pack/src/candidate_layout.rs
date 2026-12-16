@@ -35,11 +35,11 @@ use crate::{
     OcrLocateBlocks, OcrLocateLineMerge, OcrPreprocess, OcrPreprocessEvidence, OcrProviderBlocks,
     OcrSharedReadEvidence, OcrTarget, PackCoordinateSpace, PackPoint, PackRect, PackRegion,
     RecognitionEvaluator, RecognitionPack, RecognitionPackError, RecognitionPackErrorCode,
-    RecognitionPackResult, RecognitionTarget, SCHEMA_0_7, SceneEvaluation, TargetEvaluation,
-    TargetKind, TemplateEvaluation, UnsupportedRecognitionTarget, ValueTestPart, ocr_verdict,
-    primitive_error, provider_error, provider_region, rect_is_within, reject_unknown_fields,
-    target_region, template_message, validate_ocr_result, validate_rect_shape,
-    validate_region_within_coordinate_space,
+    RecognitionPackResult, RecognitionTarget, SCHEMA_0_7, SampleTimeRefusal, SceneEvaluation,
+    TargetEvaluation, TargetKind, TemplateEvaluation, UnsupportedRecognitionTarget, ValueTestPart,
+    ocr_verdict, primitive_error, provider_error, provider_region, rect_is_within,
+    reject_unknown_fields, target_region, template_message, validate_ocr_result,
+    validate_rect_shape, validate_region_within_coordinate_space,
 };
 use actingcommand_contract::ResourceDeclarationReason;
 use actingcommand_contract::candidate_projection::{
@@ -826,6 +826,17 @@ impl CandidateProjectionFailure {
     pub fn cause(&self) -> Option<&RecognitionPackError> {
         self.cause.as_deref()
     }
+
+    /// SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget): when
+    /// the projection ended because a read's time gate refused it before it started, which of the
+    /// two refusals ([`RecognitionPackError::sample_time_refusal`] of its cause). Such a failure
+    /// keeps [`CANDIDATE_FEATURE_FAILED`] here; the select step's caller reports it by its time
+    /// codes. `None` for every other failure.
+    pub fn sample_time_refusal(&self) -> Option<SampleTimeRefusal> {
+        self.cause
+            .as_deref()
+            .and_then(RecognitionPackError::sample_time_refusal)
+    }
 }
 
 impl From<CandidateProjectionError> for CandidateProjectionFailure {
@@ -1594,12 +1605,13 @@ impl SceneEvaluation<'_> {
         target_id: &str,
         suppress_iou_milli: u16,
     ) -> RecognitionPackResult<TargetSearch> {
-        if self
+        if let Some(refusal) = self
             .sample_deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+            .and_then(|deadline| SampleTimeRefusal::passed(deadline, Instant::now()))
         {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample deadline exceeded before target evaluation",
+                refusal,
             ));
         }
         let evaluator: &RecognitionEvaluator = &self.evaluator;
@@ -1801,13 +1813,12 @@ impl SceneEvaluation<'_> {
             RecognitionTarget::Ocr(target) => target.timeout_ms,
             _ => 0,
         };
-        if self.sample_deadline.is_some_and(|deadline| {
-            Instant::now() >= deadline
-                || Duration::from_millis(provider_ms)
-                    > deadline.saturating_duration_since(Instant::now())
+        if let Some(refusal) = self.sample_deadline.and_then(|deadline| {
+            SampleTimeRefusal::passed_or_short_of(deadline, Instant::now(), provider_ms)
         }) {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample budget insufficient before backend evaluation",
+                refusal,
             ));
         }
         let placed = sample.target(&placed_target(target, origin)?)?;
@@ -1914,12 +1925,13 @@ impl SceneEvaluation<'_> {
         region: PackRect,
         sample: CandidateSampleVariant,
     ) -> RecognitionPackResult<TargetEvaluation> {
-        if self
+        if let Some(refusal) = self
             .sample_deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+            .and_then(|deadline| SampleTimeRefusal::passed(deadline, Instant::now()))
         {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample deadline exceeded before target evaluation",
+                refusal,
             ));
         }
         self.evaluate_template_in(target_id, region, sample.template_metric)
@@ -1974,12 +1986,13 @@ impl SceneEvaluation<'_> {
         let Some(declared) = self.served_target(shared, target_id)? else {
             return Ok(None);
         };
-        if self
+        if let Some(refusal) = self
             .sample_deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+            .and_then(|deadline| SampleTimeRefusal::passed(deadline, Instant::now()))
         {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample deadline exceeded before target evaluation",
+                refusal,
             ));
         }
         let Some(SharedTarget {
@@ -2112,12 +2125,12 @@ impl SceneEvaluation<'_> {
         served: &str,
         name_boxes: Option<&[PackRect]>,
     ) -> RecognitionPackResult<SharedTextRead> {
-        if self.sample_deadline.is_some_and(|deadline| {
-            Duration::from_millis(shared.timeout_ms)
-                > deadline.saturating_duration_since(Instant::now())
+        if let Some(refusal) = self.sample_deadline.and_then(|deadline| {
+            SampleTimeRefusal::short_of(deadline, Instant::now(), shared.timeout_ms)
         }) {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample budget insufficient before backend evaluation",
+                refusal,
             ));
         }
         let provider = self.evaluator.vision_provider.as_ref().ok_or_else(|| {

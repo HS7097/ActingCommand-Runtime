@@ -5770,3 +5770,20 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_ocr_between::between_a_field_whose_anchors_close_in_under_a_negative_room_is_too_narrow",
 ]
 incident = []
+
+# SCAN-MEASURED (the release after 0.12.167; contracts/business-identity-consensus.md, the select step's budget; contracts/selection-graph.md, the scan's deadline; contracts/runtime-config.md, "A scan's need from what it measured"; contracts/component-interfaces.md, the actingd-config row of revision 51): a select step's scan checks the first viewport it reads against its layout's declared need and every later one against the smaller of that and the longest projection it measured times execution.scan.measured_margin_milli, a refusal by the measured need carrying required_measured; the recognition pack's own time check before a recognition is reported by the sampling's codes. Over K-b's list of ten cards (declared need 32 000 ms, each projection measuring 4 000 ms on the device's clock): checked against the declared need at every viewport, the scan within 40 000 ms is refused at its third viewport after two advances, and with the default margin 1500 it reads to the end, selects the last card and taps it (t1); within max_ms equal to the declared need the first viewport is refused with the declared need and no mark, nothing sent (t2); within 36 000 ms the margin 1500 reaches the card and the margin 5000 is refused with the measured 20 000 ms and its mark after four advances (t3); with a name read of 1 000 ms (declared need 16 000 ms) the margin 5000 is refused with the declared need and no mark (t4). On a one-slot count layout projected at a step's start: the pack's check short of the count read's 20 000 ms is candidate_sample_budget_insufficient with that limit and what the device's clock has left (t5), past its deadline candidate_sample_deadline_exceeded (t6), and a read that fails is still candidate_feature_failed (t7). The key execution.scan.measured_margin_milli is 1500 from the defaults file, another value is read from the file and set by an instruction, and a value out of 1000..=5000 or of another type is refused in the file, in a manifest's value and in an instruction.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_scan_measured::scan_measured_a_fast_scan_with_a_large_declared_need_reaches_its_card",
+    "actingcommand-execution-kernel::lib::contained_task::gate_scan_measured::scan_measured_the_first_viewport_is_checked_against_the_declared_need",
+    "actingcommand-execution-kernel::lib::contained_task::gate_scan_measured::scan_measured_the_margin_takes_the_need_of_later_viewports",
+    "actingcommand-execution-kernel::lib::contained_task::gate_scan_measured::scan_measured_a_measured_need_above_the_declared_one_takes_the_declared_one",
+    "actingcommand-execution-kernel::lib::contained_task::gate_scan_measured::scan_measured_the_packs_own_check_short_of_a_reads_limit_is_the_budget_code",
+    "actingcommand-execution-kernel::lib::contained_task::gate_scan_measured::scan_measured_the_packs_own_check_past_the_deadline_is_the_deadline_code",
+    "actingcommand-execution-kernel::lib::contained_task::gate_scan_measured::scan_measured_a_read_that_fails_keeps_the_feature_failure_code",
+    "actingcommand-runtime-config::lib::gate_scan_measured::scan_measured_the_margin_defaults_to_1500_from_the_defaults_file",
+    "actingcommand-runtime-config::lib::gate_scan_measured::scan_measured_another_margin_is_read_from_the_file_and_set_by_an_instruction",
+    "actingcommand-runtime-config::lib::gate_scan_measured::scan_measured_a_margin_out_of_its_range_or_of_another_type_is_refused",
+]
+incident = []

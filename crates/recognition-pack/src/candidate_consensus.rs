@@ -4,8 +4,8 @@
 
 use crate::{
     CandidateFeatureValue, PackRect, PackRegion, RecognitionEvaluator, RecognitionMatchMetric,
-    RecognitionPackError, RecognitionPackResult, RecognitionTarget, SceneEvaluation,
-    TargetEvaluation, TemplateRelativeRegion,
+    RecognitionPackError, RecognitionPackResult, RecognitionTarget, SampleTimeRefusal,
+    SceneEvaluation, TargetEvaluation, TemplateRelativeRegion,
 };
 use actingcommand_contract::candidate_projection::{CandidateFeature, CandidateUnknownReason};
 use serde::{Deserialize, Serialize};
@@ -347,13 +347,12 @@ impl SceneEvaluation<'_> {
             RecognitionTarget::Ocr(target) => target.timeout_ms,
             _ => 0,
         };
-        if self.sample_deadline.is_some_and(|deadline| {
-            std::time::Instant::now() >= deadline
-                || std::time::Duration::from_millis(provider_ms)
-                    > deadline.saturating_duration_since(std::time::Instant::now())
+        if let Some(refusal) = self.sample_deadline.and_then(|deadline| {
+            SampleTimeRefusal::passed_or_short_of(deadline, std::time::Instant::now(), provider_ms)
         }) {
-            return Err(RecognitionPackError::fatal(
+            return Err(RecognitionPackError::refused_in_time(
                 "recognition sample budget insufficient before backend evaluation",
+                refusal,
             ));
         }
         let target = sample.target(self.evaluator().target(target_id)?)?;

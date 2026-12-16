@@ -568,6 +568,9 @@
     },
     "smoothed_retry": {
       "enabled": false
+    },
+    "scan": {
+      "measured_margin_milli": 1500
     }
   },
   "idle": {
