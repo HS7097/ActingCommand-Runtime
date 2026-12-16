@@ -9,6 +9,41 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.169
+
+预发布。`actingd-config` 升到修订 51，`runtime-client` 升到修订 28，别的接口不变。
+
+### 装之前要知道的
+
+- **扫描的时间门默认就按实测走。** 缺省文件里新键 `execution.scan.measured_margin_milli` 是 `1500`，所以装上以后不用改配置，select 步扫描读到的第二屏起就按实测的耗时判，不再一律按布局声明的最坏耗时判（见「新增」第二条）。准入照旧按声明的耗时判。
+- **回到 0.12.169 以前的版本之前先改配置。** 更早的 Runtime 不认这一版的新写法，配置文件里写了就拒绝启动：要先删掉 `execution.scan.measured_margin_milli`，删掉 `device_access` 是 `proxy` 的外部程序，删掉所有外部程序的 `capture_interval_ms`。
+- **带期限的暂停这一版只是 Runtime 能接。** 这一版里还没有任何调用方会挂出带期限的暂停，挂它的 Lab 操作在后面的版本里。只要没有带期限的暂停立着，暂停和状态的请求、回答都和上一版一样。
+- **旧工具和带期限的暂停。** 只认到 `runtime-client` 27 的读者（留在旁边的旧版 Lab、旧版救援模块或安装程序）读到带期限的状态会整个解不开；有带期限的暂停立着时，先别拿旧工具连这一版的 Runtime。控制台的连接收不到期限这个成员，所以控制台照旧能读状态。这一版的安装程序在有带期限的暂停立着时，拒绝装 Runtime 声明 `runtime-client` 低于 28 的版本；更早的 Runtime 自己读到这种暂停，会把期限丢掉、当成一直暂停到有人恢复。
+
+### 新增
+
+- **工具的暂停可以带期限，到点自己结束**（`runtime-client` 28）。
+  - **请求和状态。** `PauseScheduling` 多了可选的 `expires_at_unix_ms`（Runtime 时钟上的时刻）。只有工具对一个应用的暂停（`pause_mode` `quiet_or_lift`）能带：全局暂停带它被拒（`invalid_scheduling_pause_expiry_scope`），人的暂停（`stand`，不写模式也算）带它被拒（`invalid_scheduling_pause_expiry_mode`），期限离 Runtime 收到请求那一刻不足一分钟或超过一天被拒（`invalid_scheduling_pause_expiry`，带 `due_at_unix_ms`、`window_start_unix_ms`、`window_end_unix_ms`）。下限从 Runtime 收到请求算起，客户端要给路上留余量。期限只设一次，不能续。状态里应用的 `pause` 多了 `expires_at_unix_ms`，只在有期限的暂停上出现；Lab 的 `status` 行照样带它，从控制台起的 Lab 进程（`--via ui`）打印的不带。
+  - **到期怎么结束。** 租约巡检每 50 毫秒看一次，期限到了就解除；屏蔽时段盖着这个应用时等屏蔽过去。还没交还设备的暂停直接解除、不重连，挂它的请求答 **Completed**，原因 `scheduling_pause_expired`；已经交还（`released`）的暂停，等这台设备上没有别人在用或在等时，由 Runtime 自己排一个认领解除并重连应用，重连失败不再试，应用照旧不可用到自检通过。每次解除写一条 `scheduling_pause_expired`（`pause_reason`、`due_at_unix_ms`、`pause_stage`）。重启时期限已过的暂停不恢复，写同一条记录，标准输出也有一行；期限还没到的连期限一起恢复。解除失败（不致命的）在日志里说一次，这个暂停隔 10 秒再试，别的暂停不受影响。
+  - **谁能顶替、谁被拒。** 只有人的暂停能顶替带期限的暂停：人的暂停照常成立、不带期限，记一条 `scheduling_pause_displaced`，被顶替的那个请求答 **Completed**、原因同名，什么都不解除。工具的暂停（带不带期限都算）碰上带期限的暂停被拒：`scheduling_pause_held_until_deadline`，带着那个暂停的 `pause_reason` 和 `due_at_unix_ms`。被顶替或到期以后，暂停的各阶段找不到交代时，那个请求以 `scheduling_pause_ended_unnoted` 失败，Runtime 照常运行。
+  - **Lab 的操作碰上别人的带期限暂停。** 借用（不解除、期限不变）：正式关闭 `down`；装新版或回退到 Runtime 声明 `runtime-client` 28 及以上的版本；会重启 Runtime 的配置提交（`instance add`、改应用的设备）。被拒：装新版或回退到声明低于 28 的版本、热放置（只看绑到这个包的游戏的应用）、`instance remove`（只看要删的那个应用）、录制开始 `record start`。被拒的操作在暂停或记录任何东西以前就结束：救援模块里是 `runtime_stop_failed`，逐个应用列出原因 `scheduling_pause_held_until_deadline`；录制开始直接以这个码失败。期限过了，或者有人先暂停了那个应用以后，再做一次就行。
+- **扫描翻页的时间门按实测**（`actingd-config` 51）。新键 `execution.scan.measured_margin_milli`（整数 1000 到 5000，缺省 1500；运行中可设，下一步生效；只有全机一份，没有按应用的写法）。select 步扫描时，第一屏照旧按布局声明的最坏耗时判；之后读的每一屏（覆盖、回卷、返回和确认的那一帧都算）改按「声明的耗时」和「这一趟已经实测到的最长一次候选投影乘这个系数（千分之几）」两者中较小的判。这样，后面的屏因为按声明的最坏耗时算、剩下的时间不够而被拒的 `candidate_sample_budget_insufficient` 从此少了；按实测耗时被拒时，结果里多一个成员 `required_measured`。步的截止时间不动；准入、单帧 select 和它的确认、列表读数照旧按声明的耗时判。一个布局的名字全靠一次共用的读字服务时，这一条没有收益：那次读字照旧拿自己的上限和剩下的时间比。Lab 对着保存的帧做的事（扫描的试跑和回放、录制的试跑）照旧按声明的耗时判。
+- **外部程序可以用代理形态运行**（`actingd-config` 51）。没有登记外部程序的机器上，这一版在这方面什么都不变。
+  - **登记。** `external_runners` 里一个程序的 `device_access` 多了 `proxy` 这个词，还多了可选的 `capture_interval_ms`：代理形态下两帧之间最短隔多久，200 到 10000 毫秒，缺省 1000（`lent` 形态不经 Runtime 取帧，这个值不起作用）。写别的词照旧是 `device_access_unknown`，超出范围是 `out_of_range`。
+  - **怎么跑。** 代理形态下外部程序不碰设备：握手只有前两步，不关设备的会话、不借出设备；程序要的每一帧、每一次输入都由这一趟运行用自己的取帧和输入替它做，一次一个，先过运行的停手、截止、暂停、应用的隔离和钥匙这几道门。取帧比 `capture_interval_ms` 早就等到间隔够了再答，不拒绝；答的是设备原样的帧，算这一趟运行的证据。输入必须点名上一次交给程序的那一帧、落在帧内，按设备像素原样发；点名别的帧就结束这一步（`external_proxy_input_frame_stale`）。只在模拟器上服务：在声明为手机的应用上，运行的任何一层开始以前就被拒（`external_proxy_backend_unsupported`）；步参数 `{adb_path}`、`{device_address}` 被拒（`external_run_argument_refused`）。
+  - **停手、超时。** 等程序的时候至少每 25 毫秒看一次运行的停手和这一步的上限；一到，就不再读也不再服务，结束整个进程树（关掉它的标准输入），之后不会再发任何输入。程序不收 Runtime 的回答（`refused` 以外的）时也不再服务：2 秒内程序自己退出就按它的退出码结束这一步，还在跑就以 `external_run_wait_failed`（`external_run_stage` `write`）结束。
+  - **账本里多了什么。** 这一步的 `StepStarted` 标记 `device_access` `proxy`；结果 `external_result` 多了 `proxy` `{captures, inputs}`（交给程序的帧数和替它发的输入数，应用动作不算输入）；程序的请求留下的每条 `capture.requested`、`application.intent` 都带 `source_step_action_id` 点名这一步。答 `unsupported` 的请求在这一步末尾记一条警告 `external_proxy_request_unsupported` 计数。替程序发过输入或做过应用动作的一步，结束时丢掉应用的页面事实；只取过帧的一步保留。
+
+### 接口
+
+`actingd-config` [5, 51]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 28]、`package` [3, 48]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+- **带期限的暂停：** `invalid_scheduling_pause_expiry_scope`、`invalid_scheduling_pause_expiry_mode`、`invalid_scheduling_pause_expiry`（被拒的暂停请求的回答）；`scheduling_pause_held_until_deadline`（被拒的暂停请求的回答；救援模块 `runtime_stop_failed` 里逐个应用的原因；录制开始失败的码）；`scheduling_pause_expired`（账本记录；到期结束的暂停请求的回答原因；启动时标准输出的一行）；`scheduling_pause_displaced`（账本记录；被顶替的暂停请求的回答原因）；`scheduling_pause_ended_unnoted`（暂停请求失败的回答）。
+- **扫描的时间门：** 没有新码；按实测被拒的照旧是 `candidate_sample_budget_insufficient`，结果里多一个成员 `required_measured`。
+- **外部程序的代理形态：** `external_proxy_backend_unsupported`（运行在任何一层开始以前就结束的原因）；`external_proxy_input_frame_stale`（这一步结束、运行失败的原因）。
+
 ## v0.12.168
 
 预发布。`actingd-config` 升到修订 50，别的接口不变。**这一版起发布包里没有 `actingctl.exe` 和第一代 MCP 入口**：还在用它们的脚本和客户端要先换，见下面第一条。
