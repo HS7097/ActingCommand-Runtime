@@ -352,10 +352,11 @@ the Lab's MCP server:
   without one is read by the form of its serial alone: `tcp` for a network serial,
   `<host>:<port>` (an IPv4 address, a host name or an IPv6 address in brackets, and a decimal
   port), or one holding adb's wireless-debugging service (`._adb-tls-connect._tcp`,
-  `._adb-tls-pairing._tcp`), and for a local emulator's console serial, `emulator-<digits>`;
-  `usb` for any other serial. The handle follows: a phone on USB is `usb:<transport_id>` on every
-  system. Until Workflow #515 a row without the segment was `tcp`, so on Windows a phone plugged
-  in by USB was `tcp:<transport_id>` and no handset could be bound to it.
+  `._adb-tls-pairing._tcp`, or the older discovery's `._adb._tcp`), and for a local emulator's
+  console serial, `emulator-<digits>`; `usb` for any other serial. The handle follows: a phone on
+  USB is `usb:<transport_id>` on every system. Until Workflow #515 a row without the segment was
+  `tcp`, so on Windows a phone plugged in by USB was `tcp:<transport_id>` and no handset could be
+  bound to it.
 - **`bind`** checks that the selected configuration has the alias as a handset (`instance_unknown`
   with `instance_selector` when it has no such instance, `device_kind_unsupported` with `alias`
   when the instance is not a handset; actingd reports a handset's broken fields as

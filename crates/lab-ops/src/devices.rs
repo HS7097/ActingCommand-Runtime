@@ -156,8 +156,13 @@ const STATE_DEVICE: &str = "device";
 const USB: &str = "usb";
 const TCP: &str = "tcp";
 /// Workflow #515 DEVICE-ROW: the services adb's wireless debugging names a device by in its serial
-/// (a paired device's connection, and its pairing): a row whose serial holds one is `tcp`.
-const WIRELESS_SERVICES: [&str; 2] = ["._adb-tls-connect._tcp", "._adb-tls-pairing._tcp"];
+/// (a paired device's connection, its pairing, and the older discovery's service): a row whose
+/// serial holds one is `tcp`.
+const WIRELESS_SERVICES: [&str; 3] = [
+    "._adb-tls-connect._tcp",
+    "._adb-tls-pairing._tcp",
+    "._adb._tcp",
+];
 /// Workflow #515 DEVICE-ROW: the serial adb gives a local emulator it found by its console port,
 /// `emulator-<digits>`, before its digits.
 const EMULATOR_CONSOLE_PREFIX: &str = "emulator-";
@@ -2826,6 +2831,7 @@ mod tests {
             // adb's wireless-debugging services.
             ("adb-NEUTRAL02-AbCdEf._adb-tls-connect._tcp", false, TCP),
             ("adb-NEUTRAL02-AbCdEf._adb-tls-pairing._tcp", false, TCP),
+            ("adb-NEUTRALSERIAL01._adb._tcp", false, TCP),
             // A local emulator's console.
             ("emulator-5554", false, TCP),
             // A `usb:` word makes the row usb whatever its serial, as before.
