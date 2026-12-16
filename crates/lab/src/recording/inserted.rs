@@ -99,6 +99,9 @@ fn other_members(request: &MarkRequest) -> Vec<&'static str> {
         // #506 T3: and so does a loop, or giving one up.
         ("loop", request.step_loop.is_some()),
         ("remove_loop", request.remove_loop),
+        // LINEAR-AGAIN: and so does an again, or giving one up.
+        ("again", request.again.is_some()),
+        ("remove_again", request.remove_again),
         (
             "remove_inserted",
             request.optional_after.is_some() && request.remove_inserted.is_some(),
@@ -263,6 +266,9 @@ fn members_beside_insert_before(request: &MarkRequest) -> Vec<&'static str> {
         // #506 T3: a loop, or giving one up, stands alone.
         ("loop", request.step_loop.is_some()),
         ("remove_loop", request.remove_loop),
+        // LINEAR-AGAIN: and so does an again, or giving one up.
+        ("again", request.again.is_some()),
+        ("remove_again", request.remove_again),
     ]
     .into_iter()
     .filter(|(_, present)| *present)

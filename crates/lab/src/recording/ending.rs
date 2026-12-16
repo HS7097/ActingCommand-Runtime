@@ -100,6 +100,9 @@ fn other_members(request: &MarkRequest) -> Vec<&'static str> {
         // #506 T3: nor a loop, or giving one up.
         ("loop", request.step_loop.is_some()),
         ("remove_loop", request.remove_loop),
+        // LINEAR-AGAIN: nor an again, or giving one up.
+        ("again", request.again.is_some()),
+        ("remove_again", request.remove_again),
         (
             "remove_ending",
             request.ending.is_some() && request.remove_ending.is_some(),

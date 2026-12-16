@@ -399,6 +399,10 @@ mod gate_500_seek;
 // sent, the pins of a look that failed, the image's halving and the look folder's bound.
 #[path = "gate_517_look.rs"]
 mod gate_517_look;
+// #517 SHEET: `look` with `--frames` or `--every-ms`: its pace, its values, its layout, the times
+// written in its cells, its halving, its answer and a frame that failed.
+#[path = "gate_517_sheet.rs"]
+mod gate_517_sheet;
 // The drag within a sought page: the revision table counts a seek's `within_page` as `package` 42,
 // in a pack of either mode, and nothing else so.
 #[path = "gate_seek_within.rs"]

@@ -23,6 +23,9 @@ use std::time::{Duration, Instant, SystemTime};
 use super::*;
 use crate::flag_args::reads::{FlagReads, ReadPart};
 
+// #517 BRIEF: `observe --capture --brief`, the page, its taps in device pixels and the text read,
+// in one short line.
+mod brief;
 // Workflow #410 item 1: the frame's coordinate system, its preview and the after-action
 // attachment.
 mod frame;
@@ -167,6 +170,8 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
     refuse_unread_flags(&flags, path, &OBSERVE_PATHS)?;
     // Workflow #434 LAB-5B4: it reads no positional; one is refused, not ignored.
     flags.refuse_unread_positionals("observe", &OBSERVE_POSITIONALS)?;
+    // #517 BRIEF: the short line is not given with what shapes or adds to the answer it replaces.
+    brief::refuse_conflicts(global, &flags)?;
     if flags.optional_path("--with-frame").is_some() {
         crate::dry_run_gate::refuse(global, "observe --with-frame", Some("observe"), Value::Null)?;
     }
@@ -626,6 +631,29 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
                 EffectDisposition::NotPerformed,
             ))
             .map_err(|error| CliError::device(error.to_string()))?;
+        // #517 BRIEF: the short line in place of the answer; the Lab pin of every frame the
+        // observation took released first, each pin kept a warning of the line.
+        if flags.bool(brief::BRIEF_FLAG) {
+            let state_root = runtime_state_root();
+            let warnings = brief::release_frame_pins(
+                brief::frame_pins(
+                    &session,
+                    verified.receipt().request_id(),
+                    observed.frame.artifact().frame_id().copied(),
+                ),
+                |target| match &state_root {
+                    Ok(root) => runtime_capture_backend::release_lab_pin_on(root, Ok(target)),
+                    Err(error) => Err(format!("no Runtime to release it: {}", error.message)),
+                },
+            );
+            return brief::answer(brief::BriefSource {
+                instance: &instance,
+                projection: &observed.projection,
+                device: (observed.frame.width(), observed.frame.height()),
+                sequence: observed.projection_sequence,
+                warnings,
+            });
+        }
         let recorded = match &record_lock {
             Some(lock) => Some(record_attach_frame(
                 lock,
@@ -1869,8 +1897,9 @@ const LAB2_EVERY_PATH_READS: [&str; 4] = ["--instance", "--fields", "--pretty", 
 /// (read with `FlagArgs::bool`); a verb's paths read some of them. Workflow #434 LAB-5B4: nor do
 /// they take one from the next word, but `true` or `false` (`FlagArgs::parse_switches`); the
 /// register reads them (`cli_module::own_flags`). Workflow #428 LAB-OCR-DL: the switch that raises
-/// the OCR inference deadline, which only the `--scene` paths read.
-pub(crate) const LAB2_SWITCHES: [&str; 9] = [
+/// the OCR inference deadline, which only the `--scene` paths read. #517 BRIEF: the short line of
+/// `observe --capture`, which only that path reads.
+pub(crate) const LAB2_SWITCHES: [&str; 10] = [
     "--capture",
     "--dry-run",
     "--allow-destructive",
@@ -1880,6 +1909,7 @@ pub(crate) const LAB2_SWITCHES: [&str; 9] = [
     "--pretty",
     "--verbose",
     super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
+    brief::BRIEF_FLAG,
 ];
 
 /// Workflow #434 LAB-5B4: the positionals each of the four verbs reads (as
@@ -1930,6 +1960,7 @@ const OBSERVE_SCENE: Lab2Path = Lab2Path {
     ],
     repeats: &["--scene"],
 };
+/// #517 BRIEF: with `--brief`, the short line (`brief`).
 const OBSERVE_CAPTURE: Lab2Path = Lab2Path {
     name: "observe --capture",
     reads: &[
@@ -1941,6 +1972,7 @@ const OBSERVE_CAPTURE: Lab2Path = Lab2Path {
         "--with-frame",
         "--preview",
         "--record",
+        brief::BRIEF_FLAG,
     ],
     repeats: &[],
 };
@@ -2927,6 +2959,7 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--pretty",
                 "--record (with --capture: store the frame in the active recording)",
                 "--preview (write a JPEG preview of the frame, long edge at most 1024)",
+                "--brief (with --capture: the page, its taps in device pixels and the text read, in one line of at most 2048 bytes)",
                 "--test-capture-delay-ms <ms> (test-only scene delay)",
             ],
             output_fields: &[
@@ -3154,6 +3187,10 @@ fn lab2_command_contracts() -> Vec<Lab2CommandContract> {
                 "--continue <id>",
                 "--loop-reads <id>,...",
                 "--remove-loop",
+                "--again-first <a> --again-last <b> --again-at-most <2..10> --again-settle-ms \
+                 <0..60000>",
+                "--again-frame <png>",
+                "--remove-again",
                 "--remove-inserted <n>",
                 "--box <recognize|press>=x1,y1:x2,y2",
                 "--fold-scan <b> --fold-first <a>",

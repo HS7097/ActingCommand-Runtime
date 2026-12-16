@@ -19,6 +19,9 @@
 //   `do --capture --dry-run` under a rule measured on the safe area is refused the same way
 //   (`safe_area_unavailable`). Once the instruction is cleared the same instance answers as before:
 //   the plan is made, the route is pressed once and arrives, the wait arrives, each on the base.
+// - #517 BRIEF (its own gate row):
+//   `brief_517_a_real_observation_releases_as_many_lab_pins_as_it_took` runs a real `observe
+//   --capture --brief` on the same fixture and counts the Lab pins the ledger recorded and released.
 // A Runtime host runs in the test over one fake instance whose frames of the test's size are one
 // colour, the entry page's until a tap and page A's after it, with the capture's number in the
 // last pixel, far from every target. The instance's rule is set and cleared by an instruction, as
@@ -649,5 +652,69 @@ fn da2b_c1b_wait_on_a_translation_is_refused_and_arrives_once_the_rule_is_cleare
     assert_eq!(waited["page"], ENTRY_PAGE, "{waited}");
     assert_eq!(waited["frame_coordinates"], base_statement(), "{waited}");
     assert_eq!(live.screen.taps(), 0, "{waited}");
+    live.close();
+}
+
+/// #517 BRIEF (the coordinator's ruling of 12-16, point 2; `contracts/contained-page-observation.md`,
+/// "The brief"): a real `observe --capture --brief` (`ObserveContainedPage` through the Runtime
+/// host over this file's fake instance, 1334x750 with no rule, a pure scale to the base) answers
+/// the short line of the entry page with no warning, and every Lab pin its debug session recorded
+/// in the ledger is released: as many `artifact.pin_released` as `artifact.pin_recorded`, every
+/// pin of the one session. Nothing is pressed.
+#[test]
+fn brief_517_a_real_observation_releases_as_many_lab_pins_as_it_took() {
+    use actingcommand_contract::{EventQuery, EventType, ProjectionProfile};
+
+    let live = Live::new((1334, 750));
+    let package = live.package();
+    live.screen.reset();
+    let line = [
+        "--json",
+        "--instance",
+        ALIAS,
+        "observe",
+        "--capture",
+        "--brief",
+        "--zip",
+        package.as_str(),
+    ];
+    let answer = data(&run_cli(line, true), "observe --capture --brief");
+    assert_eq!(answer["page"], ENTRY_PAGE, "{answer}");
+    assert_eq!(answer["matched"], true, "{answer}");
+    assert_eq!(answer["frame"], json!([1334, 750]), "{answer}");
+    assert_eq!(answer["truncated"], false, "{answer}");
+    assert_eq!(answer["warnings"], json!([]), "each pin released: {answer}");
+    assert!(answer["tap"].is_array(), "{answer}");
+    assert_eq!(live.screen.taps(), 0, "{answer}");
+
+    let reader =
+        RuntimeClient::connect(lab_client_config(live.runtime.path())).expect("a ledger reader");
+    let records = |event_type: EventType| {
+        reader
+            .query_events(
+                EventQuery {
+                    event_type: Some(event_type),
+                    ..EventQuery::default()
+                },
+                ProjectionProfile::Forensic,
+            )
+            .expect("ledger records")
+    };
+    let pinned = records(EventType::ArtifactPinRecorded);
+    let released = records(EventType::ArtifactPinReleased);
+    assert!(!pinned.is_empty(), "the observation's frames were pinned");
+    let session = pinned[0].links.correlation_id();
+    assert!(
+        pinned
+            .iter()
+            .all(|pin| pin.links.correlation_id() == session),
+        "the pins of the one observation: {pinned:?}"
+    );
+    assert_eq!(
+        released.len(),
+        pinned.len(),
+        "as many pins released as recorded: {pinned:?} {released:?}"
+    );
+    drop(reader);
     live.close();
 }

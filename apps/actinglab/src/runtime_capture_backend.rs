@@ -2,9 +2,9 @@
 
 use actingcommand_artifact_store::read_projected_verified;
 use actingcommand_contract::{
-    CaptureSequenceSpec, EventQuery, EventType, InputFrameReference, LabPinReleaseTarget,
-    ProjectedEvent, ProjectionProfile, ReadonlyObservation, RuntimeCaptureBackend, RuntimeResult,
-    TerminalEvent,
+    ArtifactKind, CaptureSequenceSpec, EventQuery, EventType, FrameId, InputFrameReference,
+    LabPinReleaseTarget, ProjectedEvent, ProjectionProfile, ReadonlyObservation, RequestId,
+    RuntimeCaptureBackend, RuntimeResult, TerminalEvent,
 };
 use actingcommand_device::{
     CaptureBackend, CaptureBackendAttempt, CaptureBackendChoice, CaptureBackendName, DeviceError,
@@ -226,6 +226,73 @@ pub(super) fn lab_pin_target(
             event_id: pin.event_id,
         },
     })
+}
+
+/// #517 BRIEF: the Lab pins of every frame the request `request_id` took (an `observe --capture`'s
+/// `ObserveContainedPage`: the frames of its target consensus, of its candidate layout series and
+/// its current frame), each as `ReleaseLabPin` names it, in the form of [`lab_pin_target`].
+/// `events` hold the request's records (`QueryEvents` of its correlation or of the request): each
+/// `artifact.pin_recorded` of the request is one frame's pin, its artifact the frame's own as the
+/// request's `artifact.verified` of that frame names it, one exactly; why it is not known, else.
+/// `current` is the frame the request answered: when no pin of the request is of it, why is
+/// answered in its place too.
+pub(super) fn request_lab_pins(
+    request_id: RequestId,
+    current: Option<FrameId>,
+    events: &[ProjectedEvent],
+) -> Vec<LabPinTarget> {
+    let of_request = |event: &&ProjectedEvent| event.links.request_id() == Some(&request_id);
+    let mut targets = Vec::new();
+    let mut current_pinned = current.is_none();
+    for pin in events
+        .iter()
+        .filter(of_request)
+        .filter(|event| event.event_type == EventType::ArtifactPinRecorded)
+    {
+        let Some(frame_id) = pin.links.frame_id() else {
+            targets.push(Err("a pin of the observation names no frame".to_owned()));
+            continue;
+        };
+        current_pinned |= current.as_ref() == Some(frame_id);
+        let mut artifacts = Vec::new();
+        for verified in events
+            .iter()
+            .filter(of_request)
+            .filter(|event| event.event_type == EventType::ArtifactVerified)
+        {
+            for artifact in &verified.artifacts {
+                let frame = artifact
+                    .frame_id
+                    .as_ref()
+                    .or_else(|| verified.links.frame_id());
+                if artifact.kind == ArtifactKind::CaptureFrame
+                    && frame == Some(frame_id)
+                    && !artifacts.contains(&artifact.artifact_id)
+                {
+                    artifacts.push(artifact.artifact_id);
+                }
+            }
+        }
+        targets.push(match artifacts.as_slice() {
+            [artifact_id] => Ok(LabPinReleaseTarget {
+                artifact_id: *artifact_id,
+                pin: TerminalEvent {
+                    sequence: pin.sequence,
+                    event_id: pin.event_id,
+                },
+            }),
+            other => Err(format!(
+                "the observation's records name {} artifacts of a pinned frame, not one",
+                other.len()
+            )),
+        });
+    }
+    if !current_pinned {
+        targets.push(Err(
+            "the observation's records hold no pin of its frame".to_owned()
+        ));
+    }
+    targets
 }
 
 /// #517 LOOK: releases the Lab pin `target` names through a debug session of `client`
@@ -766,6 +833,102 @@ mod tests {
         assert_eq!(pinned.len(), 4, "one Lab pin per capture: {pinned:?}");
         assert_eq!(released.len(), 4, "every pin released: {released:?}");
         drop(reader);
+        host.close().expect("close Runtime host");
+    }
+
+    /// #517 BRIEF (the work order's test "as many pins released as frames taken"): the Lab pins of
+    /// every frame one request took are found in the request's records and each is released
+    /// through the Runtime. A sealed Runtime host takes three frames in one request
+    /// (`CaptureSequence`, as an observation takes the frames of its target consensus in one
+    /// request): `request_lab_pins`, given its last frame, answers three pins, each known and each
+    /// released; given another request's frame, the same three and why that frame has no pin of
+    /// the request beside them. The ledger holds three `artifact.pin_recorded` of the request and
+    /// three `artifact.pin_released`.
+    #[test]
+    fn brief_517_every_frame_one_request_took_has_its_lab_pin_released() {
+        let root = TempDir::new().expect("tempdir");
+        let instance_id = *IdentifierIssuer::new()
+            .expect("identifier issuer")
+            .mint_instance_id()
+            .expect("instance id")
+            .transport();
+        let host = RuntimeHost::start(
+            RuntimeHostConfig::new(root.path(), b"actinglab-runtime-brief-test"),
+            Arc::new(SealedProvider { instance_id }),
+        )
+        .expect("Runtime host");
+        let client =
+            RuntimeClient::connect(crate::lab_client_config(root.path())).expect("connect client");
+        let other = client
+            .observe_readonly("fixture-game-a.s1")
+            .expect("another request's frame");
+        let Some(RuntimeResult::ReadonlyObservationCompleted { observation }) =
+            other.receipt().result()
+        else {
+            panic!("a read-only observation");
+        };
+        let other_frame = observation.artifact().frame_id().copied();
+        let taken = client
+            .capture_sequence(
+                "fixture-game-a.s1",
+                CaptureSequenceSpec::new(3, 0).expect("three frames at once"),
+            )
+            .expect("three frames in one request");
+        let receipt = taken.receipt();
+        let Some(RuntimeResult::CaptureSequenceCompleted { sequence }) = receipt.result() else {
+            panic!("a capture sequence");
+        };
+        assert_eq!(sequence.observations().len(), 3);
+        let last = sequence
+            .observations()
+            .last()
+            .and_then(|frame| frame.artifact().frame_id().copied());
+        let records = client
+            .query_events(
+                EventQuery {
+                    request_id: Some(receipt.request_id()),
+                    ..EventQuery::default()
+                },
+                ProjectionProfile::Forensic,
+            )
+            .expect("the request's records");
+
+        let pins = request_lab_pins(receipt.request_id(), last, &records);
+        assert_eq!(pins.len(), 3, "one pin per frame: {pins:?}");
+        assert!(pins.iter().all(Result::is_ok), "each pin known: {pins:?}");
+        let beside = request_lab_pins(receipt.request_id(), other_frame, &records);
+        assert_eq!(beside.len(), 4, "{beside:?}");
+        assert!(
+            matches!(&beside[3], Err(why) if why == "the observation's records hold no pin of its frame"),
+            "{beside:?}"
+        );
+        for pin in pins {
+            assert_eq!(release_lab_pin_on(root.path(), pin), Ok(()), "released");
+        }
+
+        let records = |event_type: EventType| {
+            client
+                .query_events(
+                    EventQuery {
+                        event_type: Some(event_type),
+                        ..EventQuery::default()
+                    },
+                    ProjectionProfile::Forensic,
+                )
+                .expect("ledger records")
+        };
+        let pinned = records(EventType::ArtifactPinRecorded);
+        assert_eq!(
+            pinned
+                .iter()
+                .filter(|event| event.links.request_id() == Some(&receipt.request_id()))
+                .count(),
+            3,
+            "the request's three pins: {pinned:?}"
+        );
+        let released = records(EventType::ArtifactPinReleased);
+        assert_eq!(released.len(), 3, "each released: {released:?}");
+        drop(client);
         host.close().expect("close Runtime host");
     }
 
