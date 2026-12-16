@@ -11,10 +11,9 @@ repository.workspace = true
 publish = false
 
 [features]
-# The #422 QR-2b gate of actingctl's MCP tests builds a diagnosis whose report never started
-# (`diagnose::SuspensionReport::not_started`); actingctl's dev-dependency turns it on. Workflow
-# #434 LW-1 fix round 1: also `core_ops::handed_refusal` and the parsers' `parse_refusal`, which
-# the walk of actinglab-mcp's `gate_434_lw1` runs; its dev-dependency turns it on.
+# Workflow #434 LW-1 fix round 1: `core_ops::handed_refusal` and the parsers' `parse_refusal`,
+# which the walk of actinglab-mcp's `gate_434_lw1` runs; its dev-dependency turns it on. (Its
+# first reader, the deleted actingctl's #422 QR-2b gate, left with Workflow #434 LAB-7.)
 test-hooks = []
 
 [dependencies]
@@ -40,4 +39,7 @@ sha2 = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+# Workflow #469 F1, held here since Workflow #434 LAB-7: the grouping test of `diagnose` connects
+# a client to `test_support::ScriptedRuntime`.
+actingcommand-runtime-client = { workspace = true, features = ["test-support"] }
 tempfile = "3"

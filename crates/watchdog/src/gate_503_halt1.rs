@@ -277,7 +277,7 @@ fn halt1_after_a_tick_that_could_not_probe_a_hold_or_the_grace_still_forbids_a_s
 // by it and writes its ERROR line; the state keeps no start record and no exhaustion, so the fourth
 // and the fifth tick start again (before this round the fourth was row 7e). At the sixth the method
 // works and the Runtime is started; its start is the one record kept. A start whose process spawned
-// and exited still counts, as before: apps/actingctl/tests/watchdog_process.rs,
+// and exited still counts, as before: the deleted apps/actingctl/tests/watchdog_process.rs,
 // `watchdog_follows_a_live_owner_a_kill_the_budget_a_fatal_and_a_formal_close`, runs three such
 // starts into `watchdog_budget_exhausted`.
 #[test]

@@ -377,7 +377,7 @@ fn instance_record() -> FactRecord {
     }
 }
 
-// The instance answer of `actingctl facts --instance` / MCP `ac_facts`, read without a key
+// The instance answer of the Lab's `facts <instance>` / MCP `ac_facts`, read without a key
 // prefix, as the Lab's `facts` encodes it (`crates/lab-ops`, `facts::read`): `{scope,
 // read_at_unix_ms, snapshot, records_total, records_kept}`, the snapshot the instance's view, here
 // bound to `server_id` and `game_id` as given (both, or neither, as the configuration binds them),

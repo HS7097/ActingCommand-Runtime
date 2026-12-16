@@ -76,7 +76,7 @@
 //! its game before anything else is read; then one run of the installation's `actingd suspended`,
 //! started and bounded as `diagnose` starts it (`SuspensionReport::start` with `diagnose`'s CLI
 //! budget, its report read by `SuspensionReport::document`); and, when that report was read, the
-//! composed bindings as `actingctl packs` reads them. A build without the rescue module refuses
+//! composed bindings as the Lab's `packs` reads them. A build without the rescue module refuses
 //! `--installation` (`package_status_installation_unbuilt`). It writes nothing. Fix round 1
 //! (register §1.451, "Fix round 1"): the rescue module checks the root first; the child is started
 //! next and runs while the journals and the composed bindings are read; the child's outcome
@@ -783,7 +783,7 @@ pub(crate) fn read_installation(
 }
 
 /// Workflow #463 S3-15a: the composed bindings of the installation `location`, each catalog task
-/// id with the package id it runs, as `actingctl packs` reads them (`lab_ops::packs`, its
+/// id with the package id it runs, as the Lab's `packs` reads them (`lab_ops::packs`, its
 /// installation rows' `package_id` and `task_ids`: the procedures `package.<package_id>` the
 /// scheduler workbench composes for the configured instances, by the same composer); its refusal
 /// as the outcome. Fix round 1: and the warnings that reading gave which concern the game `game`

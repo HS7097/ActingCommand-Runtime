@@ -7,7 +7,7 @@
 //! The line names first what woke the driver since the line before (`wakes`: each type of
 //! committed record that raised the host's business notification, and the driver's own wakes,
 //! each with its number), then the cycle's number (`seq`, the fact refresh recorder's count of
-//! evaluated cycles, which `actingctl overview` shows as `cycle_seq`), the kind of its trigger
+//! evaluated cycles, which the Lab's `status` shows as `cycle_seq`), the kind of its trigger
 //! (`triggers`), and the milliseconds of the projection of the cycle's inputs, the evaluation
 //! itself, the clock slots' preview (with the task pairs it read, its calls of `clock_slot_live`
 //! and its reads of the planning-signal store), the observation of the holds for the held records,

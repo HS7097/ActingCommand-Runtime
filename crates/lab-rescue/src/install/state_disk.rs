@@ -10,7 +10,7 @@
 //! `state_disk_low`, a free space that cannot be read `state_disk_unreadable`; nothing is touched
 //! either way. The volume and its free space are read by the Runtime's own capacity sampler,
 //! through the host ([`Host::state_disk_free`]). Not a guard: no `--ack-guard` passes it, and the
-//! rescue module refuses as `actingctl install` does. Nothing here writes anything.
+//! rescue module refuses with it too. Nothing here writes anything.
 
 use super::host::Host;
 use crate::codes::{InstallLocation, InstallRefusal};
