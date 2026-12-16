@@ -966,6 +966,7 @@ fn press_needs_frame(
     let client = RuntimeClient::connect(crate::lab_client_config(state_root))?;
     let status = client.status()?;
     // Workflow #479 IOS-RUN: an iOS handset's touch (`acib_touch`) presses only on a frame too.
+    // Workflow #515 ACIPB-WIRE: and so does an Android handset's through ACIPB (`acipb`).
     Ok(status
         .instances()
         .iter()
@@ -975,6 +976,7 @@ fn press_needs_frame(
             let evidence = profile.evidence(capability).evidence_ref();
             evidence == TouchBackendChoice::NemuIpc.as_str()
                 || evidence == actingcommand_contract::ACIB_TOUCH_BACKEND
+                || evidence == TouchBackendChoice::Acipb.as_str()
         }))
 }
 

@@ -221,3 +221,11 @@ pub(super) fn closing(code: &str) -> String {
         line
     }
 }
+
+/// Workflow #515 ACIPB-WIRE fix round 1: a deadline an hour from now, for a call whose signature
+/// takes one (`CaptureBackend::observe_geometry`). This deadline is never reached: it only meets
+/// the signature, and no result of a test changes with the time. It is read here, outside the gate
+/// files, as the Runtime host's test support reads its clock.
+pub(super) fn unreached_deadline() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(3_600)
+}

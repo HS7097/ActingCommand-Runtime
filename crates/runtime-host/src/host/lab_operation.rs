@@ -2542,6 +2542,7 @@ pub(super) fn capture_backend_name(backend: RuntimeCaptureBackend) -> CaptureBac
         RuntimeCaptureBackend::NemuIpc => CaptureBackendName::NemuIpc,
         RuntimeCaptureBackend::Scrcpy => CaptureBackendName::Scrcpy,
         RuntimeCaptureBackend::AcibScreenCapture => CaptureBackendName::AcibScreenCapture,
+        RuntimeCaptureBackend::Acipb => CaptureBackendName::Acipb,
     }
 }
 

@@ -268,10 +268,13 @@ pub enum InputBridgeTouchProblem {
     /// caller expects: nothing sent.
     BoundOtherUser,
     /// The bound screen's width and height are not the frame's the input rests on: nothing sent.
+    /// Workflow #515 ACIPB-WIRE: nor its rotation, when the frame carries one.
     FrameStale,
     /// A point of the gesture lies outside the frame: no session started.
     PointOutside,
     /// The gesture's plan is not one press, its moves and holds, and one lift: no session started.
+    /// Workflow #515 ACIPB-WIRE: or a gap between two of its frames is not under the session's
+    /// idle time less one second: nothing sent, the session closed.
     PlanUnusable,
     /// A frame was refused, not executed, its word beside (`REJECTED_L3`, a point outside the
     /// screen, among them).

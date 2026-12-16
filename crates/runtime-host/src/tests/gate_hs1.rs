@@ -76,6 +76,8 @@ fn hs1_handset_nemu_refused_kind() {
         ("maatouch", true),
         ("minitouch", true),
         ("nemu_ipc", false),
+        // Workflow #515 ACIPB-WIRE: a handset's alone.
+        ("acipb", true),
     ] {
         assert_eq!(rules.has_touch(touch), has, "a handset's {touch}");
     }
@@ -84,6 +86,7 @@ fn hs1_handset_nemu_refused_kind() {
         ("droidcast_raw", false),
         ("nemu_ipc", false),
         ("scrcpy", true),
+        ("acipb", true),
     ] {
         assert_eq!(rules.has_capture(capture), has, "a handset's {capture}");
     }
@@ -99,9 +102,9 @@ fn hs1_handset_nemu_refused_kind() {
         assert_kind_refused(&refused, CAPTURE_BACKEND, &case);
     }
 
-    // Every pair of backends a handset has passes.
-    for touch in ["adb_shell_input", "maatouch", "minitouch"] {
-        for capture in ["adb", "scrcpy"] {
+    // Every pair of backends a handset has passes (Workflow #515 ACIPB-WIRE: `acipb` beside any).
+    for touch in ["adb_shell_input", "maatouch", "minitouch", "acipb"] {
+        for capture in ["adb", "scrcpy", "acipb"] {
             check(handset(), touch, capture)
                 .unwrap_or_else(|refused| panic!("a handset's {touch} and {capture}: {refused:?}"));
         }
@@ -114,11 +117,20 @@ fn hs1_handset_nemu_refused_kind() {
 #[test]
 fn hs1_emulator_scrcpy_admitted_kind() {
     let rules = crate::backend_kind_rules().emulator;
+    // Workflow #515 ACIPB-WIRE: every backend but `acipb`, a handset's alone.
     for touch in TOUCH_BACKEND_TOKENS {
-        assert!(rules.has_touch(touch), "an emulator's {touch}");
+        assert_eq!(
+            rules.has_touch(touch),
+            *touch != "acipb",
+            "an emulator's {touch}"
+        );
     }
     for capture in CAPTURE_BACKEND_TOKENS {
-        assert!(rules.has_capture(capture), "an emulator's {capture}");
+        assert_eq!(
+            rules.has_capture(capture),
+            *capture != "acipb",
+            "an emulator's {capture}"
+        );
     }
 
     // scrcpy capture on an emulator, whether its entry names no `device` or `kind` `emulator`,
@@ -151,7 +163,10 @@ fn hs1_emulator_scrcpy_admitted_kind() {
 
     // Every touch backend beside Nemu capture, and adb or DroidCast capture beside touch other
     // than Nemu, passes on an emulator.
-    for touch in TOUCH_BACKEND_TOKENS {
+    for touch in TOUCH_BACKEND_TOKENS
+        .iter()
+        .filter(|touch| **touch != "acipb")
+    {
         check(None, touch, "nemu_ipc")
             .unwrap_or_else(|refused| panic!("an emulator's {touch} and nemu_ipc: {refused:?}"));
     }

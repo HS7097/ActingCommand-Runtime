@@ -70,6 +70,10 @@ pub enum CaptureBackendName {
     /// (no configuration selects it). Workflow #479 IOS-RUN (`ledger` 12): a run captures through
     /// it too, so a run's geometry record names it, with the source `acib_screenshot`.
     AcibScreenCapture,
+    /// Workflow #515 ACIPB-WIRE (`ledger` 16): an Android handset's frame through ACIPB, one
+    /// single-frame command per frame, an explicit choice on a handset only. A run's geometry
+    /// record names it, with the source `acipb_frame_header`.
+    Acipb,
 }
 
 impl CaptureBackendName {
@@ -83,6 +87,7 @@ impl CaptureBackendName {
             Self::NemuIpc => "nemu_ipc",
             Self::Scrcpy => "scrcpy",
             Self::AcibScreenCapture => "acib_screen_capture",
+            Self::Acipb => "acipb",
         }
     }
 }
@@ -164,6 +169,11 @@ pub enum CaptureGeometrySource {
     /// never turned). The display is the picture itself, whole and untransformed; `shape` is the
     /// orientation the picture came in, which must be the display's.
     AcibScreenshot { shape: CaptureFrameShape },
+    /// Workflow #515 ACIPB-WIRE (`ledger` 16): an Android handset's screen as the header of an
+    /// ACIPB frame gives it: its width, its height and its rotation, read from the frame itself
+    /// (never `wm size` or `dumpsys display`). The display is the picture, whole and
+    /// untransformed; the rotation is the header's (`frame_header`).
+    AcipbFrameHeader,
 }
 
 /// Workflow #479 IOS-RUN: the shape a picture came in: `landscape` when it is wider than it is
@@ -239,6 +249,9 @@ pub enum CaptureRotationSource {
     /// (`CaptureFrameShape::rotation`): `r0` portrait, `r90` landscape, either landscape side. Only
     /// the source `acib_screenshot` records it.
     PictureShape,
+    /// Workflow #515 ACIPB-WIRE (`ledger` 16): the rotation an ACIPB frame's header gives. Only
+    /// the source `acipb_frame_header` records it.
+    FrameHeader,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

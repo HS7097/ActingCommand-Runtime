@@ -515,6 +515,10 @@ struct EntryEndpoint {
     /// installation's, so a later paired open reads nothing. Only a rebinding drops it; the next
     /// paired open then reads again.
     nemu_manager_version: Option<MumuManagerVersion>,
+    /// Workflow #515 ACIPB-WIRE fix round 1: the idle time the hello of the last ACIPB touch open
+    /// of this binding gave (`idle_timeout_ms`), in memory only; the host compares each gesture's
+    /// plan with it before its intent. The next open replaces it.
+    acipb_idle_timeout: Option<Duration>,
 }
 
 /// #402 HS-3 (design HS-M §4.1 item 3): where a paired Nemu open reads its application's state.
@@ -772,6 +776,7 @@ impl ExecutionBackendEntry {
             capabilities,
             resolved_nemu_app_index: None,
             nemu_manager_version: None,
+            acipb_idle_timeout: None,
         };
         if endpoint.state.is_pending() {
             let host = endpoint.application_target.host.clone();
@@ -878,6 +883,11 @@ impl ExecutionBackendEntry {
             endpoint.input.clone()
         };
         let requested = input.requested;
+        // Workflow #515 ACIPB-WIRE: an Android handset's touch through ACIPB opens by its
+        // handshake, binding the entry's application under its Android user.
+        if requested == TouchBackendChoice::Acipb {
+            return self.open_acipb_input(input);
+        }
         let serial_configured = input.target.serial.is_some();
         let mut report = actingcommand_contract::BackendOpenReport::unobserved(
             actingcommand_contract::BackendOpenEntry::Input,
@@ -897,6 +907,44 @@ impl ExecutionBackendEntry {
                 )
             })
             .map_err(|error| actingcommand_device::observe_open_failure(report, error))
+    }
+
+    /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): the input
+    /// of a bound Android handset through its InputBridge module, opened by its handshake (the
+    /// self-check, then one session's hello, `ping` and `capabilities`), binding the entry's
+    /// `application_id` under its Android user (`android_user_id`, `0` when the entry names none)
+    /// at each gesture. Its failures name their cause (`acipb_problem`) and land on the code it
+    /// names (`RuntimeHostError::execution`). Fix round 1: the idle time its hello gave is kept
+    /// for the host's admission of each gesture ([`Self::acipb_idle_timeout`]).
+    fn open_acipb_input(
+        &self,
+        input: TouchBackendConfig,
+    ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn InputBackend>>> {
+        let serial = input
+            .target
+            .serial
+            .clone()
+            .unwrap_or_else(|| DeviceSerial::new(input.target.adb_arg(), input.target.label()));
+        let source =
+            actingcommand_device::InputBridgeSource::new(input.adb_config.adb_path.clone(), serial);
+        let application = actingcommand_device::AcipbApplication {
+            package: self.application_id.clone(),
+            android_user: self.handset_application.user,
+        };
+        let touch = actingcommand_device::open_acipb_touch(source, input.adb_config, application)?;
+        self.endpoint().acipb_idle_timeout = Some(touch.idle_timeout);
+        let mut opened = touch.opened;
+        opened.backend = Box::new(DeviceRegistryInputDiagnosticBackend::new(
+            opened.backend,
+            TouchBackendChoice::Acipb,
+        ));
+        Ok(opened)
+    }
+
+    /// Workflow #515 ACIPB-WIRE fix round 1: the idle time the hello of this binding's last ACIPB
+    /// touch open gave, from memory; `None` before any.
+    fn acipb_idle_timeout(&self) -> Option<Duration> {
+        self.endpoint().acipb_idle_timeout
     }
 
     /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): the
@@ -2120,7 +2168,7 @@ fn capability_profile(
                 matches!(
                     input,
                     TouchBackendChoice::MaaTouch | TouchBackendChoice::Minitouch
-                        | TouchBackendChoice::NemuIpc
+                        | TouchBackendChoice::NemuIpc | TouchBackendChoice::Acipb
                 ),
                 input.as_str(),
             ),
@@ -2156,6 +2204,9 @@ fn capability_profile(
                 "Implementation selected for the back key alone (back), through the emulator library's key calls on a frame the Runtime captured; a library without those calls sends no key, and every other key is refused before it is sent. Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
             (EmulatorCapability::InputKey, TouchBackendChoice::AdbShellInput) =>
                 "Implementation selected for the back key alone (back), as one input keyevent KEYCODE_BACK through adb shell; every other key is refused before it is sent (input_key_unsupported). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+            // Workflow #515 ACIPB-WIRE: the back key goes the system's way, not ACIPB's session.
+            (EmulatorCapability::InputKey, TouchBackendChoice::Acipb) =>
+                "Implementation selected for the back key alone (back), as one input keyevent KEYCODE_BACK through adb shell, as adb_shell_input sends it; not yet verified on a phone whose touch is ACIPB. Every other key is refused before it is sent (input_key_unsupported). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
             _ => refusal,
         };
         EmulatorCapabilityEvidence::new(capability, availability, refusal, source)?
@@ -2318,6 +2369,16 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             RegistryEntry::Real(entry) => entry
                 .android_handset_application()
                 .map(|application| application.user),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => None,
+        }
+    }
+
+    /// Workflow #515 ACIPB-WIRE fix round 1: a real entry's idle time of its last ACIPB touch
+    /// open, from memory; `None` for a fixture and before any such open.
+    fn acipb_idle_timeout(&self, instance_alias: &str) -> Option<Duration> {
+        match &*self.registered(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.acipb_idle_timeout(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
         }
@@ -2818,6 +2879,11 @@ impl InputBackend for DeviceRegistryInputDiagnosticBackend {
 
     fn selection_context(&self) -> Option<actingcommand_device::InputSelectionContext> {
         self.backend.selection_context()
+    }
+
+    // Workflow #515 ACIPB-WIRE: the frame the next input rests on reaches the backend it wraps.
+    fn rest_on(&mut self, frame: Option<actingcommand_device::InputFrameShape>) {
+        self.backend.rest_on(frame);
     }
 
     fn tap(&mut self, witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {

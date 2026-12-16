@@ -1182,8 +1182,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     application_id, touch_backend, capture_backend, device: {kind: "handset", transport: "usb"}}`,
     then the `--like` members and `start_paused` as above. `--device-key` is the key `devices`
     lists the phone's adb row by; the two backends are required, with no default, and judged by
-    check-config as an emulator's (a handset takes `adb_shell_input`, `maatouch` or `minitouch`,
-    and `adb` or `scrcpy`); `--mumu-index` beside it is `conflicting`; the application id, when
+    check-config as an emulator's (a handset takes `adb_shell_input`, `maatouch`, `minitouch` or,
+    since Workflow #515 ACIPB-WIRE, `acipb`, and `adb`, `scrcpy` or `acipb`; an emulator never
+    `acipb`, [device-binding.md](device-binding.md), "The ACIPB backends"); `--mumu-index` beside it is `conflicting`; the application id, when
     none is given, the one the server declares on Android. Its private row is the Android row of
     that device, staged by `devices bind`'s rules by key (an iOS phone's key `device_row_unbindable`
     `system_mismatch`, a key no row carries `device_key_unknown`) and committed as an iOS

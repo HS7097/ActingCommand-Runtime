@@ -37,9 +37,22 @@ const SESSION_CHANNEL_CAPACITY: usize = 8;
 pub struct InputFrameContext {
     reference: InputFrameReference,
     geometry: Option<Arc<NemuFrameGeometry>>,
+    /// Workflow #515 ACIPB-WIRE: the screen's rotation its producer read with the frame (an ACIPB
+    /// frame's header), `None` when it read none.
+    rotation: Option<actingcommand_contract::CaptureRotation>,
 }
 
 impl InputFrameContext {
+    /// Workflow #515 ACIPB-WIRE: the frame's shape an input that rests on it is handed
+    /// (`InputBackend::rest_on`): its size and the rotation its producer read.
+    pub(crate) const fn shape(&self) -> actingcommand_device::InputFrameShape {
+        actingcommand_device::InputFrameShape {
+            width: self.reference.width,
+            height: self.reference.height,
+            rotation: self.rotation,
+        }
+    }
+
     pub(crate) fn same_geometry(&self, other: &Self) -> bool {
         self.reference.width == other.reference.width
             && self.reference.height == other.reference.height
@@ -59,6 +72,7 @@ impl InputFrameContext {
         Self {
             reference,
             geometry: None,
+            rotation: None,
         }
     }
 
@@ -80,6 +94,17 @@ impl InputFrameContext {
                 .selection
                 .as_ref()
                 .and_then(|selection| selection.nemu_frame.clone()),
+            rotation: match &frame.geometry {
+                CaptureGeometryObservation::Observed(geometry) => match geometry.rotation {
+                    actingcommand_contract::CaptureRotationObservation::Observed {
+                        rotation,
+                        ..
+                    } => Some(rotation),
+                    actingcommand_contract::CaptureRotationObservation::NotProvidedBySource => None,
+                },
+                CaptureGeometryObservation::Unknown(_)
+                | CaptureGeometryObservation::NotApplicable(_) => None,
+            },
         }
     }
 }
@@ -1918,6 +1943,13 @@ fn execute_input(
                 ));
             }
         };
+        // Workflow #515 ACIPB-WIRE: the frame this input rests on, when it names one the session
+        // committed; a backend that presses only on that frame's screen (ACIPB) keeps it.
+        backend.rest_on(
+            frame
+                .and_then(|reference| committed_frame.filter(|value| value.reference == reference))
+                .map(|committed| committed.shape()),
+        );
         let recovery = backend.take_adb_recovery();
         let started = Instant::now();
         let executed = execute_action(backend, witness, &action, context.as_ref());

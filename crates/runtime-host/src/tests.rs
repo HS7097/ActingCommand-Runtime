@@ -824,6 +824,10 @@ mod gate_479_ios_app;
 // Workflow #479 IOS-RUN (0.12.116): a bound iOS handset is prepared, self-checked and scheduled; its
 // coordinate inputs pass `acib front` and press on their frame through a scripted `acib`.
 mod gate_479_ios_run;
+// Workflow #515 ACIPB-WIRE: an ACIPB failure lands on the existing code its cause names (another
+// writer's seat `device_in_use`, never a code that climbs the ladder); a handset whose touch is
+// ACIPB is awake and unlocked by convention, its power and its keyguard never read.
+mod gate_515_acipb_wire;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

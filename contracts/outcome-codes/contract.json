@@ -1209,6 +1209,7 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -1218,7 +1219,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A device self-check failed: input backend open failed. Opening an instance's input backend failed: in a connection preparation (a start's, a resume's, a self-check's, a ladder's, a probe's), where it is also the failure_code of the instance's device.self_check record when the input open's status or connection failed, or at a contained task's input, where it ends that run (runtime_code backend_open_failed); the Runtime and the other instances go on. The host also denies with it, caused by device_system_backend_missing, an input of a kind the instance's device system has no backend for: a key or a text on an iOS handset (Workflow #479 IOS-RUN). On an iOS handset the open is one read-only acib hid-probe, and its failure is caused by input_ios_failed with its one cause ios_input_problem and, where acib answered one, acib_problem (contracts/device-binding.md \"An iOS handset\", \"The preparation\").",
+      "description": "A device self-check failed: input backend open failed. Opening an instance's input backend failed: in a connection preparation (a start's, a resume's, a self-check's, a ladder's, a probe's), where it is also the failure_code of the instance's device.self_check record when the input open's status or connection failed, or at a contained task's input, where it ends that run (runtime_code backend_open_failed); the Runtime and the other instances go on. The host also denies with it, caused by device_system_backend_missing, an input of a kind the instance's device system has no backend for: a key or a text on an iOS handset (Workflow #479 IOS-RUN). On an iOS handset the open is one read-only acib hid-probe, and its failure is caused by input_ios_failed with its one cause ios_input_problem and, where acib answered one, acib_problem (contracts/device-binding.md \"An iOS handset\", \"The preparation\"). Workflow #515 ACIPB-WIRE: on a handset whose touch is ACIPB the open is its handshake, and a handshake not done otherwise than for another writer's seat (device_in_use) or a sleeping phone (device_asleep) is this code with its one cause acipb_problem (no_hello, not_hello, version_unsupported, ended_before_hello, handshake_refused, a quarantine the self-check read, among them).",
       "common_causes": "An Android instance: its touch backend (maatouch, minitouch or adb shell input, or the one auto chose) could not be opened over ADB: the emulator stopped, restarting or not ready, a handset whose link is down, or the touch tool did not start or answer. An iOS handset: its acib hid-probe failed (ios_input_problem says which): the phone not listed or not paired, its tunnel, display service or HID service failing, no main touchscreen listed, or acib missing, refused or without an answer. In 0.12.116 and 0.12.117 the input of every real iOS handset failed so, since the probe was read for a touchscreen where acib does not write it (Workflow #479 IOS-PROBE fixed it in 0.12.118). A key or a text on an iOS handset, which acib cannot send.",
       "handling": "Read the failure's causes. On an iOS handset since 0.12.119 (Workflow #479 IOS-ENTRY) a preparation whose input open failed so writes that failure, with input_ios_failed, ios_input_problem and acib_problem, as its own runtime.failed record (stage connection_preparation) beside instance_preparation_finished, whose outcome stays the bare code; until 0.12.118 only the bare code was recorded. Fix what the cause names, then run a self-check (actinglab emu selfcheck). Until a preparation passes, the instance is unavailable by its self-check (availability_source self_check): the Runtime probes it again by itself, and a preparation's failure starts the recovery ladder by the default preparation_backend item. A fence of this cause lets a backend switch through (contracts/runtime-config.md, \"Switching an instance's backends\"). A key or a text stays refused on an iOS handset: its packages use coordinate inputs."
     },
@@ -1236,7 +1237,8 @@
         "request_id": "optional",
         "capture_open_cause": "optional",
         "application_id": "optional",
-        "instance_index": "optional"
+        "instance_index": "optional",
+        "acipb_problem": "optional"
       },
       "review": "pending",
       "status": "active",
@@ -2322,6 +2324,7 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2331,7 +2334,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "An input action on an instance's open input backend session failed.",
+      "description": "An input action on an instance's open input backend session failed. Workflow #515 ACIPB-WIRE: on a handset whose touch is ACIPB, a gesture whose cause lands on no other code, with that cause acipb_problem: one known to have pressed nothing (touch_rejected, bind_refused; since fix round 1 frame_missing lands on input_acipb_frame_required and point_outside and plan_unusable on input_acipb_unsupported), one pressed and lifted (gesture_cancelled), and one whose outcome is not known (outcome_unknown, still_pressed, answer_unreadable, no_answer, session_ended, not_ended), which is never asked again; as every failed input of a handset it is recorded of unknown effect.",
       "common_causes": "The input backend returned an error while it executed a tap, swipe, key or text: its command did not succeed or the device stopped answering, as when the emulator stopped, restarted or lost its adb link during the step. The failure keeps the backend's message and, when adb was recovered first, that recovery's report.",
       "handling": "Read the backend's message, which the failure's runtime.failed record keeps as raw_text, and check the instance with actinglab emu selfcheck <alias>: it is the device's or the emulator's condition, not the pack's. In a scheduled run it never pauses the task by repetition, unless the failure poisoned the run."
     },
@@ -15502,6 +15505,7 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -15511,7 +15515,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A capture on an open capture backend session failed. In a contained task it fails only that run (nonfatal, runtime_code capture_failed) and the session is closed, so the next capture opens a new one; the Runtime and the other instances go on.",
+      "description": "A capture on an open capture backend session failed. In a contained task it fails only that run (nonfatal, runtime_code capture_failed) and the session is closed, so the next capture opens a new one; the Runtime and the other instances go on. Workflow #515 ACIPB-WIRE: of an ACIPB capture whose single-frame command gave no output the Runtime reads, its cause acipb_problem (adb_not_started, no_answer, answer_unreadable, not_ended).",
       "common_causes": "The emulator stopped, restarted or lost its renderer during the run; a session kept idle from an earlier run went stale.",
       "handling": "A scheduled run's failure starts the configured recovery ladder (item task_capture_backend); a direct run can be repeated once the emulator answers again."
     },
@@ -15522,6 +15526,11 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
+        "frame_width": "optional",
+        "frame_height": "optional",
+        "picture_width": "optional",
+        "picture_height": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -15531,7 +15540,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The capture backend delivered a frame that is not a usable image of the instance's display, so the frame is not used. In a contained task it fails only that run (nonfatal, runtime_code capture_failed); the Runtime and the other instances go on.",
+      "description": "The capture backend delivered a frame that is not a usable image of the instance's display, so the frame is not used. In a contained task it fails only that run (nonfatal, runtime_code capture_failed); the Runtime and the other instances go on. Workflow #515 ACIPB-WIRE: an ACIPB frame whose bytes are no frame of the module's header and PNG picture (acipb_problem frame_unreadable), or whose PNG picture is not of the size its header names (picture_size_mismatch, with the header's frame_width and frame_height and the picture's picture_width and picture_height).",
       "common_causes": "The emulator's display is changing (a restart, a resolution or orientation change); the renderer delivered an incomplete buffer.",
       "handling": "A scheduled run's failure starts the configured recovery ladder (item task_capture_backend); otherwise wait until the display settles and repeat the run."
     },

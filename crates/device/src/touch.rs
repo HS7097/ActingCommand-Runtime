@@ -29,6 +29,9 @@ pub enum TouchBackendName {
     MaaTouch,
     Minitouch,
     AdbShellInput,
+    /// Workflow #515 ACIPB-WIRE: an Android handset's InputBridge module (ACIPB), one session per
+    /// gesture.
+    Acipb,
 }
 
 impl TouchBackendName {
@@ -38,6 +41,7 @@ impl TouchBackendName {
             Self::MaaTouch => "maatouch",
             Self::Minitouch => "minitouch",
             Self::AdbShellInput => "adb_shell_input",
+            Self::Acipb => "acipb",
         }
     }
 }
@@ -51,6 +55,11 @@ pub enum TouchBackendChoice {
     MaaTouch,
     Minitouch,
     AdbShellInput,
+    /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): an
+    /// Android handset's InputBridge module, an explicit choice of a handset only
+    /// ([`Self::allowed_on`]); whether it is used is its handshake's alone. It opens only through
+    /// the Runtime, with its instance's application ([`crate::open_acipb_touch`]).
+    Acipb,
 }
 
 impl TouchBackendChoice {
@@ -64,8 +73,9 @@ impl TouchBackendChoice {
             "adb" | "adb_input" | "adb-input" | "adb_shell_input" | "adb-shell-input" => {
                 Ok(Self::AdbShellInput)
             }
+            "acipb" => Ok(Self::Acipb),
             other => Err(DeviceError::fatal(format!(
-                "unknown touch backend '{other}', expected auto, auto-fastest, nemu_ipc, maatouch, minitouch, or adb_shell_input"
+                "unknown touch backend '{other}', expected auto, auto-fastest, nemu_ipc, maatouch, minitouch, adb_shell_input, or acipb"
             ))),
         }
     }
@@ -78,14 +88,19 @@ impl TouchBackendChoice {
             Self::MaaTouch => "maatouch",
             Self::Minitouch => "minitouch",
             Self::AdbShellInput => "adb_shell_input",
+            Self::Acipb => "acipb",
         }
     }
 
     /// #398 R1 §3.1 (RD-1b): a handset has no Nemu IPC input; every other choice stays open to
     /// both kinds (the automatic choices are refused elsewhere: every instance names its
-    /// backend).
+    /// backend). Workflow #515 ACIPB-WIRE: an emulator has no ACIPB.
     pub fn allowed_on(self, kind: crate::DeviceKind) -> bool {
-        !matches!((self, kind), (Self::NemuIpc, crate::DeviceKind::Handset))
+        !matches!(
+            (self, kind),
+            (Self::NemuIpc, crate::DeviceKind::Handset)
+                | (Self::Acipb, crate::DeviceKind::Emulator)
+        )
     }
 }
 
@@ -610,6 +625,11 @@ pub fn create_touch_backend(config: TouchBackendConfig) -> DeviceResult<Selected
         TouchBackendChoice::NemuIpc => Err(DeviceError::fatal(
             "Nemu input requires its paired ExecutionSession",
         )),
+        // Workflow #515 ACIPB-WIRE: ACIPB binds its instance's application, so only the Runtime's
+        // registration opens it (`open_acipb_touch`).
+        TouchBackendChoice::Acipb => Err(DeviceError::fatal(
+            "ACIPB input opens only through the Runtime, with its instance's application",
+        )),
         TouchBackendChoice::Auto => select_fixed_priority(requested, factories),
         TouchBackendChoice::AutoFastest => select_fastest(requested, factories),
         TouchBackendChoice::MaaTouch => select_fixed_priority(
@@ -749,6 +769,11 @@ fn selected_backend_from_probe(
         TouchBackendChoice::AdbShellInput => successful
             .iter()
             .find(|(backend, _)| *backend == TouchBackendName::AdbShellInput)
+            .map(|(backend, _)| *backend),
+        // Workflow #515 ACIPB-WIRE: no factory of the probe is ACIPB's.
+        TouchBackendChoice::Acipb => successful
+            .iter()
+            .find(|(backend, _)| *backend == TouchBackendName::Acipb)
             .map(|(backend, _)| *backend),
     }
 }
@@ -1686,6 +1711,11 @@ fn touch_bounds_for_backend(
     match backend {
         TouchBackendName::NemuIpc => Err(DeviceError::fatal(
             "Nemu input bounds require its committed frame geometry",
+        )),
+        // Workflow #515 ACIPB-WIRE: ACIPB's bounds are its binding's screen, checked against the
+        // frame each input rests on; no selection chain holds it.
+        TouchBackendName::Acipb => Err(DeviceError::fatal(
+            "ACIPB input bounds are its binding's screen",
         )),
         TouchBackendName::Minitouch => touch_bounds_from_screen_size(&device.screen_size),
         TouchBackendName::MaaTouch | TouchBackendName::AdbShellInput => {

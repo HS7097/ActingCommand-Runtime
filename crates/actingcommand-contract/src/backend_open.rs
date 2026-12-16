@@ -10,6 +10,13 @@ use serde::{Deserialize, Serialize};
 /// its capability table's input rows' evidence.
 pub const ACIB_TOUCH_BACKEND: &str = "acib_touch";
 
+/// Workflow #515 ACIPB-WIRE (`ledger` 16; `contracts/backend-open-observation.md`, "ACIPB"): the
+/// name an Android handset's touch and frames through its InputBridge module open under, the value
+/// `acipb` of an instance's `touch_backend` and `capture_backend`: its open reports' `requested`
+/// and `selected`, and its capability table's rows' evidence. Its touch open's input check is the
+/// session's handshake, whose screen (width, height and rotation) its `input_geometry` records.
+pub const ACIPB_BACKEND: &str = "acipb";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendOpenEntry {
@@ -106,6 +113,13 @@ impl BackendInputParameterCheck {
                     && self.input_geometry.is_none()
                     && self.frame_width.is_none()
             }
+            // Workflow #515 ACIPB-WIRE (`ledger` 16): an Android handset's touch through ACIPB,
+            // whose check is its session's handshake; the screen it records is the handshake's.
+            ACIPB_BACKEND => {
+                self.handshake.is_none()
+                    && self.configured_pressure.is_none()
+                    && self.frame_width.is_none()
+            }
             _ => false,
         };
         if !matching_data {
@@ -120,6 +134,7 @@ impl BackendInputParameterCheck {
                 "adb_shell_input" => self.input_geometry.is_some(),
                 "nemu_ipc" => self.frame_width.is_some() && self.frame_height.is_some(),
                 ACIB_TOUCH_BACKEND => true,
+                ACIPB_BACKEND => self.input_geometry.is_some(),
                 _ => false,
             }
         {

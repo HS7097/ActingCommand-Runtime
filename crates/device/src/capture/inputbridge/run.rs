@@ -445,6 +445,7 @@ impl InputBridgeSource {
             gestures: 0,
             refused: false,
             ending: None,
+            idle_timeout: Duration::ZERO,
         };
         let line = match session.line_within(self.bounds.hello_wait) {
             Ok(line) => line,
@@ -473,6 +474,7 @@ impl InputBridgeSource {
         if !hello.input_available {
             return Err(session.refuse(InputBridgeProblem::InputUnavailable));
         }
+        session.idle_timeout = Duration::from_millis(hello.idle_timeout_ms);
         Ok((session, hello))
     }
 }
@@ -581,6 +583,9 @@ pub struct InputBridgeSession {
     refused: bool,
     /// ACIPB-T1A: the exit an answer whose connection is closing calls for, once one came.
     ending: Option<InputBridgeSessionExit>,
+    /// Workflow #515 ACIPB-WIRE: how long the module lets the session stay idle, its hello's
+    /// `idle_timeout_ms`.
+    idle_timeout: Duration,
 }
 
 impl fmt::Debug for InputBridgeSession {
@@ -699,6 +704,12 @@ impl InputBridgeSession {
             },
             read_inputbridge_plain_answer,
         )
+    }
+
+    /// Workflow #515 ACIPB-WIRE: how long the module lets the session stay idle, as its hello said
+    /// (`idle_timeout_ms`).
+    pub const fn idle_timeout(&self) -> Duration {
+        self.idle_timeout
     }
 
     /// ACIPB-T1A: whether an answer said the session's connection is closing: the module ends it,

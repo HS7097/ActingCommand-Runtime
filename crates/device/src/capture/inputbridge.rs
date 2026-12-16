@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #437 InputBridge S0 (the coordinator's rulings of 12-06, 2, 3, 4, 7, 10, 11 and 19):
-//! what an Android handset's touch and frames through its InputBridge module will be built from.
-//! No backend uses it yet, no configuration names it and nothing the Runtime does changes; the
-//! touch slice wires it in.
+//! what an Android handset's touch and frames through its InputBridge module are built from
+//! (Workflow #515 ACIPB-WIRE wires it in: [`acipb`]).
 //!
 //! - **The closed command set** ([`command`]): the six commands the Runtime may send, each with
 //!   its adb arguments. No other InputBridge command line can be built.
@@ -65,7 +64,14 @@
 //!   writer's seat), never asked again; a frame that failed once something may have been pressed
 //!   closes its session in the step; a session whose connection is closing is written nothing
 //!   more ([`gesture`], [`run`]).
+//!
+//! Workflow #515 ACIPB-WIRE: the module is wired in. An instance selects its touch and its frames
+//! with `touch_backend: "acipb"` and `capture_backend: "acipb"` ([`acipb`]): the touch's open is
+//! the self-check and one session's handshake, each gesture one session of [`gesture`], each frame
+//! one single-frame command of [`frame`]. Nothing of the module is left unused, so the allowance
+//! for unused code is gone.
 
+pub mod acipb;
 pub mod answer;
 pub mod check;
 pub mod class;

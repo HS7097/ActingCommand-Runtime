@@ -2071,6 +2071,25 @@ actingcommand_contract::outcome_codes! {
         /// lift it.
         InputIosPressUnsettled => "input_ios_press_unsettled": error / environment_fault,
         // ---- Workflow #479 IOS-RUN: end
+        // ---- Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB
+        // backends"): begin. Inputs an Android handset's ACIPB touch refuses before anything is
+        // sent, with no ladder class.
+        /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch
+        /// is ACIPB names no frame the Runtime committed: its touch presses only on the screen
+        /// such a frame shows. Denied at the input's admission, before its foreground gate and
+        /// its intent; nothing is sent. The session's own check, when the input got past the
+        /// admission, refuses it the same way before anything is pressed (value `acipb_problem`
+        /// `frame_missing`), its record saying its effect not performed.
+        InputAcipbFrameRequired => "input_acipb_frame_required": error / none,
+        /// Error. An input a handset whose touch is ACIPB does not perform, its one cause the
+        /// required value `acipb_problem`: a point outside the frame it rests on
+        /// (`point_outside`), a plan whose longest gap between two frames is not under the idle
+        /// time of its touch's open less one second (`plan_unusable`), a key other than the back
+        /// key (`key_unsupported`) or a text (`text_unsupported`). Denied at the input's
+        /// admission, before its intent; one the session meets after the admission is refused
+        /// the same way before anything is pressed, its record saying its effect not performed.
+        InputAcipbUnsupported => "input_acipb_unsupported": error / none,
+        // ---- Workflow #515 ACIPB-WIRE fix round 1: end
         // ---- Workflow #463 S3-8 (`contracts/runtime-interface.md`, "The variable values of a
         // contained run"): begin. Each refuses a direct run in its preparation, before any record,
         // claim or lease (keys `package_id` the run's package, `variable_name` the value's name).

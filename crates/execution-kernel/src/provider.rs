@@ -2163,6 +2163,14 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
+    /// Workflow #515 ACIPB-WIRE fix round 1: the idle time the hello of the instance's last ACIPB
+    /// touch open gave (`idle_timeout_ms`), which the host compares a gesture's plan with before
+    /// its intent. Reads memory only. `None` for an instance whose touch is not ACIPB or was never
+    /// opened, and for providers without one.
+    fn acipb_idle_timeout(&self, _instance_alias: &str) -> Option<Duration> {
+        None
+    }
+
     /// Re-runs the provider's instance discovery on demand and reports what it finds. Binds,
     /// rebinds and registers nothing and opens no device session. Providers without an
     /// instance-discovery surface keep this typed refusal.

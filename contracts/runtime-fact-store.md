@@ -461,7 +461,10 @@ the backend self-check facts (source `device-proxy` or `capture`).
   instance scope, a bound handset only, source `runtime`, each with the lifetime
   `device_state.fact_ttl_ms`: what the device-state sampling read while the
   link is `device`. `device.screen` is `awake`, `asleep`, `dozing` or
-  `dreaming`; `device.keyguard` is `none`, `insecure` or `secure`;
+  `dreaming`; `device.keyguard` is `none`, `insecure` or `secure`; both are
+  `by_convention` for a handset whose touch backend in effect is `acipb`, whose
+  power and keyguard are never read (Workflow #515 ACIPB-WIRE,
+  [device-binding.md](device-binding.md), "The ACIPB backends");
   `device.battery` is one `record_list` row (`level` 0-100, `plugged`
   `unplugged`/`ac`/`usb`/`wireless`/`dock`, `status`
   `unknown`/`charging`/`discharging`/`not_charging`/`full`,

@@ -72,13 +72,16 @@ fn l4_capabilities_list_scrcpy_and_refuse_the_automatic_capture_choices() {
             "droidcast_raw",
             "nemu_ipc",
             "scrcpy",
+            "acipb",
             "auto",
             "auto-fastest"
         ])
     );
-    for id in ["adb", "droidcast_raw", "nemu_ipc", "scrcpy"] {
+    for id in ["adb", "droidcast_raw", "nemu_ipc", "scrcpy", "acipb"] {
         assert_declared_unverified(&capture[id]);
     }
+    // Workflow #515 ACIPB-WIRE: an Android handset's capture alone, unverified (asserted above).
+    assert_eq!(capture["acipb"]["device_kinds"], json!(["handset"]));
     // #402 SCRCPY-EMU (adapted from `["handset"]`): the owner's direction is to try scrcpy on an
     // emulator first, so both kinds may select it; it stays unverified (asserted above), having
     // run on no device yet.
@@ -154,7 +157,21 @@ fn l4_capabilities_list_the_four_touch_backends_with_the_gestures_each_performs(
                 PATH_DRAG,
             ]),
         ),
+        // Workflow #515 ACIPB-WIRE: an Android handset's touch, every coordinate gesture; its back
+        // key alone is the capability table's `input.key` row, as `adb_shell_input`'s; no text.
+        (
+            "acipb",
+            set(&[
+                "tap",
+                "long_tap",
+                "swipe",
+                VERTICAL_BRAKE,
+                PAUSE_AND_BRAKE,
+                PATH_DRAG,
+            ]),
+        ),
     ];
+    assert_eq!(touch["acipb"]["device_kinds"], json!(["handset"]));
     assert_eq!(
         touch.keys().cloned().collect::<BTreeSet<_>>(),
         expected
@@ -176,8 +193,15 @@ fn l4_schema_control_and_the_instance_registry_name_the_explicit_runtime_choices
     let schema = run_cli(["--json", "schema", "control"], true);
     let registry = run_cli(["--json", "session", "instance", "registry"], true);
 
-    let capture = set(&["adb", "droidcast_raw", "nemu_ipc", "scrcpy"]);
-    let touch = set(&["nemu_ipc", "maatouch", "minitouch", "adb_shell_input"]);
+    // Workflow #515 ACIPB-WIRE: `acipb` in both lists.
+    let capture = set(&["adb", "droidcast_raw", "nemu_ipc", "scrcpy", "acipb"]);
+    let touch = set(&[
+        "nemu_ipc",
+        "maatouch",
+        "minitouch",
+        "adb_shell_input",
+        "acipb",
+    ]);
     assert_eq!(schema.exit_code(), 0, "{}", schema.envelope_json());
     let schema = schema.envelope.data.as_ref().unwrap();
     assert_eq!(strings(&schema["capture_backend"]), capture, "{schema}");

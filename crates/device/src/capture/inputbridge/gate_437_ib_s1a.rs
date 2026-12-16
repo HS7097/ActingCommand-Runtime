@@ -19,6 +19,9 @@ mod samples;
 // Workflow #515 ACIPB-T1A: the gate of the session of protocol version 2 (exec gate map row
 // "#515 ACIPB-T1A"), on this gate's scripted adb.
 mod gate_515_acipb_t1a;
+// Workflow #515 ACIPB-WIRE: the gate of the touch and capture backends `acipb` (exec gate map row
+// "#515 ACIPB-WIRE"), on this gate's scripted adb.
+mod gate_515_acipb_wire;
 
 use super::answer::{
     InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeBound,
@@ -64,10 +67,12 @@ const STDERR: &[u8] = b"NEUTRAL-STDERR-437-S1A";
 const FRAME: InputBridgeFrameSize = InputBridgeFrameSize {
     width: 2400,
     height: 1080,
+    rotation: None,
 };
 const TURNED: InputBridgeFrameSize = InputBridgeFrameSize {
     width: 1080,
     height: 2400,
+    rotation: None,
 };
 
 const fn ms(millis: u64) -> Duration {

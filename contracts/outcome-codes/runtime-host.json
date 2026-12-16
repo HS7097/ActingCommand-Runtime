@@ -2204,6 +2204,7 @@
       "uncertain": false,
       "values": {
         "ios_front_mismatch": "optional",
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2213,7 +2214,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch.",
+      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch. Workflow #515 ACIPB-WIRE: of a handset whose touch is ACIPB, the bind found the instance's application (its package under its Android user) not owning the focused window, or the focus lost before the press, or another package or user bound (acipb_problem not_in_front, bound_other_package, bound_other_user): nothing was pressed.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -23147,6 +23148,7 @@
       "uncertain": false,
       "values": {
         "device_label": "required",
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -23156,7 +23158,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "At a run's start another application than the instance's and the home screen's was in the handset's foreground, under device_state.in_use_gate (#398 R1 RD-5b, model-398 section 7.5): the run does not start and the handset is unavailable under device_state:in_use until a sample after device_state.in_use_backoff_ms finds no other application in front.",
+      "description": "At a run's start another application than the instance's and the home screen's was in the handset's foreground, under device_state.in_use_gate (#398 R1 RD-5b, model-398 section 7.5): the run does not start and the handset is unavailable under device_state:in_use until a sample after device_state.in_use_backoff_ms finds no other application in front. Workflow #515 ACIPB-WIRE: also the open or the input of a handset whose touch is ACIPB while another writer holds the phone's one writer seat (acipb_problem writer_busy): refused, not waited for, not taken and not asked again, and never a code that climbs the ladder; nothing was pressed.",
       "common_causes": "A person is using the handset.",
       "handling": "Leave the handset on the home screen or the instance's application."
     },
@@ -25739,6 +25741,48 @@
       "description": "A coordinate input of an iOS handset was refused at its foreground gate because an earlier gesture's child ended without an answer saying its press was lifted (input_ios_failed with an unknown result), so the phone may still hold a finger down (Workflow #479 IOS-RUN, contracts/device-binding.md \"An iOS handset\", \"The input\"). Denied, command.rejected recorded, nothing asked of the phone and nothing sent, until the handset's application was stopped and launched again through the Runtime (an app restart, or a stop then a launch); an acib release (the reset) does not end it. The state is the Runtime's, in memory: a restart of the Runtime forgets it.",
       "common_causes": "acib was killed or crashed during a gesture, or answered release_failed; the Runtime ended a child past its wait.",
       "handling": "Restart the handset's application (actinglab app restart, or a run whose application effect is a restart), then press again."
+    },
+    "input_acipb_frame_required": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "acipb_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.171",
+      "description": "A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch is ACIPB names no frame the Runtime committed (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"): its touch presses only on the screen such a frame shows. Denied at the input's admission, before its foreground gate and its intent; nothing is sent, and no input record is written. The session's own check, when the input got past the admission, refuses it the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Its value acipb_problem is frame_missing. Of no ladder class: no trigger item counts it and no ladder starts for it.",
+      "common_causes": "A client sent a press without the frame it was decided on (actinglab and a run send one).",
+      "handling": "Capture a frame of the handset and send the press with that frame's reference."
+    },
+    "input_acipb_unsupported": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "acipb_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.171",
+      "description": "An input a handset whose touch is ACIPB does not perform (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"), its one cause the value acipb_problem: point_outside, a point of the gesture outside the frame it rests on; plan_unusable, a gesture whose longest gap between two of its frames is not under the idle time the hello of the touch's last open gave less one second (a press held 9 s or longer against the usual 10 s); key_unsupported, a key other than the back key; text_unsupported, a text. Denied at the input's admission, before its intent; nothing is sent, and no input record is written. One the session meets after the admission (the touch not opened yet when it was admitted) is refused the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Of no ladder class: no trigger item counts it, so a package that holds such a press ends each run with this code and no ladder starts for it.",
+      "common_causes": "A package's long press or drag that holds longer than the phone's session stays idle; a key other than back or a text sent to such a handset; a point taken from another frame.",
+      "handling": "Nothing was sent. Hold a press for less than the session's idle time less a second, press the back key as back, press the screen's own control instead of a key or a text, and press within the frame the input was decided on."
     },
     "run_variable_undeclared": {
       "category": "error",
