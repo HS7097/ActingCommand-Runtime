@@ -25,6 +25,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S1 | a rule that gives its factor (`by` `factor`, an instance's own rule only); a translation whose anchor area is smaller than the base mapped and sent under like any other uncropped, upright one; a search hint placed as the envelope of the region moved whole by each corner's zone; a found box where the stretches overlap goes back to the first of start, middle, end; the records' word `factor` (the coordinator's ruling of 12-14 on board #522) | sections 2, 2.3, 3, 4, 8 and 10, the release after 0.12.164 |
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
+| #522 S4a | the adapter's placements for a box or a point with an anchor, which no package can declare yet and no production caller gives (every one gives none, so every run is as before, byte for byte): a search hint moved whole with its anchor and never grown, cut to the frame; a positional box or an input box placed strictly, wholly inside the scale frame or `outside_frame`, never cut; an input's boxes and points given their anchors; a found box and a `target_center` tap brought back to the base in the given anchor's zones alone, never `between_zones` | sections 3, 4 and 10, 0.12.170 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -150,6 +151,20 @@ frame–display check below.
   (77, 680, 49, 18) is (94, 583, 119, 40), and the hint (100, 200, 40, 80) by the factor 1735 on
   the screen is (100, 102, 143, 178). A positional box, an explicit anchor, a point and a rule by
   `height` or `width` are placed as before.
+- Workflow #522 S4a (0.12.170): a box with an anchor. No package can declare an anchor yet and no
+  production caller gives one, so every run places as before, byte for byte; these are the
+  adapter's placements for one (`DisplayMap::map_region`, `map_input_box` and `map_point` given
+  `Some` anchor). Under every rule the box moves whole with its anchor and keeps its size: a search
+  hint is not grown by S3a, and is cut to the frame, `outside_frame` only when nothing of it lies
+  there, as before. A positional box (section 4, an input box among them) is placed **strictly**: it
+  must lie wholly inside the scale frame, else `outside_frame`, and is never cut, since a colour
+  probe's average or a text area cut short reads something else; a positional box without an anchor
+  is cut as before. On 2400×1080 by the factor 1734 with insets of 30 left and right on the safe
+  area (above) an anchor moves a coordinate by 17 + 0, 35 or 70 across and by 0, −49 or −97 down:
+  x 1254 under `top` lands at 1306 (the device pixel 2265), x 512 under `right` at 599 (1039), x 100
+  under `left` at 117 (203), y 200 under `center` at 151 (262); the box (600, 650, 40, 30) under
+  `center` lands at 601 .. 631 down, past the frame's 623, so as a search hint it is
+  (652, 601, 40, 22) and as a positional box `outside_frame`.
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
@@ -179,6 +194,9 @@ frame–display check below.
 The identity and a pure scale never refuse a crossing box, and place every box where it is.
 Workflow #392 DA-2b-A: no box is refused for crossing a third line any more; `straddles_zones` is
 given by no build from 0.12.123 and stays registered for the records of the builds before it.
+Workflow #522 S4a (0.12.170): with an anchor, which no package can declare yet, a box of either
+class moves whole with it; a search hint is cut to the frame and a positional box must lie wholly
+inside it or is `outside_frame` (section 3).
 
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
@@ -774,7 +792,16 @@ with no interface revision, no new code and no record gaining a member.
   along each axis on its own (a corner may move one along each); a point outside its bound in the
   scale frame is `contained_task_input_out_of_bounds` and is not moved. Every refusal sends
   nothing. So no point inside its bound is refused for its rounding, whichever point of its box
-  was drawn (a declaration error must be the same on every run).
+  was drawn (a declaration error must be the same on every run). Workflow #522 S4a (0.12.170): a
+  caller may give an input's boxes and points their anchors, in the order of its points
+  (`DisplayMap::send_input_anchored`, `device_input_anchored`: the `i`-th for the `i`-th point's box,
+  or for the point itself where it was drawn in no box; a path drag's own box takes the first). A box
+  with an anchor is placed with it strictly (section 3: wholly inside the scale frame, else
+  `outside_frame`, nothing sent) and its points move with the anchor's zones; a point drawn in no box
+  with an anchor moves with the anchor's zones, bound by the frame; a brake's end follows its corner
+  as before. No package can declare an anchor yet and no production caller gives one (the host, the
+  task evidence and the Lab send through `send_input` and `device_input`, which give none), so every
+  input leaves as before, byte for byte.
   - *At most one device pixel* (on one axis, `s = num / den ≥ 1`, which every map has: a smaller
     factor is `scale_below_base`). A box `a ≤ v < b` whose device box `⌈a · s⌉ ≤ X < ⌊b · s⌋`
     holds a pixel sends its point `P = ⌊v · s + ½⌋`, and `⌊a · s + ½⌋ ≤ P ≤ ⌊(b − 1) · s + ½⌋`.
@@ -861,6 +888,17 @@ with no interface revision, no new code and no record gaining a member.
      centre, the earlier at a tie (`DisplayMap::base_point_in`): on 1334x750 the box found at
      (851, y, 7, h), centre 854, taps 853. Only a box no point of which is placed is
      `between_zones`.
+
+  Workflow #522 S4a (0.12.170): given the anchor the found box moves with, the box goes back to the
+  base box of its size the anchor's zones move onto it (`DisplayMap::base_input_box_anchored`), and
+  a `target_center` tap to the base point those zones place at the centre of the placed box
+  (`base_point_in_anchored`): one zone per axis, so nothing lies between stretches, nothing is cut
+  and nothing is `between_zones`; under every map but a translation each is itself. On 2400×1080 by
+  the factor 1734 with the anchors on the safe area (section 3) the box found at
+  (450, 100, 20, 20), its centre 460 between the start's stretch (centres below 443 2/3) and the
+  middle's (from 478 2/3), is `between_zones` without an anchor and goes back to (398, 100, 20, 20)
+  under `top`, its tap to (408, 110). Given no anchor both answer as `base_input_box` and
+  `base_point_in`, which the kernel calls, byte for byte.
 - **Kinds.** A tap and a long press map their point; a swipe its press and its end; a drag with a
   pause and a brake its press and end, and its brake's cross `round_half_up(|d| · s)` with its
   sign from its end as sent (DA-NEAREST: the brake's end is bound by the frame, "Points"); a path
