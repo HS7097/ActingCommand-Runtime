@@ -5,9 +5,9 @@
 // `capture_backend` rows, read only until HS-2 brings the switch, and their whole-instance check:
 // the Nemu pair, a fixture with no backend, one instance and only its backend keys per request, a
 // start that drops the restored backends an instance's check refuses, and the console's advanced
-// tier. The kind rules here are the design's table, as the host fills them in from the device
-// layer (`runtime-host` `backend_kind_rules`, whose own tests are `gate_hs1` there). The ids are
-// made up.
+// tier. The kind rules here are a stand-in the check is handed, as the host hands it the device
+// layer's (`runtime-host` `backend_kind_rules`, whose own tests are `gate_hs1` there); this
+// crate's mechanism takes any. The ids are made up.
 
 use super::*;
 use crate::instance::check_backends;
@@ -29,9 +29,11 @@ const DEVICE: DeviceBounds = DeviceBounds {
     emulator_start_ms: 190_000,
 };
 
-/// The backends of each kind of device by the design's table (HS-M §2.1): an emulator has every
-/// touch backend and every capture backend but `scrcpy`; a handset has no `nemu_ipc` and no
-/// `droidcast_raw`.
+/// The backends of each kind of device by the design's first table (HS-M §2.1): an emulator has
+/// every touch backend and every capture backend but `scrcpy`; a handset has no `nemu_ipc` and
+/// no `droidcast_raw`. The device layer's own table admits an emulator's `scrcpy` since #402
+/// SCRCPY-EMU (`runtime-host` `gate_hs1`); this stand-in keeps the first table so that the kind
+/// refusal and the restore's drop keep an emulator's case.
 fn rules() -> BackendKindRules {
     BackendKindRules {
         emulator: DeviceBackends::admitting(|_| true, |capture| capture != "scrcpy"),
@@ -423,8 +425,8 @@ fn hs1_restore_drops_pair_breaking_rows() {
     config.check(&context()).expect("the file layer passes");
 
     // Recorded by an earlier start: EMULATOR's Nemu touch, which breaks the pair over this
-    // file's adb capture; OTHER's scrcpy capture, which an emulator does not have; and one
-    // other per-instance value of each.
+    // file's adb capture; OTHER's scrcpy capture, which an emulator of the stand-in table does not
+    // have; and one other per-instance value of each.
     let cooldown = instance_key(EMULATOR, STUCK_RECOVERY_COOLDOWN_SECS);
     let recovery = instance_key(OTHER, STUCK_RECOVERY);
     let rows = vec![

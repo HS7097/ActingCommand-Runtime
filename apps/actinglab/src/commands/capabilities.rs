@@ -444,8 +444,9 @@ pub(crate) fn schema_capabilities() -> Value {
     })
 }
 
-/// The capture choices an actingd instance may name (`capture_backend`); `scrcpy` only on a
-/// handset (`contracts/device-binding.md`). Workflow #411 Lab L4: the automatic choices stay
+/// The capture choices an actingd instance may name (`capture_backend`); `scrcpy` on a handset
+/// and, since #402 SCRCPY-EMU, on an emulator, still unverified on both
+/// (`contracts/device-binding.md`). Workflow #411 Lab L4: the automatic choices stay
 /// listed as refused, since actingd refuses an instance that names one
 /// (`capture_backend_must_be_explicit`).
 fn capture_backend_capabilities() -> Value {
@@ -453,7 +454,7 @@ fn capture_backend_capabilities() -> Value {
         {"id": "adb", "backend": "adb_screencap", "external_tool": true, "required_assets": ["adb"]},
         {"id": "droidcast_raw", "backend": "droidcast_raw", "external_tool_env": "ACTINGCOMMAND_DROIDCAST_RAW_APK", "required_assets": ["adb", "droidcast_raw_apk"]},
         {"id": "nemu_ipc", "backend": "nemu_ipc", "external_tool_env": "ACTINGCOMMAND_NEMU_FOLDER or ACTINGCOMMAND_NEMU_IPC_DLL", "required_assets": ["nemu_ipc_library"]},
-        {"id": "scrcpy", "backend": "scrcpy", "required_assets": ["adb"], "device_kinds": ["handset"]},
+        {"id": "scrcpy", "backend": "scrcpy", "required_assets": ["adb"], "device_kinds": ["emulator", "handset"]},
         {"id": "auto", "fallback_allowed": true, "diagnostics_required": true},
         {"id": "auto-fastest", "probe_all_backends": true, "diagnostics_required": true}
     ]);
