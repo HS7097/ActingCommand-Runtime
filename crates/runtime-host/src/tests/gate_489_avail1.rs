@@ -172,7 +172,7 @@ fn instance_status(host: &RuntimeHost) -> RuntimeInstanceStatus {
         .clone()
 }
 
-/// A person's self-check of the policy instance (`actingctl selfcheck`): its failure code.
+/// A person's self-check of the policy instance (the Lab's `emu selfcheck`): its failure code.
 fn person_self_check(host: &RuntimeHost) -> Option<String> {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let receipt = host
@@ -409,7 +409,7 @@ impl Probed {
         }
     }
 
-    /// A person's self-check of the instance (`actingctl selfcheck`): its failure code.
+    /// A person's self-check of the instance (the Lab's `emu selfcheck`): its failure code.
     fn self_check(&self) -> Option<String> {
         person_self_check(&self.host)
     }

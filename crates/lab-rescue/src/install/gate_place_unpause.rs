@@ -424,7 +424,7 @@ fn crashed_owner(state_root: &Path) {
 }
 
 /// M1: with the Runtime of `root` crashed (its owner journal in `state_root`), the Lab's start of
-/// the root (`actingctl start`, `restart`, `up` on an A/B root) up to its first refusal, and the
+/// the root (the Lab's `restart`, `up` on an A/B root) up to its first refusal, and the
 /// watchdog's tick.
 fn gates(root: &Path, state_root: &Path) -> (Option<Outcome>, Outcome) {
     crashed_owner(state_root);

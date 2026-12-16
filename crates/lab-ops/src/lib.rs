@@ -222,6 +222,10 @@ mod gate_482_k1v;
 // written to a file.
 #[cfg(test)]
 mod gate_pool_view;
+// Test-only: Workflow #434 LAB-7, what actingctl's retired gates held of the request a core row
+// sends (the pause's bounds and empty instance, run start's deadline and recovery package).
+#[cfg(test)]
+mod gate_434_lab7;
 // Test-only: Workflow #501 L-1 (ledger revision 14), the tags of a run's external steps in the
 // answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
 #[cfg(test)]

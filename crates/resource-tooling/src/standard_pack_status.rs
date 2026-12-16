@@ -188,7 +188,7 @@ pub enum InstallationPairs {
     ReportNotRead(Outcome),
 }
 
-/// Workflow #463 S3-15a: the composed bindings of the installation, as `actingctl packs` reads
+/// Workflow #463 S3-15a: the composed bindings of the installation, as the Lab's `packs` reads
 /// them.
 #[derive(Debug, Clone, Default)]
 pub struct ComposedBindings {

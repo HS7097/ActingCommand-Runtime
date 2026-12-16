@@ -766,7 +766,7 @@ actingcommand_contract::outcome_vocabulary! {
         /// deadline (the outcome a diagnosis gives the same child).
         SuspensionReportNotRead => "suspension_report_not_read",
         /// The report was read, but the composed bindings that name the package each catalog task
-        /// runs could not be read (`actingctl packs`' reading of the installation's configuration).
+        /// runs could not be read (the Lab's `packs` reading of the installation's configuration).
         BindingsNotRead => "bindings_not_read",
         /// Fix round 1: the report and the composed bindings were read, and the bindings hold no
         /// task that runs this pack (a configuration that binds its procedures itself, whose rows

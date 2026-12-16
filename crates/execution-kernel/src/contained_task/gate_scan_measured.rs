@@ -23,13 +23,16 @@
 // 100 ms and each later one 4 200 ms after the one before it (100, 4 300, 8 500, 12 700, 16 900).
 // A step whose device hands no margin checks every viewport against the declared need, as before.
 //
-// The recognition pack compares its own deadline with the wall clock. The device's clock starts an
-// hour ahead of it in the scans, so the pack's check never decides them. Its own check is tested on
-// a page-graph package of the same frame whose one slot reads a colour mark and then a count by an
-// OCR target of 20 000 ms, projected once at the start of a step of 20 000 ms: with the device's
-// clock 10 s behind the wall clock, the pack finds about 10 000 ms left for the count's 20 000;
-// 40 s behind, its deadline already passed.
+// The recognition pack compares its own deadline with the wall clock. The device's clock starts
+// where a scripted runtime's does, an hour ahead of it, in the scans, so the pack's check never
+// decides them; no gate file reads the wall clock itself. The pack's own check is tested on a
+// page-graph package of the same frame whose one slot reads a colour mark and then a count by an
+// OCR target of 60 000 ms, projected once at the start of a step of 60 000 ms: with the device's
+// clock 1 ms behind the wall clock, the pack finds less than 60 000 ms left for the count (and
+// more than nothing while the test takes less than a minute to get there); 61 s behind, its
+// deadline already passed.
 
+use super::tests::scripted::{CLOCK_LEAD, ScriptedFrame, ScriptedRuntime};
 use super::*;
 use actingcommand_contract::{
     IdentifierIssuer, InputFrameReference, InstanceFactContext, InstanceFactSnapshot,
@@ -88,9 +91,10 @@ const PROJECTION_MS: u64 = 4 * 1_000;
 // The margin of the defaults file, and the largest.
 const DEFAULT_MARGIN: u32 = 1_500;
 const LARGEST_MARGIN: u32 = 5_000;
-// The count layout's one OCR target, its declared need, and the step it is projected in.
-const COUNT_TIMEOUT_MS: u64 = 20_000;
-const COUNT_STEP_MS: u64 = 20_000;
+// The count layout's one OCR target, its declared need, and the step it is projected in: the
+// longest a recognition and a step may declare.
+const COUNT_TIMEOUT_MS: u64 = 60_000;
+const COUNT_STEP_MS: u64 = 60_000;
 
 type RunResult = Result<ContainedTaskOutcome, ContainedTaskRunError<&'static str>>;
 
@@ -587,17 +591,19 @@ fn snapshot() -> InstanceFactSnapshot {
     }
 }
 
-// The device's clock starts an hour ahead of the wall clock, as the scripted runtime's does: the
+// The device's clock starts where a scripted runtime's starts, an hour ahead of the wall clock: the
 // recognition pack's own comparison of its deadline with the wall clock never decides.
 fn ahead() -> Instant {
-    Instant::now() + Duration::from_secs(3_600)
+    let mut clock = ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(1, 1, &[BACKGROUND])]]);
+    clock.monotonic_now()
 }
 
-// The device's clock starts `lag` behind the wall clock: the recognition pack's own comparison
-// finds that much less left than the device's clock does.
+// The device's clock starts `lag` behind the wall clock, read as a scripted runtime's start less
+// its lead: the recognition pack's own comparison finds at least that much less left than the
+// device's clock does.
 fn behind(lag: Duration) -> Instant {
-    Instant::now()
-        .checked_sub(lag)
+    ahead()
+        .checked_sub(CLOCK_LEAD + lag)
         .expect("the wall clock has run longer than the lag")
 }
 
@@ -963,15 +969,18 @@ fn refused(
     }
 }
 
-// Test 5: the run's check before the recognition passes (20 000 ms left of 20 000), the colour mark
+// Test 5: the run's check before the recognition passes (60 000 ms left of 60 000), the colour mark
 // is read (1 000 ms on the device's clock), and the pack's own check before the count's read finds
-// about 10 000 ms left on the wall clock for its 20 000: `candidate_sample_budget_insufficient`,
+// less than 60 000 ms left on the wall clock for its 60 000: `candidate_sample_budget_insufficient`,
 // the read's own limit and what the device's clock has left, never the feature failure.
 #[test]
 fn scan_measured_the_packs_own_check_short_of_a_reads_limit_is_the_budget_code() {
     let task = admitted("the count layout", &count_package(), false);
-    let case = "10 s behind the wall clock";
-    let error = refused(case, project_counts(&task, behind(Duration::from_secs(10))));
+    let case = "1 ms behind the wall clock";
+    let error = refused(
+        case,
+        project_counts(&task, behind(Duration::from_millis(1))),
+    );
     assert_eq!(
         error.code().as_str(),
         ExecutionKernelCode::CandidateSampleBudgetInsufficient.as_str(),
@@ -989,8 +998,8 @@ fn scan_measured_the_packs_own_check_short_of_a_reads_limit_is_the_budget_code()
 #[test]
 fn scan_measured_the_packs_own_check_past_the_deadline_is_the_deadline_code() {
     let task = admitted("the count layout", &count_package(), false);
-    let case = "40 s behind the wall clock";
-    let error = refused(case, project_counts(&task, behind(Duration::from_secs(40))));
+    let case = "61 s behind the wall clock";
+    let error = refused(case, project_counts(&task, behind(Duration::from_secs(61))));
     assert_eq!(
         error.code().as_str(),
         ExecutionKernelCode::CandidateSampleDeadlineExceeded.as_str(),
