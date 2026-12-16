@@ -173,7 +173,10 @@ command deletes nothing and names the files it already wrote.
   a step's `key` (`{key, declared_at_unix_ms, replaced?, replaced_guard?}`, "Key steps") is absent
   on every step without one, so a recording without a key is byte-identical to one an earlier build
   wrote; a build before 0.12.70 does not decode a recording that holds one,
-  `lab_recording_unreadable` as above, and nothing is owed to it.
+  `lab_recording_unreadable` as above, and nothing is owed to it. LINEAR-AGAIN: the recording's
+  `again` ("Going again after stop") is absent on a recording without one, which is byte-identical
+  to one an earlier build wrote; an earlier build does not decode one that holds it,
+  `lab_recording_unreadable` as above.
 
 ## Commands
 
@@ -4745,6 +4748,57 @@ The last two are the kernel's `loop_reads_mark`. The kernel's `loop_reads_agreem
 to agree and its selects' policies read only the dispatch's values. A loop without `reads`
 generates the bytes it generated before.
 
+### Going again after stop
+
+LINEAR-AGAIN (Workflow #482; [linear-steps.md](linear-steps.md), "Going again"). A stopped
+recording declares the block of its path that a run goes through again when a round of it comes
+back to the page it starts on without taking: `record mark --again-first <a> --again-last <b>
+--again-at-most <n> --again-settle-ms <ms>` and optionally `--again-frame <png>`, repeated; the
+request form's `again` `{first, last, at_most, settle_ms, frames}` (`at_most` 2..10, `settle_ms`
+0..60000, all four required; `frames` PNG files on the caller's machine). It stands alone and
+replaces any again the recording held; `record mark --remove-again` (`remove_again: true`) gives it
+up, and the next `record stop` generates the package it generated before. The recording takes only
+the member `again` `{first, last, at_most, settle_ms, frames?}`, absent on a recording without one,
+which is then byte-identical to one an earlier build wrote; its frames are stored as an ending's
+are (content-addressed, of the recording's size, a pure scale converted with `scaled_from`, role
+`again`), and `record status` shows it.
+
+a and b are serial numbers of steps with an operation on the path, a not after b; a may be a press
+step inserted before a step ("Inserting a press before a step after stop"), and the block's page P
+is the page a presses on. `record stop` generates the entry task's `again` `{first, last, at_most,
+settle_ms}`, a's and b's operations; nothing else of the package changes and no `scheduling_outcome`
+mapping is added (a run in which no round took fails `contained_task_again_rounds_exhausted`, which
+has no key). Without `--timeout-ms` the default task timeout grows by (`at_most` − 1) × (the
+default timeout computed over the block's steps alone + `settle_ms`). The kernel's rules the
+recording decides are refused at the declaration and again at `record stop`, `validation_failed`
+(exit 2, `details{step, again_problem}`), nothing written: `with_other_change` (`details.members`),
+`recording_active`, `not_declared` (`remove_again` without one), then the kernel's words in its
+order: `again_bounds` (also b the last step, which has no operation), `again_page` (a the
+application entry step, or pressing on the last step's page), `again_last`, `again_member` (an
+application step, or a select step generated with `on_empty`, in the block), `again_optional`,
+`again_retry`, `again_transition`, `again_loop`, `again_rounds` (also `at_most` outside 2..10),
+`again_settle` (also `settle_ms` above 60000). The kernel's other rules, a settle below the task
+timeout among them, are its admission's (`record_artifact_admission_failed`).
+
+`record stop`'s cross-check (self-check item 4, after its other judgements) judges P with the
+evaluator of item 4. On every frame given with the again P matches, otherwise
+`record_step_self_mismatch` with `reason` `again_page_mismatch` (`details{step, record_index,
+frame_id, page, failed, forbidden_passed}`): a notice over the screen covers P's mark, and a run
+would not see such a round come back. On the frames recorded after each press of the block (a
+step's page transition's frames, and the next step's own frames where that step is not on P) P
+does not pass, otherwise `record_step_self_mismatch` with `reason` `again_page_passes_after_press`
+(`details{step, record_index, frame_step, frame_record_index, frame_transition, frames, page}`):
+a run would take that screen for a round that did not take. An undetermined judgement (OCR without
+a model) is the warning `again_not_evaluated` and makes the cross-check `partially_evaluated`. The
+result is the cross-check's `again{page, first, last, frames[{frame_id, result}], after_press[{step,
+frame_step, frame_transition, result}]}`, present only with an again. Check with `record stop
+--dry-run` after declaring it. A package with an again needs `package` 45
+([component-interfaces.md](component-interfaces.md)); `record stop` writes no revision.
+
+A press on P before each round (a refresh of the list) is a press step inserted before a
+(`--insert-before <a> --presses 1`, which needs a step before a that enters a's page), and the
+block is declared from that press step.
+
 ## Recording lock
 
 Every state-writing command (`record start`, `mark`, `stop` including `--dry-run`,
@@ -5840,9 +5894,12 @@ guard execution still requires the corresponding frames, provider and Runtime ev
      ("Following a located text") therefore neither fails for the difference nor passes
      silently: it is listed in `names_changed_after_press[{step, record_index, mark_id,
      recorded_point, frames_without_names?}]`, present only when a step is.
+   - **Going again** (LINEAR-AGAIN, "Going again after stop"). After the judgements above, the
+     again's block page on the frames given with it (it must match) and on the frames recorded
+     after each press of its block (it must not pass), `record_step_self_mismatch` otherwise.
    - The result is `cross_check{status: "passed" | "partially_evaluated", self, gates,
      margins, single_sample_steps, names_changed_after_press?, located_text_guards?,
-     guards_not_evaluated?, identity_reads?, identities_not_evaluated?}`, also in the package
+     guards_not_evaluated?, identity_reads?, identities_not_evaluated?, again?}`, also in the package
      provenance; `located_text_guards` is present only when a step's click follows a located-text
      mark, `guards_not_evaluated` only when such a guard was undetermined, `identity_reads` only
      when a select's choice is read back and `identities_not_evaluated` only when such a mark was

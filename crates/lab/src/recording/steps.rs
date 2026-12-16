@@ -4,6 +4,7 @@
 //! operations. Everything is computed in memory and written once, atomically.
 
 use super::RecordingLock;
+use super::again::{AGAIN_FRAME_ROLE, again_holds, again_recording_active};
 use super::boxes::{
     BoxMark, FRAME_CHANGED, RECORDING_FRAME_SOURCE, ScoredFrame, below_because, box_views,
     call_frame, expanded_request, flat_boxes, made_box_marks, press_rect, stage_one_captures,
@@ -31,16 +32,16 @@ use super::marks::{
     evaluate_reading, mark_time_declaration, prepare_mark, validate_mark_id,
 };
 use super::model::{
-    ApplicationAttempt, BoxBecause, BoxFrameTaken, BoxView, ClickExecution, ClickFollow,
+    AgainSpec, ApplicationAttempt, BoxBecause, BoxFrameTaken, BoxView, ClickExecution, ClickFollow,
     ClickFollowForm, ClickGesture, ClickSpec, EndingSpec, ForbiddenMarkView, InsertBeforeSpec,
     KeyRequest, LAB_RECORD_MARK_SCHEMA, LAB_RECORDING_DEFAULT_COLOR_MAX_DISTANCE,
     LAB_RECORDING_DEFAULT_MATCH_METRIC, LAB_RECORDING_DEFAULT_SETTLE_MS,
     LAB_RECORDING_DEFAULT_TEMPLATE_THRESHOLD, LAB_RECORDING_MAX_GESTURE_MS, LAB_RECORDING_SCHEMA,
     LabRecording, MarkFamily, MarkRequest, MarkSpec, OpaqueJson, OptionalAfterSpec,
     RecordDestination, RecordPoint, RecordRect, RecordSize, RecordedFrame, RecordedMark,
-    RecordingDefaults, RecordingEnding, RecordingLoop, RecordingStep, SelfTestStatus,
-    StepApplication, StepClick, StepOptional, StepSelect, StepTransition, ValueTestRight,
-    value_test_side_id,
+    RecordingAgain, RecordingDefaults, RecordingEnding, RecordingLoop, RecordingStep,
+    SelfTestStatus, StepApplication, StepClick, StepOptional, StepSelect, StepTransition,
+    ValueTestRight, value_test_side_id,
 };
 use super::select::{
     OTHER_PAGE_PASSES, PAGE_PASSES_ON_OTHER_FRAME, SELECT_REJECTION_ID, SELF_TEST_ERROR,
@@ -152,6 +153,8 @@ pub(crate) fn new_recording(
         destination: RecordDestination::Public,
         // #506 T3: a stopped recording declares its loop.
         step_loop: None,
+        // LINEAR-AGAIN: and its again.
+        again: None,
     }
 }
 
@@ -412,7 +415,7 @@ pub(crate) fn effective_step(recording: &LabRecording, index: u32) -> LabResult<
 }
 
 /// The highest `fNNNN` frame number on record, steps and transitions included; #463 R2: and the
-/// endings' frames.
+/// endings' frames; LINEAR-AGAIN: and the frames given with the recording's again.
 fn highest_frame_number(recording: &LabRecording) -> u32 {
     let mut highest = 0_u32;
     for step in &recording.steps {
@@ -434,6 +437,7 @@ fn highest_frame_number(recording: &LabRecording) -> u32 {
         .endings
         .iter()
         .flat_map(|ending| ending.frames.iter())
+        .chain(recording.again.iter().flat_map(|again| again.frames.iter()))
     {
         if let Some(number) = frame
             .frame_id
@@ -3197,6 +3201,44 @@ pub(crate) fn apply_loop(
     }
     session.recording.step_loop = Some(declared.clone());
     Ok(())
+}
+
+/// LINEAR-AGAIN (`contracts/lab-recording.md`, "Going again after stop"): `record mark
+/// --again-first <a> --again-last <b> --again-at-most <n> --again-settle-ms <ms>`: the stopped
+/// recording declares the again of `spec`, in place of any it held, without recording again. An
+/// active recording takes none (`recording_active`); the again keeps every rule of the kernel's
+/// admission the recording decides ([`again_holds`]); its frames (`--again-frame`), files on the
+/// caller's machine, are admitted as an ending's are (one size, a pure scale converted with
+/// `scaled_from`, content-addressed in the recording) and judged by `record stop`'s cross-check, not
+/// here. Returns the again as the recording now holds it.
+pub(crate) fn apply_again(session: &mut Session, spec: &AgainSpec) -> LabResult<RecordingAgain> {
+    if !session.stopped {
+        return Err(again_recording_active(Some(spec.first)));
+    }
+    let mut declared = RecordingAgain {
+        first: spec.first,
+        last: spec.last,
+        at_most: spec.at_most,
+        settle_ms: spec.settle_ms,
+        frames: Vec::new(),
+    };
+    {
+        let effective = effective_steps(&session.recording);
+        again_holds(&session.recording, &effective, &declared)?;
+    }
+    let local = FrameMeta::local();
+    for path in &spec.frames {
+        let (loaded, scaled_from) = scaled_to_recording(
+            session.recording.coordinate_space,
+            read_frame_file(path)?,
+            path,
+        )?;
+        let mut frame = admit_frame(session, loaded, AGAIN_FRAME_ROLE, &local, path)?;
+        frame.scaled_from = scaled_from;
+        declared.frames.push(frame);
+    }
+    session.recording.again = Some(declared.clone());
+    Ok(declared)
 }
 
 /// #463 R4: whether a stopped recording inserted `step`: an optional step after a step
