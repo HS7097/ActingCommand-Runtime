@@ -9,6 +9,49 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.171
+
+预发布。`actingd-config` 升到修订 55，`ledger` 升到修订 16（单向），`runtime-client` 升到修订 30，别的接口不变。
+
+### 装之前要知道的
+
+- **先把监控台升到 UI v0.12.80（或更新）。** 这一版的 `ledger` 是 16、`runtime-client` 是 30，要监控台认得这两个修订才搭得上。安装器不检查监控台的版本，监控台自己也不比对，所以这个先后要自己排：先换监控台，再装这一版。只认到 `ledger` 15 的监控台读在线事件页时一次解一整页，页里只要有一条带新词的 `task.geometry_observed`，整页都读不出。
+- **监控台没换以前，不要把任何应用的触控或取帧设成 `acipb`。** 新形状的记录只有用这个后端的应用才写；没有这样的应用时，旧监控台照常可用。
+- **`ledger` 16 是单向的。** 这一版成为现役以后退不回 v0.12.170 和更早的版本（回退的闸门会拒），不论有没有写过新形状的记录。
+- **回到更早的版本以前，先把用了 `acipb` 的应用换回别的后端**：更早的 Runtime 不认这个取值，配置文件里写了就拒绝启动（`touch_backend_invalid`、`capture_backend_invalid`）。
+- **运行中改设置写满时的回答变了。** 以前先落新的 `host.config_overrides`，之后哪一条配置记录被账本拒绝，Runtime 就随之停下，下次启动还原同样的值又碰到同样的拒绝；现在先校验、后落：新的 `host.config_overrides`（一条指令一行，最多 256 行）或要重记的 `config.parameters.<分节>` 过不了账本的，当场拒绝（回执 Denied，码 `runtime_fact_record_list_too_large`，值里有 `operation` `configure_settings`、`fact_key`、`count`、`limit_count`），什么都不记，没有留下指令行，Runtime 照常运行。
+- **重启路径上的操作进行中，不要在别处改设置。** 加应用、换设备、换配置、还原配置和回退，在暂停那一步做完预检以后、关 Runtime 以前再落的指令，预检看不到。
+
+### 新增
+
+- **安卓手机的触控和取帧后端 `acipb`**（`actingd-config` 55，显示名「ACIPB」）。经手机上的 InputBridge 模块按、取帧，这一版是最简单的形态：一个手势一次会话，一帧一条命令。能不能用只看握手，不读机型、内核、系统属性，也不维护机型名单。
+  - **怎么选**：已绑定的安卓手机条目的 `touch_backend`、`capture_backend` 可以各自写 `acipb`，只能显式选，两个不要求配对。模拟器写了会被拒（`device_config_invalid`，`backend_kind_unsupported`），iOS 手机不写后端。Lab 的 `instance add --handset android` 接受这个值。
+  - **打开就是握手**：先自检，只有模块明说隔离（`policy_quarantined`、`kernel_quarantined`、`broker_quarantined`）才拦，其余记进打开报告；再开一次会话：hello（必须列出协议第 2 版）、`ping`、`capabilities`、关闭。手机唯一的写入席被别的程序占着时答 `device_in_use`（`acipb_problem` 是 `writer_busy`）：不等、不抢、不重试，也不触发恢复阶梯。hello 说输入不可用时答 `device_asleep`（`input_unavailable`）：什么都不发，也不唤醒手机。别的握手失败答 `input_backend_open_failed`，各带一个封闭的原因词。
+  - **手势**（点、长按、滑、三种分段拖）：一次会话，绑定这个应用的包；按下以前核包和 Android 用户（不对答 `application_not_foreground`）、屏幕宽高和这一帧一致、帧带转角时转角也一致（不一致答 `capture_frame_stale`）。结果不明的不重发。
+  - **按之前就拒的输入**：没有落在一张 Runtime 提交过的帧上的坐标输入答 `input_acipb_frame_required`；点在帧外、按住的时间不短于会话的空闲时限减 1 秒（通常是 9 秒）、返回键以外的键、文字，答 `input_acipb_unsupported`，值 `acipb_problem` 说明是哪一种。这两个码都在写输入意图以前拒，什么都不发，也不写输入记录；两个码都不属于任何恢复阶梯类别，没有触发项计它们，也不起恢复阶梯。
+  - **按键**：只支持返回键，走系统的按键命令；别的键和文字不发。
+  - **取帧**：一条单帧命令，几何取帧头的宽、高、转角，不读 `wm size` 和 `dumpsys display`；图片尺寸和帧头不一致答 `capture_frame_invalid`（带两边的尺寸）。
+  - **设备状态**：触控是 `acipb` 的手机按约定算亮着、没锁：启动闸和运行中的屏幕检查不读电源和锁屏、不唤醒、不解锁，`device.screen`、`device.keyguard` 记成 `by_convention`。温度、电量、占用的检查照旧。
+- **换配置以前先核「这份配置启动时记不记得下去」。** `config replace`、`config restore`、走重启路径的 `instance add` 和 `instance device`，在暂停那一步、关 Runtime 以前，把运行中的指令交给 check-config，对还原以后的生效配置跑和启动一样的校验；记不下去就以 `config_refused_by_target` 拒绝（原因是 `runtime_fact_record_list_too_large`，带 `fact_key`、`count`、`limit_count`），暂停交还，Runtime 没关、文件没动。不重启的加应用在试跑时就做同样的校验。带 `--instructions` 的 check-config 自己也做。
+
+### 改动
+
+- **运行中改设置先校验、后落**（见「装之前要知道的」）。换后端的请求在换设备以前就被拒。
+- **回退的闸门多数一格。** 目标版本把每个应用的配置行合记成一条（它声明的 `runtime-client` 上限低于 29）时，闸门把配置文件里的行和运行中的指令会还原出来的行合起来数，超过 256 就拒（`rollback_gate_failed`，原因 `runtime_fact_record_list_too_large`，闸门行里带 `instance_rows`）。没有 Runtime 在答时只数文件里的行。目标版本的 check-config 报告里读不到清单时也拒，原因是 `check_config_failed`。
+
+### 接口
+
+`actingd-config` [5, 55]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 16]、`runtime-client` [18, 30]、`package` [3, 49]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+- `ledger` 16：后端打开记录的后端名多一个值 `acipb`（带 `input_geometry`，没有握手、压力、帧尺寸）；一趟运行的几何记录的取帧后端 `acipb`、来源 `acipb_frame_header`、转角来源 `frame_header`。只有用这个后端的应用才写。
+- `runtime-client` 30：只读观察的回执里，取帧后端多一个值 `acipb`。
+
+### 新的结果码
+
+- **ACIPB 按之前就拒的输入：** `input_acipb_frame_required`（错误；没有落在一张 Runtime 提交过的帧上的坐标输入被拒的回答，值 `acipb_problem` 是 `frame_missing`）；`input_acipb_unsupported`（错误；这个后端不做的输入被拒的回答，值 `acipb_problem` 是 `point_outside`、`plan_unusable`、`key_unsupported` 或 `text_unsupported`）。两个都不属于任何恢复阶梯类别。
+- **新词表 `acipb_problem`**（经 ACIPB 打开、输入、取帧失败或被拒的原因，挂在落到的那个码旁边的值）：`policy_quarantined`、`kernel_quarantined`、`broker_quarantined`、`self_check_unconfirmed`、`adb_not_started`、`no_hello`、`not_hello`、`version_unsupported`、`ended_before_hello`、`input_unavailable`、`writer_busy`、`handshake_refused`、`capabilities_unanswered`、`not_in_front`、`bind_refused`、`bound_other_package`、`bound_other_user`、`frame_stale`、`layout_changed`、`frame_missing`、`point_outside`、`plan_unusable`、`key_unsupported`、`text_unsupported`、`touch_rejected`、`gesture_cancelled`、`outcome_unknown`、`still_pressed`、`answer_unreadable`、`no_answer`、`session_ended`、`not_ended`、`frame_unreadable`、`picture_size_mismatch`。
+- **已有的码多带的值：** `acipb_problem`（可选，`input_backend_open_failed`、`capture_backend_open_failed`、`input_backend_operation_failed`、`capture_backend_operation_failed`、`capture_frame_invalid`、`capture_frame_stale`、`device_asleep`、`application_not_foreground`、`device_in_use` 里）；`capture_frame_invalid` 多了 `frame_width`、`frame_height`、`picture_width`、`picture_height`（图片尺寸和帧头不一致时两边的尺寸；`picture_width`、`picture_height` 是新的值名）。
+
 ## v0.12.170
 
 预发布。`actingd-config` 升到修订 54，`runtime-client` 升到修订 29，`package` 升到修订 49，别的接口不变。从 v0.12.168 直接升到这一版时，v0.12.169 的改动也在里面，先读那一版的「装之前要知道的」。
