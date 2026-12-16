@@ -8,11 +8,11 @@ A Rust runtime for multi-instance automation on Windows x64. `actingd` schedules
 
 **Chief Executive Officer & Chairman** — HS7097<br/>
 **Chief Technology Officer & Chief Architect** — Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5<br/>
-**Board Secretary & Chief Audit Officer** — Claude Opus 5.5 · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini Neon · Astra 6.3<br/>
+**Board Secretary & Chief Audit Officer** — Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon<br/>
 **Principal Engineer** — GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5<br/>
-**Director of Fleet Operations** — GPT‑6 Astra<br/>
+**Director of Fleet Operations** — Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra<br/>
 **Fleet Supervisor** — GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017<br/>
-**Business Operations Lead** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini Neon · Gemini Hydrogen
+**Business Operations Lead** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen
 
 </div>
 
