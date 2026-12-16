@@ -1617,7 +1617,7 @@ tests = [
 ]
 incident = ["#411 Lab L1"]
 
-# Workflow #411 Lab L4 (v0.12.x; register §1.120; no persisted ledger shape): the Lab names the backends the Runtime can use where the shape already exists; observe --capture --record stores the backend that captured the Runtime frame in recording.json (capture_backend, named as capture --record names it) where it stored null; capabilities lists scrcpy (device_kinds handset), keeps auto and auto-fastest as refused by actingd (declared_support false, status unavailable, reason_code capture_backend_must_be_explicit) and lists the four touch backends nemu_ipc, maatouch, minitouch and adb_shell_input with the Runtime input actions each performs (gestures), as declared support, unverified; schema control and session instance registry name the same explicit choices
+# Workflow #411 Lab L4 (v0.12.x; register §1.120; no persisted ledger shape): the Lab names the backends the Runtime can use where the shape already exists; observe --capture --record stores the backend that captured the Runtime frame in recording.json (capture_backend, named as capture --record names it) where it stored null; capabilities lists scrcpy (device_kinds handset, and emulator since #402 SCRCPY-EMU), keeps auto and auto-fastest as refused by actingd (declared_support false, status unavailable, reason_code capture_backend_must_be_explicit) and lists the four touch backends nemu_ipc, maatouch, minitouch and adb_shell_input with the Runtime input actions each performs (gestures), as declared support, unverified; schema control and session instance registry name the same explicit choices
 [[gate]]
 key = "98"
 coverage = "Y"

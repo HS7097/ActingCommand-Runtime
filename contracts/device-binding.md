@@ -27,7 +27,9 @@ An instance entry of the actingd configuration takes an optional member `device`
   `nemu_app_index`.
 - A handset selects only the backends a handset has: input `adb_shell_input`, `maatouch` or
   `minitouch`; capture `adb` or `scrcpy`. Nemu IPC does not exist on a phone, and DroidCast is a
-  third-party component no handset may select. `scrcpy` is selectable on a handset only (#402).
+  third-party component no handset may select. `scrcpy` is an explicit choice only; an emulator
+  may select it too since 0.12.170 (#402 SCRCPY-EMU, `actingd-config` 52), beside a touch backend
+  other than `nemu_ipc` (Nemu touch pairs only with Nemu capture).
 - A handset's alias is at most 248 bytes, so its label `handset:<alias>` fits the 256 bytes of a
   `name` value (coordinator ruling 2026-10-13).
 - A fixture entry names no `device` (`fixture_device_fields_forbidden`).
@@ -36,7 +38,7 @@ An instance entry of the actingd configuration takes an optional member `device`
   only, `android` (also what an absent `system` means) or `ios` ("An iOS handset", below); an iOS
   handset names no touch or capture backend and no member only a device reached through adb has
   (`adb_path`, `command_timeout_ms`, a touch tool's member).
-- Workflow #515 T3 (`actingd-config` revision 52): `android_user_id` and `launch_component` are an
+- Workflow #515 T3 (`actingd-config` revision 53): `android_user_id` and `launch_component` are an
   Android handset's members only ("The application commands of an Android handset", below); an
   emulator and an iOS handset name neither.
 
@@ -93,7 +95,7 @@ device instance's backends as `instance.<instance id>.touch_backend` and
 `instance.<instance id>.capture_backend` (section `instance`, by the device layer's own names,
 settable since #402 HS-2: a change switches the device, [runtime-config.md](runtime-config.md),
 "Switching an instance's backends"); a fixture has neither. Which backends each kind has is the
-rule above (an emulator: every touch backend, every capture backend but `scrcpy`; a handset: no
+rule above (an emulator: every touch backend and every capture backend, `scrcpy` since 0.12.170; a handset: no
 `nemu_ipc`, no `droidcast_raw`), and Nemu touch works only beside Nemu capture. actingd applies it
 to the file (`device_config_invalid` with `backend_kind_unsupported`;
 `nemu_input_requires_paired_capture`); the configuration's whole-instance check applies the same

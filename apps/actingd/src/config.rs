@@ -1227,7 +1227,7 @@ struct InstanceConfig {
     /// the phone's owner, when the entry names none; a clone's user, for example `999`). An
     /// Android handset's member only (`device_config_invalid` `android_handset_member` beside any
     /// other kind); read once at assembly, no manifest row.
-    // Interface anchor `actingd-config` revision 52: a Runtime before #515 T3 refuses an entry that
+    // Interface anchor `actingd-config` revision 53: a Runtime before #515 T3 refuses an entry that
     // names it, because the entry denies unknown members (`config_decode_failed`).
     #[serde(default)]
     android_user_id: Option<u32>,
@@ -1235,7 +1235,7 @@ struct InstanceConfig {
     /// `<package>/<activity>` (the package the entry's `application_id`), started as it is; when the
     /// entry names none, the handset resolves it at each launch. An Android handset's member only,
     /// as `android_user_id`; a value of another form is `instance_config_invalid`.
-    // Interface anchor `actingd-config` revision 52, as `android_user_id`.
+    // Interface anchor `actingd-config` revision 53, as `android_user_id`.
     #[serde(default)]
     launch_component: Option<String>,
     /// Workflow #398 RD-1b: a handset's device from the private binding file, bound or unbound,
@@ -4549,10 +4549,12 @@ mod tests {
         );
     }
 
-    /// #398 R1 RD-3i-T5: `capture_backend: scrcpy` on an emulator instance (no `device`
-    /// member) is refused as `device_config_invalid`.
+    /// #402 SCRCPY-EMU (adapted and renamed from #398 R1 RD-3i-T5, which refused it as
+    /// `device_config_invalid`): `capture_backend: scrcpy` on an emulator instance (no `device`
+    /// member) assembles, as an explicit choice. The owner's direction is to try scrcpy on an
+    /// emulator first, so the device layer's kind rule admits it there.
     #[test]
-    fn scrcpy_capture_on_an_emulator_instance_is_refused() {
+    fn scrcpy_capture_on_an_emulator_instance_assembles() {
         let id = IdentifierIssuer::new()
             .expect("issuer")
             .mint_instance_id()
@@ -4572,10 +4574,80 @@ mod tests {
             }]
         });
         let config = serde_json::from_value::<ActingdConfigFile>(value).expect("typed config");
+        let assembly = config
+            .assemble()
+            .unwrap_or_else(|code| panic!("scrcpy capture on an emulator assembles: {code:?}"));
         assert_eq!(
-            config.assemble().err().map(Code::as_str),
-            Some(ActingdCode::DeviceConfigInvalid.as_str())
+            assembly.provider.mode_for_alias("node.a"),
+            Some(ScheduledExecutionMode::DeviceRegistry)
         );
+    }
+
+    /// #402 SCRCPY-EMU: emulator entries that name `capture_backend: scrcpy`, each beside a touch
+    /// backend an emulator keeps with a capture other than Nemu's (`maatouch`, `minitouch`,
+    /// `adb_shell_input`; Nemu touch pairs only with Nemu capture), pass check-config: exit status
+    /// 0, each entry reported with its explicit endpoint. Nothing runs adb.
+    #[test]
+    fn scrcpy_capture_on_an_emulator_beside_its_touch_backend_passes_check_config() {
+        let root = TempDir::new().expect("tempdir");
+        let issuer = IdentifierIssuer::new().expect("issuer");
+        // One emulator per touch backend, each on its own port (two entries outside one device
+        // group may not name one device).
+        let emulators = [
+            ("maatouch", 16384_u16),
+            ("minitouch", 16416),
+            ("adb_shell_input", 16448),
+        ];
+        let mut instances = Vec::new();
+        for (touch, port) in emulators {
+            let id = issuer.mint_instance_id().expect("instance id");
+            instances.push(json!({
+                "alias": format!("neutral.emulator.{touch}"),
+                "instance_id": id.transport(),
+                "application_id": "neutral.application",
+                "adb_path": root.path().join("missing-adb.exe"),
+                "connect": false, "host": "127.0.0.1", "port": port,
+                "touch_backend": touch,
+                "capture_backend": "scrcpy"
+            }));
+        }
+        let path = root.path().join("actingd.config.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!({
+                "schema_version": CONFIG_SCHEMA_VERSION,
+                "state_root": root.path().join("state"),
+                "bind_host": "127.0.0.1",
+                "bind_port": 0,
+                "secret_fingerprint_salt": "0123456789abcdef",
+                "instances": instances
+            }))
+            .expect("the configuration JSON"),
+        )
+        .expect("write the configuration");
+        let reported = crate::check_config::run(vec![
+            OsString::from("check-config"),
+            OsString::from("--config"),
+            path.into_os_string(),
+        ])
+        .unwrap_or_else(|error| panic!("check-config passes: {}", error.outcome()));
+        assert_eq!(
+            reported.outcome.category().exit_code(),
+            0,
+            "{}",
+            reported.outcome
+        );
+        let report = reported.data.get("report").expect("the report");
+        let entries = report["instances"].as_array().expect("the instances");
+        assert_eq!(entries.len(), emulators.len(), "{report}");
+        for (touch, _) in emulators {
+            let alias = format!("neutral.emulator.{touch}");
+            let entry = entries
+                .iter()
+                .find(|entry| entry["alias"] == json!(alias))
+                .unwrap_or_else(|| panic!("{alias} is reported: {report}"));
+            assert_eq!(entry["binding"], json!("explicit"), "{report}");
+        }
     }
 
     #[test]

@@ -2118,7 +2118,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An instance's device fields do not fit its device kind (#398 R1): for example a handset that names an endpoint, a serial or a discovery key, or selects a capture backend only emulators have, or an emulator that names scrcpy capture. alias names the instance and device_config_problem the rule. check-config refuses at stage config_assemble; a start refuses before the ledger opens.",
+      "description": "An instance's device fields do not fit its device kind (#398 R1): for example a handset that names an endpoint, a serial or a discovery key, or selects a capture backend only emulators have (an emulator that names scrcpy capture is taken since 0.12.170, #402 SCRCPY-EMU). alias names the instance and device_config_problem the rule. check-config refuses at stage config_assemble; a start refuses before the ledger opens.",
       "common_causes": "An emulator entry copied for a handset, or a backend chosen that the device kind does not have.",
       "handling": "Correct the instance as device_config_problem says. Fix the configuration and commit it again with acsetup --commit-config; run actingd check-config to confirm before restarting the daemon."
     },

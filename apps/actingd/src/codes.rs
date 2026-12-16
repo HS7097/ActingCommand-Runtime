@@ -61,8 +61,8 @@ actingcommand_contract::outcome_codes! {
         TouchBackendMustBeExplicit => "touch_backend_must_be_explicit": error / none,
         CaptureBackendMustBeExplicit => "capture_backend_must_be_explicit": error / none,
         /// #398 R1 §5.1 (RD-3i), §3.1 (RD-1b): an instance's device fields do not fit its device
-        /// kind, for example `capture_backend: scrcpy` on an emulator or `host` on a handset
-        /// (`alias`, `device_config_problem`).
+        /// kind, for example `capture_backend: nemu_ipc` or `host` on a handset (`alias`,
+        /// `device_config_problem`).
         DeviceConfigInvalid => "device_config_invalid": error / none,
         /// #398 R1 §3.6 (RD-1b): the private binding file binds no device to a handset instance
         /// (`alias`). check-config refuses; a start registers the instance unavailable.
