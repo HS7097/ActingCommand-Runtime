@@ -1,0 +1,18 @@
+{
+  "schema_version": "actingcommand.outcome-codes.release.v2",
+  "release": "0.12.168",
+  "codes": {
+    "instance_status_reported": {"category": "success", "ladder_class": "none", "review": "pending", "status": "retired", "values": {}},
+    "mcp_config_program_unresolved": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"program": {"type": "path", "required": false}, "install_root": {"type": "path", "required": false}, "entry": {"type": "path", "required": false}}},
+    "mcp_config_program_unsupported": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"program": {"type": "path", "required": true}}},
+    "mcp_entry_child_unavailable": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"mcp_tool": {"type": "name", "required": false}}},
+    "mcp_entry_outcome_unknown": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"mcp_tool": {"type": "name", "required": false}}},
+    "mcp_entry_usage_invalid": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {}},
+    "monitor_status_reported": {"category": "success", "ladder_class": "none", "review": "pending", "status": "retired", "values": {}},
+    "runtime_fact_refresh_reported": {"category": "success", "ladder_class": "none", "review": "pending", "status": "retired", "values": {}},
+    "runtime_performance_reported": {"category": "success", "ladder_class": "none", "review": "pending", "status": "retired", "values": {}},
+    "runtime_status_reported": {"category": "success", "ladder_class": "none", "review": "settled", "status": "retired", "values": {}},
+    "tier_not_enabled": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"required_tier": {"type": "vocab:mcp_tier", "required": true}, "mcp_tool": {"type": "name", "required": false}, "mcp_blocker": {"type": "vocab:mcp_blocker", "required": false}}}
+  },
+  "locations": {}
+}
