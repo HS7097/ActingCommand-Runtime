@@ -18523,6 +18523,50 @@
       "common_causes": "A rule written to stop for the day on every end of its package, the uncertain end among them, or a package whose mapping was marked uncertain while a rule's stop condition still names its key.",
       "handling": "Take the key out of the rule's feedback_stop at json_pointer (a later run, which may read the list whole, decides the day), or, if the end is not uncertain, drop \"uncertain\" from the package's mapping; then check and place the bundle again."
     },
+    "external_proxy_backend_unsupported": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "Workflow #501 P2 (contracts/linear-steps.md, \"External steps\", \"The host\"; contracts/runtime-config.md, \"External runners\"): the result: a linear_steps external step names a runner whose device_access is proxy, and the run's instance is a handset (its bound endpoint is a handset's), which this build serves no proxy program on; the host's recheck of the runner at the step answers so before anything is started, greeted or asked of the device, and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
+      "common_causes": "A package with a proxy runner's external step run on a handset instance; a runner configured proxy that was meant for an emulator.",
+      "handling": "Run the package on an emulator instance, or configure a lent runner for the handset."
+    },
+    "external_proxy_input_frame_stale": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "Workflow #501 P2 (contracts/external-proxy.md, \"Frames and coordinates\"; contracts/linear-steps.md, \"External steps\", \"The host\"): the result: a proxy program asked for an input that names another frame than the last one the Runtime handed it, or one before any frame was handed; the Runtime sent nothing, answered it refused, read nothing more and ended the program's process tree; no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there, its step's result on its terminal; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
+      "common_causes": "An adapter that decides an input on a frame it kept from before its last capture, or that presses before its first capture.",
+      "handling": "Make the adapter decide each input on the last frame it was answered with, capturing again after it acted; then let the step run again."
+    },
     "external_proxy_protocol_invalid": {
       "category": "error",
       "ladder_class": "declaration_error",
@@ -18541,7 +18585,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "The result: an external runner's standard output, or what it sent there, broke the line protocol of contracts/external-proxy.md (Workflow #501 P1, interface external-proxy 1): a frame without the magic, a length over its bound, a stream that ended inside a frame, a header that is not JSON or not its kind's shape, a kind not taken at that point, a handshake of another protocol or nonce, a frame other than a probe event or image after a lent handshake, a request, an event or an image out of sequence, a value out of its bounds, or a body where none belongs, over its kind's bound or of the wrong size; the reason is the word of the codec's refusal. The operation: the external step ends with this code; the Runtime reads nothing more from the stream, never looks for the next magic, keeps a bounded excerpt of the bytes and ends the runner's process tree. Workflow #501 S4: the host of a lent step emits it once the handshake is done (before it, the same breaks end the step with external_run_handshake_failed); fix round 1: an event whose frame is whole and within the frame's bound but whose body is over an event's is no refusal (it is counted and not kept, the probe then incomplete), and a program's begin, or any frame of the Runtime's, sent back on a lent stream is lent_frame; the run ends with it, pack_operation_id the step, external_runner the runner, detail operation=<id> runner=<id> reason=<word>, so two reasons are two failure identities; the excerpt (up to 256 bytes from where the refused frame began, in hexadecimal) is a report.text attachment of the run. The class declaration_error starts no recovery ladder and the failure does not accumulate toward a pause.",
+      "description": "The result: an external runner's standard output, or what it sent there, broke the line protocol of contracts/external-proxy.md (Workflow #501 P1, interface external-proxy 1): a frame without the magic, a length over its bound, a stream that ended inside a frame, a header that is not JSON or not its kind's shape, a kind not taken at that point, a handshake of another protocol or nonce, a frame other than a probe event or image after a lent handshake, a request, an event or an image out of sequence, a value out of its bounds, or a body where none belongs, over its kind's bound or of the wrong size; the reason is the word of the codec's refusal. The operation: the external step ends with this code; the Runtime reads nothing more from the stream, never looks for the next magic, keeps a bounded excerpt of the bytes and ends the runner's process tree. Workflow #501 S4: the host of a lent step emits it once the handshake is done (before it, the same breaks end the step with external_run_handshake_failed); Workflow #501 P2: so does the host of a proxy step, and a proxy input a point of which lies outside the frame it names is value_invalid; fix round 1: an event whose frame is whole and within the frame's bound but whose body is over an event's is no refusal (it is counted and not kept, the probe then incomplete), and a program's begin, or any frame of the Runtime's, sent back on a lent stream is lent_frame; the run ends with it, pack_operation_id the step, external_runner the runner, detail operation=<id> runner=<id> reason=<word>, so two reasons are two failure identities; the excerpt (up to 256 bytes from where the refused frame began, in hexadecimal) is a report.text attachment of the run. The class declaration_error starts no recovery ladder and the failure does not accumulate toward a pause.",
       "common_causes": "The adapter program, or the engine it loaded, writes log text to its standard output instead of its standard error; an adapter of another protocol revision; an adapter that sends a request before its answer, skips a number or sends anything but probe messages after a lent handshake.",
       "handling": "Make the adapter write only frames to its standard output (its own and its engine's logging to standard error), match the protocol revision the Runtime names in its hello, and send one request at a time numbered from 1; then let the step run again. The bounded excerpt in the run's evidence shows the first bytes that broke the protocol."
     },
@@ -18552,6 +18596,9 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "pack_operation_id": "optional",
+        "external_runner": "optional",
+        "count": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -18561,7 +18608,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "The result: a proxy runner asked for an action of the protocol's closed set that the Runtime does not do on this instance, a key outside its key vocabulary or an input the instance's backend cannot send (contracts/external-proxy.md, Workflow #501 P1). The operation: the Runtime does nothing on the device, answers the request unsupported and goes on serving the step. Registered ahead of the host that serves the protocol.",
+      "description": "The result: a proxy runner asked for an action of the protocol's closed set that the Runtime does not do on this instance, a key outside its key vocabulary or an input the instance's backend cannot send (contracts/external-proxy.md, Workflow #501 P1). The operation: the Runtime does nothing on the device, answers the request unsupported and goes on serving the step. Workflow #501 P2 (the host of the proxy form): once the step's process tree ended, one warning a step that had any, pack_operation_id the step, external_runner the runner and count how many of its requests were answered unsupported.",
       "common_causes": "The adapter forwards a key other than the vocabulary's, or an input the instance's touch backend does not perform.",
       "handling": "None for the run; if the external step needs the action, configure a backend that performs it or change the adapter so it does not ask for it."
     },

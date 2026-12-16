@@ -1322,10 +1322,14 @@ crate::outcome_codes! {
     /// Workflow #501 P1 (`contracts/external-proxy.md`): an external runner's stream that breaks
     /// the line protocol, its reason the word of `external_proxy::Refusal`, and a request of the
     /// closed set the Runtime does not do on this instance. Registered ahead of the host that
-    /// serves the protocol and emits them.
+    /// serves the protocol and emits them. Workflow #501 P2 (the host of the `proxy` form): a
+    /// `proxy` runner on an instance whose backend that form does not serve, and a proxy input
+    /// not decided on the last frame the Runtime handed the program.
     pub enum ExternalProxyCode {
         ExternalProxyProtocolInvalid => "external_proxy_protocol_invalid": error / declaration_error,
         ExternalProxyRequestUnsupported => "external_proxy_request_unsupported": warning / none,
+        ExternalProxyBackendUnsupported => "external_proxy_backend_unsupported": error / declaration_error,
+        ExternalProxyInputFrameStale => "external_proxy_input_frame_stale": error / declaration_error,
     }
 }
 

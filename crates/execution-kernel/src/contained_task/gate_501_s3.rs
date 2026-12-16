@@ -1252,3 +1252,41 @@ fn s3_fix2_a_package_with_an_external_step_is_no_recognition_package() {
     bundle_check(MaintenanceUse::Recognition, &tapped)
         .unwrap_or_else(|error| panic!("a recognition package with a tap: refused: {error}"));
 }
+
+// Workflow #501 P2 (the coordinator's second item; contracts/linear-steps.md, "External steps"):
+// a `proxy` runner on an instance whose backend that form does not serve. The runtime answers
+// before anything starts; the run fails with `external_proxy_backend_unsupported`, its detail the
+// step's and the runner's and its values naming both, and no effect completion.
+#[test]
+fn p2_a_proxy_runner_on_a_backend_that_form_does_not_serve_ends_the_run_with_its_own_code() {
+    let error = assert_step_failed(
+        "a proxy runner on a handset",
+        ExternalStepAnswer::ProxyBackendUnsupported,
+        false,
+    );
+    assert_eq!(
+        error.code().as_str(),
+        "external_proxy_backend_unsupported",
+        "{error}"
+    );
+    assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+}
+
+// Workflow #501 P2 (the coordinator's fifth item; contracts/external-proxy.md, "Frames and
+// coordinates"): a `proxy` process's input that named another frame than the last one handed to
+// it. The runtime answered it `refused` and ended the process; the run fails with
+// `external_proxy_input_frame_stale`, the step's detail and values, and no effect completion.
+#[test]
+fn p2_a_proxy_input_on_another_frame_ends_the_run_with_its_own_code() {
+    let error = assert_step_failed(
+        "an input on another frame",
+        ExternalStepAnswer::InputFrameStale,
+        false,
+    );
+    assert_eq!(
+        error.code().as_str(),
+        "external_proxy_input_frame_stale",
+        "{error}"
+    );
+    assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+}

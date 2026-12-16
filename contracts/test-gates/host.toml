@@ -6412,6 +6412,25 @@ tests = [
 ]
 incident = ["#501 S4"]
 
+# Workflow #501 P2 (the coordinator's work order of 12-16, items 2 to 11; contracts/external-proxy.md, "How the host serves a proxy program"; contracts/linear-steps.md, "External steps", "The host", 9), on the same kind of fake process tree as S4 and a fake of the run's own capture and input that notes what it was asked, when and whether it did it: a proxy program is greeted proxy with the run's device id and no begin follows its ready; a capture, a tap, a swipe, a long tap, a whole stroke (one press through its points in the whole frame), the back key and an application's restart are each served by the run and answered, the frames under the ids 1 and 2, the second capture asked 700 ms after the first taken 1000 ms after it; an event's line names the frame handed last; nothing is lent and the result counts two captures and five inputs (1). A key outside the vocabulary is answered unsupported without asking the run and the step goes on; an input naming another frame, or one before any frame, is answered refused, nothing is asked, the step ends input_frame_stale and the request after it is never read (2). A gate of the run that refuses a tap (the foreground), the first capture (the fence), a swipe (a pause) or an application's action (a key handed on) is answered refused and ends the step with that gate's own failure, the tree ended, nothing more asked or read (3 to 6). The run's stop or the step's limit while a capture waits for its interval ends the step there, the second capture never taken, no input asked, the request after it never read, the program's standard input closed and its tree ended (7); a stop while the program is awaited ends the tree within 25 ms (8). Log text before a request, a header over its bound and a point outside the frame end the step external_proxy_protocol_invalid with nothing behind them taken (9); a reply of another protocol fails the handshake protocol_mismatch (10); an answer the program does not take ends the step external_run_wait_failed, stage write (11); a proxy runner on a handset is refused, on an emulator served, a lent runner served on either (12)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_each_request_of_the_closed_set_is_served_by_the_run_and_counted",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_key_outside_the_vocabulary_is_unsupported_and_an_input_on_another_frame_is_refused",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_tap_the_foreground_gate_refuses_ends_the_step_with_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_capture_of_a_fenced_instance_ends_the_step_with_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_swipe_a_pause_refuses_ends_the_step_with_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_an_application_action_on_a_key_handed_on_ends_the_step_with_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_stop_or_the_limit_while_a_capture_waits_ends_the_step_with_nothing_more",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_stop_while_the_program_is_awaited_ends_the_tree_within_a_poll",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_bytes_out_of_the_protocol_end_the_step_and_nothing_after_them_is_taken",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_reply_of_another_protocol_fails_the_handshake",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_an_answer_the_program_does_not_take_ends_the_step",
+    "actingcommand-runtime-host::lib::tests::gate_501_p2::p2_a_proxy_runner_on_a_handset_is_refused",
+]
+incident = ["#501 P2"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]
 coverage = "Y"

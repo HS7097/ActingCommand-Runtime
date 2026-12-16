@@ -2751,14 +2751,16 @@ first step; a step's limit is the lesser of the runner's `max_ms` and the step's
 run's time left); its program's handshake waits at most the runner's `handshake_ms`; a `probe`
 `level` `frames` is greeted `events` in this build (no image is kept yet), with one warning
 `external_probe_level_lowered` a step, and `probe.max_events` and `probe.max_bytes` bound what one
-step keeps (`external_probe_cap_reached` past either).
+step keeps (`external_probe_cap_reached` past either). Workflow #501 P2 (`actingd-config` 51): a
+runner's `device_access` may be `proxy`, whose program reaches no device and is served by the run
+itself, a capture at most every `capture_interval_ms`.
 
 ```json
 {"external_runners": {"<runner id>": {
   "program": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>",
   "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
   "args": ["<fixed leading argument>"], "max_ms": 600000, "handshake_ms": 30000,
-  "device_access": "lent",
+  "device_access": "lent", "capture_interval_ms": 1000,
   "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824}}}}
 ```
 
@@ -2784,9 +2786,15 @@ step keeps (`external_probe_cap_reached` past either).
   round 1, optional), the longest the host waits for the program's reply to its greeting from its
   start, is 1000 to 600000, by default 30000 (the time an adapter takes to start and load its
   engine, with room; a step's limit, when shorter, bounds it); `device_access` is required and takes
-  `lent` only (the Runtime lends the instance's device for the run and the program connects to
-  it); a later revision adds another word. No member names a working directory: the Runtime fixes
-  it below the state root, one per runner.
+  `lent` (the Runtime lends the instance's device for the run and the program connects to it) or
+  (Workflow #501 P2, `actingd-config` 51) `proxy` (the program reaches no device: the run takes
+  every frame and sends every input it asks for, through its own capture and input,
+  [external-proxy.md](external-proxy.md); served on an emulator, refused on a handset,
+  [linear-steps.md](linear-steps.md), "External steps", "The host"); `capture_interval_ms`
+  (Workflow #501 P2, optional), the shortest time between two frames a `proxy` program's run takes
+  for it, is 200 to 10000, by default 1000 (a capture asked sooner is answered once it has passed;
+  a `lent` program takes no frame through the Runtime, so its value decides nothing there). No
+  member names a working directory: the Runtime fixes it below the state root, one per runner.
 - **The probe.** `probe`, optional, says what the host keeps of what the program reports during
   one external step and the most one step keeps; each of its three members is optional and takes
   its default when left out, and a runner without `probe` takes all three: `level` `off`
@@ -2799,9 +2807,10 @@ step keeps (`external_probe_cap_reached` past either).
   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
   `required_missing`; a member a runner, a file or a `probe` does not take (`work_dir` among them)
   `member_unknown`; a relative path `path_not_absolute`; a digest written in another form
-  `sha256_invalid`; `max_ms`, `handshake_ms`, `probe.max_events` or `probe.max_bytes` out of its range
-  `out_of_range` (with `range_min`, `range_max`); a `device_access` other than `lent`
-  `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
+  `sha256_invalid`; `max_ms`, `handshake_ms`, `capture_interval_ms`, `probe.max_events` or
+  `probe.max_bytes` out of its range `out_of_range` (with `range_min`, `range_max`); a
+  `device_access` other than `lent` and `proxy` `device_access_unknown`; a `probe.level` other than
+  `off`, `events` and `frames`
   `probe_level_unknown`. Each also names the runner (`external_runner`) and, for a mistake of its
   `program` or of an entry of `files`, the file by its place (`external_runner_file`: 0 the
   program, n the n-th entry of `files`), never its path; `runner_id_invalid`, whose identifier is
@@ -2826,7 +2835,8 @@ step keeps (`external_probe_cap_reached` past either).
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,
-  `args`, `max_ms`, `handshake_ms` (written or at its default), `device_access`, the `probe` in
+  `args`, `max_ms`, `handshake_ms` (written or at its default), `device_access`,
+  `capture_interval_ms` (Workflow #501 P2, written or at its default), the `probe` in
   effect (each of its three members, written or
   at its default) and whether the program's digest was compared this time
   (`program_sha256_checked`, `false` when the section leaves it out; the host records it with the
@@ -2839,7 +2849,9 @@ step keeps (`external_probe_cap_reached` past either).
   its start is recorded, before any layer of it runs, and again at each step, whose files it lets
   go once its program started.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
-  it before going back below 0.12.165.
+  it before going back below 0.12.165. A Runtime before Workflow #501 P2 (`actingd-config` 51)
+  refuses a runner whose `device_access` is `proxy` or that names `capture_interval_ms`: take both
+  out before going back below it.
 
 ## Facts
 

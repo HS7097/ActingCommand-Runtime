@@ -400,8 +400,9 @@ pub struct ObservationPayload {
     /// Ledger revision 14 (Workflow #501 L-1, LD5): the `action_id` of the step a frame request
     /// (`capture.requested`) or an application intent (`application.intent`) was made for, the
     /// shape of an input intent's `provenance.source_step_action_id`; only those two records may
-    /// carry it, and no Runtime of this revision writes it, so every record keeps its revision-13
-    /// bytes.
+    /// carry it. Workflow #501 P2: only the frame requests and the application intents an
+    /// external step's proxy program asks its run for write it; every other record keeps its
+    /// revision-13 bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_step_action_id: Option<crate::ActionId>,
     audit: SanitizedAudit,
@@ -6710,7 +6711,8 @@ command_channel_accessors!(ObservationPayload);
 
 impl ObservationPayload {
     /// Ledger revision 14 (Workflow #501 L-1): the step a frame request or an application intent
-    /// was made for; `None` on every other record and on every record of this revision.
+    /// was made for; `None` on every other record (Workflow #501 P2: only a proxy step's two kinds
+    /// of records name it).
     pub const fn source_step_action_id(&self) -> Option<crate::ActionId> {
         self.source_step_action_id
     }
@@ -7760,6 +7762,10 @@ struct ObservationDraft {
     device_diagnostics: Option<DeviceDiagnosticConfig>,
     /// Workflow #389 U-2 (register U1): the channel of a `command.received` record.
     channel: Option<crate::ChannelBinding>,
+    /// Ledger revision 14 (Workflow #501 P2): the step a frame request or an application intent
+    /// was made for; only [`CapturePayloadDraft::requested_for_step`] and
+    /// [`ApplicationPayloadDraft::intent_for_step`] set it.
+    source_step_action_id: Option<crate::ActionId>,
     audit: AuditInput,
 }
 
@@ -9467,6 +9473,7 @@ impl ObservationDraft {
             action,
             device_diagnostics: None,
             channel: None,
+            source_step_action_id: None,
             audit,
         }
     }
@@ -9480,8 +9487,10 @@ impl ObservationDraft {
             device_diagnostics: self.device_diagnostics,
             channel: self.channel.map(|binding| binding.channel),
             via: self.channel.and_then(|binding| binding.via),
-            // Ledger revision 14 (Workflow #501 L-1, LD5): no writer of this revision names it.
-            source_step_action_id: None,
+            // Ledger revision 14 (Workflow #501 L-1, LD5): only a proxy step's frame request and
+            // application intent name their step (Workflow #501 P2); every other record of the
+            // two kinds keeps its revision-13 bytes.
+            source_step_action_id: self.source_step_action_id,
             audit: self.audit.sanitize(fingerprinter)?,
         })
     }
@@ -10995,6 +11004,18 @@ impl ApplicationPayloadDraft {
         )))
     }
 
+    /// Ledger revision 14 (Workflow #501 P2): the intent of an application action an external
+    /// step's proxy program asked its run for, naming that step (`source_step_action_id`).
+    pub fn intent_for_step(
+        action: EventAction,
+        audit: AuditInput,
+        source_step_action_id: crate::ActionId,
+    ) -> Self {
+        let mut draft = ObservationDraft::new(action, audit);
+        draft.source_step_action_id = Some(source_step_action_id);
+        Self(ApplicationDraftKind::Intent(draft))
+    }
+
     pub fn completed(action: EventAction, effect: EffectDisposition, audit: AuditInput) -> Self {
         Self(ApplicationDraftKind::Completed(OutcomeDraft::new(
             action, effect, audit,
@@ -11033,6 +11054,18 @@ impl CapturePayloadDraft {
         Self(CaptureDraftKind::Requested(ObservationDraft::new(
             action, audit,
         )))
+    }
+
+    /// Ledger revision 14 (Workflow #501 P2): the request of a frame an external step's proxy
+    /// program asked its run for, naming that step (`source_step_action_id`).
+    pub fn requested_for_step(
+        action: EventAction,
+        audit: AuditInput,
+        source_step_action_id: crate::ActionId,
+    ) -> Self {
+        let mut draft = ObservationDraft::new(action, audit);
+        draft.source_step_action_id = Some(source_step_action_id);
+        Self(CaptureDraftKind::Requested(draft))
     }
 
     pub fn completed(

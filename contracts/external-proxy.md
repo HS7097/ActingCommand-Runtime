@@ -4,9 +4,9 @@ Workflow #501 P1. The line protocol between the Runtime and an *external runner*
 external step starts: what travels on the program's standard input and output, the handshake both
 forms share, what a program may ask and what it may report. The codec is
 `crates/actingcommand-contract/src/external_proxy.rs`, pure. Workflow #501 S4: the host serves the
-`lent` form ([linear-steps.md](linear-steps.md), "External steps", "The host"); the `proxy` form's
-host comes in a later slice. Interface `external-proxy` [1, 1]
-([component-interfaces.md](component-interfaces.md)).
+`lent` form ([linear-steps.md](linear-steps.md), "External steps", "The host"); Workflow #501 P2:
+and the `proxy` form ("How the host serves a `proxy` program" below). Interface `external-proxy`
+[1, 1] ([component-interfaces.md](component-interfaces.md)).
 
 ## Parties and channel
 
@@ -77,6 +77,11 @@ value `external_handshake_failure` saying how (`no_reply`, `nonce_mismatch`, `pr
 handshake a break is `external_proxy_protocol_invalid`. In this build no image is kept: a
 greeting asks `events` at most, and a runner configured for `frames` is greeted `events`.
 
+Workflow #501 P2: a `proxy` handshake is the first two steps alone. Once its `ready` is checked
+the host serves the program's requests; it closes no session of the device and lends nothing,
+so no `begin` is written (a program would read one as `kind_unknown`). The failures before the
+`ready` are the same `external_run_handshake_failed`, its value saying how.
+
 ## Requests (`proxy`)
 
 `{"kind":…,"seq":…,…}`, `seq` 1, 2, 3 and so on with no gap. The closed set:
@@ -118,6 +123,51 @@ application's name, no command, no text and no separate press, move and release.
   `external_proxy_request_unsupported` records it.
 - `refused`: a gate refused it (the foreground, the fence, a pause, the deadline, an input not on
   the last frame); the step ends with that gate's own code and the Runtime reads nothing more.
+
+## How the host serves a `proxy` program
+
+Workflow #501 P2 (the coordinator's work order of 12-16; [linear-steps.md](linear-steps.md),
+"External steps", "The host"):
+
+- **One at a time, on the run's own thread.** The run's worker thread serves the requests in the
+  step, each answered before the next frame is taken: no endpoint, no token, no thread of its own.
+  What the program sends while a request is served waits, in order, for after the answer.
+- **Through the run's own exit.** Every request goes through the run's capture, input or
+  application effect, never the device layer: first the run's stop, its deadline and a pause, a
+  fence of its instance and whether the run's key is still its own; then that exit, which checks
+  them again, holds the foreground gate for inputs and writes the intents and outcomes. Each
+  `capture.requested` and `application.intent` the program's requests leave names the step
+  (`source_step_action_id`), and each input intent names it as every step's input does.
+- **Frames.** A capture's answer is the frame the run took, the device's own (`rgb8` or `rgba8`,
+  not encoded), under the next id of the step from 1; the frame is kept as the run's evidence as
+  every frame of the run is. A capture sooner than the runner's `capture_interval_ms`
+  ([runtime-config.md](runtime-config.md), "External runners") after the last one began is
+  answered once the interval has passed, the stop and the deadline read at least every 25 ms
+  meanwhile.
+- **Inputs.** An input that names another frame than the last one handed, or one before any, is
+  answered `refused` and nothing is sent; the step ends (`external_proxy_input_frame_stale`). A
+  point outside that frame is `value_invalid`. A key outside the vocabulary, or an input the
+  instance's backend refuses as its capability's refusal before sending anything, is answered
+  `unsupported` and the step goes on; the step's warning `external_proxy_request_unsupported`
+  counts them once its tree ended. A drag is one press through its points inside the whole frame.
+  The coordinates are sent as they are, in the device's pixels: no display map applies.
+- **A gate's refusal.** A request a gate refuses (the run's stop, its deadline, a pause, the
+  fence, the foreground, a key no longer the run's) is answered `refused`, at most 2 s, and the
+  step ends with that gate's own failure, as the kernel's own input does when it meets it.
+- **The stop.** While the program is awaited, the run's stop and the step's limit are read at
+  least every 25 ms. Once either came, or a gate refused, or a frame broke this page, nothing more
+  is read or served, and the tree is ended (its standard input closed as the runner lets the
+  channel go): no input is sent after it.
+- **What the step records.** The step's `StepStarted` tag names `device_access` `proxy`; its result
+  (`external_result`) adds `proxy` `{captures, inputs}`: the frames handed and the inputs the run
+  sent for it (an application's action is no input).
+- **The probe.** As for `lent`: a runner configured `frames` is greeted `events` in this build and
+  no image is kept; the frames the program saw are the run's own, kept with its evidence. An
+  event's line names the run's last frame as it was when the event came.
+- **Not served.** A `proxy` runner on a handset (`external_proxy_backend_unsupported`, before
+  anything starts), and a step argument `{adb_path}` or `{device_address}` for it
+  (`external_run_argument_refused`): the device id of the greeting is the only device identity a
+  `proxy` program gets.
 
 ## Probe messages (one way, both forms)
 

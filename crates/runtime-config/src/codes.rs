@@ -136,7 +136,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// An external runner's or one of its files' `sha256`, written, that is not 64 lowercase
         /// hexadecimal digits (one left out is no mistake).
         Sha256Invalid => "sha256_invalid",
-        /// An external runner's `device_access` that is not a word the section takes (`lent`).
+        /// An external runner's `device_access` that is not a word the section takes (`lent`;
+        /// Workflow #501 P2: and `proxy`).
         DeviceAccessUnknown => "device_access_unknown",
         /// A member an external runner, an entry of its `files` or its `probe` does not take
         /// (`work_dir` among them: the Runtime fixes the working directory).

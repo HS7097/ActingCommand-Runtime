@@ -44,6 +44,11 @@
 //! refuse the run before any layer of it runs (`PreparedContainedTask::refuse_unready_runners`).
 //! The runtime's answer may also be an argument it refused once filled, a stream that broke the
 //! line protocol after the handshake, or a wait for the process that failed.
+//!
+//! Workflow #501 P2 (the host of the `proxy` form): the answer may also be a `proxy` runner on an
+//! instance whose backend that form does not serve, or a `proxy` process's input that named
+//! another frame than the last one handed to it; a gate of the run that refused one of its
+//! requests ends the call with the runtime's error, as a stop does.
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
 use crate::codes::{ExecutionKernelCode, ExternalHandshakeFailure, ExternalRunStage};
@@ -90,6 +95,9 @@ const RUN_EXIT_NONZERO: Code = ExecutionKernelCode::ExternalRunExitNonzero.code(
 const RUN_ARGUMENT_REFUSED: Code = ExecutionKernelCode::ExternalRunArgumentRefused.code();
 const RUN_WAIT_FAILED: Code = ExecutionKernelCode::ExternalRunWaitFailed.code();
 const PROTOCOL_INVALID: Code = ExternalProxyCode::ExternalProxyProtocolInvalid.code();
+// Workflow #501 P2.
+const PROXY_BACKEND_UNSUPPORTED: Code = ExternalProxyCode::ExternalProxyBackendUnsupported.code();
+const PROXY_INPUT_FRAME_STALE: Code = ExternalProxyCode::ExternalProxyInputFrameStale.code();
 
 /// The `external` effect of a `linear_steps` operation as the package writes it. The declaration
 /// gate holds its shape; admission its values ([`Self::admit`]).
@@ -199,6 +207,13 @@ pub enum ExternalStepAnswer {
         os_error: Option<u32>,
         io_kind: Option<IoKind>,
     },
+    /// Workflow #501 P2: the runner reaches the device through the run (`proxy`), and the
+    /// instance's backend is one that form does not serve (a handset); nothing was started.
+    ProxyBackendUnsupported,
+    /// Workflow #501 P2: a `proxy` process asked for an input that names another frame than the
+    /// last one the runtime handed it (or names one before any was handed); the runtime answered
+    /// it `refused`, sent nothing, and ended it and every process it started.
+    InputFrameStale,
 }
 
 /// An admitted external step: its runner, its arguments and its limit.
@@ -490,6 +505,9 @@ impl LinearExternal {
             ExternalStepAnswer::Unsupported => LINEAR_EXTERNAL_UNSUPPORTED,
             ExternalStepAnswer::RunnerUnknown => RUNNER_UNKNOWN,
             ExternalStepAnswer::BackendUnsupported => RUN_UNSUPPORTED_BACKEND,
+            // Workflow #501 P2: each its own code, the step's detail and values.
+            ExternalStepAnswer::ProxyBackendUnsupported => PROXY_BACKEND_UNSUPPORTED,
+            ExternalStepAnswer::InputFrameStale => PROXY_INPUT_FRAME_STALE,
         };
         Some(self.ended(code, operation_label))
     }

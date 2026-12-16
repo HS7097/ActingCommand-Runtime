@@ -7,9 +7,13 @@
 //!
 //! - **The key.** One top-level key, [`EXTERNAL_RUNNERS`]: an object of runner identifiers (1 to
 //!   [`MAX_RUNNER_ID_BYTES`] bytes of `a-z`, `0-9` and `_`), each `{program, sha256?, files?,
-//!   args?, max_ms, handshake_ms?, device_access, probe?}`, an entry of `files` `{path, sha256?}`
-//!   (Workflow #501 S4 fix round 1: `handshake_ms`, how long the host waits for the program's
-//!   reply to its greeting, 1000 to 600000, by default 30000). No default: the
+//!   args?, max_ms, handshake_ms?, device_access, capture_interval_ms?, probe?}`, an entry of
+//!   `files` `{path, sha256?}` (Workflow #501 S4 fix round 1: `handshake_ms`, how long the host
+//!   waits for the program's reply to its greeting, 1000 to 600000, by default 30000; Workflow
+//!   #501 P2: `device_access` `lent` or `proxy`, and `capture_interval_ms`, the shortest time
+//!   between two frames a `proxy` program's run takes for it, 200 to 10000, by default 1000; a
+//!   `lent` program takes no frame through the Runtime, so its value decides nothing). No default:
+//!   the
 //!   defaults file holds no runner, and a file that does not name the key renders no row and has
 //!   none. Not settable, as `store_foreground`: only a person widens the list, in the
 //!   configuration file, and the Runtime takes it at its next start, so no instruction can add a
@@ -29,9 +33,10 @@
 //!   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
 //!   `required_missing`; a member the entry does not take `member_unknown`; a path that is not
 //!   absolute `path_not_absolute`; a digest written that is not 64 lowercase hexadecimal digits
-//!   `sha256_invalid`; `max_ms` outside 1 to [`MAX_RUN_MS`], or `handshake_ms`, `probe.max_events`
-//!   or `probe.max_bytes` outside its bounds, `out_of_range` (with the range); a `device_access` other
-//!   than `lent` `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
+//!   `sha256_invalid`; `max_ms` outside 1 to [`MAX_RUN_MS`], or `handshake_ms`,
+//!   `capture_interval_ms`, `probe.max_events` or `probe.max_bytes` outside its bounds,
+//!   `out_of_range` (with the range); a `device_access` other than `lent` and `proxy`
+//!   `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
 //!   `probe_level_unknown`. A member `probe` does not take is `member_unknown`, as one a runner
 //!   or a file does not take. Every refusal but `runner_id_invalid` (whose identifier no token can
 //!   carry) and one of the whole section's type names the runner (`external_runner`) and, for a
@@ -50,8 +55,9 @@
 //!   `external_runner_hash_mismatch` with the same values, and an identifier the section does not
 //!   have as `external_runner_unknown`; it is the check that keeps a program from running. On a
 //!   match it hands back the program, its fixed leading arguments, the longest a run may take,
-//!   the longest its handshake may take, the device access, the probe in effect and whether the
-//!   program's digest was checked, with
+//!   the longest its handshake may take, the device access, the shortest time between two of a
+//!   proxy program's frames, the probe in effect and whether the program's digest was checked,
+//!   with
 //!   every file still open, so that none can be written, renamed or deleted until the caller drops
 //!   it (once the program has started).
 //!
@@ -82,6 +88,9 @@ pub const MAX_RUN_MS: u64 = 1_800_000;
 /// `device_access` `lent`: the Runtime closes its own session of the instance for the run, and the
 /// program connects to the device itself.
 pub const DEVICE_ACCESS_LENT: &str = "lent";
+/// Workflow #501 P2: `device_access` `proxy`: the program connects to no device; the run takes
+/// every frame and sends every input it asks for, through its own capture and input.
+pub const DEVICE_ACCESS_PROXY: &str = "proxy";
 
 /// The members of one runner.
 const PROGRAM: &str = "program";
@@ -93,7 +102,9 @@ const DEVICE_ACCESS: &str = "device_access";
 const PROBE: &str = "probe";
 /// Workflow #501 S4 fix round 1: how long the host waits for the program's reply to its greeting.
 const HANDSHAKE_MS: &str = "handshake_ms";
-const RUNNER_MEMBERS: [&str; 8] = [
+/// Workflow #501 P2: the shortest time between two frames a proxy program's run takes for it.
+const CAPTURE_INTERVAL_MS: &str = "capture_interval_ms";
+const RUNNER_MEMBERS: [&str; 9] = [
     PROGRAM,
     SHA256,
     FILES,
@@ -101,6 +112,7 @@ const RUNNER_MEMBERS: [&str; 8] = [
     MAX_MS,
     HANDSHAKE_MS,
     DEVICE_ACCESS,
+    CAPTURE_INTERVAL_MS,
     PROBE,
 ];
 /// The members of one entry of `files`.
@@ -127,6 +139,15 @@ const RUNNER_HANDSHAKE_MS: BoundedMember = BoundedMember {
     default: 30_000,
 };
 
+/// `capture_interval_ms` (Workflow #501 P2): 200 milliseconds to ten seconds, by default one
+/// second. A proxy program's capture sooner than it after the last one is answered once it has
+/// passed, never refused. Schema.
+const RUNNER_CAPTURE_INTERVAL_MS: BoundedMember = BoundedMember {
+    min: 200,
+    max: 10_000,
+    default: 1_000,
+};
+
 /// `probe.level` when the runner leaves it out. Schema.
 const DEFAULT_PROBE_LEVEL: ProbeLevel = ProbeLevel::Events;
 /// `probe.max_events`: one to a million events a step, by default ten thousand. Schema.
@@ -149,7 +170,10 @@ const READ_CHUNK_BYTES: usize = 64 * 1024;
 /// One row: the whole section is one object key.
 // Interface anchor `actingd-config` revision 49 (contracts/component-interfaces.md): a Runtime
 // before Workflow #501 S2 refuses a file that names the key, because the file denies unknown
-// members; a file that does not name it keeps its revision.
+// members; a file that does not name it keeps its revision. Interface anchor `actingd-config`
+// revision 51 (Workflow #501 P2): a runner's `device_access` `proxy` and its member
+// `capture_interval_ms`, which a Runtime before it refuses (`device_access_unknown`,
+// `member_unknown`); a file that names neither keeps its revision.
 pub(crate) static ROWS: &[KeyRow] = &[KeyRow {
     name: KeyName::Exact(EXTERNAL_RUNNERS),
     file_path: FilePath::Key,
@@ -169,16 +193,20 @@ pub(crate) static ROWS: &[KeyRow] = &[KeyRow {
 pub enum DeviceAccess {
     /// `lent`: the Runtime lends the device for the run and the program connects to it itself.
     Lent,
+    /// Workflow #501 P2: `proxy`: the program reaches the device only through requests, which the
+    /// run serves with its own capture and input.
+    Proxy,
 }
 
 impl DeviceAccess {
     /// Every word the section takes, in declaration order.
-    pub const ALL: &'static [Self] = &[Self::Lent];
+    pub const ALL: &'static [Self] = &[Self::Lent, Self::Proxy];
 
     /// The word as the configuration file writes it.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Lent => DEVICE_ACCESS_LENT,
+            Self::Proxy => DEVICE_ACCESS_PROXY,
         }
     }
 
@@ -301,6 +329,9 @@ pub struct ExternalRunner {
     /// limit, when shorter, bounds it.
     pub handshake_ms: u64,
     pub device_access: DeviceAccess,
+    /// Workflow #501 P2: the shortest time between two frames a `proxy` program's run takes for
+    /// it, in milliseconds (`capture_interval_ms`, 1000 when left out).
+    pub capture_interval_ms: u64,
     /// What the host keeps of what the program reports during one step.
     pub probe: RunnerProbe,
 }
@@ -323,6 +354,7 @@ pub struct VerifiedRunner {
     max_ms: u64,
     handshake_ms: u64,
     device_access: DeviceAccess,
+    capture_interval_ms: u64,
     probe: RunnerProbe,
     program_sha256_checked: bool,
     _held: Vec<File>,
@@ -356,6 +388,12 @@ impl VerifiedRunner {
 
     pub const fn device_access(&self) -> DeviceAccess {
         self.device_access
+    }
+
+    /// Workflow #501 P2: the shortest time between two frames a `proxy` program's run takes for
+    /// it, in milliseconds, written or at its default.
+    pub const fn capture_interval_ms(&self) -> u64 {
+        self.capture_interval_ms
     }
 
     /// The runner's probe in effect: its level and the most one step keeps, each member the
@@ -618,6 +656,9 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
                 .ok_or_else(|| invalid(ConfigValueProblem::DeviceAccessUnknown))
         })
         .map_err(of_runner(id, None))?;
+    let capture_interval_ms = RUNNER_CAPTURE_INTERVAL_MS
+        .read(members.get(CAPTURE_INTERVAL_MS))
+        .map_err(of_runner(id, None))?;
     let probe = probe(members.get(PROBE)).map_err(of_runner(id, None))?;
     Ok(ExternalRunner {
         id: id.to_owned(),
@@ -627,6 +668,7 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
         max_ms,
         handshake_ms,
         device_access,
+        capture_interval_ms,
         probe,
     })
 }
@@ -776,6 +818,7 @@ impl ExternalRunners {
             max_ms: runner.max_ms,
             handshake_ms: runner.handshake_ms,
             device_access: runner.device_access,
+            capture_interval_ms: runner.capture_interval_ms,
             probe: runner.probe,
             program_sha256_checked: runner.program.sha256.is_some(),
             _held: held,

@@ -61,8 +61,7 @@ pub enum ExternalDeviceAccess {
     /// which connects to it itself.
     Lent,
     /// The program connects to no device: every frame and input it asks for is made by the run
-    /// that started it. Taken by the ledger now; the configuration admits only `lent` until the
-    /// step that serves it.
+    /// that started it. Workflow #501 P2: the configuration admits it and the host serves it.
     Proxy,
 }
 
@@ -168,8 +167,9 @@ impl ExternalProbeSummary {
     }
 }
 
-/// Reserved for `proxy` (the second step): how many frames and inputs the program had its run
-/// make for it. No reader ties it to the step's tag.
+/// How many frames and inputs a `proxy` program had its run make for it (Workflow #501 P2: the
+/// captures it was answered with a frame, and the inputs the run sent; an application's action is
+/// no input). No reader ties it to the step's tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExternalProxyCounts {
