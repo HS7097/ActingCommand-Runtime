@@ -390,6 +390,11 @@ pub(super) struct Programs {
     /// given, by path with its content.
     pub(super) instruction_drops: RefCell<BTreeMap<String, String>>,
     pub(super) instruction_files: RefCell<Vec<(String, Value)>>,
+    /// Workflow #515 CONFIG-PREFLIGHT: when set, the outcome every check-config given
+    /// `--instructions <file>` refuses with (exit 1, no report), as the real one refuses a
+    /// configuration in effect over the instructions that a start could not record; the file is
+    /// noted in `instruction_files` as above (none by default).
+    pub(super) instructions_refusal: RefCell<Option<Value>>,
     /// The ledger head the head read and `events` read.
     pub(super) ledger_head: Cell<u64>,
     /// A build whose reader refuses a read that reaches this sequence (every read also reads
@@ -463,6 +468,7 @@ impl FakeHost {
                 check_config_report_of: RefCell::new(BTreeMap::new()),
                 instruction_drops: RefCell::new(BTreeMap::new()),
                 instruction_files: RefCell::new(Vec::new()),
+                instructions_refusal: RefCell::new(None),
                 ledger_head: Cell::new(100),
                 unreadable: RefCell::new(None),
                 verify_exit: Cell::new(0),
@@ -669,6 +675,37 @@ impl Host for FakeHost {
                     }),
                 )
             }
+            // Workflow #515 CONFIG-PREFLIGHT: the refusal the test set for a check-config given
+            // `--instructions <file>`, the file noted as read.
+            ("actingcommand-actingd.exe", Some("check-config"))
+                if words.iter().any(|word| word == "--instructions")
+                    && self.programs.instructions_refusal.borrow().is_some() =>
+            {
+                if let Some(at) = words.iter().position(|word| word == "--instructions") {
+                    let file = words.get(at + 1).cloned().unwrap_or_default();
+                    let read = fs::read(&file)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                        .unwrap_or(Value::Null);
+                    self.programs
+                        .instruction_files
+                        .borrow_mut()
+                        .push((file, read));
+                }
+                let outcome = self
+                    .programs
+                    .instructions_refusal
+                    .borrow()
+                    .clone()
+                    .unwrap_or(Value::Null);
+                ran(
+                    1,
+                    json!({
+                        "schema_version": "actingcommand.actingd.check-config.v2",
+                        "outcome": outcome,
+                    }),
+                )
+            }
             ("actingcommand-actingd.exe", Some("check-config")) => {
                 if self.programs.refuse_check_config.borrow().contains(&build) {
                     ran(
@@ -689,8 +726,11 @@ impl Host for FakeHost {
                     if let Some(total) = self.programs.check_config_causes_total.get() {
                         outcome["causes_total"] = json!(total);
                     }
+                    // Workflow #515 CONFIG-PREFLIGHT: a manifest of no row, as a configuration
+                    // without instances renders, so that the rollback gate counts none.
                     let mut report = json!({"policy_plan": {"plan": null, "approvals": null},
-                        "standard_packs": {"games": []}});
+                        "standard_packs": {"games": []},
+                        "config_manifest": {"subsystems": [], "parameters": []}});
                     for (name, member) in self.programs.check_config_report.borrow().iter() {
                         report[*name] = member.clone();
                     }

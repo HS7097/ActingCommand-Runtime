@@ -5,7 +5,8 @@
 //! order `rd-1111/brief-sched-c1e.md`): one instance's pool lines are set and cleared while the
 //! Runtime runs through `ConfigureSettings`, on `instance.<instance id>.scheduling.pool_lines`.
 //! - H1: on a connection bound to `cli`, the instruction completes with its records: the instance's
-//!   `config.parameters.instance` row (`instruction`) and the `host.config_overrides` row with its
+//!   row of its own `config.parameters.instance.<instance id>` (`instruction`; Workflow #515
+//!   INSTANCE-FACTS) and the `host.config_overrides` row with its
 //!   `channel`. A pool the active generation does not give the instance, or gives without a
 //!   declared valuation, is refused `config_value_invalid` (`section_check`, the instance's key)
 //!   and nothing changes. A later generation that no longer values the pool leaves the value in

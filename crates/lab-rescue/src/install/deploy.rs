@@ -352,7 +352,9 @@ fn pause(
             // Workflow #479 INST-H fix round 1: `instance add` and `instance device`, after the
             // pause and before the close: the running Runtime's instructions restored over the
             // candidate as a start restores them; one it would not restore as it was ends the
-            // operation refused with the hold handed back, before any file changes.
+            // operation refused with the hold handed back, before any file changes. Workflow #515
+            // CONFIG-PREFLIGHT: `config replace` and `config restore` too, refused when a start of
+            // the file over them could not record its configuration.
             if rescue {
                 let refused = match super::config_swap::instructions_refusal(operation, loaded) {
                     Ok(refused) => refused,

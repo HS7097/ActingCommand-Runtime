@@ -1236,7 +1236,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     the step `pause_added` finds it paused (`already_paused`), the post-start row `pauses` names it
     in `start_paused`, the ledger holds its `host.start_pause_applied` row, and the gap named under
     "What device drives an instance" is not there. Another refusal is `config_refused_by_target`
-    (the Runtime's refusal its cause), nothing swapped. Under the writer lock, before the hot
+    (the Runtime's refusal its cause), nothing swapped; Workflow #515 CONFIG-PREFLIGHT: among them a
+    configuration fact the apply could not record (`candidate_invalid` caused by
+    `runtime_fact_record_list_too_large` with `fact_key`, `count` and `limit_count`), which the dry
+    run judges as the apply does. Under the writer lock, before the hot
     operation or the restart path's opens (and on the restart path of a Runtime that declares
     less, and while stopped), the live file must still be the one the candidate was composed
     from: else `config_base_changed` (`path`), nothing held, swapped or journalled. A refused apply
@@ -1400,8 +1403,15 @@ restore` ([lab-operations.json](lab-operations.json)).
     the hold handed back, nothing closed and no live file changed; the parts are kept as every
     refused candidate's. A check-config that does not answer is `check_config_unanswered`, one
     that refuses or answers without `instructions` `config_refused_by_target`, each ending the same
-    way. What this check cannot see: which instances a start binds by discovery (hence the
-    `start_emulator` refusal above, by key); the command clears no instruction. An index another
+    way. Workflow #515 CONFIG-PREFLIGHT: check-config then checks the configuration in effect over
+    the restored instructions as a start checks what it records (each record and the manifest), so
+    a file a start could not record is refused here, before the close, `config_refused_by_target`
+    with check-config's refusal as its cause (a record list past its bound:
+    `runtime_fact_record_list_too_large` with `fact_key`, `count` and `limit_count`), and not by a
+    Runtime that no longer starts; the rescue module's `config replace` and `config restore` hand
+    the instructions over the same way (the composites below). What this check cannot see: which
+    instances a start binds by discovery (hence the `start_emulator` refusal above, by key); the
+    command clears no instruction. An index another
     entry binds is `instance_invalid` as for `instance add`. The commit is `instance add`'s, the
     binding file's row written for a handset or taken out for an emulator (the file swapped first
     then), journal input `instance_device`, answer member `changed` (`to` `handset` or
@@ -1752,7 +1762,16 @@ The rescue face:
   before anything changes, then stops with hold, stages it as `actingd.config.json.new-<ms>.part`,
   swaps it in with the replaced file kept as `actingd.config.json.prev-<ms>`, starts, waits for
   `alive` and releases (the file's content is never printed, only its SHA-256); `config restore
-  <prev>` does the same with a kept `.prev-<ms>`; with no Runtime answering both swap the file
+  <prev>` does the same with a kept `.prev-<ms>`. Workflow #515 CONFIG-PREFLIGHT: in the hold,
+  after its pause and before the close, both hand the running Runtime's `host.config_overrides`
+  rows, when it holds any, to the live build's check-config with the file (`--instructions`, as
+  "What device drives an instance" says for `instance device`): a file whose configuration in
+  effect over them a start could not record ends the command `config_refused_by_target` with
+  check-config's refusal as its cause (`runtime_fact_record_list_too_large` with `fact_key`,
+  `count` and `limit_count` for a record list past its bound), the hold handed back, nothing
+  closed and the live file unchanged; an instruction the file supersedes or that no longer fits
+  refuses neither (the start drops it, and the post-start check's `instructions` row names it);
+  with no Runtime answering both swap the file
   alone, and (Workflow #453 S3, since 0.12.60; register §1.365) only after the stopped rule,
   under the writer lock and before the operation opens: an `actingcommand-actingd.exe` under the
   root refuses `runtime_running` (`path`, `pid`), the state root's owner lock held
@@ -2701,7 +2720,22 @@ evaluated at `rollback plan`, again at apply under the writer lock, by `status
    <root>`, or without it for a target that does not take the option, as the plan's
    check-config says, judged by its outcome's category; the row lists `check_config` and
    `install_root`); a key of a newer `actingd-config` revision fails here, so the person
-   restores the configuration first.
+   restores the configuration first. Workflow #515 CONFIG-PREFLIGHT: a target whose
+   `runtime-client` range ends below 29 records every instance's configuration rows as the one
+   fact `config.parameters.instance`, at most 256 rows, and a start of it whose rows there pass
+   that bound fails at its configuration stage and is not returned from again. Toward such a
+   target the part also counts those rows: the per-instance rows (`instance.<instance id>.<member>`)
+   of the target's check-config report's `config_manifest`, plus one for each instruction in
+   effect in the root's running Runtime on a per-instance key of an instance that manifest has
+   and has no row of (a key whose default is none that the file does not write, which the
+   target's restore adds; read once, by the instructions' keys alone). More than 256 fails the
+   part, its cause `runtime_fact_record_list_too_large` (`fact_key` `config.parameters.instance`,
+   `count` the rows together, `limit_count` 256). The row's member `instance_rows` is
+   `{count, limit_count, file, restored}` (`restored` `null` when no Runtime answered the read,
+   then the file's rows alone are counted; `file` `null`, and the part failed, when the report
+   holds no manifest), and `null` toward a target of 29 or later, whose start records each
+   instance's rows apart. To roll back past such a configuration, take instances out of it or
+   clear the instructions on keys the file does not write first.
 
 A failed gate leaves a forward fix only.
 

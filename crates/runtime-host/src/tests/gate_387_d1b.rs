@@ -722,7 +722,8 @@ fn d1_m7_clear_returns_a_key_to_its_file_value_and_source() {
 
 // Workflow #411 B15 R3 (model-b15 §5.2; register §1.113; host key 112), requirements 1 and 4:
 // the four remedy keys, as actingd assembles them from the shipped defaults file, are recorded in
-// `config.parameters.scheduling` and, for the instance, `config.parameters.instance`, each with
+// `config.parameters.scheduling` and, for the instance, its own
+// `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS), each with
 // its value, source `default` and `settable`; one `ConfigureSettings` changes all four at once
 // and the rows then report the instruction's values (a list as its canonical JSON text).
 #[test]
@@ -868,8 +869,8 @@ fn has_row(client: &mut TestClient, key: &str) -> bool {
 }
 
 // R-1 test 1 (with test 5's row shape as the host records it): an instance whose file writes
-// no blackout list of its own gets one by instruction. The receipt, `config.parameters.instance`
-// and the blackout input of the policy cycle carry it, and `host.config_overrides` holds one row
+// no blackout list of its own gets one by instruction. The receipt, the instance's own
+// `config.parameters.instance.<instance id>` and the blackout input of the policy cycle carry it, and `host.config_overrides` holds one row
 // over the base `default` / `null`; the next start over the same file restores it with no note.
 #[test]
 fn r1_t1_an_instance_without_a_blackout_list_in_the_file_gets_one_online_that_survives_a_restart() {

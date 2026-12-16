@@ -275,27 +275,30 @@ const NOT_RESTORED: [ConfigCode; 2] = [
 /// `count`), one `caused_by` link per instruction with its `config_key` and that code, never its
 /// value. `Ok(None)` for any other operation, with no instruction, or with each one restored; a
 /// check-config that does not answer is `check_config_unanswered`, one that refuses (or answers
-/// without the report's `instructions`) `config_refused_by_target`.
+/// without the report's `instructions`) `config_refused_by_target`. Workflow #515 CONFIG-PREFLIGHT
+/// (`contracts/install-cli.md`, "The run-time instructions"): `config replace` and `config restore`
+/// too, whose hold's pause step hands the rows over with the file they put in place; check-config
+/// refuses a file whose configuration in effect over them a start could not record (a record list
+/// past its bound: `runtime_fact_record_list_too_large` with `fact_key`, `count` and
+/// `limit_count`), which is `config_refused_by_target` with that refusal as its cause, before the
+/// close; an instruction it would not restore as it was refuses neither of them.
 pub(crate) fn instructions_refusal(
     operation: &Operation<'_>,
     loaded: &Loaded,
 ) -> Result<Option<Outcome>, Outcome> {
     let journal = operation.journal();
-    if journal.kind != OperationKind::ConfigReplace {
+    // Workflow #513 B1-3b: `instance remove`'s operation is applied by the running Runtime, which
+    // judges the file itself.
+    if journal.kind != OperationKind::ConfigReplace || journal.inputs.get(REMOVED_INPUT).is_some() {
         return Ok(None);
     }
-    let Some(record) = [ADDED_INPUT, DEVICE_INPUT]
+    // The instance `instance add` added or `instance device` changed; Workflow #515
+    // CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files are checked
+    // over the instructions too.
+    let changed = [ADDED_INPUT, DEVICE_INPUT]
         .iter()
-        .find_map(|input| journal.inputs.get(*input))
-    else {
-        return Ok(None);
-    };
+        .find_map(|input| journal.inputs.get(*input));
     let command = journal.kind.location();
-    let alias = record
-        .get("alias")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
     let host = operation.host();
     let rows = host
         .runtime()
@@ -377,9 +380,21 @@ pub(crate) fn instructions_refusal(
     else {
         return Ok(Some(refused_by_target(checked.received)));
     };
+    // Workflow #515 CONFIG-PREFLIGHT: a file `config replace` or `config restore` puts in place is
+    // the person's: an instruction it supersedes or that no longer fits is the start's to drop (the
+    // post-start check's `instructions` row names it), so only check-config's refusal above refuses
+    // it.
+    let Some(record) = changed else {
+        return Ok(None);
+    };
     if count == 0 {
         return Ok(None);
     }
+    let alias = record
+        .get("alias")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     let mut refusal = super::refusal(command, InstallRefusal::InstanceInstructionConflict)
         .alias(alias)
         .count(count);

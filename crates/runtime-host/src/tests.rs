@@ -439,6 +439,10 @@ mod gate_fact_prefix;
 // fact recorded empty at the first start; an instruction records only the facts it changes; a
 // record list past its bound is refused naming the record and its rows.
 mod gate_515_instance_facts;
+// Workflow #515 CONFIG-PREFLIGHT: every record a change of the configuration writes is checked
+// before the first is written: an instruction past `host.config_overrides`' bound is refused and
+// records nothing; a dry run whose records a start could not write is refused.
+mod gate_515_preflight;
 
 // #506 S3 (0.12.106; register §1.565): a run reads its dispatch's `spend_bounded` as the boolean
 // fact `session.dispatch.schedule.spend_bounded`; a task that does not opt in has none.

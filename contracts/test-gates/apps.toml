@@ -3576,3 +3576,12 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_515_start_rollback::start_rollback_515_t8_a_rollback_record_without_its_return_is_not_a_return",
 ]
 incident = ["#515 START-ROLLBACK"]
+
+# Workflow #515 CONFIG-PREFLIGHT (the coordinator's work order of 12-16 and the review of #2217, its second point to watch at install; contracts/install-cli.md, the rescue module's config replace and config restore, "What device drives an instance" and "The rollback gate"), the Lab's rescue module on its fake Runtime and fake check-config: with a Runtime running that holds an instruction, config replace and then config restore hand it whole to the live build's check-config with --instructions in their hold's pause step; a check-config refusing the configuration in effect over it (runtime_fact_record_list_too_large, fact_key, count 257, limit_count 256) ends each command config_refused_by_target with that refusal as its cause, the Runtime paused and never closed or started, every pause handed back, the live configuration byte for byte as it was (l1); toward a target whose runtime-client ends below 29 the rollback gate's part config counts the per-instance rows the target's check-config renders (250) with the rows the running Runtime's instructions add at its restore (on per-instance keys of an instance it has and no row of; one on a row it has, one of an instance it has not and one of a section key add none): 256 pass and the row names count 256, limit_count 256, file 250, restored 6; 257 fail the part config with the cause runtime_fact_record_list_too_large (fact_key config.parameters.instance, count 257, limit_count 256); with no Runtime answering the file's rows alone (restored null); toward a target of 29 nothing is counted (instance_rows null) (g1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_515_preflight::preflight_515_l1_config_replace_and_restore_refuse_what_a_start_could_not_record",
+    "actingcommand-lab-rescue::lib::install::gate_inst1_update::preflight_515_g1_the_config_part_counts_the_running_instructions_toward_a_merging_target",
+]
+incident = ["#515 CONFIG-PREFLIGHT"]

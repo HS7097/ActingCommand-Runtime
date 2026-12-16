@@ -162,6 +162,10 @@ mod gate_515_t3;
 // `capture_backend`: an Android handset takes them, an emulator and an iOS handset do not.
 #[cfg(test)]
 mod gate_515_acipb_wire;
+// Test-only: Workflow #515 CONFIG-PREFLIGHT, check-config's `--instructions` checks the records a
+// start writes of the configuration in effect over them.
+#[cfg(test)]
+mod gate_515_preflight;
 
 const CONFIG_SCHEMA_VERSION: &str = "actingcommand.actingd.config.v1";
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
