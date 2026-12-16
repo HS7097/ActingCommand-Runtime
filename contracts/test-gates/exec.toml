@@ -5692,6 +5692,14 @@ tests = [
 ]
 incident = ["#501 P2"]
 
+# Workflow #501 P2 fix round 1 (the coordinator's work order of 12-16 for the round, item 2; contracts/linear-steps.md, "External steps", "The runner"): a handset whose configuration's runner is a proxy one answers so when asked whether it names the runner; the host's question before any layer of the run (refuse_unready_runners) ends the run there with external_proxy_backend_unsupported, its detail operation=run runner=stage_runner and its values naming the step and the runner, the device having recorded nothing, and the run's own question after RunStarted ends it the same way before any capture, input or effect intent; the device was asked twice and never asked to run the step
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_501_s3::p2_fix1_a_proxy_runner_on_a_handset_refuses_the_run_before_any_capture",
+]
+incident = ["#501 P2"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 6 and 9, and its section 三之二; contracts/display-adapter.md sections 2.3, 3, 4, 8 and 10): the display adapter. A rule by factor takes its factor in thousandths reduced (1735: 347/200) and reads no scale area: on 2400x1080 for 1280x720 the scale frame is 1383x622, the rooms 103 across and -98 down, points of the three thirds at 100, 691, 1303 across and 100, 311, 602 down, the record naming factor, 347/200 and no scale area, the input side sending under it; a rule by factor with no factor is collapsed, 999 scale_below_base, 1500 on 1920x1080 the pure scale 3/2 (1). Under a room of at least 0 every search hint of a 12x6 base is placed corner by corner as before, under the identity, a pure scale, room across, room down, insets and a factor of 2 (2). Under a negative room a search hint is the envelope of its two landings: on 2400x1080 (100, 200, 40, 80) is (100, 151, 40, 129) and (100, 450, 40, 60) is (100, 352, 40, 109), and every box of a 12x6 base on 10x6 by height and 20x10 by a factor of 2 is the hand envelope, never smaller than itself, covering both landings (3). A search hint over the whole base is the whole 1383x622 scale frame (4). A positional box keeps its size and moves with its centre, cut at the frame: (0, 0, 40, 720) is (0, 0, 40, 622) (5). A found box goes back to the first base box, by start, middle, end: (600, 420, 20, 20) to the middle's (549, 469, 20, 20), and a tap drawn in it leaves at the device pixel of the found box (6). With the anchors on the safe area, insets 30 left and right: the anchor area (17, 0, 1349, 622), room 69 across, the end moved by 86, the record naming declared insets (7)
 [[gate]]
 coverage = "Y"

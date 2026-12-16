@@ -48,7 +48,10 @@
 //! Workflow #501 P2 (the host of the `proxy` form): the answer may also be a `proxy` runner on an
 //! instance whose backend that form does not serve, or a `proxy` process's input that named
 //! another frame than the last one handed to it; a gate of the run that refused one of its
-//! requests ends the call with the runtime's error, as a stop does.
+//! requests ends the call with the runtime's error, as a stop does. Fix round 1: the runner's
+//! support may answer the first of these already
+//! ([`ExternalRunnerSupport::ProxyBackendUnsupported`]), so such a run is refused before any of
+//! its layers runs, with the same code.
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
 use crate::codes::{ExecutionKernelCode, ExternalHandshakeFailure, ExternalRunStage};
@@ -152,6 +155,10 @@ pub enum ExternalRunnerSupport {
     /// configuration's recheck): `file` its place (0 the program, n the n-th entry of its files)
     /// and `state` how, as [`ExternalStepAnswer::HashMismatch`] carries them.
     HashMismatch { file: usize, state: FileState },
+    /// Workflow #501 P2 fix round 1: it names the runner, its `device_access` is `proxy`, and the
+    /// run's instance is one that form is not served on (a handset), as
+    /// [`ExternalStepAnswer::ProxyBackendUnsupported`] says at the step.
+    ProxyBackendUnsupported,
 }
 
 /// Workflow #501 S3: how the runtime's run of an external step ended. A stop of the run (its
@@ -375,6 +382,12 @@ impl LinearExternal {
     /// K4: the configuration names no runner of this step's identifier (`external_runner_unknown`).
     pub(super) fn unknown_runner(&self, operation_label: &str) -> ContainedTaskError {
         self.ended(RUNNER_UNKNOWN, operation_label)
+    }
+
+    /// Workflow #501 P2 fix round 1: this step's runner is a `proxy` one and the run's instance a
+    /// handset (`external_proxy_backend_unsupported`), as the step's own answer ends it.
+    pub(super) fn proxy_backend_unsupported(&self, operation_label: &str) -> ContainedTaskError {
+        self.ended(PROXY_BACKEND_UNSUPPORTED, operation_label)
     }
 
     /// Workflow #501 S4: the file at `file` of this step's runner does not pass its check

@@ -59,7 +59,8 @@
 // (`with_external_runners`; without them none) and keeps each runner it was asked about; it answers
 // the `n`-th external step with the `n`-th scripted answer (`with_external_answers`; after the list,
 // or without one, `Unsupported`) and keeps each request, which moves the script on as an input
-// does.
+// does. Workflow #501 P2 fix round 1: the runners it names may be `proxy` ones on a handset
+// (`with_proxy_runners_on_a_handset`), whose support answers that their form is not served.
 //
 // Workflow #479 IOS-BLACK: a frame of a script may be a capture that sees no picture
 // (`ScriptedFrame::no_picture`): the capture fails with `NO_PICTURE`, which the runtime classifies
@@ -215,6 +216,8 @@ pub(crate) struct ScriptedRuntime {
     external_runner_asks: Vec<String>,
     external_answers: Vec<ExternalStepAnswer>,
     external_requests: Vec<ExternalStepRequest>,
+    // Workflow #501 P2 fix round 1.
+    proxy_runners_on_a_handset: bool,
 }
 
 // Workflow #463 U1, fix round 3: the operation error of a capture that `with_failing_capture_from`
@@ -278,6 +281,7 @@ impl ScriptedRuntime {
             external_runner_asks: Vec::new(),
             external_answers: Vec::new(),
             external_requests: Vec::new(),
+            proxy_runners_on_a_handset: false,
         }
     }
 
@@ -294,6 +298,15 @@ impl ScriptedRuntime {
     pub(crate) fn with_external_answers(self, answers: Vec<ExternalStepAnswer>) -> Self {
         Self {
             external_answers: answers,
+            ..self
+        }
+    }
+
+    // Workflow #501 P2 fix round 1: the same device, a handset whose configuration's runners are
+    // `proxy` ones: each runner it names is answered `ProxyBackendUnsupported`.
+    pub(crate) fn with_proxy_runners_on_a_handset(self) -> Self {
+        Self {
+            proxy_runners_on_a_handset: true,
             ..self
         }
     }
@@ -663,10 +676,12 @@ impl ContainedTaskRuntime for ScriptedRuntime {
         runner: &str,
     ) -> Result<ExternalRunnerSupport, Self::Error> {
         self.external_runner_asks.push(runner.to_owned());
-        Ok(if self.external_runners.contains(&runner) {
-            ExternalRunnerSupport::Configured
-        } else {
+        Ok(if !self.external_runners.contains(&runner) {
             ExternalRunnerSupport::Unknown
+        } else if self.proxy_runners_on_a_handset {
+            ExternalRunnerSupport::ProxyBackendUnsupported
+        } else {
+            ExternalRunnerSupport::Configured
         })
     }
 

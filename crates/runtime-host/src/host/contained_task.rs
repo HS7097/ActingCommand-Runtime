@@ -6115,7 +6115,12 @@ impl super::external_step::ProxyService for ProxyRun<'_, '_> {
             .application_effect_for(action, self.step)
             .map_err(ProxyDenied::Refused)?
         {
-            ApplicationEffectSupport::Performed => Ok(()),
+            ApplicationEffectSupport::Performed => {
+                // Fix round 1 (the review's fourth finding): no input is decided on a frame taken
+                // before the action; the program's next input follows a new capture.
+                self.last_reference = None;
+                Ok(())
+            }
             ApplicationEffectSupport::Unsupported => Err(ProxyDenied::Unsupported),
         }
     }
@@ -7012,6 +7017,8 @@ impl RuntimeContainedTask<'_> {
     /// configuration's recheck now (missing, unreadable, another digest) answers that file's place
     /// and state, so the run is refused before its first frame with
     /// `external_runner_hash_mismatch` (S2 fix round 2: the start only set such a runner aside).
+    /// Workflow #501 P2 fix round 1: a `proxy` runner on an instance whose entry declares a
+    /// handset answers that its form is not served there (`external_proxy_backend_unsupported`).
     fn external_runner_known(
         &mut self,
         runner: &str,
@@ -7022,13 +7029,30 @@ impl RuntimeContainedTask<'_> {
         if runners.get(runner).is_none() {
             return Ok(ExternalRunnerSupport::Unknown);
         }
-        Ok(match runners.recheck(runner) {
-            Ok(_) => ExternalRunnerSupport::Configured,
-            Err(refusal) => match (refusal.file_index(), refusal.file_state()) {
-                (Some(file), Some(state)) => ExternalRunnerSupport::HashMismatch { file, state },
-                _ => ExternalRunnerSupport::Unknown,
-            },
-        })
+        let verified = match runners.recheck(runner) {
+            Ok(verified) => verified,
+            Err(refusal) => {
+                return Ok(match (refusal.file_index(), refusal.file_state()) {
+                    (Some(file), Some(state)) => {
+                        ExternalRunnerSupport::HashMismatch { file, state }
+                    }
+                    _ => ExternalRunnerSupport::Unknown,
+                });
+            }
+        };
+        // Workflow #501 P2 fix round 1 (the review's second finding): a `proxy` runner on an
+        // instance whose entry declares a handset (`device.kind`, bound or not) is refused here
+        // too, before the run's first frame and any layer of it (`external_proxy_backend_unsupported`);
+        // the step's own recheck stays behind it.
+        if verified.device_access() == actingcommand_runtime_config::DeviceAccess::Proxy
+            && self
+                .host
+                .instance_declares_handset(self.control.instance_id)
+                .map_err(RequestFailure::poison_without_terminal)?
+        {
+            return Ok(ExternalRunnerSupport::ProxyBackendUnsupported);
+        }
+        Ok(ExternalRunnerSupport::Configured)
     }
 
     /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
@@ -7117,6 +7141,9 @@ impl RuntimeContainedTask<'_> {
         // Workflow #501 P2 (the coordinator's second item): the form the runner's configuration
         // names. A `proxy` runner is served on an emulator alone; on a handset it is refused here,
         // at the step's recheck, before anything starts (`external_proxy_backend_unsupported`).
+        // Fix round 1 (the review's second finding): the run's question before any of its layers
+        // refuses it first, by the instance's declared device kind
+        // (`external_runner_known`); this check stays behind it.
         let device_access = verified.device_access();
         let proxy_form = device_access == actingcommand_runtime_config::DeviceAccess::Proxy;
         if proxy_form {
@@ -7323,6 +7350,21 @@ impl RuntimeContainedTask<'_> {
             // E7: a tree not confirmed empty fences its instance alone; nothing was lent.
             let tree_fence = (!run.tree_confirmed)
                 .then(|| self.fence_external_tree(request, &run, links.clone()));
+            // Fix round 1 (the review's fifth finding): a program that had an input sent or an
+            // application's action done for it may have left the device on any page, so the page
+            // fact goes as when a lent device comes back; the foreground fact follows the run's
+            // own application effects already. A step of captures alone keeps it.
+            if run.device_moved {
+                match host.invalidate_present_fact(instance_id, TASK_PAGE_FACT_KEY) {
+                    Ok(()) => {}
+                    // The fact store's own failure, which it latched already: the Runtime's.
+                    Err(error) if error.is_fatal() => {
+                        return Err(RequestFailure::poison_without_terminal(error));
+                    }
+                    // A refusal of this invalidation alone ends this run.
+                    Err(error) => return Err(external::run_failure(error)),
+                }
+            }
             (run, tree_fence)
         } else {
             let mut lend = external::HostLend {

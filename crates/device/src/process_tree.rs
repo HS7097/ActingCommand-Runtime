@@ -223,6 +223,19 @@ impl ProcessTreeChannelIo<'_> {
         }
     }
 
+    /// Workflow #501 P2 fix round 1: waits without reading or writing anything: returns when the
+    /// earliest of `within` from now, a poll (25 ms) and the run's deadline comes, and at once
+    /// when the stop check says stop. What a caller waits with while it holds what the program
+    /// asked and reads nothing more of it; what the program writes meanwhile stays in its pipe.
+    pub fn pause(&self, within: Duration) {
+        if (self.stop)() {
+            return;
+        }
+        if let Some(left) = left_until(self.system, self.turn_deadline(within)) {
+            self.system.pause(left.min(POLL_INTERVAL));
+        }
+    }
+
     /// The earlier of `within` from now and the run's deadline, on the system's clock.
     fn turn_deadline(&self, within: Duration) -> Duration {
         self.system.now().saturating_add(within).min(self.deadline)

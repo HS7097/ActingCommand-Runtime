@@ -68,14 +68,26 @@
 //!   intents and outcomes), never the device layer. A capture's answer is the device's own frame
 //!   under an id made for the step, from 1; a capture sooner than the runner's
 //!   `capture_interval_ms` after the last one is answered once it has passed, the run's stop and
-//!   the step's limit read at least every 25 ms meanwhile. An input must name the last frame
-//!   handed and lie within it: another frame is answered `refused` and ends the step
-//!   (`external_proxy_input_frame_stale`), a point outside it ends the stream (`value_invalid`). A
-//!   key outside the key vocabulary, or an input the instance's backend cannot send, is answered
-//!   `unsupported` and the step goes on. A gate that refuses a request is answered `refused` and
-//!   ends the step with that gate's own failure. While the program is awaited the run's stop and
-//!   the step's limit are read at least every 25 ms; once either came nothing more is read or
-//!   served, and the tree is ended.
+//!   the step's limit read at least every 25 ms meanwhile. Fix round 1 (the review's first and
+//!   seventh findings): what the program writes while a capture waits is taken as it comes, its
+//!   probe messages into the probe and bytes out of the protocol ending the step there; its next
+//!   request, once whole, is held unserved and nothing past it is read until the capture is
+//!   answered, so at most one frame waits. An input must name the last frame handed and lie
+//!   within it: another frame is answered `refused` and ends the step
+//!   (`external_proxy_input_frame_stale`), a point outside it ends the stream (`value_invalid`).
+//!   Fix round 1 (the fourth finding): an application's action answered `ok` leaves no frame
+//!   handed, so an input before the next capture is such an input. A key outside the key
+//!   vocabulary, or an input the instance's backend cannot send, is answered `unsupported` and the
+//!   step goes on. A gate that refuses a request is answered `refused` and ends the step with that
+//!   gate's own failure; fix round 1 (the sixth finding): only a gate that does not stop the run
+//!   (the fence, the foreground) has its `refused` written, the run's own stop ending the tree
+//!   without an answer, and (the third finding) a `refused` the program does not take changes
+//!   nothing. Any other answer it does not take ends the serving: its exit within
+//!   [`FINAL_READ_BOUND`] ends the step as its exit does, else the write's failure does. While the
+//!   program is awaited the run's stop and the step's limit are read at least every 25 ms; once
+//!   either came nothing more is read or served, and the tree is ended. Fix round 1 (the fifth
+//!   finding): a step whose program had an input sent or an application's action done says so
+//!   ([`LentRun::device_moved`]), and the host drops the instance's page fact.
 
 use super::*;
 use actingcommand_contract::external_proxy::{
@@ -408,7 +420,8 @@ enum Abort {
     Gate,
     /// Workflow #501 P2: a proxy input named another frame than the last one handed.
     FrameStale,
-    /// Workflow #501 P2: writing an answer to a proxy request failed.
+    /// Workflow #501 P2: writing an answer to a proxy request failed; fix round 1: and the program
+    /// still ran [`FINAL_READ_BOUND`] after it.
     Write(ProcessTreeSystemError),
 }
 
@@ -430,7 +443,9 @@ pub(crate) enum LentEnd {
     Stopped,
     /// It could not be started: why.
     SpawnFailed(ProcessTreeStartFailure),
-    /// The wait for it (`stage` `wait`), or the read of its output (`read`), failed with `error`.
+    /// The wait for it (`stage` `wait`), or the read of its output (`read`), failed with `error`;
+    /// Workflow #501 P2: or the write of an answer to a proxy program (`write`), which it had not
+    /// exited [`FINAL_READ_BOUND`] after.
     WaitFailed {
         stage: ExternalRunStage,
         error: ProcessTreeSystemError,
@@ -460,6 +475,11 @@ pub(crate) struct LentRun<F> {
     pub(crate) proxy: Option<ExternalProxyCounts>,
     /// Workflow #501 P2: how many of a proxy program's requests were answered `unsupported`.
     pub(crate) unsupported: u64,
+    /// Workflow #501 P2 fix round 1 (the review's fifth finding): the run sent an input or did an
+    /// application's action for a proxy program, so what the device shows may be another page
+    /// than the one the run last recognized; `false` for a lent step and for a proxy step that had
+    /// none (captures alone).
+    pub(crate) device_moved: bool,
     /// The tree's job was confirmed empty at the end (or nothing was started).
     pub(crate) tree_confirmed: bool,
     /// How many processes the last count of the tree's job found; `None` when it failed or none
@@ -861,6 +881,7 @@ pub(crate) fn run_lent_step<L: LendDevice, H>(
         gate_failure: None,
         proxy: None,
         unsupported: 0,
+        device_moved: false,
         tree_confirmed: run.cleanup.confirmed,
         tree_remaining: run.cleanup.remaining,
         tree_failure: run.cleanup.failure,
@@ -935,8 +956,10 @@ pub(crate) enum ProxyDenied<F> {
     /// and the step goes on.
     Unsupported,
     /// A gate of the run refused it (the run's stop, its deadline, a pause, a fence of its
-    /// instance, the foreground, a key no longer the run's): the program is answered `refused`
-    /// and the step ends with `F`, that gate's own failure.
+    /// instance, the foreground, a key no longer the run's): the step ends with `F`, that gate's
+    /// own failure. Fix round 1 (the review's sixth finding): the program is answered `refused`
+    /// only when the gate does not stop the run (the fence, the foreground); the run's own stop
+    /// (a stop of it, its deadline, a pause, its key) has its tree ended without an answer.
     Refused(F),
 }
 
@@ -991,10 +1014,11 @@ enum Served<F> {
     Answer(AnswerResult),
     /// The frame a capture is answered with.
     Frame(ProxyFrame),
-    /// A gate refused it: `refused` is written and the step ends with the gate's failure.
+    /// A gate refused it: `refused` is written, unless the run's stop came with it (fix round 1),
+    /// and the step ends with the gate's failure.
     Refused(F),
-    /// The input named another frame than the last one handed: `refused` is written and the step
-    /// ends.
+    /// The input named another frame than the last one handed (or none is handed): `refused` is
+    /// written and the step ends.
     FrameStale,
     /// A point of the input lies outside the frame it names: the stream is refused
     /// (`value_invalid`).
@@ -1087,12 +1111,26 @@ struct ProxyChannel<'a, S: ProxyService, H> {
     /// What stays held until the program started (the runner's files, open for reading only).
     held: Option<H>,
     /// The last frame handed to the program: its id (from 1) and its size; `None` before the
-    /// first.
+    /// first, and (fix round 1) after an application's action until the next capture.
     handed: Option<(u64, u32, u32)>,
+    /// Fix round 1: the id of the frame handed last, 0 before the first: the next one's is the
+    /// one after it, so no id comes twice in a step.
+    last_id: u64,
     /// When the last capture began, from the program's start on the tree's clock.
     last_capture: Option<Duration>,
     counts: ExternalProxyCounts,
     unsupported: u64,
+    /// Fix round 1 (the review's first finding): the request read whole while a capture waited
+    /// for its interval, with its excerpt: served once that capture is answered, nothing past it
+    /// read until then.
+    held_request: Option<(Request, Vec<u8>)>,
+    /// Fix round 1 (the review's third finding): the program took no answer: the write's failure
+    /// and when it came. Nothing more is served; its exit within [`FINAL_READ_BOUND`] ends the
+    /// step, else the failure does.
+    input_broken: Option<(ProcessTreeSystemError, Duration)>,
+    /// Fix round 1 (the review's fifth finding): an input was sent, or an application's action
+    /// done, for the program.
+    moved: bool,
 }
 
 impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
@@ -1140,44 +1178,92 @@ impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
     }
 
     /// Takes the whole frames read, one at a time, each request served and answered before the
-    /// next frame is taken.
+    /// next frame is taken; fix round 1: a request held while a capture waited first.
     fn take_frames(&mut self, io: &mut ProcessTreeChannelIo<'_>) {
         while !self.halted(io) {
-            let (frame, used) = match next_frame(&self.buffer) {
-                Ok(None) => return,
-                Ok(Some(frame)) => frame,
-                Err(refusal) => {
-                    let end = self.buffer.len().min(PROTOCOL_EXCERPT_BYTES);
-                    let excerpt = self.buffer[..end].to_vec();
-                    return self.refuse(refusal, excerpt);
+            let (request, excerpt) = match self.held_request.take() {
+                Some(held) => held,
+                None => {
+                    let Some((frame, excerpt)) = self.next_whole() else {
+                        return;
+                    };
+                    let Some(request) = self.take_frame(io, frame, excerpt) else {
+                        continue;
+                    };
+                    request
                 }
             };
-            let excerpt = self.buffer[..used.min(PROTOCOL_EXCERPT_BYTES)].to_vec();
-            self.buffer.drain(..used);
-            match self.server.accept(frame) {
-                Ok(Inbound::Ready(ready)) => self.take_ready(ready),
-                Ok(Inbound::Event(event)) => {
-                    let step_ms = self.step_ms(io);
-                    self.probe.event(event, step_ms);
-                }
-                Ok(Inbound::OversizedEvent(event)) => {
-                    let step_ms = self.step_ms(io);
-                    self.probe.oversized_event(event, step_ms);
-                }
-                Ok(Inbound::Image(image)) => {
-                    let step_ms = self.step_ms(io);
-                    self.probe.image(&image, step_ms);
-                }
-                // A program that exited reads no answer: what it asked last is not served.
-                Ok(Inbound::Request(_)) if self.exited => {}
-                Ok(Inbound::Request(request)) => {
-                    if !self.serve_request(io, &request, excerpt) {
-                        return;
-                    }
-                }
-                Err(refusal) => self.refuse(refusal, excerpt),
+            // A program that exited reads no answer, nor (fix round 1) one that took none: what
+            // it asked is not served.
+            if self.exited || self.input_broken.is_some() {
+                continue;
+            }
+            if !self.serve_request(io, &request, excerpt) {
+                return;
             }
         }
+    }
+
+    /// Fix round 1 (the review's first and seventh findings): the whole frames read while a
+    /// capture waits for its interval, taken as they come: the probe's messages into the probe,
+    /// bytes out of the protocol ending the step here. The first whole request is held unserved
+    /// for after the capture's answer, and nothing past it is taken.
+    fn take_while_waiting(&mut self, io: &ProcessTreeChannelIo<'_>) {
+        while self.abort.get().is_none() && self.held_request.is_none() {
+            let Some((frame, excerpt)) = self.next_whole() else {
+                return;
+            };
+            self.held_request = self.take_frame(io, frame, excerpt);
+        }
+    }
+
+    /// The next whole frame read, taken off the buffer with its excerpt; `None` while none is
+    /// whole, and once the bytes at the buffer's head broke the protocol (refused here, nothing
+    /// after them taken).
+    fn next_whole(&mut self) -> Option<(WireFrame, Vec<u8>)> {
+        match next_frame(&self.buffer) {
+            Ok(None) => None,
+            Ok(Some((frame, used))) => {
+                let excerpt = self.buffer[..used.min(PROTOCOL_EXCERPT_BYTES)].to_vec();
+                self.buffer.drain(..used);
+                Some((frame, excerpt))
+            }
+            Err(refusal) => {
+                let end = self.buffer.len().min(PROTOCOL_EXCERPT_BYTES);
+                let excerpt = self.buffer[..end].to_vec();
+                self.refuse(refusal, excerpt);
+                None
+            }
+        }
+    }
+
+    /// One whole frame: the reply taken, a probe message handed to the probe, a frame the stream
+    /// does not take refused; a request handed back with its excerpt, for its caller to serve or
+    /// hold.
+    fn take_frame(
+        &mut self,
+        io: &ProcessTreeChannelIo<'_>,
+        frame: WireFrame,
+        excerpt: Vec<u8>,
+    ) -> Option<(Request, Vec<u8>)> {
+        match self.server.accept(frame) {
+            Ok(Inbound::Ready(ready)) => self.take_ready(ready),
+            Ok(Inbound::Event(event)) => {
+                let step_ms = self.step_ms(io);
+                self.probe.event(event, step_ms);
+            }
+            Ok(Inbound::OversizedEvent(event)) => {
+                let step_ms = self.step_ms(io);
+                self.probe.oversized_event(event, step_ms);
+            }
+            Ok(Inbound::Image(image)) => {
+                let step_ms = self.step_ms(io);
+                self.probe.image(&image, step_ms);
+            }
+            Ok(Inbound::Request(request)) => return Some((request, excerpt)),
+            Err(refusal) => self.refuse(refusal, excerpt),
+        }
+        None
     }
 
     /// The stream broke the protocol: before the reply, the handshake failed; after it, the
@@ -1215,38 +1301,39 @@ impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
         let served = match &request.action {
             Action::Capture => self.serve_capture(io),
             Action::Application { action } => match self.service.application(*action) {
-                Ok(()) => Served::Answer(AnswerResult::Done),
+                Ok(()) => {
+                    // Fix round 1 (the review's fourth finding): the action changed what the
+                    // device shows, so the frame handed last is no frame an input is decided on
+                    // any more: one before the next capture is refused as on another frame.
+                    self.handed = None;
+                    self.moved = true;
+                    Served::Answer(AnswerResult::Done)
+                }
                 Err(denied) => self.denied(denied),
             },
             input => self.serve_input(input),
         };
         match served {
             Served::Answer(result) => {
-                self.answer(io, request, result, None);
+                self.answer(io, request, result);
                 true
             }
             Served::Frame(frame) => {
                 self.answer_frame(io, request, frame);
                 true
             }
+            // Fix round 1 (the review's third and sixth findings): the `refused` is written only
+            // while the run's stop has not come (a gate that stops the run ends the tree without
+            // an answer), and one the program does not take changes nothing: the step ends with
+            // the gate's own failure either way.
             Served::Refused(failure) => {
                 self.gate_failure = Some(failure);
-                self.answer(
-                    io,
-                    request,
-                    AnswerResult::Refused,
-                    Some(REFUSED_WRITE_BOUND),
-                );
+                self.answer(io, request, AnswerResult::Refused);
                 self.stop(Abort::Gate);
                 false
             }
             Served::FrameStale => {
-                self.answer(
-                    io,
-                    request,
-                    AnswerResult::Refused,
-                    Some(REFUSED_WRITE_BOUND),
-                );
+                self.answer(io, request, AnswerResult::Refused);
                 self.stop(Abort::FrameStale);
                 false
             }
@@ -1272,9 +1359,12 @@ impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
         }
     }
 
-    /// A capture: once the interval since the last one passed (what the program sends meanwhile
-    /// waits, in order, for after the answer; the run's stop and the step's limit read at every
-    /// turn of at most 25 ms), the run's own capture.
+    /// A capture: once the interval since the last one passed (the run's stop and the step's
+    /// limit read at every turn of at most 25 ms), the run's own capture. Fix round 1 (the
+    /// review's first and seventh findings): what the program sends meanwhile is taken as it comes
+    /// (its probe messages into the probe, bytes out of the protocol ending the step at once);
+    /// its next request, once whole, waits for after this answer and nothing more is read until
+    /// then, so the buffer never holds more than the frame it is reading and what came with it.
     fn serve_capture(&mut self, io: &mut ProcessTreeChannelIo<'_>) -> Served<S::Failure> {
         if let Some(last) = self.last_capture {
             let due = last.saturating_add(self.capture_interval);
@@ -1288,8 +1378,15 @@ impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
                 else {
                     break;
                 };
+                if self.held_request.is_some() {
+                    io.pause(wait.min(TURN_READ));
+                    continue;
+                }
                 match io.read(wait.min(TURN_READ)) {
-                    ProcessTreeChannelRead::Bytes(bytes) => self.buffer.extend_from_slice(&bytes),
+                    ProcessTreeChannelRead::Bytes(bytes) => {
+                        self.buffer.extend_from_slice(&bytes);
+                        self.take_while_waiting(io);
+                    }
                     ProcessTreeChannelRead::DeadlineReached => {}
                     ProcessTreeChannelRead::Stopped => return Served::Halted,
                     // A program that closed its output takes no answer.
@@ -1330,29 +1427,30 @@ impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
         match self.service.input(action) {
             Ok(()) => {
                 self.counts.inputs = self.counts.inputs.saturating_add(1);
+                self.moved = true;
                 Served::Answer(AnswerResult::Done)
             }
             Err(denied) => self.denied(denied),
         }
     }
 
-    /// The answer `result` to `request`, written within `bound` (by default the step's time
-    /// left). An answer of the Runtime's own is made to its request's kind and never refused by
-    /// its codec; a write the program's input refuses ends the step.
+    /// The answer `result` to `request` ([`Self::write`]). An answer of the Runtime's own is made
+    /// to its request's kind and never refused by its codec.
     fn answer(
         &mut self,
         io: &mut ProcessTreeChannelIo<'_>,
         request: &Request,
         result: AnswerResult,
-        bound: Option<Duration>,
     ) {
+        // A `refused` is the answer of a step that ends anyway.
+        let courtesy = matches!(result, AnswerResult::Refused);
         match (Answer {
             seq: request.seq,
             result,
         })
         .encode(request)
         {
-            Ok(frame) => self.write(io, &frame, bound),
+            Ok(frame) => self.write(io, &frame, courtesy),
             Err(refusal) => self.stop(Abort::Protocol(refusal)),
         }
     }
@@ -1366,7 +1464,7 @@ impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
         request: &Request,
         frame: ProxyFrame,
     ) {
-        let id = self.handed.map_or(1, |(id, _, _)| id.saturating_add(1));
+        let id = self.last_id.saturating_add(1);
         let ProxyFrame {
             width,
             height,
@@ -1386,36 +1484,47 @@ impl<S: ProxyService, H> ProxyChannel<'_, S, H> {
         };
         match answer.encode(request) {
             Ok(wire) => {
+                self.last_id = id;
                 self.handed = Some((id, width, height));
                 self.counts.captures = self.counts.captures.saturating_add(1);
                 if let Some(run_frame_id) = run_frame_id {
                     self.probe.last_frame(run_frame_id);
                 }
-                self.write(io, &wire, None);
+                self.write(io, &wire, false);
             }
             Err(_) => {
                 self.unsupported = self.unsupported.saturating_add(1);
-                self.answer(io, request, AnswerResult::Unsupported, None);
+                self.answer(io, request, AnswerResult::Unsupported);
             }
         }
     }
 
-    fn write(
-        &mut self,
-        io: &mut ProcessTreeChannelIo<'_>,
-        frame: &WireFrame,
-        bound: Option<Duration>,
-    ) {
+    /// Writes `frame`, an answer, within the step's time left; a `courtesy` (a `refused`, whose
+    /// step ends anyway) within [`REFUSED_WRITE_BOUND`].
+    fn write(&mut self, io: &mut ProcessTreeChannelIo<'_>, frame: &WireFrame, courtesy: bool) {
         let mut bytes = Vec::new();
         // A write into memory does not fail.
         let _ = frame.write_to(&mut bytes);
-        let within = bound.or_else(|| io.time_left()).unwrap_or_default();
+        let within = if courtesy {
+            REFUSED_WRITE_BOUND
+        } else {
+            io.time_left().unwrap_or_default()
+        };
         match io.write(&bytes, within) {
             ProcessTreeChannelWrite::Written => {}
             // The run's stop or the step's limit (or a refused answer's own bound): the runner
             // ends the tree.
             ProcessTreeChannelWrite::DeadlineReached | ProcessTreeChannelWrite::Stopped => {}
-            ProcessTreeChannelWrite::Failed(error) => self.stop(Abort::Write(error)),
+            // Fix round 1 (the review's third finding): a `refused` the program does not take
+            // changes nothing: its step ends with its own code.
+            ProcessTreeChannelWrite::Failed(_) if courtesy => {}
+            // Any other answer it does not take: nothing more is served, and the program's own
+            // exit decides the step if it comes within the final read's bound (`serve`).
+            ProcessTreeChannelWrite::Failed(error) => {
+                if self.input_broken.is_none() {
+                    self.input_broken = Some((error, self.elapsed(io)));
+                }
+            }
         }
     }
 }
@@ -1426,6 +1535,14 @@ impl<S: ProxyService, H> ProcessTreeChannel for ProxyChannel<'_, S, H> {
         self.held = None;
         if self.abort.get().is_some() {
             return;
+        }
+        // Fix round 1 (the review's third finding): a program that took no answer is given the
+        // final read's bound to exit, its exit then ending the step as any exit does (with its
+        // code); one that still runs past it ends with the write's failure.
+        if let Some((error, since)) = self.input_broken
+            && self.elapsed(io).saturating_sub(since) >= FINAL_READ_BOUND
+        {
+            return self.stop(Abort::Write(error));
         }
         match self.stage {
             ProxyStage::Greet => {
@@ -1461,12 +1578,15 @@ impl<S: ProxyService, H> ProcessTreeChannel for ProxyChannel<'_, S, H> {
     }
 
     /// After the program's own exit: what it wrote last, at most [`FINAL_READ_BOUND`], for its
-    /// probe messages; a request it sent is not served (`exited`).
+    /// probe messages; a request it sent is not served (`exited`). Fix round 1 (the review's
+    /// seventh finding): the whole frames already read are taken first, whether or not its output
+    /// ended.
     fn finish(&mut self, io: &mut ProcessTreeChannelIo<'_>) {
         self.exited = true;
         if self.abort.get().is_some() || self.stage == ProxyStage::Greet {
             return;
         }
+        self.take_frames(io);
         let Some(first) = io.time_left() else {
             return;
         };
@@ -1538,12 +1658,16 @@ pub(crate) fn run_proxy_step<S: ProxyService, H>(
         excerpt: None,
         held: Some(held),
         handed: None,
+        last_id: 0,
         last_capture: None,
         counts: ExternalProxyCounts {
             captures: 0,
             inputs: 0,
         },
         unsupported: 0,
+        held_request: None,
+        input_broken: None,
+        moved: false,
     };
     let stopped = || abort.get().is_some() || stop();
     let run = run_process_tree(
@@ -1566,13 +1690,17 @@ pub(crate) fn run_proxy_step<S: ProxyService, H>(
         probe,
         counts,
         unsupported,
+        held_request,
+        moved,
         ..
     } = channel;
     // The handshake of a proxy step ends with the checked reply.
     let end = lent_end(&run.end, abort.get(), ready.is_some());
     // The stream ended inside a message after the handshake: the probe did not get every message.
-    // Whole frames left unread (the run's stop or a gate came first) are no such message.
+    // Whole frames left unread (the run's stop or a gate came first) are no such message, nor
+    // (fix round 1) what came behind a request held while a capture waited.
     if ready.is_some()
+        && held_request.is_none()
         && !buffer.is_empty()
         && matches!(next_frame(&buffer), Ok(None))
         && !matches!(end, LentEnd::ProtocolInvalid(_))
@@ -1593,6 +1721,7 @@ pub(crate) fn run_proxy_step<S: ProxyService, H>(
         gate_failure,
         proxy: Some(counts),
         unsupported,
+        device_moved: moved,
         tree_confirmed: run.cleanup.confirmed,
         tree_remaining: run.cleanup.remaining,
         tree_failure: run.cleanup.failure,
@@ -1603,8 +1732,10 @@ pub(crate) fn run_proxy_step<S: ProxyService, H>(
 }
 
 /// Workflow #501 P2: whether an external step of the runner's `device_access` is served on an
-/// instance whose bound endpoint is a handset's (`handset`): only the `lent` form, and the
-/// `proxy` form on an emulator. `Some` the answer that refuses it, before anything starts.
+/// instance that is a handset (`handset`): only the `lent` form, and the `proxy` form on an
+/// emulator. `Some` the answer that refuses it, before anything starts. Fix round 1 (the review's
+/// second finding): the run's question before any of its layers runs refuses it first, by the
+/// instance's declared device kind; the step's own recheck, by its bound endpoint, stays behind.
 pub(crate) const fn proxy_backend_refusal(
     device_access: actingcommand_runtime_config::DeviceAccess,
     handset: bool,

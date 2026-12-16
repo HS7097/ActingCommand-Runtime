@@ -18540,8 +18540,8 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.168",
-      "description": "Workflow #501 P2 (contracts/linear-steps.md, \"External steps\", \"The host\"; contracts/runtime-config.md, \"External runners\"): the result: a linear_steps external step names a runner whose device_access is proxy, and the run's instance is a handset (its bound endpoint is a handset's), which this build serves no proxy program on; the host's recheck of the runner at the step answers so before anything is started, greeted or asked of the device, and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
+      "since": "0.12.169",
+      "description": "Workflow #501 P2 (contracts/linear-steps.md, \"External steps\", \"The runner\" and \"The host\"; contracts/runtime-config.md, \"External runners\"): the result: a linear_steps external step names a runner whose device_access is proxy, and the run's instance is a handset, which this build serves no proxy program on. Fix round 1: the host answers so when the run asks for its runners, by the instance's declared device kind (its entry's device.kind handset, bound or not), once the run's start is recorded and before any layer of it or its first frame, and the kernel's own question after RunStarted answers the same; the step's recheck (its bound endpoint a handset's) answers so again before anything is started, greeted or asked of the device. No effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
       "common_causes": "A package with a proxy runner's external step run on a handset instance; a runner configured proxy that was meant for an emulator.",
       "handling": "Run the package on an emulator instance, or configure a lent runner for the handset."
     },
@@ -18562,9 +18562,9 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.168",
-      "description": "Workflow #501 P2 (contracts/external-proxy.md, \"Frames and coordinates\"; contracts/linear-steps.md, \"External steps\", \"The host\"): the result: a proxy program asked for an input that names another frame than the last one the Runtime handed it, or one before any frame was handed; the Runtime sent nothing, answered it refused, read nothing more and ended the program's process tree; no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there, its step's result on its terminal; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
-      "common_causes": "An adapter that decides an input on a frame it kept from before its last capture, or that presses before its first capture.",
+      "since": "0.12.169",
+      "description": "Workflow #501 P2 (contracts/external-proxy.md, \"Frames and coordinates\"; contracts/linear-steps.md, \"External steps\", \"The host\"): the result: a proxy program asked for an input that names another frame than the last one the Runtime handed it, or one before any frame was handed, or (fix round 1) one after an application action answered ok and before its next capture, which leaves no frame handed; the Runtime sent nothing, answered it refused, read nothing more and ended the program's process tree; no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there, its step's result on its terminal; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
+      "common_causes": "An adapter that decides an input on a frame it kept from before its last capture or from before an application action, or that presses before its first capture.",
       "handling": "Make the adapter decide each input on the last frame it was answered with, capturing again after it acted; then let the step run again."
     },
     "external_proxy_protocol_invalid": {

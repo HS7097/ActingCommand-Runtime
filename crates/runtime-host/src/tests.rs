@@ -1124,7 +1124,9 @@ mod gate_501_s4;
 // host"): an external step's `proxy` program, its requests served one at a time by the run's own
 // capture and input, a capture sooner than the interval waiting for it; a gate's refusal, an input
 // on another frame, the run's stop and the step's limit ending its tree with nothing more read or
-// sent; bytes out of the protocol ending the step; a `proxy` runner refused on a handset.
+// sent; bytes out of the protocol ending the step; a `proxy` runner refused on a handset. Fix
+// round 1: what comes while a capture waits taken at once, one request held; an answer not taken;
+// an application's action leaving no frame handed; a step that moved the device.
 mod gate_501_p2;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`

@@ -9160,7 +9160,7 @@
           "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
         },
         "device_access_unknown": {
-          "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2)."
+          "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2, since 0.12.169)."
         },
         "member_unknown": {
           "description": "A member an external runner, an entry of its files or its probe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
@@ -12434,7 +12434,7 @@
           "description": "The read of what the started process wrote to its standard output failed while it ran."
         },
         "write": {
-          "description": "The write of the Runtime's answer to a proxy program's request on the started process's standard input failed while it ran (Workflow #501 P2)."
+          "description": "The write of the Runtime's answer to a proxy program's request on the started process's standard input failed while it ran, and the program still ran 2 s later (Workflow #501 P2, since 0.12.169)."
         }
       }
     }

@@ -1290,3 +1290,51 @@ fn p2_a_proxy_input_on_another_frame_ends_the_run_with_its_own_code() {
     );
     assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
 }
+
+// Workflow #501 P2 fix round 1 (the review's second finding; contracts/linear-steps.md, "External
+// steps", "The runner"): a handset whose configuration's runner is a `proxy` one answers so when
+// it is asked whether its configuration names the runner. The host's question before any layer of
+// the run (`refuse_unready_runners`) ends the run there with `external_proxy_backend_unsupported`,
+// naming the step and the runner, the device having recorded nothing; the run's own question
+// after `RunStarted` ends it the same way before any capture, input or effect intent. The device
+// is never asked to run the step.
+#[test]
+fn p2_fix1_a_proxy_runner_on_a_handset_refuses_the_run_before_any_capture() {
+    let prepared = admitted("an external step", &path_task(external_step()));
+    let mut device = ScriptedRuntime::new(path_screens())
+        .with_external_runners(&[RUNNER])
+        .with_proxy_runners_on_a_handset();
+    let early = match prepared.refuse_unready_runners(&mut device) {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        other => panic!("expected the run refused before its layers, got {other:?}"),
+    };
+    assert!(device.traces().is_empty(), "{:?}", device.traces());
+    let (result, device) = run(&prepared, device);
+    let late = failed("a proxy runner on a handset", result);
+    for error in [&early, &late] {
+        assert_eq!(
+            error.code().as_str(),
+            "external_proxy_backend_unsupported",
+            "{error}"
+        );
+        assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+        assert_eq!(value(error, "pack_operation_id"), json!("run"), "{error}");
+        assert_eq!(value(error, "external_runner"), json!(RUNNER), "{error}");
+    }
+    assert_eq!(device.external_runner_asks(), [RUNNER, RUNNER]);
+    assert!(device.external_requests().is_empty());
+    assert_eq!(device.captures(), 0);
+    assert!(device.inputs().is_empty(), "{:?}", device.inputs());
+    assert!(device.traces().contains(&ContainedTaskTrace::RunStarted));
+    assert!(
+        !device.traces().iter().any(|trace| matches!(
+            trace,
+            ContainedTaskTrace::CaptureCompleted { .. }
+                | ContainedTaskTrace::StepStarted { .. }
+                | ContainedTaskTrace::EffectIntent { .. }
+                | ContainedTaskTrace::EffectCompleted { .. }
+        )),
+        "{:?}",
+        device.traces()
+    );
+}

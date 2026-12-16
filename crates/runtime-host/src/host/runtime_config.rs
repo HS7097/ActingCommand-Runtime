@@ -810,6 +810,20 @@ impl HostShared {
         }
     }
 
+    /// Workflow #501 P2 fix round 1 (the review's second finding): whether the entry of
+    /// `instance_id` declares a handset (`device.kind` `handset`), bound or not: a `proxy` runner
+    /// is refused on one before any layer of a run runs. An entry that names no kind (an
+    /// emulator's, a fixture's) declares none.
+    pub(super) fn instance_declares_handset(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        Ok(
+            lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+                .declares_handset(&crate::failure_identity::identifier_text(&instance_id)),
+        )
+    }
+
     /// Workflow #501 S4 (`contracts/runtime-config.md`, "External runners"): the
     /// `external_runners` section in effect, which a run's external steps read (its runners'
     /// identifiers, device access and probe, and each one's recheck before its program starts).

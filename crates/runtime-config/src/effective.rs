@@ -687,6 +687,16 @@ impl EffectiveConfig {
         ExternalRunners::in_effect(self.value_or_shipped(external_runners::EXTERNAL_RUNNERS))
     }
 
+    /// Workflow #501 P2 fix round 1: whether the entry of the instance whose registry id is
+    /// `instance_id` declares a handset (`device.kind` `handset`), whatever its binding; an entry
+    /// that names no kind declares an emulator, as the ladder's profile reads it.
+    pub fn declares_handset(&self, instance_id: &str) -> bool {
+        matches!(
+            self.value(&instance_key(instance_id, instance::DEVICE_KIND)),
+            Some(FactScalar::String(kind)) if kind == instance::HANDSET
+        )
+    }
+
     /// PERF-B1 (Workflow #407 B1): the `execution.capture` keys in effect, the kernel's capture
     /// cadence, which the host hands the kernel with each step's pacing.
     pub fn capture_cadence(&self) -> Result<CaptureCadenceConfig, ConfigFailure> {

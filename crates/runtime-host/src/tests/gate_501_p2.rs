@@ -10,8 +10,9 @@
 //! started process writes scheduled frames on its standard output, exits at a time or never, and
 //! leaves one child in its job after it exits; a termination ends the job's processes. The run's
 //! own capture and input are a fake that notes what it was asked, when, and whether it did it, and
-//! refuses as the test says, as a gate of the run refuses (its failure a word here); the probe's
-//! lines go to memory. Nothing of this machine is started, read or ended: the program's path is a
+//! refuses as the test says, as a gate of the run refuses (its failure a word here; fix round 1:
+//! a refusal of the run's own stop, a pause or a key handed on, turns the run's stop check on with
+//! it, as the host's does); the probe's lines go to memory. Nothing of this machine is started, read or ended: the program's path is a
 //! name in the system's temporary folder that the fake never opens.
 
 use super::*;
@@ -83,6 +84,13 @@ struct World {
     pipes_dropped: Option<Duration>,
     /// What the run was asked, when, and whether it did it.
     asked: Vec<(Duration, Asked, bool)>,
+    /// Fix round 1: a gate's refusal of the run's own stops the run too (a pause, a key handed
+    /// on), as the run's stop check then reads it.
+    gate_stops: bool,
+    /// Fix round 1: such a refusal came.
+    stopped_by_gate: bool,
+    /// Fix round 1: how many writes of the program were still unread at each capture.
+    unread_at_capture: Vec<usize>,
 }
 
 impl World {
@@ -96,6 +104,9 @@ impl World {
             input_closed_at: None,
             pipes_dropped: None,
             asked: Vec::new(),
+            gate_stops: false,
+            stopped_by_gate: false,
+            unread_at_capture: Vec::new(),
         }
     }
 
@@ -256,6 +267,9 @@ impl FakeRun {
             _ => None,
         };
         world.asked.push((now, asked, denied.is_none()));
+        if matches!(denied, Some(ProxyDenied::Refused(_))) && world.gate_stops {
+            world.stopped_by_gate = true;
+        }
         match denied {
             Some(denied) => Err(denied),
             None => Ok(index),
@@ -267,6 +281,11 @@ impl ProxyService for FakeRun {
     type Failure = &'static str;
 
     fn capture(&mut self) -> Result<ProxyFrame, ProxyDenied<&'static str>> {
+        {
+            let mut world = self.world.borrow_mut();
+            let unread = world.output.len();
+            world.unread_at_capture.push(unread);
+        }
         let index = self.ask(Asked::Capture)?;
         Ok(ProxyFrame {
             width: WIDTH,
@@ -441,7 +460,10 @@ fn run_in(
         &now_unix_ms,
         None,
     );
-    let stop = || stop_at.is_some_and(|at| shared.borrow().now >= at);
+    let stop = || {
+        let world = shared.borrow();
+        world.stopped_by_gate || stop_at.is_some_and(|at| world.now >= at)
+    };
     let run = run_proxy_step(
         &fake,
         ProxyStep {
@@ -741,19 +763,27 @@ fn p2_a_key_outside_the_vocabulary_is_unsupported_and_an_input_on_another_frame_
 }
 
 /// Runs a program that asks for a capture, then `second`, then a tap that never comes to be
-/// read, the run's request numbered `refused` (from 0) refused by the gate `gate`.
-fn refused_by(gate: &'static str, second: Action, refused: usize) -> (Ran, Vec<Request>) {
+/// read, the run's request numbered `refused` (from 0) refused by the gate `gate`, which stops the
+/// run with it where `stops` (fix round 1).
+fn refused_by(
+    gate: &'static str,
+    second: Action,
+    refused: usize,
+    stops: bool,
+) -> (Ran, Vec<Request>) {
     let requests = vec![
         request(1, Action::Capture),
         request(2, second),
         tap(3, 1, 1, 1),
     ];
+    let mut world = World::new()
+        .writes(ms(100), ready())
+        .writes(ms(200), sent(&requests[0]))
+        .writes(ms(300), sent(&requests[1]))
+        .writes(ms(400), sent(&requests[2]));
+    world.gate_stops = stops;
     let ran = run_in(
-        World::new()
-            .writes(ms(100), ready())
-            .writes(ms(200), sent(&requests[0]))
-            .writes(ms(300), sent(&requests[1]))
-            .writes(ms(400), sent(&requests[2])),
+        world,
         None,
         LIMIT,
         Some((refused, ProxyDenied::Refused(gate))),
@@ -761,10 +791,18 @@ fn refused_by(gate: &'static str, second: Action, refused: usize) -> (Ran, Vec<R
     (ran, requests)
 }
 
-/// A gate's refusal: the request was answered `refused`, the step ends with that gate's own
-/// failure, the tree was ended, the `unread` requests after it were never read and nothing more
-/// was asked of the run.
-fn assert_ended_by_gate(ran: &Ran, gate: &str, answered: &[&Request], unread: usize) {
+/// A gate's refusal: the step ends with that gate's own failure, the tree was ended, the `unread`
+/// requests after it were never read and nothing more was asked of the run. Fix round 1 (the
+/// review's sixth finding): the request was answered `refused` where the gate does not stop the
+/// run (`refused_written`); a gate that stops it ends the tree with no answer, the program having
+/// read the answers to `answered` alone.
+fn assert_ended_by_gate(
+    ran: &Ran,
+    gate: &str,
+    answered: &[&Request],
+    refused_written: bool,
+    unread: usize,
+) {
     assert_eq!(ran.run.end, LentEnd::GateRefused, "{gate}");
     assert_eq!(ran.run.gate_failure, Some(gate), "{gate}");
     assert_eq!(
@@ -772,11 +810,15 @@ fn assert_ended_by_gate(ran: &Ran, gate: &str, answered: &[&Request], unread: us
         StepDisposition::GateRefused,
         "{gate}"
     );
-    assert_eq!(
-        ran.answers(answered).last(),
-        Some(&AnswerResult::Refused),
-        "{gate}"
-    );
+    let answers = ran.answers(answered);
+    if refused_written {
+        assert_eq!(answers.last(), Some(&AnswerResult::Refused), "{gate}");
+    } else {
+        assert!(
+            !answers.contains(&AnswerResult::Refused),
+            "{gate}: {answers:?}"
+        );
+    }
     let asked = ran.asked();
     let (refused_at, _, done) = asked.last().expect("the refused request").clone();
     assert!(!done, "{gate}: the refused request was not done");
@@ -790,28 +832,36 @@ fn assert_ended_by_gate(ran: &Ran, gate: &str, answered: &[&Request], unread: us
 }
 
 // Item 7, the foreground: the run's input gate finds another application in front and refuses
-// the tap.
+// the tap; a gate that does not stop the run, so the tap is answered `refused`.
 #[test]
 fn p2_a_tap_the_foreground_gate_refuses_ends_the_step_with_its_code() {
-    let (ran, requests) = refused_by("application_not_foreground", tap(0, 1, 1, 1).action, 1);
+    let (ran, requests) = refused_by(
+        "application_not_foreground",
+        tap(0, 1, 1, 1).action,
+        1,
+        false,
+    );
     assert_ended_by_gate(
         &ran,
         "application_not_foreground",
         &[&requests[0], &requests[1]],
+        true,
         1,
     );
 }
 
-// Item 7, the fence: the instance is fenced, and the first capture is refused before anything;
-// neither request after it is read.
+// Item 7, the fence: the instance is fenced, and the first capture is refused before anything,
+// answered `refused` (the fence stops no run); neither request after it is read.
 #[test]
 fn p2_a_capture_of_a_fenced_instance_ends_the_step_with_its_code() {
-    let (ran, requests) = refused_by("instance_resources_fenced", Action::Capture, 0);
-    assert_ended_by_gate(&ran, "instance_resources_fenced", &[&requests[0]], 2);
+    let (ran, requests) = refused_by("instance_resources_fenced", Action::Capture, 0, false);
+    assert_ended_by_gate(&ran, "instance_resources_fenced", &[&requests[0]], true, 2);
     assert_eq!(ran.run.proxy.map(|counts| counts.captures), Some(0));
 }
 
-// Item 7, a pause: a person's pause of the run refuses the swipe.
+// Item 7, a pause: a person's pause of the run refuses the swipe. Fix round 1 (the review's sixth
+// finding): the pause is the run's own stop, which its stop check reads too, so the tree is ended
+// without an answer to the swipe; the step still ends with the pause's own failure.
 #[test]
 fn p2_a_swipe_a_pause_refuses_ends_the_step_with_its_code() {
     let (ran, requests) = refused_by(
@@ -825,16 +875,13 @@ fn p2_a_swipe_a_pause_refuses_ends_the_step_with_its_code() {
             duration_ms: 100,
         },
         1,
+        true,
     );
-    assert_ended_by_gate(
-        &ran,
-        "contained_task_paused",
-        &[&requests[0], &requests[1]],
-        1,
-    );
+    assert_ended_by_gate(&ran, "contained_task_paused", &[&requests[0]], false, 1);
 }
 
-// Item 7, the key: the run's lease was handed on, and the application's action is refused.
+// Item 7, the key: the run's lease was handed on, and the application's action is refused. Fix
+// round 1: a key no longer the run's is its own stop too: no answer, the key's own failure.
 #[test]
 fn p2_an_application_action_on_a_key_handed_on_ends_the_step_with_its_code() {
     let (ran, requests) = refused_by(
@@ -843,8 +890,9 @@ fn p2_an_application_action_on_a_key_handed_on_ends_the_step_with_its_code() {
             action: ApplicationLifecycleAction::Launch,
         },
         1,
+        true,
     );
-    assert_ended_by_gate(&ran, "lease_handed_on", &[&requests[0], &requests[1]], 1);
+    assert_ended_by_gate(&ran, "lease_handed_on", &[&requests[0]], false, 1);
 }
 
 // Items 8 and 9: a capture sooner than the interval waits for it; the run's stop at 700 ms, while
@@ -990,7 +1038,10 @@ fn p2_a_reply_of_another_protocol_fails_the_handshake() {
 }
 
 // A program that closed its standard input takes no answer: the write of the capture's answer
-// fails, and the step ends naming the write (`external_run_wait_failed`, stage `write`).
+// fails at 200 ms. Fix round 1 (the review's third finding): nothing more is served, and the
+// program is given the final read's bound (2 s) to exit; this one still runs past it, so the step
+// ends naming the write (`external_run_wait_failed`, stage `write`) once it passed, its tree ended
+// within a poll of it.
 #[test]
 fn p2_an_answer_the_program_does_not_take_ends_the_step() {
     let mut world = World::new()
@@ -1006,6 +1057,11 @@ fn p2_an_answer_the_program_does_not_take_ends_the_step() {
         }
     );
     assert_tree_ended(&ran);
+    let terminated = ran.world.borrow().terminated.expect("ended");
+    assert!(
+        terminated >= ms(2_200) && terminated <= ms(2_250),
+        "ended at {terminated:?}"
+    );
 }
 
 // Item 2: a `proxy` runner is refused on a handset before anything starts
@@ -1021,4 +1077,344 @@ fn p2_a_proxy_runner_on_a_handset_is_refused() {
     assert_eq!(proxy_backend_refusal(Access::Proxy, false), None);
     assert_eq!(proxy_backend_refusal(Access::Lent, true), None);
     assert_eq!(proxy_backend_refusal(Access::Lent, false), None);
+}
+
+// ---- Workflow #501 P2 fix round 1 (the independent review's findings; the coordinator's work
+// order of 12-16 for this round, items 1 and 3 to 6): each test below names the item it proves.
+// ----
+
+/// The `received_step_ms` of each line of the probe, in order.
+fn received_ms(ran: &Ran) -> Vec<u64> {
+    ran.lines
+        .iter()
+        .map(|line| {
+            let line: serde_json::Value = serde_json::from_slice(line).expect("a JSON line");
+            line["received_step_ms"].as_u64().expect("a time")
+        })
+        .collect()
+}
+
+// Item 1 (F1): while its second capture waits for the interval (asked at 300 ms, due at 1200 ms)
+// the program goes on writing: 30 events every 20 ms, then a tap on the frame to come, then 10
+// more events. Each of the 30 is taken as it comes, its line received at its own time and not at
+// the interval's end; the tap, once whole, is held and nothing past it is read: when the run takes
+// the capture at 1200 ms the program's 10 writes after the tap are still unread, so the Runtime
+// held one frame at most. The capture is answered with the frame 2, the held tap then served on
+// it, the 10 events taken after the answer; the program exits with 0, the counts two captures and
+// one input. Bytes out of the protocol while the capture waits end the step at once
+// (`external_proxy_protocol_invalid`, their excerpt kept), the tree ended within a poll of them
+// and not at the interval's end: the event before them kept, the second capture never taken and
+// the tap after them never read.
+#[test]
+fn p2_fix1_what_a_program_writes_while_a_capture_waits_is_taken_at_once_and_held_to_one_frame() {
+    let requests = [
+        request(1, Action::Capture),
+        request(2, Action::Capture),
+        tap(3, 2, 1, 1),
+    ];
+    let mut world = World::new()
+        .writes(ms(100), ready())
+        .writes(ms(200), sent(&requests[0]))
+        .writes(ms(300), sent(&requests[1]));
+    let before: Vec<u64> = (0..30).map(|index| 310 + 20 * index).collect();
+    for (seq, at) in (1..).zip(&before) {
+        world = world.writes(ms(*at), event(seq));
+    }
+    world = world.writes(ms(900), sent(&requests[2]));
+    for (seq, at) in (31..=40).zip((910..).step_by(10)) {
+        world = world.writes(ms(at), event(seq));
+    }
+    let ran = run_world(world.exits(ms(3_000), 0));
+
+    assert_eq!(ran.run.end, LentEnd::Exited { exit_code: 0 });
+    assert_eq!(
+        ran.world.borrow().unread_at_capture.get(1),
+        Some(&10),
+        "the writes after the held tap were not read before the capture"
+    );
+    assert_eq!(
+        ran.asked(),
+        vec![
+            (ms(200), Asked::Capture, true),
+            (ms(1_200), Asked::Capture, true),
+            (
+                ms(1_200),
+                Asked::Input(InputAction::Tap { x: 1, y: 1 }),
+                true
+            ),
+        ]
+    );
+    let answers = ran.answers(&requests.iter().collect::<Vec<_>>());
+    let ids: Vec<u64> = answers
+        .iter()
+        .filter_map(|answer| match answer {
+            AnswerResult::Frame(frame) => Some(frame.id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, vec![1, 2]);
+    assert_eq!(answers[2], AnswerResult::Done);
+    let received = received_ms(&ran);
+    assert_eq!(received.len(), 40, "{received:?}");
+    assert_eq!(received[..30], before[..], "taken as they came");
+    assert!(
+        received[30..].iter().all(|at| *at >= 1_200),
+        "taken after the answer: {received:?}"
+    );
+    assert_eq!(
+        ran.run.proxy,
+        Some(ExternalProxyCounts {
+            captures: 2,
+            inputs: 1,
+        })
+    );
+    let summary = ran.summary.as_ref().expect("a probe summary");
+    assert_eq!((summary.events, summary.complete), (40, true));
+    assert_tree_ended(&ran);
+
+    let ran = run_world(
+        World::new()
+            .writes(ms(100), ready())
+            .writes(ms(200), sent(&requests[0]))
+            .writes(ms(300), sent(&requests[1]))
+            .writes(ms(400), event(1))
+            .writes(ms(500), b"engine log line\n".to_vec())
+            .writes(ms(600), sent(&requests[2])),
+    );
+    assert_eq!(
+        ran.run.end,
+        LentEnd::ProtocolInvalid(Refusal::MagicMismatch)
+    );
+    assert!(ran.run.excerpt.is_some(), "an excerpt is kept");
+    assert_eq!(received_ms(&ran), vec![400]);
+    assert_eq!(ran.asked().len(), 1, "{:?}", ran.asked());
+    assert_eq!(ran.unread(), 1, "the tap was never read");
+    let terminated = ran.world.borrow().terminated.expect("ended");
+    assert!(
+        terminated >= ms(500) && terminated <= ms(525),
+        "ended at {terminated:?}"
+    );
+    assert_tree_ended(&ran);
+}
+
+// Item 1 (F7): the program reports two events while its second capture waits, then closes its
+// output and exits with 0 at 700 ms: both events are kept, each at its own time, and the probe is
+// complete with two events, none dropped; the second capture is never taken.
+#[test]
+fn p2_fix1_events_before_the_output_ends_while_a_capture_waits_are_kept() {
+    let ran = run_world(
+        World::new()
+            .writes(ms(100), ready())
+            .writes(ms(200), sent(&request(1, Action::Capture)))
+            .writes(ms(300), sent(&request(2, Action::Capture)))
+            .writes(ms(400), event(1))
+            .writes(ms(500), event(2))
+            .exits(ms(700), 0),
+    );
+    assert_eq!(ran.run.end, LentEnd::Exited { exit_code: 0 });
+    assert_eq!(received_ms(&ran), vec![400, 500]);
+    let summary = ran.summary.as_ref().expect("a probe summary");
+    assert_eq!(
+        (summary.events, summary.dropped, summary.complete),
+        (2, 0, true)
+    );
+    assert_eq!(ran.asked().len(), 1, "{:?}", ran.asked());
+    assert_eq!(
+        ran.run.proxy,
+        Some(ExternalProxyCounts {
+            captures: 1,
+            inputs: 0,
+        })
+    );
+    assert_tree_ended(&ran);
+}
+
+// Item 3 (F3, its first half): a `refused` the program does not take changes nothing. The program
+// closes its standard input after its first answer, then asks for a tap the foreground gate
+// refuses, and in another run a tap on a frame never handed: neither `refused` can be written, and
+// the step still ends with the gate's own failure, or `external_proxy_input_frame_stale`, never
+// the write's.
+#[test]
+fn p2_fix1_a_refused_answer_the_program_does_not_take_keeps_the_steps_own_end() {
+    let world = |second: &Request| {
+        let mut world = World::new()
+            .writes(ms(100), ready())
+            .writes(ms(200), sent(&request(1, Action::Capture)))
+            .writes(ms(300), sent(second));
+        world.input_closed_at = Some(ms(250));
+        world
+    };
+    let gated = run_in(
+        world(&tap(2, 1, 1, 1)),
+        None,
+        LIMIT,
+        Some((1, ProxyDenied::Refused("application_not_foreground"))),
+    );
+    assert_eq!(gated.run.end, LentEnd::GateRefused);
+    assert_eq!(gated.run.gate_failure, Some("application_not_foreground"));
+    assert_eq!(disposition(&gated.run), StepDisposition::GateRefused);
+    let stale = run_world(world(&tap(2, 7, 1, 1)));
+    assert_eq!(stale.run.end, LentEnd::InputFrameStale);
+    assert_eq!(
+        disposition(&stale.run),
+        StepDisposition::Answer(ExternalStepAnswer::InputFrameStale)
+    );
+    for ran in [&gated, &stale] {
+        assert_eq!(
+            ran.written().len(),
+            2,
+            "the greeting and the capture's answer alone"
+        );
+        assert_tree_ended(ran);
+    }
+}
+
+// Item 3 (F3, its second half): an answer the program does not take is no failure of the host's
+// while the program's own end comes. The program closes its standard input after its first
+// answer, asks for a tap (the run sends it; its answer cannot be written), asks for another (never
+// served: nothing more is) and exits with 3 within the final read's bound: the step ends with that
+// exit, its code kept, as a lent program's crash ends (`external_run_exit_nonzero` at the kernel),
+// not `external_run_wait_failed`.
+#[test]
+fn p2_fix1_a_program_that_takes_no_answer_and_exits_ends_with_its_exit_code() {
+    let mut world = World::new()
+        .writes(ms(100), ready())
+        .writes(ms(200), sent(&request(1, Action::Capture)))
+        .writes(ms(300), sent(&tap(2, 1, 1, 1)))
+        .writes(ms(400), sent(&tap(3, 1, 2, 2)))
+        .exits(ms(500), 3);
+    world.input_closed_at = Some(ms(250));
+    let ran = run_world(world);
+    assert_eq!(ran.run.end, LentEnd::Exited { exit_code: 3 });
+    assert_eq!(
+        disposition(&ran.run),
+        StepDisposition::Answer(ExternalStepAnswer::Exited { exit_code: 3 })
+    );
+    let what: Vec<Asked> = ran.asked().into_iter().map(|(_, asked, _)| asked).collect();
+    assert_eq!(
+        what,
+        vec![
+            Asked::Capture,
+            Asked::Input(InputAction::Tap { x: 1, y: 1 })
+        ]
+    );
+    assert_eq!(
+        ran.run.proxy,
+        Some(ExternalProxyCounts {
+            captures: 1,
+            inputs: 1,
+        })
+    );
+    assert_tree_ended(&ran);
+    let result = step_result(&ran.run, ExternalHashCheck::Checked, None, None);
+    assert_eq!(result.exit_code, Some(3));
+}
+
+// Item 4 (F4): an application's action answered `ok` leaves no frame handed: a tap on the frame
+// handed before it is answered `refused` and ends the step (`external_proxy_input_frame_stale`),
+// nothing sent. After a new capture, whose frame takes the step's next id (2, never 1 again), a tap
+// on it is served.
+#[test]
+fn p2_fix1_an_application_action_leaves_no_frame_an_input_is_decided_on() {
+    let capture = request(1, Action::Capture);
+    let restart = request(
+        2,
+        Action::Application {
+            action: ApplicationLifecycleAction::Restart,
+        },
+    );
+    let stale = tap(3, 1, 1, 1);
+    let ran = run_world(
+        World::new()
+            .writes(ms(100), ready())
+            .writes(ms(200), sent(&capture))
+            .writes(ms(300), sent(&restart))
+            .writes(ms(400), sent(&stale)),
+    );
+    assert_eq!(ran.run.end, LentEnd::InputFrameStale);
+    assert_eq!(
+        disposition(&ran.run),
+        StepDisposition::Answer(ExternalStepAnswer::InputFrameStale)
+    );
+    let answers = ran.answers(&[&capture, &restart, &stale]);
+    assert_eq!(
+        answers[1..],
+        vec![AnswerResult::Done, AnswerResult::Refused]
+    );
+    let what: Vec<Asked> = ran.asked().into_iter().map(|(_, asked, _)| asked).collect();
+    assert_eq!(
+        what,
+        vec![
+            Asked::Capture,
+            Asked::Application(ApplicationLifecycleAction::Restart)
+        ]
+    );
+    assert_tree_ended(&ran);
+
+    let again = request(3, Action::Capture);
+    let on_new = tap(4, 2, 1, 1);
+    let ran = run_world(
+        World::new()
+            .writes(ms(100), ready())
+            .writes(ms(200), sent(&capture))
+            .writes(ms(300), sent(&restart))
+            .writes(ms(400), sent(&again))
+            .writes(ms(500), sent(&on_new))
+            .exits(ms(2_000), 0),
+    );
+    assert_eq!(ran.run.end, LentEnd::Exited { exit_code: 0 });
+    let answers = ran.answers(&[&capture, &restart, &again, &on_new]);
+    let AnswerResult::Frame(frame) = &answers[2] else {
+        panic!("a frame: {:?}", answers[2]);
+    };
+    assert_eq!(frame.id, 2);
+    assert_eq!(answers[3], AnswerResult::Done);
+    assert_eq!(
+        ran.run.proxy,
+        Some(ExternalProxyCounts {
+            captures: 2,
+            inputs: 1,
+        })
+    );
+}
+
+// Item 5 (F5): a step whose program had an input sent, or an application's action done, says the
+// device moved, on which the host drops the instance's page fact at the step's end; one of
+// captures alone does not, nor one whose only input a gate refused before it was sent.
+#[test]
+fn p2_fix1_a_step_that_sent_an_input_or_an_application_action_says_the_device_moved() {
+    let capture = request(1, Action::Capture);
+    let base = || {
+        World::new()
+            .writes(ms(100), ready())
+            .writes(ms(200), sent(&capture))
+    };
+    let restart = request(
+        2,
+        Action::Application {
+            action: ApplicationLifecycleAction::Restart,
+        },
+    );
+    let captures_alone = run_world(base().exits(ms(1_000), 0));
+    let tapped = run_world(
+        base()
+            .writes(ms(300), sent(&tap(2, 1, 1, 1)))
+            .exits(ms(1_000), 0),
+    );
+    let restarted = run_world(base().writes(ms(300), sent(&restart)).exits(ms(1_000), 0));
+    let refused = run_in(
+        base().writes(ms(300), sent(&tap(2, 1, 1, 1))),
+        None,
+        LIMIT,
+        Some((1, ProxyDenied::Refused("application_not_foreground"))),
+    );
+    for (case, ran, moved) in [
+        ("captures alone", &captures_alone, false),
+        ("a tap", &tapped, true),
+        ("an application's restart", &restarted, true),
+        ("a tap the foreground gate refused", &refused, false),
+    ] {
+        assert_eq!(ran.run.device_moved, moved, "{case}");
+        assert_tree_ended(ran);
+    }
 }
