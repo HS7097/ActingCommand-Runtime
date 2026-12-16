@@ -63,7 +63,8 @@ pub enum CaptureBackendName {
     AdbScreencapRawGzip,
     DroidcastRaw,
     NemuIpc,
-    /// #402 RD-3: the scrcpy continuous stream, selectable on real devices only.
+    /// #402 RD-3: the scrcpy continuous stream, an explicit choice on a handset or (#402
+    /// SCRCPY-EMU) an emulator.
     Scrcpy,
     /// Workflow #479 F-3a: one `acib screenshot` child per frame, an iOS handset's only capture
     /// (no configuration selects it). Workflow #479 IOS-RUN (`ledger` 12): a run captures through

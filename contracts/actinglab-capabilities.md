@@ -187,8 +187,9 @@ Backend availability is unverified and `availability_checked` is false.
 Workflow #411 Lab L4: the backend listing names what the Runtime can use.
 `capture_backends` lists the capture choices an actingd instance may name
 (`capture_backend`): `adb`, `droidcast_raw`, `nemu_ipc` and `scrcpy`, the last
-with `device_kinds: ["handset"]` since only a handset selects it
-(`device-binding.md`); each has `declared_support: true` and status
+with `device_kinds: ["emulator", "handset"]` (`["handset"]` before 0.12.170,
+#402 SCRCPY-EMU) since both kinds select it (`device-binding.md`); each has
+`declared_support: true` and status
 `unverified`. The automatic choices `auto` and `auto-fastest` stay listed with
 `declared_support: false`, status `unavailable` and `reason_code`
 `capture_backend_must_be_explicit`, because actingd refuses an instance that
