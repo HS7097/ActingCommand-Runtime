@@ -62,6 +62,16 @@
 //! ([`PreparedContainedTask::linear_expect_identity`]); a mismatch ends the run before any later
 //! input. A task without such a declaration is admitted, run and recorded as before.
 //!
+//! Workflow #463 SELECT-STAY (`contracts/linear-steps.md`, "Select steps", "Reading the choice
+//! back"; `package` revision 50): a select step's `to` may be its `from`, so that several steps
+//! choose one item each on one page and a later step confirms them. Such a step declares its own
+//! `expect_identity` (`select_stay_identity` otherwise), stands in no loop's body (`loop_member`)
+//! and in no again block (`again_member`), and is held to every other rule of a select step. Its
+//! tap goes on as any select step's does: the post-input wait, then the arrival of its own page on
+//! a frame captured after that wait, which is the first frame its own `expect_identity` reads;
+//! nothing captured before the tap is read again. Like a press step it ends no segment of a path on
+//! the entry page. A task without such a step is admitted, run and recorded as before.
+//!
 //! Workflow #463 K2 (`contracts/linear-steps.md`, "Endings"; the coordinator's rulings 4 and 5 on
 //! board #463): a `scheduling_outcome` mapping whose terminal page is neither the target page nor a
 //! select step's `on_empty` page names an ending page, a page no operation leaves or reaches.
@@ -350,6 +360,13 @@ impl LinearStep {
     pub(super) fn adds_loading_page(&self, page: &str) -> bool {
         self.loading_added.iter().any(|added| added == page)
     }
+
+    /// Workflow #463 SELECT-STAY (`contracts/linear-steps.md`, "Select steps"): whether the step is
+    /// a select step whose resolved destination is its own page.
+    pub(super) fn select_stays(&self) -> bool {
+        matches!(self.effect, LinearEffect::Select)
+            && matches!(&self.from, LinearFrom::Page(page) if *page == self.to)
+    }
 }
 
 /// Workflow #477 LR-1: an admitted press step's count: a constant, or the value read under
@@ -629,7 +646,9 @@ impl LinearPlan {
     /// comes back. Every operation of such a path is in one segment. Any other path is not
     /// segmented and always runs whole. Workflow #477 LR-1: a press step on the entry page does not
     /// leave it, so it ends no segment: its presses belong to the segment of the steps after it, and
-    /// after the path's last return it is in none and always runs. Workflow #506 S1: a path with a
+    /// after the path's last return it is in none and always runs. Workflow #463 SELECT-STAY: nor
+    /// does a select step that stays on the entry page; its choice belongs to the segment of the
+    /// steps after it, as a press step's presses do. Workflow #506 S1: a path with a
     /// loop is not segmented either; its cursor goes back to the loop's first operation; nor
     /// (LINEAR-AGAIN) one with `again`, whose cursor goes back to its block's first operation.
     fn reading_segments(&self) -> Vec<std::ops::Range<usize>> {
@@ -646,7 +665,7 @@ impl LinearPlan {
         let mut segments = Vec::new();
         let mut start = 0;
         for (index, step) in self.steps.iter().enumerate() {
-            if step.to == *entry && step.presses.is_none() {
+            if step.to == *entry && step.presses.is_none() && !step.select_stays() {
                 segments.push(start..index + 1);
                 start = index + 1;
             }
@@ -1472,8 +1491,20 @@ impl TaskProgram {
             // must; the declaration gate refuses one whose destination is written as another page
             // first. Workflow #501 S3 (K3): and an external step may, as a list reading.
             let stays = matches!(&from, LinearFrom::Page(page) if *page == to);
+            // Workflow #463 SELECT-STAY (`contracts/linear-steps.md`, "Select steps"): and a select
+            // step may, where it declares its own `expect_identity` (taken above), the one evidence
+            // of its choice on a page that does not change.
+            if stays
+                && matches!(effect, LinearEffect::Select)
+                && own_identities.last() != Some(&index)
+            {
+                return Err(invalid("select_stay_identity", Some(operation)));
+            }
             if (stays
-                && !matches!(effect, LinearEffect::ReadList | LinearEffect::External)
+                && !matches!(
+                    effect,
+                    LinearEffect::ReadList | LinearEffect::External | LinearEffect::Select
+                )
                 && presses.is_none())
                 || (presses.is_some() && !stays)
             {
@@ -2740,6 +2771,9 @@ impl PreparedContainedTask {
                     // step's own `expect_identity` reads its destination page once its arrival
                     // passed and before the step finishes; a mismatch ends the run there.
                     // LINEAR-AGAIN: not where the block's page passed, the round not taken.
+                    // Workflow #463 SELECT-STAY: its first frame is the arrival's, captured by the
+                    // wait above after the post-input wait, so a step that stays on its page never
+                    // reads a frame taken before its tap (the name of an earlier choice it showed).
                     let reached = match step.effect {
                         LinearEffect::Select if !candidates.again_arrived(&reached.page_label) => {
                             self.linear_expect_identity(
@@ -3337,8 +3371,10 @@ impl PreparedContainedTask {
             return Err(ConfirmationProblem::UnjudgedTimeShort);
         }
         let mut pages = candidates.pages.clone();
-        // Workflow #477 LR-1: a press step's own page is its candidate already, awaited once; every
-        // other step's own page is none of its candidates (admission keeps them apart).
+        // Workflow #477 LR-1: a press step's own page is its candidate already, awaited once, and so
+        // (Workflow #463 SELECT-STAY) is a select step's that stays on it: that page passing in the
+        // decision reads `input_not_taken`, though such a tap may have chosen. Every other step's
+        // own page is none of its candidates (admission keeps them apart).
         if !pages.contains(&own_page.as_str()) {
             pages.push(own_page.as_str());
         }
@@ -4649,7 +4685,8 @@ impl PreparedContainedTask {
     /// passes and the step goes on from the last frame read; every other end is that reading's
     /// `selection_identity_mismatch` after the step's `StepFinished`, and the run ends there, no
     /// step after it sending anything. A step that declares none reads nothing and goes on from
-    /// `reached`.
+    /// `reached`. Workflow #463 SELECT-STAY: `reached` is the frame the arrival captured after the
+    /// step's post-input wait, its destination the step's own page where it stays there.
     fn linear_expect_identity<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,

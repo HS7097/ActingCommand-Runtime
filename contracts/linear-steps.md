@@ -87,7 +87,7 @@ one operation is at fault; an existing check keeps its existing code.
 | a page the operation's `expect_after.loading.add` names, and its wait page, is none of its own pages: not its `from`, its destination or its `page` transition's page (Workflow #407 LOAD-2, since 0.12.37); nor (LOAD-4b, since 0.12.38) any other page its waits await, an optional page its input may reach or its run's skip target ("Loading pages" below) | `loading_page` |
 | no operation declares an `expect_after.target_present` or `target_gone`, judged by the page-graph confirmation (ACT-4, since 0.12.37, `resource-declarations.md`, "Final-state targets"); checked right after `wait` | `expect_targets` |
 | each operation's `to` / `expect_after` names exactly one page | `destination` |
-| each operation's destination differs from its `from`, but a list reading's, whose `to` is its `from` (Workflow #428 S168-LK), an external step's, which may be its `from` (Workflow #501 S3), and (Workflow #477 LR-1, since 0.12.79) a press step's, whose destination must be its `from`: one that declares `presses` and whose resolved destination is another page is refused too (the declaration gate refuses one written so first, "Pressing on one page") | `to_equals_from` |
+| each operation's destination differs from its `from`, but a list reading's, whose `to` is its `from` (Workflow #428 S168-LK), an external step's, which may be its `from` (Workflow #501 S3), (Workflow #463 SELECT-STAY, `package` 50) a select step's, which may be its `from` where the step declares its own `expect_identity` ("Select steps"), and (Workflow #477 LR-1, since 0.12.79) a press step's, whose destination must be its `from`: one that declares `presses` and whose resolved destination is another page is refused too (the declaration gate refuses one written so first, "Pressing on one page") | `to_equals_from` |
 | (Workflow #477 LR-1 fix round 1) a step that declares `presses` comes after a step of the plan that leads into its page from another page, so never first (the declaration gate refuses one written so first, "Pressing on one page") | `presses_not_entered` |
 | `entry_page` declared and equal to the first operation's `from` (both `"any"` for an application entry) | `entry_page` |
 | each operation's destination equals the next operation's `from` | `chain` |
@@ -104,7 +104,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the application rules of "Application steps" below | `application_retry`, `any_from`, `any_requires_application`, `input_after_application_stop`, `application_without_home` |
 | an application entry declares no `prerequisite_package_id` ("Prerequisite packages" below) | `prerequisite_with_application_entry` |
 | the optional-step rules of "Optional steps" below | `optional_first_step`, `optional_application`, `optional_restart_segment_end`, `optional_settle`, `optional_candidates`, `transition_page` |
-| the select-step rules of "Select steps" below (Workflow #463 K1; LINEAR-IDENTITY, `package` 43: `expect_identity_optional`, `expect_identity_ending`, checked once the whole plan is known) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal`, `expect_identity_optional`, `expect_identity_ending` |
+| the select-step rules of "Select steps" below (Workflow #463 K1; LINEAR-IDENTITY, `package` 43: `expect_identity_optional`, `expect_identity_ending`, checked once the whole plan is known; SELECT-STAY, `package` 50: `select_stay_identity`, checked where `to_equals_from` is) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal`, `expect_identity_optional`, `expect_identity_ending`, `select_stay_identity` |
 | the key-step rules of "Key steps" below (Workflow #463 KP-1, since 0.12.69) | `key_unknown`, `key_retry`, `any_requires_application` |
 | the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
 | the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
@@ -216,7 +216,8 @@ the run does not wait, and a successful run joins the readings before `Finalizin
 starts on a page, ends on it and returns to it on the way, without optional operations, has one
 segment per return: each leaves the entry page, reaches its pages and comes back (Workflow #477
 LR-1: a press step on the entry page does not leave it and ends no segment; its presses belong to
-the segment after it, and after the path's last return to no segment, so they always run). A run given a
+the segment after it, and after the path's last return to no segment, so they always run; Workflow
+#463 SELECT-STAY: so does a select step that stays on the entry page, its choice). A run given a
 requested key set (the scheduler's reading dispatch) does not run a segment that reaches no page
 marking one of its keys, so it stays on the entry page; every other path, and every run without
 a key set, runs whole.
@@ -388,6 +389,9 @@ and then by these rules (`contained_task_linear_invalid`, `operation=<id>`):
 | no operation's `expect_after` declares an `expect_identity` whose `choice_of` names a select step, but (LINEAR-IDENTITY, `package` 43) a select step's own, whose `choice_of` names the step itself ("Reading the choice back" below): one on any other step, or one that names another select step, is refused | `expect_identity` |
 | (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the operation before a run of optional steps, whose tap may reach the run's pages or its skip target | `expect_identity_optional` |
 | (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the last step where an ending page is a candidate beside its destination ("Endings") | `expect_identity_ending` |
+| (SELECT-STAY, `package` 50) a select step whose resolved destination is its own page declares its own `expect_identity` ("Reading the choice back" below), the one evidence of its choice on a page that does not change; checked where `to_equals_from` is | `select_stay_identity` |
+| (SELECT-STAY) such a step stands in no loop's body ("A bounded loop"): a round's end goes on to the step after the loop, which would confirm the choices of a round made in part | `loop_member` |
+| (SELECT-STAY) nor in `again`'s block, on any page of it ("Going again"): a round that did not take goes through the block again on a page that still shows the round's choices, where the step's tap would take one out or choose another, and `last` would confirm them | `again_member` |
 | a select step does not start from `any` ("Application steps") | `any_requires_application` |
 | the page of a select step that declares `on_empty` is not the task's target page: that page's one mapping would be the `on_empty` key's, and the host, which keys a run by the page it finished on ("Ledger"), would record a run that reached the target page as one that found nothing. Workflow #482 LOOP-EMPTY (since 0.12.112): this and the next rule hold a loop's select `first` that declares `on_empty` too, its page the loop page ("A bounded loop") | `select_on_empty_target` |
 | a select step that declares `on_empty`: exactly one `scheduling_outcome` mapping lists its page, and that mapping's key is its `on_empty` key (the one keyed-terminal rule; the page-graph coverage check that gives a page graph this rule is not run). Workflow #482 K1-S2 (since 0.12.112): the mappings counted are those without `uncertain`; when the step also declares `passed_over_key`, exactly one mapping with `uncertain` lists its page too, and that mapping's key is the second key ([selection-graph.md](selection-graph.md), "A second key for a passed-over end") | `select_on_empty_terminal` |
@@ -401,6 +405,14 @@ stand wherever a click step may: first (it decides on the entry frame), last, be
 optional steps (with that run's candidates) or after one (on the frame that ended the settle). A
 package with a select step that declares `on_empty` is no prerequisite and no return-home package
 (`select_on_empty`; [selection-graph.md](selection-graph.md), "Declaration").
+
+**Choosing on one page** (Workflow #463 SELECT-STAY, `package` revision 50). A select step may stay
+on its page: its `to` (and its `expect_after.page_id`) is its `from`, so that several select steps
+in a row each choose one item on one page and a later step confirms them. Such a step declares its
+own `expect_identity`, read on its page after its tap ("Reading the choice back"), and every other
+rule above holds for it; several of them chain as any steps do. Like a press step it ends no
+segment of a path on the entry page ("Reading marks"), and it stands in no again block
+(`again_member`, "Going again"). Every Runtime before revision 50 refuses it (`to_equals_from`).
 
 **Execution.** The attempt is the page graph's own ([selection-graph.md](selection-graph.md),
 "Execution", "Select over a scan"). The step's gap (ACT-2) and a fresh frame of its page come
@@ -465,6 +477,17 @@ name, this reading does not catch it. A poll whose capture fails (a black pictur
 the run as on the page graph, with no input. It is a second piece of evidence, not a guarantee.
 A Lab recording generates it from an OCR mark of the dialog's step that declares `identity_of`
 ([lab-recording.md](lab-recording.md), "Reading the choice back on the next step").
+
+On a step that stays on its page (SELECT-STAY, "Choosing on one page" above) the target is a name
+the page shows for the item chosen last, read the same way. Its first frame is the arrival's, which
+the run captures after the step's post-input wait, never a frame taken before the tap; but up to
+the moment the page redraws, that name may still be the one an earlier step chose, and a Known name
+other than this step's choice fails at once. So the package declares a `post_delay_ms` long enough
+for the page to show the new choice: a page read before it has redrawn fails the run with
+`selection_identity_mismatch`, and no later step sends anything. A name that reads is the step's
+only evidence: it does not show whether the tap selected the item or took it out of the selection,
+so the package holds that by its own guards (for example a policy gate that takes only an item not
+selected yet).
 
 **A list without its end** (Workflow #463 K-c, since 0.12.70, `package` revision 18; the owner's
 ruling on board #463, option A of question 221). A select that knows the item it wants scrolls
@@ -1029,7 +1052,7 @@ and (S2 fix round 1) `loop_reads_substitute` last of them, where the select step
 | `at_most` from 1, and the operations' count plus (`at_most` − 1) times the body's length at most 1000 ("The step bound" below) | `loop_rounds` |
 | `round_ms` from 1 to the task timeout | `loop_round_ms` |
 | the loop has a condition: a `continue`, or a select step as `first`, whose decision is one; (fix round 1) a `continue` of `absent` only beside a positive reading of the round's own frame, a select step as `first` or a guard on `first` (below) | `loop_condition` |
-| the body holds no application step, no list reading (which runs once per run) and no press step whose count reads a fact (inside a loop the turns are rounds, so a count read from `run_cap` would multiply them); a press step of a constant count may stand in it | `loop_member` |
+| the body holds no application step, no list reading (which runs once per run) and no press step whose count reads a fact (inside a loop the turns are rounds, so a count read from `run_cap` would multiply them); a press step of a constant count may stand in it; (Workflow #463 SELECT-STAY) nor a select step that stays on its page ("Select steps") | `loop_member` |
 | `first`, `last` and the operation after `last` are not optional, and a run of optional steps lies wholly inside the body or wholly outside it | `loop_optional` |
 | (until 0.12.111) a select step as `first` declares no `on_empty`. Workflow #482 LOOP-EMPTY (since 0.12.112) dropped the rule: such a `first` may declare `on_empty`, and its page, the loop page, is then held to the rules of any step that declares it, where the select steps' rules are checked ("Select steps": exactly one mapping lists the loop page and its key is the `on_empty` key, `select_on_empty_terminal`; the loop page is not the target page, `select_on_empty_target`) | none (was `loop_select_on_empty`) |
 | (fix round 1) `first` declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): the round's condition is judged on its first attempt, and a second attempt would press again on a new frame without it and without counting a round (a select or a key step declares none already, `select_retry`, `key_retry`) | `loop_first_retry` |
@@ -1356,7 +1379,7 @@ when one operation is at fault), in this order:
 | `first` and `last` name operations of the task, `first` not after `last` | `again_bounds` |
 | P, `first`'s resolved `from`, is no `any` and not the target page (operation `first`) | `again_page` |
 | `last`'s resolved destination is not P (operation `last`) | `again_last` |
-| the block holds no application step, no list reading and no select step that declares `on_empty` | `again_member` |
+| the block holds no application step, no list reading and no select step that declares `on_empty`; (Workflow #463 SELECT-STAY, `package` 50) nor a select step that stays on its page, on any page of the block ("Select steps"): a round that did not take goes through the block again on a page that still shows the round's choices, where its tap would take one out or choose another, and `last` would confirm them | `again_member` |
 | no step of the block is optional, and neither is the step right after `last` (this version) | `again_optional` |
 | a step of the block that leaves P declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): P passing after its press has one meaning | `again_retry` |
 | a step of the block that leaves another page declares no `page` transition (its wait would await the intermediate page alone and miss P) | `again_transition` |

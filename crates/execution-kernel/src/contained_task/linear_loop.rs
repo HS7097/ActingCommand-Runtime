@@ -408,7 +408,8 @@ impl TaskLoop {
     /// timeout), `loop_condition` (`continue`, or a select step as `first`; fix round 1, ruling 4: a
     /// `continue` of `absent` only where the round has a positive reading of its frame, a select
     /// `first` or a guard on `first`), `loop_member` (no application step, no list reading, no
-    /// press step whose count reads a fact and (Workflow #501 S3) no external step in the body), `loop_optional` (`first`, `last` and the
+    /// press step whose count reads a fact, (Workflow #501 S3) no external step and (Workflow #463
+    /// SELECT-STAY) no select step that stays on its page in the body), `loop_optional` (`first`, `last` and the
     /// operation after `last` required, a run of optional operations wholly inside or wholly outside
     /// the body) and (fix round 1, ruling 3) `loop_first_retry` (`first` declares no retry: the
     /// round's condition is judged on its first attempt, so a second would press on a new frame
@@ -466,11 +467,14 @@ impl TaskLoop {
         }
         if let Some(member) = (first..=last).find(|index| {
             let step = &steps[*index];
-            // Workflow #501 S3 (K3): nor an external step.
+            // Workflow #501 S3 (K3): nor an external step. Workflow #463 SELECT-STAY: nor a select
+            // step that stays on its page, whose choices a round would leave half made where the
+            // rounds end and the step after the loop confirms them.
             matches!(
                 step.effect,
                 LinearEffect::Application(_) | LinearEffect::ReadList | LinearEffect::External
             ) || matches!(step.presses, Some(LinearPresses::Parameter { .. }))
+                || step.select_stays()
         }) {
             return Err(invalid("loop_member", Some(&operations[member])));
         }

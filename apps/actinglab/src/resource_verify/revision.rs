@@ -141,6 +141,12 @@
 //! - **A box's display anchor**, 49 (Workflow #522 S4b): the member `display_anchor` anywhere in a
 //!   task file (a recognition target's or its colour check's), whatever it holds, in a pack of
 //!   either mode, a row of [`ROWS`]; a task file without it keeps its revision.
+//! - **A select step that stays on its page in a step plan**, 50 (Workflow #463 SELECT-STAY): an
+//!   operation of a task file whose `select` holds an object and whose every declared destination
+//!   (`to`, `expect_after.page_id`) names its `from`, in a `linear_steps` pack, members of any
+//!   select step that no row of [`ROWS`] can tell apart, so read on its own
+//!   ([`select_stays_on_its_page`]); a select step that leads to another page, and a page-graph
+//!   pack's, keep their revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -305,6 +311,12 @@ const DISPLAY_ANCHOR_REVISION: u64 = 49;
 /// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
 /// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
 const LINEAR_OWN_IDENTITY_REVISION: u64 = 43;
+/// Revision 50: a select step that stays on its page in a `linear_steps` pack (Workflow #463
+/// SELECT-STAY), and the members it reads: an operation's `to` and its `expect_after.page_id`, and
+/// the task file's `game` (beside [`OPERATIONS`], [`SELECT`], [`FROM`] and [`EXPECT_AFTER`]).
+const SELECT_STAY_REVISION: u64 = 50;
+const TO: &str = "to";
+const PAGE_ID: &str = "page_id";
 const EXPECT_AFTER: &str = "expect_after";
 const EXPECT_IDENTITY: &str = "expect_identity";
 const CHOICE_OF: &str = "choice_of";
@@ -1039,8 +1051,9 @@ impl Row {
 /// The `package` revision the zip's `entries` (its `interfaces.json` aside) need: the highest any
 /// entry needs (a task file with a scan without an end, 18, [`scan_without_end`]; with a
 /// `repeated_anchor` layout's shared read, 20, [`anchored_shared_read`]; of a `linear_steps` pack,
-/// with a loop whose select `first` declares `on_empty`, 40, [`loop_opens_with_on_empty`], and with
-/// a select step's own `expect_identity`, 43, [`select_reads_its_own_identity`]),
+/// with a loop whose select `first` declares `on_empty`, 40, [`loop_opens_with_on_empty`], with a
+/// select step's own `expect_identity`, 43, [`select_reads_its_own_identity`], and with a select
+/// step that stays on its page, 50, [`select_stays_on_its_page`]),
 /// [`LINEAR_ENDINGS_REVISION`] when a pack declares an ending page ([`declares_linear_ending`]),
 /// [`PACKAGE_REVISION`] when nothing needs a later one.
 pub(crate) fn content_revision(entries: &BTreeMap<String, Vec<u8>>) -> u64 {
@@ -1232,6 +1245,9 @@ fn document_revision(
     if file == File::Task && linear && select_reads_its_own_identity(&document) {
         revision = revision.max(LINEAR_OWN_IDENTITY_REVISION);
     }
+    if file == File::Task && linear && select_stays_on_its_page(&document) {
+        revision = revision.max(SELECT_STAY_REVISION);
+    }
     if file == File::Control && variables_beside_irreversible(&document) {
         revision = revision.max(IRREVERSIBLE_VARIABLES_REVISION);
     }
@@ -1338,6 +1354,63 @@ fn select_reads_its_own_identity(task: &Value) -> bool {
                 .and_then(Value::as_str);
             choice_of.is_some() && choice_of == operation.get(OPERATION_ID).and_then(Value::as_str)
         })
+}
+
+/// Revision 50 (Workflow #463 SELECT-STAY; contracts/component-interfaces.md, the `package` row 50;
+/// contracts/linear-steps.md, "Select steps", "Choosing on one page"): the task file `task` has an
+/// element of its `operations` whose `select` holds an object (row 13's select step) and whose
+/// `from` is the one page every destination it declares names: its `to` and its
+/// `expect_after.page_id`, those present and not `null`, at least one, each a page or a list of one
+/// page, a page compared as written or without the task file's `game` prefix, as admission resolves
+/// both spellings to one page. Every Runtime before 50 refuses such a package at admission
+/// (`contained_task_linear_invalid`, `reason=to_equals_from`); its members are those of any select
+/// step, so no row of [`ROWS`] can tell it apart. The caller counts it in a `linear_steps` pack
+/// only; a select step that leads to another page, and a page-graph pack's, keep their revision.
+fn select_stays_on_its_page(task: &Value) -> bool {
+    let game = task.get(GAME).and_then(Value::as_str);
+    task.get(OPERATIONS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|operation| operation.get(SELECT).is_some_and(Value::is_object))
+        .any(|operation| {
+            let Some(from) = operation.get(FROM).and_then(Value::as_str) else {
+                return false;
+            };
+            let from = task_page_anchor(game, from);
+            let mut destinations = [
+                operation.get(TO),
+                operation
+                    .get(EXPECT_AFTER)
+                    .and_then(|expectation| expectation.get(PAGE_ID)),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|declared| !declared.is_null())
+            .peekable();
+            destinations.peek().is_some()
+                && destinations.all(|declared| names_one_page(declared, game, from))
+        })
+}
+
+/// Revision 50: whether the page declaration `declared`, a page or a list of one page, names the
+/// page `page` (without the `game` prefix), as written or without that prefix.
+fn names_one_page(declared: &Value, game: Option<&str>, page: &str) -> bool {
+    match declared {
+        Value::String(written) => task_page_anchor(game, written) == page,
+        Value::Array(pages) => matches!(
+            pages.as_slice(),
+            [Value::String(written)] if task_page_anchor(game, written) == page
+        ),
+        _ => false,
+    }
+}
+
+/// Revision 50: the page `page` without the prefix `<game>/` of the task file's game `game`, where
+/// the file names one and the page is written with it ([`page_anchor`], revision 15's), as the
+/// kernel's admission resolves a page written either way; as written otherwise.
+fn task_page_anchor<'a>(game: Option<&str>, page: &'a str) -> &'a str {
+    game.map_or(page, |game| page_anchor(game, page))
 }
 
 /// Raises `revision` to what `value`, held by the member `holder`, and everything below it need.
