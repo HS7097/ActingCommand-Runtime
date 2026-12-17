@@ -9,6 +9,34 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.172
+
+预发布。接口都不变。排程规则文件和合成出来的排程目录，字节上限抬高。
+
+### 装之前要知道的
+
+- **超过旧上限的规则文件，等这一版成为现役以后再放置。** 更早的版本读到超过 1 MiB 的 `schedule.json` 照旧拒绝（`schedule_invalid`，指针为空）。
+- **回到更早的版本以前，先让规则文件和现役的排程目录回到旧上限以内**（每个 `schedule.json` 不超过 1 MiB，合成出来的四份文档合计和每一份都不超过 4 MiB）。更早的 Runtime 读不回超过它自己上限的那一代目录，启动时就是致命错误；回退的闸门不检查这一项。`ledger` 没有变。
+
+### 改动
+
+- **单份排程文档的上限从 1 MiB 抬到 4 MiB**：每个游戏根的 `schedule.json`，以及由配置给出的排程目录的每一份文档。超过时的回答照旧：`schedule.json` 是 `schedule_invalid`（指针为空），目录文档是 `document_too_large`。
+- **排程目录的上限从 4 MiB 抬到 16 MiB**：一份目录的各份文档合计；由标准包合成出来的目录，每一份文档也只受这一条管。超过时照旧是 `catalog_too_large`。合成时每个绑定的应用各得一份自己那个游戏的规则，所以应用一多，先碰到的是这一条。
+- 没有动的：条数上限（任务 4096、资源池 1024、活动档 1024、时间线事件 4096）、`pack-catalog.json` 的 1 MiB、Lab 排程检查输出的 16 MiB。
+
+### 已知的，这一版没改
+
+- 合成出来的目录超过上限时，`check-config` 和放置的装后检查对每个游戏各报一条 `standard_pack_root_invalid`（`schedule_invalid`，指针为空），看不出是大小，`check-config` 仍答通过。要看真正的原因和两个数，用 `actinglab standard-pack compose`。放置的计划阶段不做合成。
+- Runtime 合成不过时沿用上一代目录，只在账本里记一条信息级的事件，守护日志里没有这件事。不重启的加应用不做合成，照常答成功；新应用的规则要到下一次合成成功才进目录。
+
+### 接口
+
+`actingd-config` [5, 55]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 16]、`runtime-client` [18, 30]、`package` [3, 49]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。和 v0.12.171 一样。
+
+### 新的结果码
+
+这一版没有新的结果码。
+
 ## v0.12.171
 
 预发布。`actingd-config` 升到修订 55，`ledger` 升到修订 16（单向），`runtime-client` 升到修订 30，别的接口不变。
