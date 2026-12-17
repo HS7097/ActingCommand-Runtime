@@ -426,7 +426,11 @@ fn s4c_fix1_the_labs_projection_and_element_presses_take_each_targets_anchor() {
             x: device.0,
             y: device.1,
         };
-        assert_eq!(requests.sent, [tap.clone()], "{edge}: the device");
+        assert_eq!(
+            requests.sent,
+            std::slice::from_ref(&tap),
+            "{edge}: the device"
+        );
         assert_eq!(requests.recorded, [tap], "{edge}: the input intent");
     }
 
