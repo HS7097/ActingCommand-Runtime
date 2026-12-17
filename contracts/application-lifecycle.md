@@ -224,6 +224,16 @@ are not gated.
   code that is not the instance's (the execution or capture-geometry kernel closed or
   poisoned).
 
+**The read of what is in front** (Workflow #515 FOCUS-READ, `runtime-client` 31): the request
+`ForegroundView` (the Lab's `foreground`) answers, through the same endpoint, the resumed activity
+the gate reads and the window that holds the focus of each display, `dumpsys window displays`
+filtered on the device as the gate's query is (`mCurrentFocus` of each `mDisplayId` block: an
+application's `<package>/<activity>` with its user, a system window's word as written, or `null`),
+every display it reports, none picked. It is a read only: it records nothing, writes and
+invalidates no fact and changes nothing the gate compares; a query that fails ends that request
+alone (`application_foreground_unknown`, operation `foreground_view`), and an iOS handset is
+refused as every operation it has no backend for.
+
 Rule (ADB baseline, Alice 09-19): whatever other connection is open, the ADB endpoint must
 stay bound and answering; Nemu never replaces ADB as instance identity (the port, #322) or as
 the health anchor. The per-input query is that health probe while inputs flow; no separate

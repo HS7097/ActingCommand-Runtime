@@ -4053,3 +4053,19 @@ test = "actingcommand-execution-kernel::lib::contained_task::gate_522_s4c::s4c_a
 ruling = "Workflow #522 S4c fix round 1 (the coordinator's work order of 12-17 on the independent review's item 2: the test that does not fit took no real entry, and its second half built an error and asserted it was itself)"
 reason = "Renamed and narrowed: the kernel test only shows the draw's refusal, never that nothing was sent or that a later step did not run, and its second half asserted an error it built itself; it now asserts the draw's refusal and the target it names, and its name says so."
 covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_522_s4c::s4c_an_anchored_offset_box_past_the_scale_frame_is_refused_outside_frame_naming_its_target in the same exec.toml row; the run that ends there with nothing sent and no later step run, and the target's own click that does not fit in the Lab's projection, by actingcommand-runtime-host::lib::tests::gate_522_s4c::s4c_fix1_a_run_whose_anchored_click_does_not_fit_ends_naming_its_target_and_sends_nothing and s4c_fix1_the_labs_projection_and_element_presses_take_each_targets_anchor in host.toml's row of #522 S4c fix round 1."
+
+# Workflow #515 FOCUS-READ: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client
+# [18, 31]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_30"
+ruling = "Workflow #515 FOCUS-READ (the coordinator's work order of 12-17; contracts/component-interfaces.md, the runtime-client row of revision 31: the request kind ForegroundView with its result ForegroundViewed, declared [18, 31])"
+reason = "Renamed: the name gave the range [18, 30] the build declared at ACIPB-WIRE, while the test asserts [18, 31] since FOCUS-READ (runtime-client max 31), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_31, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 31]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_30_and_its_rows_say_so"
+ruling = "Workflow #515 FOCUS-READ (the coordinator's work order of 12-17; contracts/component-interfaces.md, the runtime-client row of revision 31: the request kind ForegroundView with its result ForegroundViewed, declared [18, 31])"
+reason = "Renamed: the name gave the range [18, 30] and the row of revision 30, while the test asserts the declaration [18, 31] and the rows of revision 25 (its floor 18) and 31 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_31_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 31], the row of revision 25 says min is 18 and the row of revision 31 declares [18, 31]."

@@ -229,5 +229,7 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         Kind::DisplayRuleView => "runtime_display_rule_view",
         // POOL-VIEW: the host's own location of the kind.
         Kind::PoolView => "pool_view",
+        // Workflow #515 FOCUS-READ: the host's own location of the kind.
+        Kind::ForegroundView => "foreground_view",
     }
 }

@@ -2490,6 +2490,9 @@ actingcommand_contract::outcome_locations! {
         FinishInstancePauseRelease => "finish_instance_pause_release",
         FinishMonitorProbe => "finish_monitor_probe",
         FinishReplayedPolicyOutcome => "finish_replayed_policy_outcome",
+        // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's device
+        // now.
+        ForegroundView => "foreground_view",
         ForgetClientResets => "forget_client_resets",
         ForgetHostClaimWork => "forget_host_claim_work",
         ForgetLeaseInputFrames => "forget_lease_input_frames",

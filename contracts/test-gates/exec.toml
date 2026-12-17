@@ -5986,3 +5986,16 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_select_stay::stay_a_select_step_that_stays_on_its_page_needs_revision_50_in_a_linear_pack_only",
 ]
 incident = ["#463 SELECT-STAY"]
+
+# Workflow #515 FOCUS-READ (the coordinator's work order of 12-17, items 1 and 7; contracts/application-lifecycle.md, "The foreground gate"), the device layer's pure parse of dumpsys window displays filtered to its display and focus lines: an application's window names its package and Android user (a clone's user 999 too), a word after the component is not the package's (d1); a title without a slash is a system window, its word as written (NotificationShade, PopupWindow:<hash>, android, a title of several words), and android/<activity> is the application android (d2); null is no focus (d3); two displays are two blocks in the order read, a focus line before any display and a block's second focus line are passed over, a display line of the open display stays in its block, a display without a focus line is not named, and the filtered query's answer under status 0 reads the same (d4); the query is filtered on the device with dumpsys' status, and a non-zero status, none, a non-integer one and an unknown record under status 0 are errors (d5); a record without its user or its title, of another shape or unclosed, an empty one, a word past the bound, a display line without a number and 33 displays are refused, 32 read (d6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_515_focus_read::focus_read_d1_an_applications_window_names_its_package_and_user",
+    "actingcommand-device::lib::tests::gate_515_focus_read::focus_read_d2_a_title_without_a_slash_is_a_system_window_as_written",
+    "actingcommand-device::lib::tests::gate_515_focus_read::focus_read_d3_null_is_no_focus",
+    "actingcommand-device::lib::tests::gate_515_focus_read::focus_read_d4_each_display_is_a_block_with_its_own_focus_in_the_order_read",
+    "actingcommand-device::lib::tests::gate_515_focus_read::focus_read_d5_the_status_marker_decides_and_the_query_is_filtered_on_the_device",
+    "actingcommand-device::lib::tests::gate_515_focus_read::focus_read_d6_what_the_parser_does_not_know_is_refused_never_a_display",
+]
+incident = ["#515 FOCUS-READ"]

@@ -216,6 +216,9 @@ crate::outcome_codes! {
         DisplayRuleViewCompleted => "request_display_rule_view_completed": success / none,
         // POOL-VIEW (`runtime-client` 23): an application's pools read now.
         PoolViewCompleted => "request_pool_view_completed": success / none,
+        // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's device
+        // now.
+        ForegroundViewCompleted => "request_foreground_view_completed": success / none,
     }
 }
 
@@ -1383,6 +1386,9 @@ crate::outcome_locations! {
         ImportSegmentLedger => "import_segment_ledger",
         InstallTransition => "install_transition",
         ObserveForegroundApplication => "observe_foreground_application",
+        /// Workflow #515 FOCUS-READ: the read of each display's window focus, as the kernel's
+        /// provider default and the host's registry name it.
+        ObserveWindowFocus => "observe_window_focus",
         ObserveReadonly => "observe_readonly",
         OpenCapturePipeline => "open_capture_pipeline",
         OpenRuntimeState => "open_runtime_state",

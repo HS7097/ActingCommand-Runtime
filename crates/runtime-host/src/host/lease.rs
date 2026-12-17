@@ -4699,6 +4699,10 @@ pub(super) enum DeviceOperation {
     /// Fix round 2: a person's drill of the instance's recovery ladder
     /// (`recovery_ladder_drill_unsupported`).
     Drill,
+    /// Workflow #515 FOCUS-READ: the read of what is in front of the device (`ForegroundView`;
+    /// `application_foreground_unknown`), the resumed activity and each display's window focus
+    /// through adb, which an iOS handset has none of.
+    ForegroundView,
 }
 
 impl DeviceOperation {
@@ -4713,6 +4717,7 @@ impl DeviceOperation {
             }
             Self::Application => SharedCode::ApplicationBackendOperationFailed.code(),
             Self::Drill => HostCode::RecoveryLadderDrillUnsupported.code(),
+            Self::ForegroundView => HostCode::ApplicationForegroundUnknown.code(),
         }
     }
 

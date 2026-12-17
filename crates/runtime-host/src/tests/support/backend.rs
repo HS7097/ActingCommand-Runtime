@@ -87,6 +87,10 @@ pub(super) struct FakeState {
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
+    // Workflow #515 FOCUS-READ: what every window focus query of the instance answers while it is
+    // set (each display's focus, or the query's error); unset, no display is read.
+    window_focus:
+        std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
     // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
     // foreground query and every ADB baseline probe of the instance returns this error, until
     // the instance's next emulator Stop clears it (the restart brings the guest back).
@@ -2211,6 +2215,25 @@ impl ExecutionBackendProvider for FakeProvider {
             assigned,
             assigned_user: None,
         })
+    }
+
+    // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer
+    // while it is set; unset, no display is read.
+    fn observe_window_focus(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        self.entries
+            .get(instance_alias)
+            .and_then(|entry| {
+                entry
+                    .state
+                    .window_focus
+                    .lock()
+                    .expect("scripted window focus")
+                    .clone()
+            })
+            .unwrap_or_else(|| Ok(Vec::new()))
     }
 
     // Workflow #437 MAPP-2a: the instance's assigned application, from memory.

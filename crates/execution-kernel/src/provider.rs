@@ -2040,6 +2040,29 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         )
     }
 
+    /// Workflow #515 FOCUS-READ (`contracts/application-lifecycle.md`, "The foreground gate"):
+    /// read-only, the window that holds the focus of each display the instance's device reports,
+    /// through the same ADB baseline as [`Self::observe_foreground_application`]; it opens no
+    /// device session, writes nothing and picks no display. Providers without an ADB baseline keep
+    /// this typed refusal.
+    fn observe_window_focus(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        Err(
+            DeviceError::fatal("window focus observation unsupported by this provider")
+                .with_diagnostic(
+                    DeviceErrorCategory::Protocol,
+                    ContractLocation::ApplicationForegroundUnsupported,
+                )
+                .with_diagnostic_context(
+                    "execution_backend_provider",
+                    ContractLocation::ObserveWindowFocus,
+                    DeviceErrorSensitivity::Sensitive,
+                ),
+        )
+    }
+
     /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
     /// gate"): read-only, whether the instance's assigned application is in front of its iOS
     /// handset for a frame of `width` x `height`, the one the coordinate input about to be sent was

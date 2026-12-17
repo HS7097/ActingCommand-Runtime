@@ -1611,6 +1611,8 @@ pub const ADB_READ_ONLY: &[&str] = &[
     // Workflow #406 T3: the Android SDK level the adb shell input backend reads at connect.
     "sdk_level",
     "foreground_package",
+    // Workflow #515 FOCUS-READ: each display's window focus, a filtered `dumpsys` read.
+    "window_focus",
     "screencap",
     "run",
 ];

@@ -2,7 +2,10 @@
 
 use crate::codes::{ClientCode, ClientLocation};
 use crate::{RuntimeClient, RuntimeClientError, RuntimeClientResult, RuntimeDebugSession};
-use actingcommand_contract::{InputAction, InputFrameReference, LeaseToken, RuntimeReceipt};
+use actingcommand_contract::{
+    InputAction, InputFrameReference, LeaseToken, RuntimeErrorCode, RuntimeReceipt,
+    RuntimeReceiptState,
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -167,6 +170,11 @@ pub struct RuntimeInputProxy {
     stop: Option<SyncSender<HeartbeatSignal>>,
     heartbeat: Option<JoinHandle<()>>,
     closed: bool,
+    /// Workflow #515 FOCUS-READ (the lease a backend failure ended): an input of this proxy ended
+    /// with a backend failure the Runtime answered (`ended_by_backend_failure`), after which the
+    /// Runtime releases the lease itself (`LeaseReleaseReason::BackendFailure`), so the close's
+    /// own release finds it gone.
+    lease_reclaimed: bool,
 }
 
 impl RuntimeInputProxy {
@@ -326,6 +334,7 @@ impl RuntimeInputProxy {
             stop: Some(stop),
             heartbeat: Some(heartbeat),
             closed: false,
+            lease_reclaimed: false,
         })
     }
 
@@ -380,6 +389,9 @@ impl RuntimeInputProxy {
             None,
             Some(&state.token),
         );
+        if result.as_ref().is_err_and(ended_by_backend_failure) {
+            self.lease_reclaimed = true;
+        }
         result
     }
 
@@ -485,14 +497,50 @@ impl RuntimeInputProxy {
                     None,
                     Some(&state.token),
                 );
-                if let Err(error) = release {
-                    merge_failure(&mut failure, error);
+                match release {
+                    Ok(()) => {}
+                    // Workflow #515 FOCUS-READ: after an input of this proxy ended with a backend
+                    // failure, the Runtime released the lease itself; the release then finds it
+                    // gone (`lease_mismatch`, `lease_missing`), which is that release, not a
+                    // failure to close. Any other refusal, and every refusal after no such
+                    // input, is the close's failure as before.
+                    Err(error) if self.lease_reclaimed && released_by_runtime(&error) => {}
+                    Err(error) => merge_failure(&mut failure, error),
                 }
             }
             Err(error) => merge_failure(&mut failure, error),
         }
         failure.map_or(Ok(()), Err)
     }
+}
+
+/// Workflow #515 FOCUS-READ: whether `error` is an input the Runtime answered `failed` with a
+/// backend failure (its error projection `backend_open_failed` or `backend_operation_failed`),
+/// after which the Runtime releases the lease of a client input itself. A refusal (`denied`)
+/// leaves the lease held.
+fn ended_by_backend_failure(error: &RuntimeClientError) -> bool {
+    error
+        .received_receipt()
+        .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Failed)
+        && error.projection().is_some_and(|projection| {
+            matches!(
+                projection.code,
+                RuntimeErrorCode::BackendOpenFailed | RuntimeErrorCode::BackendOperationFailed
+            )
+        })
+}
+
+/// Workflow #515 FOCUS-READ: whether a release's refusal `error` says the lease is gone already
+/// (`lease_mismatch`: the Runtime holds no such lease; `lease_missing`), as it is once the Runtime
+/// released it itself.
+fn released_by_runtime(error: &RuntimeClientError) -> bool {
+    error.projection().is_some_and(|projection| {
+        !projection.fatal
+            && matches!(
+                projection.code,
+                RuntimeErrorCode::LeaseMismatch | RuntimeErrorCode::LeaseMissing
+            )
+    })
 }
 
 impl Drop for RuntimeInputProxy {

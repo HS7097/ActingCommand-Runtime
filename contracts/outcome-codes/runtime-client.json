@@ -4008,6 +4008,14 @@
       "status": "active",
       "since": "0.12.158",
       "description": "A runtime client operation: read an application's pools as the Runtime reads them now, each with its reading or why there is none, its capacity, its regeneration rule and the names its game root gives it (PoolView, POOL-VIEW)."
+    },
+    "runtime_foreground_view": {
+      "owner": "runtime-client",
+      "layer": "client",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.174",
+      "description": "A runtime client operation: read what is in front of an instance's device now, the resumed activity as the foreground gate reads it and the window that holds each display's focus (ForegroundView, Workflow #515 FOCUS-READ)."
     }
   }
 }

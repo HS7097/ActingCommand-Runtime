@@ -50,6 +50,9 @@ mod gate_503_factp;
 mod gate_pool_view;
 // FACT-PREFIX: the Runtime's own facts read by key prefixes, `runtime-client` 27.
 mod gate_fact_prefix;
+// Workflow #515 FOCUS-READ: what is in front of an instance's device, `runtime-client` 31; and the
+// input proxy's close after an input that ended with a backend failure.
+mod gate_515_focus_read;
 use crate::client::{
     MAX_OFFICIAL_OCR_ARTIFACT_BYTES, OCR_COMPARISON_ENVELOPE_SCHEMA, OCR_COMPARISON_SCHEMA_V2,
     OCR_OBSERVATION_SCHEMA, canonical_sha256, resolve_official_ocr_projection,

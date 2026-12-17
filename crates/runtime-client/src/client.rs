@@ -2158,6 +2158,36 @@ impl RuntimeClient {
         }
     }
 
+    /// Reads what is in front of the device of `instance_alias` now (`ForegroundView`, Workflow
+    /// #515 FOCUS-READ, `runtime-client` 31): the activity Android reports as resumed, as the
+    /// foreground gate reads it, and the window that holds the focus of each display. Read-only;
+    /// the Runtime records nothing and writes no fact. An answer for another instance, or one that
+    /// does not hold together, is unexpected. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 31 or later: one that does not know the request drops the connection,
+    /// which this call reports as `runtime_operation_unsupported`.
+    pub fn foreground_view(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeClientResult<actingcommand_contract::ForegroundView> {
+        const OPERATION: Location = ClientLocation::RuntimeForegroundView.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::ForegroundView {
+                instance_alias: instance_alias.to_owned(),
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::ForegroundViewed { view }
+                    if view.instance_alias == instance_alias && view.is_well_formed() =>
+                {
+                    Ok(view)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the
