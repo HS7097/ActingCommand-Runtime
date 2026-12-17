@@ -1462,6 +1462,7 @@ impl Fixture {
             frame: None,
             token: lease.clone(),
             action: InputAction::Reset,
+            named_application_id: None,
         });
         let answered = self.host.process_request_for_test(&request, connection);
         (request, answered)
@@ -2510,6 +2511,7 @@ fn close475_a_preemption_at_an_inputs_end_whose_lease_lapsed_fences_only_its_ins
         frame: None,
         token: x_lease.clone(),
         action: InputAction::Reset,
+        named_application_id: None,
     });
     let scan = fixture
         .host

@@ -637,6 +637,7 @@ fn iso2_f_an_application_stop_failing_with_another_kernel_code_fences_x() {
                 frame: None,
                 token: token.clone(),
                 action: InputAction::Reset,
+                named_application_id: None,
             });
             assert_eq!(
                 client.send(&input).state(),
@@ -1016,6 +1017,7 @@ fn iso2_l_a_failed_session_close_at_a_lease_end_ends_the_lease() {
         frame: None,
         token: token.clone(),
         action: InputAction::Reset,
+        named_application_id: None,
     });
     assert_eq!(
         client.send(&input).state(),

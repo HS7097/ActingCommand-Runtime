@@ -6001,3 +6001,11 @@ tests = [
     "actingcommand-device::lib::tests::gate_515_focus_read::focus_read_d8_the_query_goes_to_the_serial_and_a_handset_is_never_connected",
 ]
 incident = ["#515 FOCUS-READ"]
+
+# Workflow #515 NAMED-TAP (the coordinator's work order of 12-17, items 4 and 9; contracts/device-binding.md, "The ACIPB backends"), the ACIPB touch over S1a's scripted adb: a tap handed a named package binds it (its bind line names the package), presses with the package bound and its user not compared (a window bound under user 10), the screen's size and rotation as for every gesture; the next tap, handed none, binds the instance's application again; a named tap whose bind answers another package presses nothing (bound_other_package) (d1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::named_tap_d1_a_named_tap_binds_its_package_for_itself_alone",
+]
+incident = ["#515 NAMED-TAP"]

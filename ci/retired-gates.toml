@@ -4069,3 +4069,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Workflow #515 FOCUS-READ (the coordinator's work order of 12-17; contracts/component-interfaces.md, the runtime-client row of revision 31: the request kind ForegroundView with its result ForegroundViewed, declared [18, 31])"
 reason = "Renamed: the name gave the range [18, 30] and the row of revision 30, while the test asserts the declaration [18, 31] and the rows of revision 25 (its floor 18) and 31 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_31_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 31], the row of revision 25 says min is 18 and the row of revision 31 declares [18, 31]."
+
+# Workflow #515 NAMED-TAP: host.toml, the row of #503 FACT-R (ledger [3, 18]).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_17"
+ruling = "Workflow #515 NAMED-TAP (the coordinator's work order of 12-17; contracts/component-interfaces.md, the ledger row of revision 18: the named package of an input intent's provenance, declared [3, 18])"
+reason = "Renamed: the name gave the range [3, 17] the build declared since Workflow #522 S4c, while the test asserts the declaration [3, 18] (ledger max 18), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_18, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 18], the rows of revisions 11 to 17 still say theirs and the row of revision 18 [3, 18]."

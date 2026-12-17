@@ -128,6 +128,8 @@ the `execution` section below (default `file`, settable). Workflow #407 PF-1's r
 rows: the `host` section below (string `normal` | `low`, default `file`, not settable: applied
 before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground` section below
 (list, default `file` `[]`, not settable: only the configuration file widens it; since 0.12.29).
+Workflow #515 NAMED-TAP's row: the `named_tap` section below (list, default `file` `[]`, not
+settable; since 0.12.175, `actingd-config` revision 56).
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
 Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
@@ -2165,6 +2167,27 @@ its run starts, and each of its store taps is sent, only while this list names t
   16 entries or an entry that is no Android package name, `out_of_range`; an entry listed twice,
   or an entry equal to a configured instance's `application_id` (a game is never its own store),
   `section_check`.
+
+## The `named_tap` section (Workflow #515 NAMED-TAP)
+
+The packages a client's plain tap may name as the one whose window it is for, on an Android handset
+([application-lifecycle.md](application-lifecycle.md), "The foreground gate", "A named tap"). A tap
+that names a package the list does not name is refused `application_named_tap_not_allowed` before
+the foreground is read.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `named_tap.allowed_application_ids` | list of 0 to 16 unique Android package names (the grammar of `store_foreground.allowed_application_ids`) | `[]` (no package) | no (only a person widens it, in the configuration file) |
+
+- **Read at start only**, as `store_foreground.allowed_application_ids`: no instruction changes it
+  (`config_key_not_settable`); `actingd-config` revision 56 adds the section, a file that does not
+  name it keeps its revision. The host reads the list in effect at each named tap; the row is
+  reported in `config.parameters.named_tap`.
+- **Refusal**, each `config_value_invalid` naming the key, at start and in `check-config`: a value
+  that is no list, or an entry that is no string, `wrong_type`; more than 16 entries or an entry
+  that is no Android package name, `out_of_range`; an entry listed twice, or an entry equal to a
+  configured instance's `application_id` (a tap would name its way into that instance's
+  application), `section_check`.
 
 ## The `agent_wake` section (Workflow #432 AGT-1a)
 

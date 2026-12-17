@@ -1863,6 +1863,7 @@ fn lease_gone_8_a_late_settlement_leaves_the_new_holders_frame_and_its_tap_compl
                     token: token.clone(),
                     action: InputAction::Tap { x: 1, y: 0 },
                     frame: Some(frame),
+                    named_application_id: None,
                 },
             ),
             holder,

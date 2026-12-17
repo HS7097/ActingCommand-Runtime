@@ -8,8 +8,8 @@
 use crate::{
     action_gap, agent_wake, device_link, device_state, display_safe_area, emulator_control,
     emulator_host, execution, existing, external_runners, frame_retention, host, host_claims, idle,
-    install, instance, lab_module, ledger_observer, performance, recovery_ladder, scheduling,
-    standard_packs, startup_discovery, store_foreground, touch, watchdog,
+    install, instance, lab_module, ledger_observer, named_tap, performance, recovery_ladder,
+    scheduling, standard_packs, startup_discovery, store_foreground, touch, watchdog,
 };
 
 /// The type of a key's value (§5.5 `type`). A decimal, a list and an object are reported in
@@ -195,6 +195,8 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
         install::ROWS,
         host::ROWS,
         store_foreground::ROWS,
+        // Workflow #515 NAMED-TAP: the packages a plain tap may name.
+        named_tap::ROWS,
         // Workflow #432 AGT-1a: every default is none, so a file that does not name the section
         // renders no row of it.
         agent_wake::ROWS,
@@ -218,9 +220,9 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
 /// (no default, so a file that does not name it renders no row), the `artifact_store` section
 /// (Workflow #407 PF-1), the `install` section
 /// (Workflow #421 INST-1), the `host` section (RB-2), the `store_foreground` section
-/// (STORE-FG-2), the `agent_wake` section (Workflow #432 AGT-1a), the `external_runners` key
-/// (Workflow #501 S2), then the per-instance section (D1b) with its `execution.action_gap` keys
-/// (ACT-1).
+/// (STORE-FG-2), the `named_tap` section (Workflow #515 NAMED-TAP), the `agent_wake` section
+/// (Workflow #432 AGT-1a), the `external_runners` key (Workflow #501 S2), then the per-instance
+/// section (D1b) with its `execution.action_gap` keys (ACT-1).
 pub fn mechanism_rows() -> Vec<KeyRow> {
     mechanism_sections()
         .into_iter()

@@ -247,7 +247,11 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   `capture_frame_stale` (`layout_changed`) or `application_not_foreground` (`not_in_front`), and the
   run ends there (a scheduled rerun starts over on a new frame). An outcome not known
   (`outcome_unknown`, `still_pressed`, an answer that did not come or could not be read) is
-  `input_backend_operation_failed` and is never asked again.
+  `input_backend_operation_failed` and is never asked again. Workflow #515 NAMED-TAP: a tap that
+  names the package of the window it is for ([application-lifecycle.md](application-lifecycle.md),
+  "A named tap") binds that package for that tap alone, checks the package bound but not its user,
+  and checks the screen's size and rotation as above; the next gesture binds the instance's
+  application again.
 - **The admission** (fix round 1). An input this touch does not perform is denied before its intent,
   nothing sent and no input record written, on a code of no ladder class: a coordinate input that
   rests on no frame the Runtime committed is `input_acipb_frame_required` (`frame_missing`); a point

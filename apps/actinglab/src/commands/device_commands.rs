@@ -568,9 +568,31 @@ pub(crate) const DIRECT_TOUCH_FLAGS: [&str; 7] = [
 /// `swipe` and `long-tap` is parsed (`FlagArgs::parse_switches`). #517 LOOK: and `--look`.
 pub(crate) const DIRECT_TOUCH_SWITCHES: [&str; 2] = ["--record", "--look"];
 
+/// Workflow #515 NAMED-TAP: the flag of `tap` alone (not `swipe` or `long-tap`) that names the
+/// Android package of the window the tap is for (`named_application_id`, `runtime-client` 31).
+pub(crate) const NAMED_APPLICATION_FLAG: &str = "--named-application-id";
+
+/// Workflow #515 NAMED-TAP: the flags `tap` takes, [`DIRECT_TOUCH_FLAGS`] and
+/// [`NAMED_APPLICATION_FLAG`].
+pub(crate) const TAP_FLAGS: [&str; 8] = [
+    "--record",
+    "--after-ms",
+    "--interval-ms",
+    "--still-ms",
+    "--still-max-ms",
+    "--look",
+    "--look-edge",
+    NAMED_APPLICATION_FLAG,
+];
+
 impl DirectTouchCommand {
     pub(crate) fn parse(command: &str, flags: &FlagArgs) -> CliOutcome<Self> {
-        flags.reject_flags(command, &DIRECT_TOUCH_FLAGS)?;
+        let accepted: &[&str] = if command == "tap" {
+            &TAP_FLAGS
+        } else {
+            &DIRECT_TOUCH_FLAGS
+        };
+        flags.reject_flags(command, accepted)?;
         match command {
             "tap" => {
                 flags.expect_positionals(command, 2)?;
@@ -744,6 +766,22 @@ pub(crate) fn run_direct_touch(
     // #517 LOOK: the look's flags, checked before anything is pressed (`--look` with `--record`
     // is `record_flag_gate`'s refusal, before this).
     let look = crate::look::LookRequest::of_press(&flags).map_err(input_not_submitted)?;
+    // Workflow #515 NAMED-TAP: the package a plain tap names as the one whose window it is for
+    // (`tap` alone takes the flag, `parse` refused it on the other two), with its value; never with
+    // `--record`, whose press is a step of the recording and names no window.
+    let named = match command {
+        DirectTouchCommand::Tap { .. } => named_application(&flags).map_err(input_not_submitted)?,
+        DirectTouchCommand::Swipe { .. } | DirectTouchCommand::LongTap { .. } => None,
+    };
+    if named.is_some() && flags.bool("--record") {
+        return Err(input_not_submitted(
+            CliError::usage(format!(
+                "{NAMED_APPLICATION_FLAG} and --record are not given together: a recorded press \
+                 names no window"
+            ))
+            .with_details(json!({"argument": "named_application_id", "reason": "conflicting"})),
+        ));
+    }
     if global.dry_run {
         // #517 LOOK: a dry run sends no press, so there is no screen after it to take.
         if look.is_some() {
@@ -757,7 +795,7 @@ pub(crate) fn run_direct_touch(
         let instance = resolve_instance_id(global, &config).map_err(input_not_submitted)?;
         return Ok(crate::dry_run_gate::input_preview(
             &instance,
-            command.to_json(),
+            named_json(command.to_json(), named.as_deref()),
         ));
     }
     // #463 S1-1: `--record` (never with `--dry-run`, which `record_flag_gate` refuses first).
@@ -770,6 +808,7 @@ pub(crate) fn run_direct_touch(
         global,
         &config,
         PlainPress::Touch(&command),
+        named.as_deref(),
         "direct_trusted_manual",
         "not_required_for_manual_control",
         look.is_some().then_some(&mut press_frames),
@@ -786,6 +825,29 @@ pub(crate) fn run_direct_touch(
             })
         }
     }
+}
+
+/// Workflow #515 NAMED-TAP: the package `--named-application-id` names, `None` when the flag is not
+/// given; the flag without a value is refused. The Runtime checks the package itself.
+fn named_application(flags: &FlagArgs) -> CliOutcome<Option<String>> {
+    if !flags.given(NAMED_APPLICATION_FLAG) {
+        return Ok(None);
+    }
+    flags
+        .required(NAMED_APPLICATION_FLAG)
+        .map(Some)
+        .map_err(|error| {
+            error.with_details(json!({"argument": "named_application_id", "reason": "missing"}))
+        })
+}
+
+/// Workflow #515 NAMED-TAP: a press's `action` member of its answer, with `named_application_id`
+/// beside its words when the press names a package; as before otherwise.
+fn named_json(mut action: Value, named: Option<&str>) -> Value {
+    if let Some(named) = named {
+        action["named_application_id"] = json!(named);
+    }
+    action
 }
 
 /// Workflow #463 KB-1 (register §1.447; the coordinator's ruling 2 of 11-16): what
@@ -849,11 +911,14 @@ impl PlainPress<'_> {
 /// key carries its hint ([`PlainPress::refused`]). #517 LOOK fix round 1 (G2): a press with
 /// `--look` passes `press_frames`, into which each capture it takes puts its frame's Lab pin, for
 /// its caller to release once the press answered; every other passes `None`, its captures as
-/// before.
+/// before. Workflow #515 NAMED-TAP: a `tap` that names the package of the window it is for passes
+/// `named`, which each send of the press carries (`RuntimeInputProxy::input_named`) and its answer
+/// names beside its words; every other press and a key pass `None`, sent as before.
 fn send_direct_touch_command(
     global: &GlobalOptions,
     config: &UserConfig,
     command: PlainPress<'_>,
+    named: Option<&str>,
     control_mode: &str,
     safety_gate: &str,
     mut press_frames: Option<&mut Vec<runtime_capture_backend::LabPinTarget>>,
@@ -889,14 +954,14 @@ fn send_direct_touch_command(
             runtime_input_backend::device_error(error).to_string(),
         )))
     })?;
-    let mut operation = proxy.input_with_frame(command.action(), frame);
+    let mut operation = proxy.input_named(command.action(), frame, named.map(str::to_owned));
     let mut captured_twice = false;
     if frame.is_some() && operation.as_ref().is_err_and(input_frame_unavailable) {
         match press_frame(&endpoint, press_frames) {
             Ok(again) => {
                 frame = Some(again);
                 captured_twice = true;
-                operation = proxy.input_with_frame(command.action(), frame);
+                operation = proxy.input_named(command.action(), frame, named.map(str::to_owned));
             }
             Err(capture) => {
                 let close = proxy.close().map_err(runtime_input_backend::device_error);
@@ -925,7 +990,7 @@ fn send_direct_touch_command(
     .map_err(|error| warned(command.refused(error, &instance_alias)))?;
     let mut answer = direct_touch_answer(
         &instance_alias,
-        command.to_json(),
+        named_json(command.to_json(), named),
         control_mode,
         safety_gate,
         input_outcome,
@@ -1582,6 +1647,7 @@ pub(crate) fn run_direct_input(
             global,
             &config,
             PlainPress::Key(&command),
+            None,
             "direct_trusted_manual",
             "not_required_for_manual_control",
             None,

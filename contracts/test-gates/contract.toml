@@ -1295,3 +1295,12 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_515_focus_read::focus_read_c4_the_heartbeats_renewal_after_a_backend_failure_takes_the_lease_as_released_too",
 ]
 incident = ["#515 FOCUS-READ"]
+
+# Workflow #515 NAMED-TAP (the coordinator's work order of 12-17, items 2 and 9; runtime-client 31, which FOCUS-READ opened; contracts/application-lifecycle.md, "The foreground gate", "A named tap"; contracts/component-interfaces.md, the runtime-client row of revision 31), the contract: an Input without named_application_id encodes byte for byte as under revision 30 (its token and its action) and revision 30's bytes decode into it; one with it round-trips it, alone and in its envelope, naming it once (n1); a long tap, a swipe, a key, a text and a reset that name a package are invalid_input_named_action, the same inputs naming none validate, and a named package that is no Android package name (empty, one segment, an empty segment, a leading digit, a hyphen, past 256 bytes) is invalid_input_named_application (n2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n1_an_input_without_the_member_is_revision_30s_and_one_with_it_round_trips",
+    "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n2_only_a_plain_tap_names_a_package_and_only_an_android_package",
+]
+incident = ["#515 NAMED-TAP"]

@@ -515,6 +515,83 @@ fn acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing() {
     assert_eq!(launcher.lines(5).len(), 4);
 }
 
+/// Workflow #515 NAMED-TAP: the bind line of a gesture that names `package`.
+fn named_bind_line(id: &str, package: &str) -> String {
+    format!("{{\"id\":\"{id}\",\"cmd\":\"bind\",\"package\":\"{package}\"}}\n")
+}
+
+/// Workflow #515 NAMED-TAP (contracts/device-binding.md, "The ACIPB backends"): a tap that names a
+/// package (`name_application`) binds that package for itself alone: its bind line names it, the
+/// package bound is checked and its Android user is not (a window bound under user 10, of a made-up
+/// package, is pressed), and the screen's size and rotation are checked as for every gesture. The
+/// next tap, which names none, binds the instance's application again under its user: the named
+/// package was taken by the tap that named it. A tap that names a package whose bind answers
+/// another package presses nothing (`bound_other_package`).
+#[test]
+fn named_tap_d1_a_named_tap_binds_its_package_for_itself_alone() {
+    const NAMED: &str = "com.example.dialog";
+    let bound_named = samples::BOUND
+        .replace(
+            &format!("\"bound_package\":\"{PACKAGE}\""),
+            &format!("\"bound_package\":\"{NAMED}\""),
+        )
+        .replace("\"bound_uid\":10288", "\"bound_uid\":1010288");
+    let named_session = Script::session(vec![
+        Reply::done(&bound_named),
+        Reply::done(samples::DOWN_DONE),
+        Reply::done(samples::UP_DONE),
+    ]);
+    let (launcher, mut backend) = opened(vec![
+        named_session,
+        gesture_session(0),
+        Script::session(vec![Reply::done(samples::BOUND)]),
+    ]);
+    backend.rest_on(frame());
+    backend.name_application(Some(NAMED));
+    backend
+        .tap(&witness(), 1200, 540)
+        .expect("the named tap, its user not compared");
+    assert_eq!(
+        launcher.lines(4),
+        [
+            ping_line("r1"),
+            named_bind_line("r2", NAMED),
+            down_line("r3", (1200, 540)),
+            up_line("r4", (1200, 540)),
+        ]
+    );
+
+    backend.rest_on(frame());
+    backend
+        .tap(&witness(), 1200, 540)
+        .expect("the instance's own tap");
+    assert_eq!(
+        launcher.lines(5),
+        [
+            ping_line("r1"),
+            bind_line("r2"),
+            down_line("r3", (1200, 540)),
+            up_line("r4", (1200, 540)),
+        ]
+    );
+
+    backend.rest_on(frame());
+    backend.name_application(Some(NAMED));
+    let error = backend
+        .tap(&witness(), 1200, 540)
+        .expect_err("the named package not bound");
+    assert_eq!(
+        cause(&error),
+        Some((AcipbProblem::BoundOtherPackage, handset_label(ALIAS)))
+    );
+    assert_eq!(
+        launcher.lines(6),
+        [ping_line("r1"), named_bind_line("r2", NAMED)],
+        "no down"
+    );
+    assert_eq!(launcher.launches(), 7);
+}
+
 /// A frame of `width` x `height` turned `rotation`, its PNG picture `png`, as the single-frame
 /// command prints it.
 fn frame_bytes(width: i32, height: i32, rotation: i32, png: &[u8]) -> Vec<u8> {

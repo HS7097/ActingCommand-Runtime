@@ -1047,6 +1047,11 @@ pub(crate) const FOCUS_QUERY: &str = "{ dumpsys window displays; echo ac_dumpsys
 const DISPLAY_HEADER: &str = "Display: mDisplayId=";
 /// Workflow #515 FOCUS-READ: the marker of a display's focus.
 const FOCUS_MARKER: &str = "mCurrentFocus=";
+/// Workflow #515 NAMED-TAP: Android's default display (`Display.DEFAULT_DISPLAY`), the one a
+/// handset's own screen is and the one its InputBridge module streams (`DISPLAY_ZERO_READY`): the
+/// display whose window focus the foreground gate reads for a tap that names a package. A platform
+/// constant, not a setting.
+pub const ANDROID_DEFAULT_DISPLAY: u32 = 0;
 /// Workflow #515 FOCUS-READ: how a window record opens, and the focus of a display that has none.
 const WINDOW_RECORD: &str = "Window{";
 const NO_FOCUS: &str = "null";

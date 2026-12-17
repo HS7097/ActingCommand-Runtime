@@ -92,6 +92,11 @@ pub(super) struct FakeState {
     // names no display's focus (fix round 1: never an empty read).
     window_focus:
         std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
+    // Workflow #515 NAMED-TAP: the package each input the instance's input backend took named (the
+    // kernel's `name_application` just before it), `None` for an input that named none, in order;
+    // and how many window focus queries of the instance were asked.
+    named_applications: std::sync::Mutex<Vec<Option<String>>>,
+    window_focus_reads: AtomicUsize,
     // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
     // foreground query and every ADB baseline probe of the instance returns this error, until
     // the instance's next emulator Stop clears it (the restart brings the guest back).
@@ -428,6 +433,16 @@ impl InputBackend for FakeBackend {
             .lock()
             .expect("input selection")
             .clone()
+    }
+
+    // Workflow #515 NAMED-TAP: records the package the next input names, as the handset's touch
+    // would bind it.
+    fn name_application(&mut self, package: Option<&str>) {
+        self.state
+            .named_applications
+            .lock()
+            .expect("named applications")
+            .push(package.map(str::to_owned));
     }
 
     fn tap(&mut self, _witness: &actingcommand_contract::FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
@@ -2219,11 +2234,18 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer
-    // while it is set; unset, the failed read of a device that names no display's focus.
+    // while it is set; unset, the failed read of a device that names no display's focus. Workflow
+    // #515 NAMED-TAP: each query is counted (`window_focus_reads`).
     fn observe_window_focus(
         &self,
         instance_alias: &str,
     ) -> DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        if let Some(entry) = self.entries.get(instance_alias) {
+            entry
+                .state
+                .window_focus_reads
+                .fetch_add(1, Ordering::AcqRel);
+        }
         self.entries
             .get(instance_alias)
             .and_then(|entry| {

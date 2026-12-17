@@ -22,7 +22,9 @@
 //!   height and rotation are the frame's the input rests on ([`InputBackend::rest_on`]); an input
 //!   with no such frame presses nothing (`frame_missing`). Its time to ask again within is the
 //!   input's own ([`input_time_limit`]). Whatever it did is the device layer's class; an outcome
-//!   not known is never asked again.
+//!   not known is never asked again. Workflow #515 NAMED-TAP: a tap that names the package of the
+//!   window it is for ([`InputBackend::name_application`]) binds that package for itself alone and
+//!   checks the package bound, not its user; the size and rotation are checked as for every gesture.
 //! - **The back key** is the system's `input keyevent KEYCODE_BACK`, as `adb_shell_input` sends
 //!   it; every other key and every text are refused before anything is sent; the reset sends
 //!   nothing.
@@ -337,6 +339,7 @@ pub fn open_acipb_touch(
                 application,
                 label,
                 frame: None,
+                named: None,
             }) as Box<dyn InputBackend>,
             report,
         ),
@@ -405,12 +408,19 @@ pub struct AcipbInputBackend {
     label: String,
     /// The frame the next input rests on, taken once by that input.
     frame: Option<InputFrameShape>,
+    /// Workflow #515 NAMED-TAP: the package the next input names as the one whose window it is
+    /// for, taken once by that input as its frame is.
+    named: Option<String>,
 }
 
 impl AcipbInputBackend {
     /// One gesture on the frame the input rests on: none, and nothing is pressed
-    /// (`frame_missing`).
+    /// (`frame_missing`). Workflow #515 NAMED-TAP: a gesture that names a package binds that
+    /// package and checks the package bound but not its Android user (the session's bind names no
+    /// user, and the window the Runtime's gate read already named the package); one that names none
+    /// binds the instance's application under its Android user, as before.
     fn gesture(&mut self, gesture: &InputBridgeGesture) -> DeviceResult<()> {
+        let named = self.named.take();
         let Some(frame) = self.frame.take() else {
             return Err(acipb_error(
                 "input",
@@ -423,15 +433,16 @@ impl AcipbInputBackend {
             height: frame.height,
             rotation: frame.rotation.map(rotation_number),
         };
+        let (package, android_user) = match named.as_deref() {
+            Some(named) => (named, None),
+            None => (
+                self.application.package.as_str(),
+                Some(self.application.android_user),
+            ),
+        };
         let within = input_time_limit(&self.source, gesture);
-        let end = inputbridge_gesture_within(
-            &self.source,
-            &self.application.package,
-            Some(self.application.android_user),
-            frame,
-            gesture,
-            within,
-        );
+        let end =
+            inputbridge_gesture_within(&self.source, package, android_user, frame, gesture, within);
         let problem = match &end.result {
             Ok(()) if end.unconfirmed.is_none() => return Ok(()),
             // Done, but a child of it could not be confirmed ended: its resources are named.
@@ -461,6 +472,11 @@ impl AcipbInputBackend {
 impl InputBackend for AcipbInputBackend {
     fn rest_on(&mut self, frame: Option<InputFrameShape>) {
         self.frame = frame;
+    }
+
+    // Workflow #515 NAMED-TAP: the package the next gesture binds in place of the instance's.
+    fn name_application(&mut self, package: Option<&str>) {
+        self.named = package.map(str::to_owned);
     }
 
     fn tap(&mut self, _witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
@@ -512,6 +528,7 @@ impl InputBackend for AcipbInputBackend {
     /// `adb_shell_input` way); any other key is refused before anything is sent.
     fn key(&mut self, witness: &FencedWrite, key: &str) -> DeviceResult<()> {
         self.frame = None;
+        self.named = None;
         let Some(key) = DeviceKey::named(key) else {
             return Err(self.unsupported(AcipbProblem::KeyUnsupported));
         };
@@ -522,6 +539,7 @@ impl InputBackend for AcipbInputBackend {
 
     fn text(&mut self, _witness: &FencedWrite, _text: &str) -> DeviceResult<()> {
         self.frame = None;
+        self.named = None;
         Err(self.unsupported(AcipbProblem::TextUnsupported))
     }
 
@@ -529,6 +547,7 @@ impl InputBackend for AcipbInputBackend {
     /// down.
     fn reset(&mut self, _witness: &FencedWrite) -> DeviceResult<()> {
         self.frame = None;
+        self.named = None;
         Ok(())
     }
 

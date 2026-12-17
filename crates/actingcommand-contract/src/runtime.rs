@@ -188,7 +188,10 @@ pub use foreground_view::*;
 // lower refuses; no request changes; `min` stays 18, declared [18, 30]. Revision 31 (Workflow #515
 // FOCUS-READ): the request kind `ForegroundView` with its result `ForegroundViewed`
 // (`foreground_view.rs`), which no client of 30 sends; every earlier request is answered as
-// before; `min` stays 18, declared [18, 31].
+// before; `min` stays 18, declared [18, 31]. Workflow #515 NAMED-TAP shares revision 31 (no
+// release between them): the optional request member `Input.named_application_id`, which only a
+// plain tap that names the package of the window it is for sends (an `Input` without it is byte
+// for byte that of 30).
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4583,6 +4586,13 @@ pub enum RuntimeOperation {
         action: InputAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<InputFrameReference>,
+        /// Workflow #515 NAMED-TAP (`runtime-client` 31; `contracts/application-lifecycle.md`, "The
+        /// foreground gate"): the Android package of the window this plain tap is for, which the
+        /// foreground gate checks against `named_tap.allowed_application_ids` and the window focus
+        /// of the handset's default display. Only a `Tap` may name one; absent, the request is byte
+        /// for byte as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        named_application_id: Option<String>,
     },
     PublishFact {
         record: FactRecord,
@@ -5235,12 +5245,28 @@ impl RuntimeOperation {
                 token,
                 action,
                 frame,
+                named_application_id,
             } => {
                 if let Some(frame) = frame {
                     frame.validate()?;
                 }
                 token.validate()?;
-                action.validate()
+                action.validate()?;
+                // Workflow #515 NAMED-TAP: only a plain tap names a package, and that an Android
+                // package name; the host checks it against its list.
+                if let Some(named) = named_application_id {
+                    if !matches!(action, InputAction::Tap { .. }) {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidInputNamedAction,
+                        ));
+                    }
+                    if !crate::android_package_id_valid(named) {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidInputNamedApplication,
+                        ));
+                    }
+                }
+                Ok(())
             }
             Self::RunContainedTask {
                 instance_alias,
@@ -7726,3 +7752,8 @@ mod gate_pause_expiry;
 // byte for byte as under revision 30 (`runtime-client` 31).
 #[cfg(test)]
 mod gate_515_focus_read;
+
+// Workflow #515 NAMED-TAP: the request member `Input.named_application_id`, a plain tap's alone, and
+// an `Input` without it byte for byte as under revision 30 (`runtime-client` 31).
+#[cfg(test)]
+mod gate_515_named_tap;
