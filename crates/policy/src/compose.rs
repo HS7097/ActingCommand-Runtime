@@ -62,6 +62,9 @@
 //! is a `standard_pack_root_invalid` problem of the game's `schedule.json` at its JSON pointer: a
 //! compiler diagnostic is mapped back to the rule or item it came from. #428 CW-1: so is each
 //! compile warning the compiled catalog carries ([`StandardPackComposition::compile_warnings`]).
+//! Workflow #515 CATALOG-LOUD: a compiler diagnostic that no rule or item gave (the catalog's size,
+//! a list of the catalog past its bound) names no game: it refuses the composition as a whole, and
+//! [`StandardPackComposeFailure::whole_refusal`] is its one result, the diagnostic its cause.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,12 +89,15 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::canonical::canonical_serialized;
-use crate::compiler::{GoalMetrics, OutcomeKeyHolder, collect_outcome_key_references};
+use crate::compiler::{
+    GoalMetrics, OutcomeKeyHolder, collect_outcome_key_references, composed_size_breach,
+};
 use crate::{
     ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CATALOG_BUSINESS_SUBSYSTEM,
-    CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnosticCode, CatalogDocumentSource, CatalogSources,
-    CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM,
-    FactComparand, MetricRef, ObservationRef, OutcomeKeyMember, OutcomeKeyReference,
+    CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnostic, CatalogDiagnosticCode, CatalogDocumentSource,
+    CatalogSources, CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE,
+    FACT_UNKNOWN_PROBE_SUBSYSTEM, FactComparand, MAX_ACTIVITY_PROFILES, MAX_POOLS, MAX_TASKS,
+    MAX_TIMELINE_EVENTS, MetricRef, ObservationRef, OutcomeKeyMember, OutcomeKeyReference,
     POOL_FACT_REFERENCE_SUBSYSTEM, POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec,
     RESET_EXCLUSIONS_SUBSYSTEM, SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec,
     TaskTerminalState, TimelineEvent, compile_composed_catalog, uncertain_stop_outcome_keys,
@@ -202,11 +208,41 @@ pub struct StandardPackRuleIssue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandardPackComposeFailure {
     issues: Vec<StandardPackRuleIssue>,
+    /// Workflow #515 CATALOG-LOUD: of each issue a compiler diagnostic that names no game gave,
+    /// that diagnostic as the cause a refusal of the composition as a whole carries
+    /// ([`whole_cause`]), in issue order.
+    whole: Vec<Outcome>,
 }
 
 impl StandardPackComposeFailure {
+    fn of(issues: Vec<StandardPackRuleIssue>) -> Self {
+        Self {
+            issues,
+            whole: Vec::new(),
+        }
+    }
+
     pub fn issues(&self) -> &[StandardPackRuleIssue] {
         &self.issues
+    }
+
+    /// Workflow #515 CATALOG-LOUD (`contracts/standard-pack-schedule.md`, "A composition refused
+    /// as a whole"): the one result of this failure's issues that name no game, the composition
+    /// refused as a whole, or `None` when every issue names a game. It is
+    /// `policy_catalog_compile_failed`, naming no game, `count` the bound instances composed
+    /// (`instances`), caused by each compiler diagnostic among those issues: its code with, of a
+    /// bound of the catalog as a whole, what the composition holds and the bound (`actual_bytes`
+    /// and `limit_bytes` of `catalog_too_large` and `document_too_large`, `count` and
+    /// `limit_count` of `limit_exceeded` at a list of the catalog). A game's refusal is never
+    /// given here: each names its game and its file as before.
+    pub fn whole_refusal(&self, instances: usize) -> Option<Outcome> {
+        if self.issues.iter().all(|issue| issue.game_id.is_some()) {
+            return None;
+        }
+        Some(self.whole.iter().cloned().fold(
+            Outcome::new(SharedCode::PolicyCatalogCompileFailed).count(instances),
+            Outcome::caused_by,
+        ))
     }
 }
 
@@ -1390,21 +1426,24 @@ pub fn compose_standard_pack_rules(
     games.sort_by(|left, right| left.game_id.cmp(&right.game_id));
     id_conflicts(&composed, &mut issues);
     if !issues.is_empty() {
-        return Err(StandardPackComposeFailure { issues });
+        return Err(StandardPackComposeFailure::of(issues));
     }
 
-    let sources = documents(&composed, input.catalog_version).map_err(|issue| {
-        StandardPackComposeFailure {
-            issues: vec![issue],
-        }
-    })?;
+    let sources = documents(&composed, input.catalog_version)
+        .map_err(|issue| StandardPackComposeFailure::of(vec![issue]))?;
     let compiled = compile_composed_catalog(&sources).map_err(|failure| {
+        let mut whole = Vec::new();
         let issues = failure
             .diagnostics()
             .iter()
             .map(|diagnostic| {
                 let (game_id, issue) =
                     composed.located_issue(diagnostic.source.document, &diagnostic.json_path);
+                // Workflow #515 CATALOG-LOUD: a diagnostic that names no game is a cause of the
+                // refusal as a whole.
+                if game_id.is_none() {
+                    whole.push(whole_cause(&composed, &sources, diagnostic));
+                }
                 StandardPackRuleIssue {
                     game_id,
                     issue,
@@ -1417,7 +1456,7 @@ pub fn compose_standard_pack_rules(
                 }
             })
             .collect();
-        StandardPackComposeFailure { issues }
+        StandardPackComposeFailure { issues, whole }
     })?;
     // #428 CW-1: the warnings the compiler returns with the catalog, placed as its refusals are.
     let mut compile_warnings = compiled
@@ -1440,10 +1479,8 @@ pub fn compose_standard_pack_rules(
     compile_warnings.sort();
     compile_warnings.dedup();
     let manifest = manifest.into_values().collect::<Vec<_>>();
-    let rules_digest =
-        rules_digest(&compiled, &manifest).map_err(|issue| StandardPackComposeFailure {
-            issues: vec![issue],
-        })?;
+    let rules_digest = rules_digest(&compiled, &manifest)
+        .map_err(|issue| StandardPackComposeFailure::of(vec![issue]))?;
     priority_tiers.sort();
     benefit.sort_by(|left, right| left.0.cmp(&right.0));
     provenance.sort_by(|left, right| left.0.cmp(&right.0));
@@ -3487,5 +3524,39 @@ fn composition_issue(detail: String) -> StandardPackRuleIssue {
         game_id: None,
         issue: schedule_issue(StandardPackProblem::ScheduleInvalid, String::new()),
         detail,
+    }
+}
+
+/// Workflow #515 CATALOG-LOUD: the cause a refusal of the composition as a whole carries for the
+/// compiler's `diagnostic`, which names no game, of the composition `composed` whose documents are
+/// `sources`: the diagnostic's code with, of a bound of the catalog as a whole, what the
+/// composition holds and the bound. A size (`catalog_too_large`, `document_too_large`): the
+/// bytes the compiler's preflight measured and the bound they passed, `actual_bytes` and
+/// `limit_bytes`. A list of the catalog past its bound (`limit_exceeded` at `/tasks`, `/pools`,
+/// `/profiles` or `/events`, where the compiler holds each list to its bound): the items composed
+/// and the bound, `count` and `limit_count`. Any other diagnostic: its code alone.
+fn whole_cause(
+    composed: &Composed,
+    sources: &CatalogSources,
+    diagnostic: &CatalogDiagnostic,
+) -> Outcome {
+    let cause = Outcome::new(diagnostic.code.code());
+    if let Some((actual, limit)) = composed_size_breach(sources, diagnostic) {
+        return cause.actual_bytes(actual).limit_bytes(limit);
+    }
+    let listed = match (diagnostic.code, diagnostic.json_path.as_str()) {
+        (CatalogDiagnosticCode::LimitExceeded, "/tasks") => Some((composed.tasks.len(), MAX_TASKS)),
+        (CatalogDiagnosticCode::LimitExceeded, "/pools") => Some((composed.pools.len(), MAX_POOLS)),
+        (CatalogDiagnosticCode::LimitExceeded, "/profiles") => {
+            Some((composed.profiles.len(), MAX_ACTIVITY_PROFILES))
+        }
+        (CatalogDiagnosticCode::LimitExceeded, "/events") => {
+            Some((composed.events.len(), MAX_TIMELINE_EVENTS))
+        }
+        _ => None,
+    };
+    match listed {
+        Some((count, limit)) => cause.count(count).limit_count(limit),
+        None => cause,
     }
 }

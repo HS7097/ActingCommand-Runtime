@@ -1314,12 +1314,14 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "actual_bytes": "optional",
+        "limit_bytes": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: the scheduling catalog's documents together exceed the catalog size bound.",
+      "description": "Catalog compile diagnostic: the scheduling catalog's documents together exceed the catalog size bound. Workflow #515 CATALOG-LOUD: as the cause of a composition of the standard packs refused as a whole (policy_catalog_compile_failed, naming no game, of the Runtime's scheduler workbench, check-config's preview and notes, actingd suspended and the Lab's packs), it carries actual_bytes, the composed documents' bytes together, and limit_bytes, the catalog bound.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
