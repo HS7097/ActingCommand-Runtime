@@ -3084,6 +3084,110 @@ pub fn compose_configured_standard_packs(
     })
 }
 
+/// Workflow #515 CATALOG-PREFLIGHT (`contracts/standard-pack-schedule.md`, "A composition refused
+/// as a whole"): the refusal as a whole of the composition of the game roots below `root`, as they
+/// are now, for the instances `bound` with `subsystems`, composed as the offline readers compose
+/// ([`compose_configured_standard_packs`]): a game whose root cannot be read is left out, and so is
+/// a game whose own file is refused, the others composed again, so only a composition no such
+/// round makes is refused. The one result `StandardPackComposeFailure::whole_refusal` gives,
+/// naming no game (`policy_catalog_compile_failed`, `count` the instances `bound`); `None` when the
+/// composition succeeds, when only games' own files are refused, and without a root. Read only:
+/// nothing is recorded.
+fn standard_pack_whole_refusal(
+    root: Option<&Path>,
+    bound: &BTreeMap<String, StandardPackBinding>,
+    subsystems: Option<&BTreeSet<String>>,
+) -> Option<Outcome> {
+    let root = root?;
+    let games = bound
+        .values()
+        .map(|binding| binding.game_id.clone())
+        .collect::<BTreeSet<_>>();
+    let mut reads = BTreeMap::new();
+    let mut read = BTreeMap::new();
+    for game in &games {
+        if let Ok(Some(files)) = read_schedule_game(&root.join(game), game, &mut reads, None) {
+            read.insert(game.clone(), files);
+        }
+    }
+    let mut schedules = read
+        .iter()
+        .filter_map(|(game, files)| {
+            files
+                .schedule
+                .as_ref()
+                .map(|bytes| (game.clone(), bytes.as_slice()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    loop {
+        let inputs = composer_inputs(
+            &read,
+            |game| schedules.get(game).copied(),
+            |game| read.get(game).and_then(|files| files.catalog.as_deref()),
+        );
+        let failure = match compose_standard_pack_rules(&StandardPackComposeInput {
+            instances: bound,
+            games: &inputs,
+            subsystems,
+            catalog_version: 1,
+        }) {
+            Ok(_) => return None,
+            Err(failure) => failure,
+        };
+        let refused = failure
+            .issues()
+            .iter()
+            .filter_map(|issue| issue.game_id.clone())
+            .collect::<BTreeSet<_>>();
+        let before = schedules.len();
+        schedules.retain(|game, _| !refused.contains(game));
+        if schedules.len() == before {
+            return failure.whole_refusal(bound.len());
+        }
+    }
+}
+
+impl HostShared {
+    /// Workflow #515 CATALOG-PREFLIGHT (`instance_change.rs`, its dry run): in composer mode, the
+    /// refusal as a whole of the composition the scheduler workbench would make with the instance
+    /// `alias` bound to `game` and `server` beside the other instances its policy inputs bind now,
+    /// of the game roots as they are, with the workbench's subsystems
+    /// ([`standard_pack_whole_refusal`]); `None` when that composition is not refused as a whole,
+    /// and in configured mode. Read only: nothing is recorded and the workbench is not touched.
+    pub(super) fn standard_pack_refusal_with(
+        &self,
+        alias: &str,
+        game: &str,
+        server: &str,
+    ) -> RuntimeHostResult<Option<Outcome>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(None);
+        };
+        let mut identities = lock(&self.policy_inputs, HostLocation::ApplyInstanceChange)?
+            .as_ref()
+            .map(|inputs| {
+                inputs
+                    .instance_identities()
+                    .filter(|identity| identity.instance_id != alias)
+                    .map(|identity| {
+                        (
+                            identity.instance_id.to_owned(),
+                            identity.game_id.to_owned(),
+                            identity.server_id.to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        identities.push((alias.to_owned(), game.to_owned(), server.to_owned()));
+        Ok(standard_pack_whole_refusal(
+            self.standard_packs.root(),
+            &games_in_use(&identities),
+            workbench.subsystems.as_ref(),
+        ))
+    }
+}
+
 /// ROUT-L RL-1b (model §6.4 step 1, §7.2): what check-config shows of the composition the
 /// workbench would make: the games in use with their rules and classification, the composed
 /// counts, and each problem. Read only; nothing is recorded.

@@ -877,7 +877,7 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
-| `pauses` | S0's pauses, plus the hold on every instance it took; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row) | yes |
+| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) but of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
 | `no_dispatch` | no dispatch admitted on a held instance since the start (report; else no lease on one) | yes |
 | `new_keys` | each key the update adds `default`, or `explicit` where the file names it (`config.parameters.*` sources) | yes |
@@ -1115,13 +1115,17 @@ restore` ([lab-operations.json](lab-operations.json)).
     limit of every `config_replace` that a later slice lifts. With a Runtime answering, the
     candidate, its commit and its answer are as before: no entry gains the member. Kept off the
     production root until 0.12.62 ("Journals across versions").
-  - **Taking it back**: `config restore <backup>` puts the kept file back by the same path. Its
-    post-start checks judge the pauses from before the restore, so the instance it removes shows
-    as a `pauses` failure (the hold's pause on it is not restored): it ends `post_check_failed`
-    with its hold kept, the previous configuration running, and `release-hold <its reason>` hands
-    the hold back. `bindings` judges the restored file (Workflow #454, 0.12.59; before, the file
-    from before the restore, and the removed instance failed it too). `instance remove` (since
-    0.12.139, "Removing an instance", below) is the clean way while the Runtime runs.
+  - **Taking it back**: `config restore <backup>` puts the kept file back by the same path.
+    `bindings` judges the restored file (Workflow #454, 0.12.59; before, the file from before the
+    restore, and the removed instance failed it too). Workflow #515 CATALOG-PREFLIGHT: so does
+    `pauses`: an instance the file the start was given no longer has and the started Runtime does
+    not run is gone, so neither its pause from before the restore nor the hold's is expected, and
+    the command ends done and hands the hold back (before, the instance it removed showed as a
+    `pauses` failure: it ended `post_check_failed` with its hold kept, and `release-hold <its
+    reason>` handed the hold back). The same holds for every `config replace` of a file without
+    an instance the Runtime ran.
+    `instance remove` (since 0.12.139, "Removing an instance", below) is the clean way while the
+    Runtime runs.
   - **A handset** (Workflow #479 INST-H, since 0.12.117; the work order
     `rd-1123/brief-479-inst-handset.md` and the coordinator's ruling on it, not the owner's
     words). `instance add <alias> --game <g> --server <s> --handset ios --device-key <key>
@@ -1775,7 +1779,20 @@ The rescue face:
   check-config's refusal as its cause (`runtime_fact_record_list_too_large` with `fact_key`,
   `count` and `limit_count` for a record list past its bound), the hold handed back, nothing
   closed and the live file unchanged; an instruction the file supersedes or that no longer fits
-  refuses neither (the start drops it, and the post-start check's `instructions` row names it);
+  refuses neither (the start drops it, and the post-start check's `instructions` row names it).
+  Workflow #515 CATALOG-PREFLIGHT ("A composition refused as a whole" of
+  [standard-pack-schedule.md](standard-pack-schedule.md)): with a Runtime running, a file whose
+  check-config report gives the composition of the scheduler workbench's rules refused as a whole
+  (`standard_pack_schedule` in composer mode, a problem naming no game) ends `config replace`,
+  `config restore` and the restart path of `instance add` and `instance device`
+  `config_refused_by_target`, that problem its cause (`policy_catalog_compile_failed`, `count` the
+  instances composed, caused by the compiler's diagnostic with `actual_bytes` and `limit_bytes`,
+  or `count` and `limit_count`), before anything is held, paused, closed, swapped or journalled: a
+  Runtime started from it would keep the rules it has and never take the file's. Only the file's
+  own composition is judged, so a file that composes goes through whatever the running Runtime's
+  composition is (the way to mend one refused as a whole), and a problem of a game's own file
+  refuses nothing here (check-config keeps it a note, and a start keeps that game's last good
+  rules). Check-config itself still passes such a file;
   with no Runtime answering both swap the file
   alone, and (Workflow #453 S3, since 0.12.60; register §1.365) only after the stopped rule,
   under the writer lock and before the operation opens: an `actingcommand-actingd.exe` under the
@@ -2743,7 +2760,13 @@ evaluated at `rollback plan`, again at apply under the writer lock, by `status
    with `path` the target's `actingcommand-actingd.exe` and not the record's bound: fix round 1),
    and `null` toward a target of 29 or later, whose start records each instance's rows apart. To
    roll back past such a configuration, take instances out of it or clear the instructions on keys
-   the file does not write first.
+   the file does not write first. Workflow #515 CATALOG-PREFLIGHT: the target's check-config
+   previews its start's catalog plan from the state root and so reads the active generation; a
+   generation past the target's own bounds (a composed document's file past its catalog bound, or
+   the documents together) is that check-config's refusal at stage `policy_state`
+   (`catalog_file_too_large`, or `catalog_generation_invalid` when the target cannot compile it),
+   so this part fails and the rollback is refused: a target whose bounds are lower than the
+   generation the running build composed is not returned to.
 
 A failed gate leaves a forward fix only.
 

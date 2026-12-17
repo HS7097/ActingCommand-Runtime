@@ -375,6 +375,7 @@ fn preflight_p2_a_dry_run_whose_records_a_start_could_not_write_is_refused() {
         changed_members: Vec::new(),
         manifest: manifest_of(&[ids[0], ids[1], added], outcome),
         discovery_bound: BTreeSet::new(),
+        added_binding: None,
     };
 
     // The row as in use: answered.

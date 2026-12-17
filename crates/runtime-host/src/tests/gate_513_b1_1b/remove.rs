@@ -44,6 +44,7 @@ fn removes(state_root: &Path, ids: [InstanceId; 3], at: usize) -> AppliedConfigu
             changed_members: Vec::new(),
             manifest: manifest(&[id]),
             discovery_bound: BTreeSet::new(),
+            added_binding: None,
         },
         host: RuntimeHostConfig::new(state_root, SALT)
             .with_config_selection(selection(REMOVED))
@@ -80,6 +81,7 @@ fn adds_c_after_a(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfigurati
             changed_members: Vec::new(),
             manifest: manifest(&[ids[0], ids[2]]),
             discovery_bound: BTreeSet::new(),
+            added_binding: None,
         },
         host: RuntimeHostConfig::new(state_root, SALT)
             .with_config_selection(selection(READDED))
@@ -1245,6 +1247,7 @@ fn b1_3a_11_the_suspension_of_a_game_no_instance_plays_any_more_leaves_with_it()
                     changed_members: Vec::new(),
                     manifest: composer_manifest(),
                     discovery_bound: BTreeSet::new(),
+                    added_binding: None,
                 },
                 host: composer_settings(
                     RuntimeHostConfig::new(&state_root, SALT),
@@ -1612,6 +1615,7 @@ fn readds_b(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfiguration {
             changed_members: Vec::new(),
             manifest: manifest(&[ids[0], ids[1]]),
             discovery_bound: BTreeSet::new(),
+            added_binding: None,
         },
         host: RuntimeHostConfig::new(state_root, SALT)
             .with_config_selection(selection(READDED))

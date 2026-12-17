@@ -303,6 +303,11 @@ mod gate_515_start_rollback;
 // record over them is refused before the close, its hold handed back.
 #[cfg(test)]
 mod gate_515_preflight;
+// Test-only: Workflow #515 CATALOG-PREFLIGHT, a file whose composition check-config reports refused
+// as a whole is refused before the hold of a running Runtime, and the post-start check `pauses` does
+// not expect the pause of an instance the file removed.
+#[cfg(test)]
+mod gate_515_catalog_preflight;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

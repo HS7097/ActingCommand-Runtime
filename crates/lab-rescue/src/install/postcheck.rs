@@ -422,6 +422,17 @@ pub(crate) fn evaluate(
                     expected.insert(alias.clone(), hold.reason.as_str().to_owned());
                 }
             }
+            // Workflow #515 CATALOG-PREFLIGHT: an instance the configuration the start was given
+            // no longer has (a `config replace` that removed it) and that the started Runtime
+            // does not run is gone, so neither its pause S0 saw nor the hold's is expected after
+            // the start.
+            let running = seen
+                .instances
+                .iter()
+                .map(|instance| instance.alias.as_str())
+                .collect::<BTreeSet<_>>();
+            expected
+                .retain(|alias, _| configured.contains(alias) || running.contains(alias.as_str()));
             let actual = seen
                 .instances
                 .iter()

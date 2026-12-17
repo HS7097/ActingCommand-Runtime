@@ -6632,3 +6632,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_rl1b::gr2s_r4_check_configs_preview_gives_one_problem_naming_no_game_for_a_refusal_as_a_whole",
 ]
 incident = ["#515 CATALOG-LOUD"]
+
+# Workflow #515 CATALOG-PREFLIGHT (the coordinator's work order of 12-17, items 1 and 5; contracts/standard-pack-schedule.md, "A composition refused as a whole"; contracts/runtime-interface.md, the dry run of ApplyInstanceChange; contracts/install-cli.md, "The rollback gate", part 4), composer mode on gate_513_b1_1b's fixtures with a manual clock: game A of 513 pools composed on instance A, one generation active; the dry run of a file that adds instance C to game A (its policy facts' game and server) composes A and C, 1026 pools, and is Denied instance_change_refused (candidate_invalid, alias C) caused by policy_catalog_compile_failed naming no game (count 2) caused by limit_exceeded (count 1026, limit_count 1024), nothing recorded (the ledger's head) or changed (C not registered, no pause of C, the active generation the one before); with 512 pools per instance (1024, the bound itself) the same dry run is answered completed, its change C added, nothing recorded or changed (1); a composed generation active and the host closed, check-config's preview of the start's catalog plan reads it as written, and with its task document's file one byte past the catalog's bound refuses catalog_file_too_large (2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::catalog_preflight::catalog_preflight_1_a_dry_run_whose_instance_the_workbench_could_not_compose_is_refused",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::catalog_preflight::catalog_preflight_2_a_preview_refuses_an_active_generation_past_its_bound",
+]
+incident = ["#515 CATALOG-PREFLIGHT"]

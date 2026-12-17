@@ -52,6 +52,34 @@ pub(crate) struct Candidate {
     pub(crate) sha256: String,
     /// The live configuration's SHA-256.
     pub(crate) live_sha256: String,
+    /// Workflow #515 CATALOG-PREFLIGHT: the composition of the scheduler workbench's rules
+    /// check-config found refused as a whole for the file ([`refused_as_a_whole`]), which the
+    /// commit refuses before its hold when a Runtime runs (`crate::rescue`); `None` when it found
+    /// none.
+    pub(crate) refused_whole: Option<Outcome>,
+}
+
+/// Workflow #515 CATALOG-PREFLIGHT (`contracts/install-cli.md`, the composites;
+/// `contracts/standard-pack-schedule.md`, "A composition refused as a whole"): what check-config's
+/// report (`report`, whole: no bound of the outcome cuts it) says of
+/// the composition the scheduler workbench of a Runtime started from the checked file makes: in
+/// composer mode (`standard_pack_schedule.composer_mode`), the first of its problems that names no
+/// game, the composition refused as a whole (`policy_catalog_compile_failed` caused by the
+/// compiler's diagnostic with what the composition holds and the bound), as check-config gives it
+/// (a problem that cannot be read as an outcome is check-config's whole answer `received`, so a
+/// refusal is never lost). `None` otherwise: a problem of a game's own file names its game and
+/// refuses nothing here, and catalog mode composes nothing.
+fn refused_as_a_whole(report: &Value, received: &Outcome) -> Option<Outcome> {
+    let schedule = report.get("standard_pack_schedule")?;
+    if schedule.get("composer_mode").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let problem = schedule
+        .get("problems")?
+        .as_array()?
+        .iter()
+        .find(|problem| problem.pointer("/values/game").is_none())?;
+    Some(serde_json::from_value::<Outcome>(problem.clone()).unwrap_or_else(|_| received.clone()))
 }
 
 /// Reads and checks `file` for the command `command`: `--sha`, when given, its SHA-256; the live
@@ -113,10 +141,12 @@ pub(crate) fn candidate(
                 .joined(CauseRelation::CausedBy, checked.received),
         );
     }
+    let refused_whole = refused_as_a_whole(&checked.report, &checked.received);
     Ok(Candidate {
         path,
         sha256,
         live_sha256,
+        refused_whole,
     })
 }
 

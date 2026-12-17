@@ -1561,7 +1561,19 @@ nothing.
   removed again), which reads and composes nothing; either writes the line `actingd standard_packs
   composed_again catalog_hash=<hash> activated=<true|false> count=<n>` (`activated=false` when the
   check activated nothing, the active generation being that composition) and forgets the refusal,
-  so the same refusal met again is recorded and logged again.
+  so the same refusal met again is recorded and logged again. Workflow #515 CATALOG-PREFLIGHT:
+  before a change that would meet it, not after. The dry run of `ApplyInstanceChange` of an
+  instance added composes the game roots as they are, with that instance bound (its game and
+  server as the candidate's `policy.facts.instances` row gives them) beside the instances bound
+  now, as the offline readers compose (a game whose own file is refused left out); refused as a
+  whole, the dry run is refused `instance_change_refused` (`candidate_invalid`, `alias` the
+  instance) caused by that `policy_catalog_compile_failed`, nothing recorded, so the Lab's rescue
+  module refuses the command `config_refused_by_target` before anything is held or swapped; the
+  apply after a dry run that passed does not compose again. A file put in place with a restart
+  (`config replace`, `config restore`, and the restart path of `instance add` and `instance
+  device`) is refused alike by the rescue module when check-config reports its own composition
+  refused as a whole ([install-cli.md](install-cli.md)); check-config itself keeps it a note and
+  passes. An instance removed is not composed first.
 - **Static pool readings.** Under a composed generation a `policy.resources.pools` reading for a
   pool no composed game declares is left out of the evaluation and recorded once as
   `policy_pool_reading_unused` (`pool_id`), so it never stops the other instances.

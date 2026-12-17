@@ -1787,6 +1787,19 @@ fn commit(
         crate::install::launch::refuse_running(context.host, paths, &loaded.state_root, command)?;
     }
     let begun = if live {
+        // Workflow #515 CATALOG-PREFLIGHT (`contracts/install-cli.md`, the composites;
+        // `contracts/standard-pack-schedule.md`, "A composition refused as a whole"): a file
+        // whose composition of the scheduler workbench's rules check-config found
+        // refused as a whole would start a Runtime that keeps the rules it has and never takes the
+        // file's: refused `config_refused_by_target`, that refusal its cause, before anything is
+        // held, paused, closed, swapped or journalled. Only the file's own composition is judged,
+        // so a file that composes passes whatever the running Runtime's composition is.
+        if let Some(refused) = &candidate.refused_whole {
+            let refusal = install::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                .path(&candidate.path)
+                .joined(CauseRelation::CausedBy, refused.clone());
+            return Ok(composite_exit(context, steps, refusal, Map::new()));
+        }
         // #503 INST-DISK: this path stops the Runtime and starts it again, so the state disk is held
         // to the soft line first: a refusal holds, pauses, closes, swaps and journals nothing.
         if let Err(refusal) = crate::install::state_disk::refuse_low(
