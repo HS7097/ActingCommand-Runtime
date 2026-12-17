@@ -923,4 +923,56 @@ mod tests {
             );
         }
     }
+
+    /// Workflow #522 S4d (`ledger` revision 17's member, no record shape added): a `point` whose
+    /// click declares its own anchor is recorded as the one-pixel region at its point, carrying the
+    /// anchor, and converts in that anchor's zones, as the host's exit sent it; the same point
+    /// recorded without a region, as a click that declares none is, converts by its own zones. The
+    /// record of S4c's test above (the factor 1734 on 2400x1080, its anchors on the screen, rooms of
+    /// 104 across and -97 down): the point (1254, 310) under `top` was sent at (2265, 538) (1306 ·
+    /// 1.734 = 2264.6 and 310 · 1.734 = 537.5), without the region at (2355, 453) (its own zones, the
+    /// last third across and the middle down: 1358 · 1.734 = 2354.8 and 261 · 1.734 = 452.6). Each
+    /// pairs with its own record and not with the other's.
+    #[test]
+    fn s4d_a_point_recorded_as_its_anchored_pixel_pairs_in_its_anchors_zones() {
+        let device = Some(extent(2400, 1080));
+        let record = recorded(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 867,
+            scale_den: 500,
+            scale_width: 1384,
+            scale_height: 623,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        });
+        let asked = tap(1254, 310);
+        let pixel = sampling(&[(1254, 310, 1, 1)])
+            .with_display_anchor(Some(actingcommand_contract::DisplayAnchor::Top));
+        assert_eq!(
+            input_as_sent(&asked, Some(&pixel), device, Some(&record)),
+            SentInput::Converted(tap(2265, 538))
+        );
+        assert_eq!(
+            input_as_sent(&asked, None, device, Some(&record)),
+            SentInput::Converted(tap(2355, 453))
+        );
+        for (sent, recorded_pixel, pairs) in [
+            (tap(2265, 538), true, true),
+            (tap(2355, 453), true, false),
+            (tap(2355, 453), false, true),
+            (tap(2265, 538), false, false),
+        ] {
+            let sampling = recorded_pixel.then_some(&pixel);
+            assert_eq!(
+                sent_as_recorded(&sent, &asked, sampling, device, Some(&record)),
+                pairs,
+                "{sent:?} recorded as its pixel {recorded_pixel}"
+            );
+        }
+    }
 }

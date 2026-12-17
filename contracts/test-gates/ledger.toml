@@ -1123,3 +1123,11 @@ tests = [
     "actingcommand-ledger-forensics::lib::export_tests::diag_evict_a_store_diagnostic_removed_after_the_open_is_missing_not_an_export_failure",
 ]
 incident = ["DIAG-EVICT"]
+
+# Workflow #522 S4d (contracts/display-adapter.md section 10, "An operation's own anchor"; ledger 17's member, no record shape added): a point whose click declares its own anchor, recorded as the one-pixel region at its point carrying the anchor, converts in that anchor's zones as the host's exit sent it, (2265, 538) under top on 2400x1080 by 1734 with its anchors on the screen, and the same point recorded without a region by its own zones, (2355, 453); each pairs with its own record and not with the other's (1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::s4d_a_point_recorded_as_its_anchored_pixel_pairs_in_its_anchors_zones",
+]
+incident = ["#522 S4d"]

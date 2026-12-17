@@ -3627,3 +3627,11 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_named_tap::named_tap_a1_the_list_defaults_to_empty_and_never_names_an_instances_own_application",
 ]
 incident = ["#515 NAMED-TAP"]
+
+# Workflow #522 S4d (contracts/component-interfaces.md, the package row 51; contracts/resource-verify.md, "The package revision"): standard-pack build's revision table counts an input's own display_anchor in a click (a task operation's, a navigation edge's, a page operation's, a control point's) and a task file's click_display_anchor, whatever they hold, as package 51, in a pack of either mode, and the same rows without them as 3, a box's own display_anchor keeping 49; this build's range [3, 51] holds 51 and one that ends at 50 does not (1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_522_s4d::s4d_an_inputs_own_anchor_needs_revision_51_and_a_pack_without_it_keeps_its_revision",
+]
+incident = ["#522 S4d"]

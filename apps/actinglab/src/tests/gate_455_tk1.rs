@@ -46,7 +46,7 @@ fn own_package_range() -> [u64; 2] {
 }
 
 /// Ruling 1: a pack whose variable writes `given_by` needs 26, whatever the member holds; the same
-/// pack without the member needs 14, as before. This build's range is [3, 50] (Workflow #503
+/// pack without the member needs 14, as before. This build's range is [3, 51] (Workflow #503
 /// LIST-A raised it from this slice's [3, 26] to [3, 27], Workflow #455 RR1, register §1.535, to
 /// [3, 28], Workflow #503 LIST-B, register §1.536, to [3, 29], Workflow #503 LIST-C, register
 /// §1.541, to [3, 30], Workflow #503 LIST-D, register §1.544, to [3, 31], Workflow #455 RR4a,
@@ -57,8 +57,8 @@ fn own_package_range() -> [u64; 2] {
 /// #479 APP-SYS and PERSON to [3, 41], the drag within a sought page and OCR-BAND to [3, 42],
 /// LINEAR-IDENTITY to [3, 43], MAINT-HOLD to [3, 44], LINEAR-AGAIN to [3, 45], READ-LOUD to
 /// [3, 46], Workflow #501 S3 to [3, 47], an OCR region between two templates to [3, 48], Workflow
-/// #522 S4b to [3, 49], Workflow #463 SELECT-STAY to [3, 50]) and holds both; an installer of
-/// [3, 25] refuses the zip of 26 at its edge and places the zip of 14.
+/// #522 S4b to [3, 49], Workflow #463 SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51]) and
+/// holds both; an installer of [3, 25] refuses the zip of 26 at its edge and places the zip of 14.
 #[test]
 fn tk1_a_variable_a_rule_gives_needs_package_26_and_an_earlier_installer_refuses_it() {
     let choice = |given_by: Option<Value>| {
@@ -84,7 +84,7 @@ fn tk1_a_variable_a_rule_gives_needs_package_26_and_an_earlier_installer_refuses
     assert_eq!(revision_of(&choice(None)), VARIABLES_PACKAGE_REVISION);
 
     let own = own_package_range();
-    assert_eq!(own, [3, 50]);
+    assert_eq!(own, [3, 51]);
     let earlier = [3, GIVEN_BY_PACKAGE_REVISION - 1];
     let rule_given = [GIVEN_BY_PACKAGE_REVISION, GIVEN_BY_PACKAGE_REVISION];
     let person_s = [VARIABLES_PACKAGE_REVISION, VARIABLES_PACKAGE_REVISION];

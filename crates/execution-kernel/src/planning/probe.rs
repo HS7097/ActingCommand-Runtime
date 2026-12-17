@@ -1483,6 +1483,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "fixture/other_anchor".to_string(),
@@ -1492,6 +1493,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::ClickOnly(ClickOnlyTarget {
                     id: "fixture/click".to_string(),

@@ -795,6 +795,10 @@ mod gate_392_rev22;
 // Workflow #522 S4c fix round 1: through the host's entries, a run whose click follows an anchored
 // target and does not fit ends naming it, and the Lab projects and presses with each target's anchor.
 mod gate_522_s4c;
+// Workflow #522 S4d: through the host's entries, a run sends each input in the anchor its own click
+// declares and the task evidence pairs it, a box that does not fit ends the run naming its
+// operation, and the Lab projects and presses declared boxes and a target's click with their own.
+mod gate_522_s4d;
 // Workflow #522 S5: on an instance that declares a device model, the Lab's requests the Runtime
 // serves take the insets a run's frame takes, frame by frame.
 mod gate_522_s5;

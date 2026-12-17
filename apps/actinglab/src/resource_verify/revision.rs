@@ -147,6 +147,11 @@
 //!   select step that no row of [`ROWS`] can tell apart, so read on its own
 //!   ([`select_stays_on_its_page`]); a select step that leads to another page, and a page-graph
 //!   pack's, keep their revision.
+//! - **An input's own display anchor**, 51 (Workflow #522 S4d): the member `display_anchor` of a
+//!   click (a task operation's, a navigation edge's, a page operation's or a control point's), and
+//!   the member `click_display_anchor` anywhere in a task file (a recognition target's), whatever
+//!   they hold, in a pack of either mode, two rows of [`ROWS`]; a pack without them keeps its
+//!   revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -307,6 +312,10 @@ const BETWEEN_TEMPLATES_REVISION: u64 = 48;
 /// Revision 49: a box's display anchor (Workflow #522 S4b), the member `display_anchor` of a
 /// recognition target of a task file or of its colour check (a row of [`ROWS`]).
 const DISPLAY_ANCHOR_REVISION: u64 = 49;
+/// Revision 51: an input's own display anchor (Workflow #522 S4d), the member `display_anchor` of a
+/// click (an operation's, a navigation edge's, a page operation's or a control point's) and the
+/// member `click_display_anchor` of a recognition target of a task file (two rows of [`ROWS`]).
+const INPUT_ANCHOR_REVISION: u64 = 51;
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
 /// and the members it reads: an operation's `expect_after`, its `expect_identity` and that one's
 /// `choice_of` (beside [`OPERATIONS`], [`SELECT`] and [`OPERATION_ID`]).
@@ -458,10 +467,11 @@ const fn when(
 /// #482 K1-S1) 38, and (Workflow #482 K1-L and 6b, and K1-S2) 39, and (#479 PERSON) 41, and (the
 /// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
 /// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and
-/// (Workflow #522 S4b) 49, and the register sections they cite, and the B train's sections, put
-/// into a revision: each with its file, its place, what it holds, its condition and its revision
-/// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
-const ROWS: [Row; 80] = [
+/// (Workflow #522 S4b) 49, and (Workflow #522 S4d) 51, and the register sections they cite, and
+/// the B train's sections, put into a revision: each with its file, its place, what it holds, its
+/// condition and its revision (`contracts/resource-verify.md`, "The `package` revision", lists them
+/// with their sources).
+const ROWS: [Row; 82] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -997,6 +1007,24 @@ const ROWS: [Row; 80] = [
         "display_anchor",
         Place::Anywhere,
         DISPLAY_ANCHOR_REVISION,
+    ),
+    // 51, Workflow #522 S4d (contracts/resource-declarations.md, "A box's display anchor"): an
+    // input's own display anchor, the member `display_anchor` of a `click` (a task operation's, a
+    // navigation edge's, a page operation's or a control point's) and the member
+    // `click_display_anchor` wherever it stands in a task file (an `ocr_targets[]` entry's),
+    // whatever they hold (`null` too), in a pack of either mode: every Runtime before it refuses
+    // each name at its declaration gate (`UnknownField` at the member).
+    row(
+        CLICKS,
+        "display_anchor",
+        Place::Under("click"),
+        INPUT_ANCHOR_REVISION,
+    ),
+    row(
+        TASK,
+        "click_display_anchor",
+        Place::Anywhere,
+        INPUT_ANCHOR_REVISION,
     ),
 ];
 

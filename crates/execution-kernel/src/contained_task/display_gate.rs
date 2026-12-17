@@ -635,6 +635,34 @@ pub(super) fn base_click_box_anchored(
     })
 }
 
+/// Workflow #522 S4d (`contracts/display-adapter.md` section 10, "An operation's own anchor"): a box
+/// of a click's own (`rect`, a long press's box, a drag's end, a vertical-brake drag's press or
+/// corner, a point as the one-pixel box there), a base box, on a frame under `map`, its click
+/// declaring `anchor` (`display_anchor`). Under a translation it must lie wholly inside the scale
+/// frame where the anchor places it (`DisplayMap::map_input_box` with the anchor, the host's strict
+/// placement), else `display_map_unresolved` (`outside_frame`) at stage `display_input_map`, before
+/// anything is drawn or recorded. Without an anchor, and under every other map, nothing is checked.
+pub(super) fn own_box_fits(
+    map: &DisplayMap,
+    rect: ClickRect,
+    anchor: Option<DisplayAnchor>,
+) -> Result<(), ContainedTaskError> {
+    let Some(anchor) = translated_anchor(map, anchor) else {
+        return Ok(());
+    };
+    map.map_input_box(
+        Rect::new(
+            i64::from(rect.x),
+            i64::from(rect.y),
+            i64::from(rect.width),
+            i64::from(rect.height),
+        ),
+        Some(anchor),
+    )
+    .map_err(refused)?;
+    Ok(())
+}
+
 /// Workflow #522 S4c: the display adapter's anchor of `anchor` when `map` is a translation, the one
 /// map an anchor moves anything on; `None` under every other map and without one, so that there the
 /// input and its record are as before, byte for byte.
