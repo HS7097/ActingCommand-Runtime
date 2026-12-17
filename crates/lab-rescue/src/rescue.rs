@@ -1792,12 +1792,13 @@ fn commit(
         // whose composition of the scheduler workbench's rules check-config found
         // refused as a whole would start a Runtime that keeps the rules it has and never takes the
         // file's: refused `config_refused_by_target`, that refusal its cause, before anything is
-        // held, paused, closed, swapped or journalled. Only the file's own composition is judged,
-        // so a file that composes passes whatever the running Runtime's composition is.
-        if let Some(refused) = &candidate.refused_whole {
-            let refusal = install::refusal(command, InstallRefusal::ConfigRefusedByTarget)
-                .path(&candidate.path)
-                .joined(CauseRelation::CausedBy, refused.clone());
+        // held, paused, closed, swapped or journalled. A file that composes passes whatever the
+        // running Runtime's composition is; fix round 1 (the coordinator's ruling): so does one
+        // refused as a whole while the live file's composition is refused too and the file binds
+        // no instance more (`config_swap::whole_refusal`).
+        if let Some(refusal) =
+            config_swap::whole_refusal(context.host, paths, loaded, &candidate, command)
+        {
             return Ok(composite_exit(context, steps, refusal, Map::new()));
         }
         // #503 INST-DISK: this path stops the Runtime and starts it again, so the state disk is held

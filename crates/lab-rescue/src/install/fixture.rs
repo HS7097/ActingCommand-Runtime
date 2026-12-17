@@ -384,6 +384,11 @@ pub(super) struct Programs {
     /// members of their names in the `report` of that build's check-config when it passes, after
     /// `check_config_report`'s (none by default).
     pub(super) check_config_report_of: RefCell<BTreeMap<String, Value>>,
+    /// Workflow #515 CATALOG-PREFLIGHT fix round 1: by the file name of the configuration
+    /// `--config` names (`actingd.config.json`: a root's live file), an object whose members
+    /// replace the members of their names in the `report` of a check-config of that file when it
+    /// passes, after `check_config_report_of`'s (none by default).
+    pub(super) check_config_report_for: RefCell<BTreeMap<String, Value>>,
     /// Workflow #479 INST-H fix round 1: by instruction key, the code a check-config given
     /// `--instructions <file>` answers for that key's row when the file holds one, as the real one
     /// answers an instruction a start would not restore (none by default); and each file it was
@@ -466,6 +471,7 @@ impl FakeHost {
                 check_config_causes_total: Cell::new(None),
                 check_config_report: RefCell::new(BTreeMap::new()),
                 check_config_report_of: RefCell::new(BTreeMap::new()),
+                check_config_report_for: RefCell::new(BTreeMap::new()),
                 instruction_drops: RefCell::new(BTreeMap::new()),
                 instruction_files: RefCell::new(Vec::new()),
                 instructions_refusal: RefCell::new(None),
@@ -756,6 +762,25 @@ impl Host for FakeHost {
                     }
                     if let Some(Value::Object(members)) =
                         self.programs.check_config_report_of.borrow().get(&build)
+                    {
+                        for (name, member) in members {
+                            report[name.as_str()] = member.clone();
+                        }
+                    }
+                    // Workflow #515 CATALOG-PREFLIGHT fix round 1: the members the test set for
+                    // the file `--config` names.
+                    let config_name = words
+                        .iter()
+                        .position(|word| word == "--config")
+                        .and_then(|at| words.get(at + 1))
+                        .and_then(|file| Path::new(file).file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if let Some(Value::Object(members)) = self
+                        .programs
+                        .check_config_report_for
+                        .borrow()
+                        .get(&config_name)
                     {
                         for (name, member) in members {
                             report[name.as_str()] = member.clone();

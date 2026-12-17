@@ -877,7 +877,7 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
-| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) but of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row) | yes |
+| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
 | `no_dispatch` | no dispatch admitted on a held instance since the start (report; else no lease on one) | yes |
 | `new_keys` | each key the update adds `default`, or `explicit` where the file names it (`config.parameters.*` sources) | yes |
@@ -1783,16 +1783,28 @@ The rescue face:
   Workflow #515 CATALOG-PREFLIGHT ("A composition refused as a whole" of
   [standard-pack-schedule.md](standard-pack-schedule.md)): with a Runtime running, a file whose
   check-config report gives the composition of the scheduler workbench's rules refused as a whole
-  (`standard_pack_schedule` in composer mode, a problem naming no game) ends `config replace`,
-  `config restore` and the restart path of `instance add` and `instance device`
-  `config_refused_by_target`, that problem its cause (`policy_catalog_compile_failed`, `count` the
-  instances composed, caused by the compiler's diagnostic with `actual_bytes` and `limit_bytes`,
-  or `count` and `limit_count`), before anything is held, paused, closed, swapped or journalled: a
-  Runtime started from it would keep the rules it has and never take the file's. Only the file's
-  own composition is judged, so a file that composes goes through whatever the running Runtime's
-  composition is (the way to mend one refused as a whole), and a problem of a game's own file
-  refuses nothing here (check-config keeps it a note, and a start keeps that game's last good
-  rules). Check-config itself still passes such a file;
+  (`standard_pack_schedule` in composer mode, a problem `policy_catalog_compile_failed` naming no
+  game) and that makes the composition worse ends `config replace`, `config restore` and the
+  restart path of `instance add` and `instance device` `config_refused_by_target` naming the file,
+  that problem its cause (`count` the instances composed, caused by the compiler's diagnostic with
+  `actual_bytes` and `limit_bytes`, or `count` and `limit_count`), before anything is held,
+  paused, closed, swapped or journalled: a Runtime started from it would keep the rules it has and
+  never take the file's. Fix round 1 (the coordinator's ruling): only such a file has the live
+  file judged, by the live build's check-config (`--install-root`) read the same way, and it makes
+  the composition worse when the live file's composition is not refused as a whole, or when it
+  binds an instance the live file does not (an alias its `policy.facts.instances` rows name, by
+  `instance_id`, that no row of the live file names). So while the running composition is refused
+  as a whole already, a file that binds no instance more goes through (an instance removed or
+  moved to another device, a parameter changed, the same file put back: none makes it worse, and
+  some mend it), and one that adds an instance is still refused. A live file check-config does
+  not answer for, or refuses, counts as one whose composition is not refused, so the file is
+  refused, check-config's failure a `note` of the refusal naming the live file
+  (`check_config_unanswered`, or `config_refused_by_target` caused by check-config's refusal); a
+  file whose rows cannot be read again counts as one that binds more, the read's failure a
+  `note`. A file that composes goes through whatever the running Runtime's composition is (the
+  way to mend one refused as a whole), and a problem of a game's own file refuses nothing here
+  (check-config keeps it a note, and a start keeps that game's last good rules). Check-config
+  itself still passes such a file;
   with no Runtime answering both swap the file
   alone, and (Workflow #453 S3, since 0.12.60; register §1.365) only after the stopped rule,
   under the writer lock and before the operation opens: an `actingcommand-actingd.exe` under the

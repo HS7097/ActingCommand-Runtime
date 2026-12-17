@@ -35,10 +35,12 @@ use super::programs::{self, Deadline};
 use super::state::{KindLocation, OperationKind, Paths};
 use super::update::SwapIntent;
 use crate::codes::{InstallLocation, InstallRefusal};
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, FileState, IoOp, Outcome, Record};
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_config::ConfigCode;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The configuration file of a single-location root.
@@ -54,8 +56,8 @@ pub(crate) struct Candidate {
     pub(crate) live_sha256: String,
     /// Workflow #515 CATALOG-PREFLIGHT: the composition of the scheduler workbench's rules
     /// check-config found refused as a whole for the file ([`refused_as_a_whole`]), which the
-    /// commit refuses before its hold when a Runtime runs (`crate::rescue`); `None` when it found
-    /// none.
+    /// commit refuses before its hold when a Runtime runs and the file makes the composition worse
+    /// ([`whole_refusal`], `crate::rescue`); `None` when it found none.
     pub(crate) refused_whole: Option<Outcome>,
 }
 
@@ -63,12 +65,13 @@ pub(crate) struct Candidate {
 /// `contracts/standard-pack-schedule.md`, "A composition refused as a whole"): what check-config's
 /// report (`report`, whole: no bound of the outcome cuts it) says of
 /// the composition the scheduler workbench of a Runtime started from the checked file makes: in
-/// composer mode (`standard_pack_schedule.composer_mode`), the first of its problems that names no
-/// game, the composition refused as a whole (`policy_catalog_compile_failed` caused by the
-/// compiler's diagnostic with what the composition holds and the bound), as check-config gives it
-/// (a problem that cannot be read as an outcome is check-config's whole answer `received`, so a
-/// refusal is never lost). `None` otherwise: a problem of a game's own file names its game and
-/// refuses nothing here, and catalog mode composes nothing.
+/// composer mode (`standard_pack_schedule.composer_mode`), the first of its problems that is
+/// `policy_catalog_compile_failed` naming no game, the composition refused as a whole (caused by
+/// the compiler's diagnostic with what the composition holds and the bound), as check-config gives
+/// it (fix round 1: that code by name, so no other problem naming no game is read as one; a problem
+/// that cannot be read as an outcome is check-config's whole answer `received`, so a refusal is
+/// never lost). `None` otherwise: a problem of a game's own file names its game and refuses nothing
+/// here, and catalog mode composes nothing.
 fn refused_as_a_whole(report: &Value, received: &Outcome) -> Option<Outcome> {
     let schedule = report.get("standard_pack_schedule")?;
     if schedule.get("composer_mode").and_then(Value::as_bool) != Some(true) {
@@ -78,8 +81,92 @@ fn refused_as_a_whole(report: &Value, received: &Outcome) -> Option<Outcome> {
         .get("problems")?
         .as_array()?
         .iter()
-        .find(|problem| problem.pointer("/values/game").is_none())?;
+        .find(|problem| {
+            problem.get("code").and_then(Value::as_str)
+                == Some(SharedCode::PolicyCatalogCompileFailed.as_str())
+                && problem.pointer("/values/game").is_none()
+        })?;
     Some(serde_json::from_value::<Outcome>(problem.clone()).unwrap_or_else(|_| received.clone()))
+}
+
+/// Workflow #515 CATALOG-PREFLIGHT fix round 1 (the coordinator's ruling on the review of the
+/// first round; `contracts/install-cli.md`, the composites): the refusal of a commit that puts
+/// `candidate` in place with a Runtime running, when check-config found its composition refused as
+/// a whole ([`Candidate::refused_whole`]) and the change makes the composition worse: the live
+/// configuration's composition is not refused as a whole, or `candidate` binds to the composition
+/// an instance the live configuration does not ([`binds_more`]). Only then is the live file
+/// judged, by the live build's check-config (`--install-root <root>`) read by
+/// [`refused_as_a_whole`]; a check-config that does not answer for it, or refuses it, counts as a
+/// live composition not refused, its failure a `note` of the refusal (`check_config_unanswered`,
+/// or `config_refused_by_target` caused by check-config's refusal, each naming the live file).
+/// The refusal: `config_refused_by_target` of `command` naming the candidate, caused by its
+/// refusal as a whole. `None`: no refusal as a whole, or one the live composition has too while
+/// the candidate binds no instance more (an instance removed or moved to another device, a
+/// parameter changed, the same file put back: none makes the composition worse, and some mend it).
+pub(crate) fn whole_refusal(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    candidate: &Candidate,
+    command: InstallLocation,
+) -> Option<Outcome> {
+    let refused = candidate.refused_whole.as_ref()?;
+    let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+        .path(&candidate.path)
+        .joined(CauseRelation::CausedBy, refused.clone());
+    let live = paths.config();
+    let checked = match programs::check_config(
+        host,
+        &paths.root.join(Half::Runtime.dir()),
+        &live,
+        Some(&paths.root),
+        Deadline::check_config(&loaded.settings),
+    ) {
+        Ok(checked) if checked.passed() => checked,
+        Ok(checked) => {
+            let unread = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                .path(&live)
+                .joined(CauseRelation::CausedBy, checked.received);
+            return Some(refusal.joined(CauseRelation::Note, unread));
+        }
+        Err(failure) => {
+            let unanswered = failure
+                .onto(super::refusal(command, InstallRefusal::CheckConfigUnanswered).path(&live));
+            return Some(refusal.joined(CauseRelation::Note, unanswered));
+        }
+    };
+    if refused_as_a_whole(&checked.report, &checked.received).is_none() {
+        return Some(refusal);
+    }
+    match binds_more(&candidate.path, &loaded.config) {
+        Ok(false) => None,
+        Ok(true) => Some(refusal),
+        Err(unread) => Some(refusal.joined(CauseRelation::Note, unread)),
+    }
+}
+
+/// Workflow #515 CATALOG-PREFLIGHT fix round 1: whether the configuration file at `path` binds to
+/// the composition an instance `live` (the live configuration's document) does not: an alias of
+/// its `policy.facts.instances` rows (each row's `instance_id`) that no row of `live` names. A file
+/// that cannot be read again is the read's failure.
+fn binds_more(path: &Path, live: &Value) -> Result<bool, Outcome> {
+    let document = files::read_json::<Value>(path)?;
+    let live = bound_aliases(live);
+    Ok(bound_aliases(&document)
+        .iter()
+        .any(|alias| !live.contains(alias)))
+}
+
+/// The instance aliases `config` binds to the composition: the `instance_id` of each row of its
+/// `policy.facts.instances`.
+fn bound_aliases(config: &Value) -> BTreeSet<&str> {
+    config
+        .pointer("/policy/facts/instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("instance_id").and_then(Value::as_str))
+        .collect()
 }
 
 /// Reads and checks `file` for the command `command`: `--sha`, when given, its SHA-256; the live
