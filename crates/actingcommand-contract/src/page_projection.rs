@@ -687,6 +687,13 @@ pub enum ElementResolution {
         passed: bool,
         geometry: Option<Geometry>,
     },
+    /// Workflow #522 S4c fix round 1 (`contracts/display-adapter.md` section 11): a passed target
+    /// whose declared `click`, placed with the anchor the target declares, does not lie wholly
+    /// inside the frame. Listed as a passed target whose geometry falls outside the frame is:
+    /// recognised, not actionable, `invalid_frame_geometry`; nothing else of the projection changes.
+    TargetOutsideFrame {
+        target_id: String,
+    },
     NotEvaluated {
         target_id: String,
         reason: NotEvaluatedReason,
@@ -1070,6 +1077,13 @@ fn project_observation_in(
                     if passed && !control { geometry } else { None },
                 )
             }
+            ElementResolution::TargetOutsideFrame { target_id } => (
+                !control,
+                Some(target_id),
+                "target_evaluation",
+                Some(PageProjectionCode::InvalidFrameGeometry),
+                None,
+            ),
             ElementResolution::NotEvaluated { target_id, reason } => (
                 false,
                 Some(target_id),

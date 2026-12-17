@@ -738,6 +738,20 @@ impl ContainedTaskError {
         self.with_values(outcome)
     }
 
+    /// Workflow #522 S4c fix round 1: the failure whose outcome also names the recognition target
+    /// `target_id` (`target_id`), when the key table takes the name as an id; its code, detail and
+    /// every other mark and value unchanged.
+    fn naming_target(self, target_id: &str) -> Self {
+        if !actingcommand_contract::outcome::key_text_fits(
+            actingcommand_contract::outcome::KeyKind::Id,
+            target_id,
+        ) {
+            return self;
+        }
+        let outcome = self.outcome().target_id(target_id);
+        self.with_values(outcome)
+    }
+
     /// Workflow #386 SR-1: whether the kernel attached the values the code declares.
     pub fn has_values(&self) -> bool {
         self.values.is_some()
@@ -13727,8 +13741,9 @@ impl TaskClick {
     /// found of such a target goes back to the base in the anchor's zones alone
     /// (`display_gate::base_click_box_anchored`: never `between_zones`, `outside_frame` at
     /// `display_input_map` unless it lies wholly inside the scale frame where the anchor places
-    /// it), and every sampling region of the input carries the anchor (`display_anchor`, ledger
-    /// revision 17), so that the host sends it and the task evidence pairs it in those zones; a
+    /// it; fix round 1: that refusal names the target, `target_id`), and every sampling region of
+    /// the input carries the anchor (`display_anchor`, ledger revision 17), so that the host sends
+    /// it and the task evidence pairs it in those zones; a
     /// `target_center` tap is the base box's centre, drawn as the one-pixel box there so that its
     /// region carries the anchor (a seedless draw records no evidence and sends it by its own
     /// zone). Without an anchor, and under every map but a translation, as before, byte for byte.
@@ -13891,7 +13906,16 @@ impl TaskClick {
                 }
                 if let Some(map) = map {
                     // Workflow #522 S4c: in the anchor's zones alone when the target declares one.
-                    rect = display_gate::base_click_box_anchored(map, rect, anchor)?;
+                    // Fix round 1: a refusal of such a box names the target (`target_id`).
+                    rect = display_gate::base_click_box_anchored(map, rect, anchor).map_err(
+                        |refused| {
+                            if anchor.is_some() {
+                                refused.naming_target(&target.id)
+                            } else {
+                                refused
+                            }
+                        },
+                    )?;
                 }
                 rect.validate(resolution)?;
                 match (self.kind == "target_center", map, anchor) {

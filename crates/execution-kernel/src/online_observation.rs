@@ -1273,15 +1273,28 @@ impl PreparedPageObservation {
                                 let geometry = match input {
                                     DriveSemanticInput::TargetOffset { offset, .. } => {
                                         offset_target_geometry(value, *offset)
+                                            .map(TargetGeometry::Resolved)
                                     }
                                     _ => target_geometry(value, evaluator, translation.as_ref()),
-                                };
-                                ElementResolution::Target {
-                                    target_id: target_id.clone(),
-                                    passed: value.passed,
-                                    geometry: geometry.map_err(|error| {
-                                        error.with_ppocr_diagnostics(ppocr_diagnostics.clone())
-                                    })?,
+                                }
+                                .map_err(|error| {
+                                    error.with_ppocr_diagnostics(ppocr_diagnostics.clone())
+                                })?;
+                                match geometry {
+                                    TargetGeometry::Resolved(geometry) => {
+                                        ElementResolution::Target {
+                                            target_id: target_id.clone(),
+                                            passed: value.passed,
+                                            geometry,
+                                        }
+                                    }
+                                    // Workflow #522 S4c fix round 1: a declared click its anchor
+                                    // does not fit leaves this element alone not actionable.
+                                    TargetGeometry::OutsideFrame => {
+                                        ElementResolution::TargetOutsideFrame {
+                                            target_id: target_id.clone(),
+                                        }
+                                    }
                                 }
                             }
                             [_, _, ..] => ElementResolution::Ambiguous {
@@ -1471,8 +1484,9 @@ impl PreparedPageObservation {
 /// translation the geometry itself, in base pixels as before. A box the map refuses is
 /// `display_map_unresolved` with its values. Workflow #522 S4c: a target's `click` whose target
 /// declares its anchor (`anchor`) moves whole with that anchor, placed strictly as an input box
-/// with one is (`DisplayMap::map_input_box`): a box not wholly inside the scale frame is
-/// `display_map_unresolved` (`outside_frame`) at `display_input_map`, as the press would be.
+/// with one is (`DisplayMap::map_input_box`). Fix round 1: such a click that is not wholly inside
+/// the scale frame never gets here ([`target_geometry`] leaves its element alone not actionable);
+/// any other refusal of it is `display_map_unresolved` with its values, as before.
 fn placed_geometry(
     geometry: Geometry,
     translation: Option<&DisplayMap>,
@@ -1811,17 +1825,30 @@ fn offset_target_geometry(
     .map(Some)
 }
 
+/// Workflow #522 S4c fix round 1: an element's geometry from the target it follows
+/// ([`target_geometry`], [`offset_target_geometry`]).
+enum TargetGeometry {
+    /// The box and its point, or none (a target that did not pass, or that gives no box).
+    Resolved(Option<Geometry>),
+    /// The target's declared `click`, placed with the anchor the target declares, does not lie
+    /// wholly inside the scale frame (`outside_frame`): this element alone is not actionable.
+    OutsideFrame,
+}
+
 /// A passed target's box on this frame and the point at its centre: the box its template matched,
 /// as found (Workflow #392 DA-2b-C1: on a translation's scale frame, in its pixels); else the
 /// target's declared `click`, in base pixels, placed on a translation's scale frame as a declared
 /// box is ([`placed_geometry`]). A target that did not pass, or declares no click, gives none.
+/// Workflow #522 S4c fix round 1: a declared click whose target declares its anchor and which that
+/// anchor does not place wholly inside the scale frame is [`TargetGeometry::OutsideFrame`], not a
+/// refusal of the whole observation: a run never presses that box.
 fn target_geometry(
     value: &TargetEvaluation,
     evaluator: &RecognitionEvaluator,
     translation: Option<&DisplayMap>,
-) -> Result<Option<Geometry>, OnlineObservationError> {
+) -> Result<TargetGeometry, OnlineObservationError> {
     if !value.passed {
-        return Ok(None);
+        return Ok(TargetGeometry::Resolved(None));
     }
     let (rect, declared) = if let Some(template) = value.template {
         let found = PackRect {
@@ -1853,7 +1880,7 @@ fn target_geometry(
             })
             .ok_or_else(|| fact_error("actual target identity missing from admitted pack"))?;
         let Some(rect) = declared else {
-            return Ok(None);
+            return Ok(TargetGeometry::Resolved(None));
         };
         (rect, true)
     };
@@ -1861,13 +1888,28 @@ fn target_geometry(
         rect,
         point: drive_rect_center(rect).map_err(fact_error)?,
     })?;
-    if declared {
-        // Workflow #522 S4c: a target that declares its anchor has its click placed with it.
-        let anchor = crate::contained_task::declared_display_anchor(evaluator, &value.id);
-        placed_geometry(tap, translation, anchor).map(Some)
-    } else {
-        Ok(Some(tap))
+    if !declared {
+        return Ok(TargetGeometry::Resolved(Some(tap)));
     }
+    // Workflow #522 S4c: a target that declares its anchor has its click placed with it. Fix round
+    // 1: placed strictly, as the press would place it; one that does not fit is this element's
+    // alone (`invalid_frame_geometry` in the projection).
+    let anchor = crate::contained_task::declared_display_anchor(evaluator, &value.id);
+    if let (Some(map), Some(anchor)) = (translation, anchor)
+        && let Err(refused) = map.map_input_box(
+            DisplayRect::new(
+                i64::from(rect.x),
+                i64::from(rect.y),
+                i64::from(rect.width),
+                i64::from(rect.height),
+            ),
+            Some(actingcommand_display_adapter::Anchor::from(anchor)),
+        )
+        && refused.problem == actingcommand_display_adapter::DisplayProblem::OutsideFrame
+    {
+        return Ok(TargetGeometry::OutsideFrame);
+    }
+    placed_geometry(tap, translation, anchor).map(|placed| TargetGeometry::Resolved(Some(placed)))
 }
 
 fn redact_row(mut value: Value, metadata: &projection::VerifiedProjectionMetadata) -> Value {

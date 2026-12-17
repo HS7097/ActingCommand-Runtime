@@ -267,12 +267,14 @@ fn s4c_a_found_box_of_an_anchored_target_is_clicked_where_it_was_found() {
 }
 
 /// Strictly placed: an `offset` click (0, 20, 20, 20) from a box found at (600, 600, 20, 20) under
-/// `center` is (600, 620, 20, 20) of the scale frame, past its 623 rows, so it is
-/// `display_map_unresolved` (`outside_frame`) at `display_input_map` before anything is drawn or
-/// recorded, and nothing is sent. A target's own `click` (600, 650, 40, 30) under `center`, which
-/// lands at 601 .. 631 down, is refused the same way, as the Lab's projection and press place it.
+/// `center` is (600, 620, 20, 20) of the scale frame, past its 623 rows, so the draw is refused
+/// `display_map_unresolved` (`outside_frame`) at `display_input_map`, naming the target (fix round
+/// 1: `target_id` `mark`), and gives no input to record or send. That a run ending there sends
+/// nothing and runs no later step, and that a target's own `click` that does not fit leaves its
+/// element alone not actionable in the Lab's projection, the host's gate of this slice shows
+/// through the real entries.
 #[test]
-fn s4c_an_anchored_box_that_does_not_fit_the_scale_frame_is_outside_frame_and_sends_nothing() {
+fn s4c_an_anchored_offset_box_past_the_scale_frame_is_refused_outside_frame_naming_its_target() {
     let map = wide_map();
     let error = drawn(
         json!({"kind": "offset", "target_id": "mark",
@@ -283,14 +285,12 @@ fn s4c_an_anchored_box_that_does_not_fit_the_scale_frame_is_outside_frame_and_se
     )
     .expect_err("the offset box does not fit");
     assert_unresolved(&error, "outside_frame");
-
-    let refused = map
-        .map_input_box(map_rect((600, 650, 40, 30)), Some(Anchor::Center))
-        .expect_err("the click does not fit");
-    let error =
-        ContainedTaskError::new(actingcommand_display_adapter::DisplayCode::MapUnresolved.code())
-            .with_values(refused.outcome());
-    assert_unresolved(&error, "outside_frame");
+    let outcome = error.outcome();
+    assert_eq!(
+        outcome.value("target_id"),
+        Some(&json!("mark")),
+        "{error:?}"
+    );
 }
 
 /// On the base's display, on 1920x1080 (a pure scale) and on 1334x750 (within a pixel of the
