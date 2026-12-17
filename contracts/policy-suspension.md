@@ -1462,7 +1462,9 @@ workbench makes for the configured instances from the game roots below `standard
 at its package's place below its game root, in place of `policy.procedure_manifest`), with the
 same members. A game whose files are refused is left out of the composition, so its pairs carry
 `task_not_in_catalog`; a composition refused as a whole is `policy_catalog_compile_failed`
-(`operation` `read_suspension_config`) caused by each of its problems. Only a configuration
+(`operation` `read_suspension_config`) caused by each of its problems. Workflow #515 CATALOG-LOUD:
+a problem that is itself that code (the compiler's refusal no game gave, its size or a list past
+its bound) gives the refusal its `count` and its causes, one layer. Only a configuration
 without a `policy` section is `suspended_policy_unconfigured`.
 
 stdout is one JSON line, the v2 report (Workflow #378 A6a): `schema_version`, `outcome` and the

@@ -15680,12 +15680,14 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "actual_bytes": "optional",
+        "limit_bytes": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): document too large.",
+      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): document too large. Workflow #515 CATALOG-LOUD: as the cause of a composition of the standard packs refused as a whole (policy_catalog_compile_failed, naming no game), it carries actual_bytes, the composed document's bytes, and limit_bytes, the bound of one composed document.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -15962,12 +15964,14 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "count": "optional",
+        "limit_count": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): limit exceeded.",
+      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): limit exceeded. Workflow #515 CATALOG-LOUD: as the cause of a composition of the standard packs refused as a whole (policy_catalog_compile_failed, naming no game) because a list of the composed catalog (its tasks, pools, activity profiles or timeline events) is past its bound, it carries count, the items composed, and limit_count, the bound.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -16423,12 +16427,13 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "count": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): policy catalog compile failed.",
+      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): policy catalog compile failed. Workflow #515 CATALOG-LOUD (contracts/standard-pack-schedule.md, \"A composition refused as a whole\"): a composition of the standard packs refused as a whole, by a compiler diagnostic no game's rule or item gave (the catalog's size, a list of the catalog past its bound), is this code naming no game, count the bound instances composed, caused by each such diagnostic with what the composition holds and the bound (catalog_too_large or document_too_large with actual_bytes and limit_bytes, limit_exceeded with count and limit_count). The Runtime's scheduler workbench keeps its active generation and records it once per set of files and bound instances, one standard_pack_read record (operation standard_pack_read; an error record, as this code's category makes it) and the daemon's line; check-config's preview gives it as one problem and one note and still passes; the Lab's packs gives it as one warning; the installer's post check after a placement reads it as the composition refused as a whole (composition_refused); actingd suspended is refused with this code (operation read_suspension_config), its count and its causes one layer.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

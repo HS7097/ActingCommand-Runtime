@@ -755,6 +755,9 @@ impl HostShared {
     }
 
     /// A `runtime.lifecycle_observed` `standard_pack_read` record carrying `outcome` (§8.4).
+    /// Workflow #515 CATALOG-LOUD: the record's severity is the category of `outcome`
+    /// (`actingcommand_contract::record_severity`: a producer chooses only whether a record is a
+    /// debug record).
     pub(super) fn record_standard_pack_read(&self, outcome: Outcome) -> RuntimeHostResult<()> {
         self.append_event_raw(
             EventSeverity::Info,

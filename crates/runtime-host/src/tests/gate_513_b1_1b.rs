@@ -1658,3 +1658,6 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
 mod handset;
 // Workflow #513 B1-3a (0.12.137): one instance removed, on this module's bench.
 mod remove;
+// Workflow #515 CATALOG-LOUD fix round 1: the scheduler workbench's refusal of a composition as a
+// whole while instances are added and removed, on this module's composer bench.
+mod catalog_loud;

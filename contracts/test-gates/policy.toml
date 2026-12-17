@@ -2006,3 +2006,11 @@ tests = [
     "actingcommand-policy::lib::compiler::tests::catalog_bound_composed_catalogs_past_four_mib_compile_and_past_sixteen_mib_are_refused",
 ]
 incident = ["#515 CATALOG-BOUND"]
+
+# Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17; contracts/standard-pack-schedule.md, "A composition refused as a whole"), the compiler's measure of a size refusal of a composed catalog, with filler bytes: a composed catalog of 16 MiB and one byte together gives catalog_too_large with 16777217 bytes and the bound 16777216; one whose task document alone is 16 MiB and one byte gives catalog_too_large with the catalog's bytes and 16777216 and document_too_large with 16777217 and 16777216; a diagnostic of no size (a missing field) tells none
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::compiler::tests::catalog_loud_a_size_refusal_tells_its_bytes_and_its_bound",
+]
+incident = ["#515 CATALOG-LOUD"]
