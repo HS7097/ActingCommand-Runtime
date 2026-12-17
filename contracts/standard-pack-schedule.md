@@ -1344,8 +1344,9 @@ its last composed read: at the first check after a start, which holds no file ma
 use. A refusal as a whole is recorded once per set of files composed, as one
 `standard_pack_root_invalid` per composed game naming that game and its `schedule.json` (it named
 no game before, which broke its catalog entry), as check-config gives it. Since Workflow #515
-CATALOG-LOUD it is its own kind instead, one Warning record naming no game ("A composition refused
-as a whole" in "The scheduler workbench" below). A root's metadata
+CATALOG-LOUD it is its own kind instead, one `standard_pack_read` record naming no game, an error
+record as its outcome's category makes it ("A composition refused as a whole" in "The scheduler
+workbench" below). A root's metadata
 failure (`standard_pack_root_unreadable`) is recorded again after that game's root has composed in
 between. The notes are memory only and end at the first composition of every game that succeeds;
 while one is held, each check reads and composes again even when nothing changed, except while a
@@ -1546,10 +1547,11 @@ nothing.
   game's rule or item gave, the composed catalog's size (`catalog_too_large`,
   `document_too_large`) or one of its lists past its bound (`limit_exceeded` at `/tasks`,
   `/pools`, `/profiles` or `/events`), refuses the composition as a whole: the workbench keeps the
-  active generation and records one Warning `standard_pack_read` record naming no game,
+  active generation and records one `standard_pack_read` record naming no game,
   `policy_catalog_compile_failed` (`count` the bound instances) caused by each such diagnostic with
   what the composition holds and the bound (`actual_bytes` and `limit_bytes`, or `count` and
-  `limit_count`), and writes the same outcome to the daemon's log (`ERROR actingd:
+  `limit_count`); a record's severity is its outcome's category, so it is an error record. The
+  workbench writes the same outcome to the daemon's log (`ERROR actingd:
   policy_catalog_compile_failed count=<n> operation=standard_pack_read [caused_by: <code>
   <values>]` and its `OUTCOME actingd:` line). It is recorded once per set of composed files and
   bound instances, so an instance added or removed while the Runtime runs records it again; until a

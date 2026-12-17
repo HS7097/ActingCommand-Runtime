@@ -34,9 +34,10 @@
 //!   per (game, package, sha256). A broken game root (`bundle.json` and its siblings) is recorded
 //!   once per fingerprint and keeps the active generation as it is until it is fixed. No rules is
 //!   a valid state. Workflow #515 CATALOG-LOUD: a composition refused as a whole (its size, a list
-//!   of the catalog past its bound) keeps the active generation and is one Warning record naming
-//!   no game, `policy_catalog_compile_failed` caused by the compiler's diagnostics with what the
-//!   composition holds and the bound, and the same in the daemon's log, once per set of files and
+//!   of the catalog past its bound) keeps the active generation and is one `standard_pack_read`
+//!   record naming no game, `policy_catalog_compile_failed` caused by the compiler's diagnostics
+//!   with what the composition holds and the bound (an error record: its severity is its
+//!   outcome's category), and the same in the daemon's log, once per set of files and
 //!   bound instances; until a file or the bound instances change no check composes again, and the
 //!   first composition that succeeds after it says so in the daemon's log, as (fix round 1) a check
 //!   that finds the inputs the active generation was composed from again does (an instance added
@@ -1831,15 +1832,16 @@ impl HostShared {
                 // it as one `standard_pack_root_invalid` `schedule_invalid` of each composed
                 // game): one `policy_catalog_compile_failed`, `count` the bound instances, caused
                 // by each compiler diagnostic with what the composition holds and the bound
-                // ([`StandardPackComposeFailure::whole_refusal`]). A Warning record and the
-                // daemon's line, once per set of files composed and bound instances, so an
-                // instance added or removed records it again.
+                // ([`StandardPackComposeFailure::whole_refusal`]). One `standard_pack_read`
+                // record (an error record, its outcome's category) and the daemon's line, once
+                // per set of files composed and bound instances, so an instance added or removed
+                // records it again.
                 let key = whole_refusal_key(&schedules, &catalogs, &bound);
                 if state.whole_recorded.as_deref() != Some(key.as_str())
                     && let Some(refusal) = failure.whole_refusal(bound.len())
                 {
                     let refusal = refusal.operation(HostLocation::StandardPackRead);
-                    self.record_standard_pack_read_at(EventSeverity::Warning, refusal.clone())?;
+                    self.record_standard_pack_read(refusal.clone())?;
                     self.fatal.report_warning(&refusal);
                     state.whole_recorded = Some(key);
                 }

@@ -304,9 +304,10 @@ impl Workbench {
     }
 }
 
-/// `recorded` is the record of a composition refused as a whole: a Warning naming no game,
-/// `count` the `instances` bound, caused by `limit_exceeded` at `/pools` with `pools` pools and
-/// the bound 1 024; and no `standard_pack_root_invalid` of any game is recorded on `host`.
+/// `recorded` is the record of a composition refused as a whole: an error record (a record's
+/// severity is its outcome's category, and `policy_catalog_compile_failed` is an error) naming no
+/// game, `count` the `instances` bound, caused by `limit_exceeded` at `/pools` with `pools` pools
+/// and the bound 1 024; and no `standard_pack_root_invalid` of any game is recorded on `host`.
 fn assert_refusal(
     host: &RuntimeHost,
     recorded: &(EventSeverity, Outcome),
@@ -314,7 +315,7 @@ fn assert_refusal(
     pools: usize,
 ) {
     let (severity, refusal) = recorded;
-    assert_eq!(*severity, EventSeverity::Warning, "{refusal:?}");
+    assert_eq!(*severity, EventSeverity::Error, "{refusal:?}");
     assert_eq!(refusal.value("game"), None, "{refusal:?}");
     assert_eq!(
         refusal.value("count"),
@@ -361,18 +362,19 @@ fn composed_again_line(
 
 /// (1) Game A composes on instance A, one generation active. Its `schedule.json` then holds 1 024
 /// more pools, 1 025 with A alone, one past the catalog's 1 024 (`limit_exceeded` at `/pools`,
-/// which names no game): the check keeps the active generation and records exactly one Warning
-/// `standard_pack_read` record naming no game, `policy_catalog_compile_failed` (`count` 1, the
-/// bound instances) caused by `limit_exceeded` with `count` 1 025 and `limit_count` 1 024, no
-/// `standard_pack_root_invalid`, and hands the daemon's log that refusal once. The checks of the
-/// next two cycles run (the workbench's last check is at each cycle's time) and open
-/// `schedule.json` no more, so nothing is composed, recorded or logged. C added to game A (the
+/// which names no game): the check keeps the active generation and records exactly one
+/// `standard_pack_read` record naming no game, an error record (its outcome's category),
+/// `policy_catalog_compile_failed` (`count` 1, the bound instances) caused by `limit_exceeded`
+/// with `count` 1 025 and `limit_count` 1 024, no `standard_pack_root_invalid`, and hands the
+/// daemon's log that refusal once. The checks of the next two cycles run (the workbench's last
+/// check is at each cycle's time) and open `schedule.json` no more, so nothing is composed,
+/// recorded or logged. C added to game A (the
 /// bound instances change): the next check records and logs the refusal once more, `count` 2, its
 /// cause 2 050 pools. Game A's file changed back to one that composes: the next check activates a
 /// new generation, and the daemon's log says once that the scheduler composes again
 /// (`activated=true count=2`); nothing more is recorded or logged as a refusal.
 #[test]
-fn catalog_loud_1_a_refusal_as_a_whole_is_one_warning_per_files_and_instances() {
+fn catalog_loud_1_a_refusal_as_a_whole_is_one_record_per_files_and_instances() {
     let bench = Workbench::start(&schedule_a(&[(RULE_1, PACKAGE_1, 100)]));
     bench.cycle(0);
     let good = bench.active();
