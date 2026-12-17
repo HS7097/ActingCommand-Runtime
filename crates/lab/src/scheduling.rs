@@ -5,8 +5,8 @@
 use actingcommand_contract::{LabError, LabErrorClass, LabResult};
 use actingcommand_policy::{
     CatalogDiagnostic, CatalogDocumentSource, CatalogIrSummary, CatalogSources, CompiledCatalog,
-    DiagnosticStatistics, MAX_CATALOG_BYTES, MAX_DOCUMENT_BYTES, MAX_TEXT_BYTES,
-    TimelineInspection, compile_catalog, inspect_timeline,
+    DiagnosticStatistics, MAX_DOCUMENT_BYTES, MAX_TEXT_BYTES, TimelineInspection, compile_catalog,
+    inspect_timeline,
 };
 pub use actingcommand_policy::{EvaluationTime, TimelineQueryContext};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -14,8 +14,11 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-// Four input budgets allow source locations and diagnostics in the JSON response.
-pub const MAX_SCHEDULING_INSPECTION_OUTPUT_BYTES: usize = 4 * MAX_CATALOG_BYTES;
+// 16 MiB, four catalog budgets of before, allow source locations and diagnostics in the JSON
+// response. Workflow #515 CATALOG-BOUND kept it when it raised the catalog bound to 16 MiB: the
+// response holds the summary's ids and the diagnostics, which the catalog's count bounds bound, not
+// its documents.
+pub const MAX_SCHEDULING_INSPECTION_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct SchedulingCatalogPaths {

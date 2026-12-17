@@ -168,7 +168,7 @@ fn signature_cli_exposes_explicit_operations_and_rejects_invalid_conditions_befo
             invalid.extend(extra.into_iter().map(str::to_owned));
             assert_eq!(run_cli(invalid, true).exit_code(), 2);
         }
-        for bytes in [b"{".to_vec(), vec![b' '; 1_048_577]] {
+        for bytes in [b"{".to_vec(), vec![b' '; 4_194_305]] {
             fs::write(&documents[3].0, bytes).unwrap();
             let rejected = run_cli(compile_args.clone(), true);
             assert_eq!(rejected.exit_code(), 2);

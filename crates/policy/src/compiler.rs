@@ -697,8 +697,9 @@ pub fn compile_catalog(sources: &CatalogSources) -> Result<CompiledCatalog, Cata
 }
 
 /// ROUT-L RL-1a (model §3.2 step 4, §9.1 item 13): compiles a catalog the standard-pack composer
-/// joined from the games in use. Its documents are bounded by the 4 MiB catalog bound alone,
-/// instead of 1 MiB each; every other rule is [`compile_catalog`]'s.
+/// joined from the games in use. Its documents are bounded by the catalog bound alone
+/// ([`MAX_CATALOG_BYTES`], 16 MiB), instead of [`MAX_DOCUMENT_BYTES`] (4 MiB) each; every other
+/// rule is [`compile_catalog`]'s.
 pub fn compile_composed_catalog(
     sources: &CatalogSources,
 ) -> Result<CompiledCatalog, CatalogCompileFailure> {
@@ -1445,6 +1446,111 @@ mod tests {
                 .diagnostics()
                 .iter()
                 .any(|diagnostic| diagnostic.code == CatalogDiagnosticCode::DocumentTooLarge)
+        );
+    }
+
+    /// Workflow #515 CATALOG-BOUND: `source`'s bytes padded to `length` with trailing whitespace,
+    /// which the reader skips, as the test above fills a document with spaces.
+    fn padded_to(source: &mut CatalogDocumentSource, length: usize) {
+        assert!(source.bytes.len() <= length, "{length}");
+        source.bytes.resize(length, b' ');
+    }
+
+    /// Workflow #515 CATALOG-BOUND: the bytes of `sources`' four documents together.
+    fn catalog_bytes(sources: &CatalogSources) -> usize {
+        [
+            &sources.tasks,
+            &sources.pools,
+            &sources.activity,
+            &sources.timeline,
+        ]
+        .into_iter()
+        .map(|source| source.bytes.len())
+        .sum()
+    }
+
+    /// Workflow #515 CATALOG-BOUND: the size diagnostics of `result`, each `document_too_large` and
+    /// `catalog_too_large` with its reason; none for a compiled catalog.
+    fn size_diagnostics(
+        result: &Result<CompiledCatalog, CatalogCompileFailure>,
+    ) -> Vec<(CatalogDiagnosticCode, String)> {
+        match result {
+            Ok(_) => Vec::new(),
+            Err(failure) => failure
+                .diagnostics()
+                .iter()
+                .filter(|diagnostic| {
+                    matches!(
+                        diagnostic.code,
+                        CatalogDiagnosticCode::DocumentTooLarge
+                            | CatalogDiagnosticCode::CatalogTooLarge
+                    )
+                })
+                .map(|diagnostic| (diagnostic.code, diagnostic.reason.clone()))
+                .collect(),
+        }
+    }
+
+    /// Workflow #515 CATALOG-BOUND: one document's bound is 4 MiB. A document one byte past the
+    /// 1 MiB of before compiles to the catalog it holds; one byte past 4 MiB is refused before
+    /// parsing, `document_too_large` naming its size and the new bound.
+    #[test]
+    fn catalog_bound_a_document_past_one_mib_compiles_and_one_past_four_mib_is_refused() {
+        assert_eq!(MAX_DOCUMENT_BYTES, 4_194_304);
+        let plain = compile_catalog(&example_sources()).expect("the example compiles");
+
+        let mut sources = example_sources();
+        padded_to(&mut sources.tasks, 1_048_577);
+        let compiled = compile_catalog(&sources).expect("a document past 1 MiB compiles");
+        assert_eq!(compiled.catalog_hash(), plain.catalog_hash());
+
+        let mut sources = example_sources();
+        padded_to(&mut sources.tasks, 4_194_305);
+        assert_eq!(
+            size_diagnostics(&compile_catalog(&sources)),
+            [(
+                CatalogDiagnosticCode::DocumentTooLarge,
+                "document size 4194305 exceeds 4194304 bytes".to_owned()
+            )]
+        );
+    }
+
+    /// Workflow #515 CATALOG-BOUND: a catalog's bound is 16 MiB, and a composed catalog's
+    /// documents are held to it alone. A composed catalog one byte past the 4 MiB of before
+    /// compiles, and so does one whose task document is one byte past the 4 MiB a configured
+    /// catalog's document keeps; one byte past 16 MiB is refused before parsing,
+    /// `catalog_too_large` naming its size and the new bound.
+    #[test]
+    fn catalog_bound_composed_catalogs_past_four_mib_compile_and_past_sixteen_mib_are_refused() {
+        assert_eq!(MAX_CATALOG_BYTES, 16_777_216);
+        let plain = compile_composed_catalog(&example_sources()).expect("the example compiles");
+        let rest = {
+            let sources = example_sources();
+            catalog_bytes(&sources) - sources.tasks.bytes.len()
+        };
+
+        let mut sources = example_sources();
+        padded_to(&mut sources.tasks, 4_194_305 - rest);
+        assert_eq!(catalog_bytes(&sources), 4_194_305);
+        let composed =
+            compile_composed_catalog(&sources).expect("a composed catalog past 4 MiB compiles");
+        assert_eq!(composed.catalog_hash(), plain.catalog_hash());
+
+        let mut sources = example_sources();
+        padded_to(&mut sources.tasks, 4_194_305);
+        let composed =
+            compile_composed_catalog(&sources).expect("a composed document past 4 MiB compiles");
+        assert_eq!(composed.catalog_hash(), plain.catalog_hash());
+
+        let mut sources = example_sources();
+        padded_to(&mut sources.tasks, 16_777_217 - rest);
+        assert_eq!(catalog_bytes(&sources), 16_777_217);
+        assert_eq!(
+            size_diagnostics(&compile_composed_catalog(&sources)),
+            [(
+                CatalogDiagnosticCode::CatalogTooLarge,
+                "catalog size 16777217 exceeds 16777216 bytes".to_owned()
+            )]
         );
     }
 

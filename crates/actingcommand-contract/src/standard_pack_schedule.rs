@@ -32,8 +32,9 @@ use std::fmt;
 pub const STANDARD_PACK_SCHEDULE_FILE: &str = "schedule.json";
 /// The one version of `schedule.json` this build reads.
 pub const STANDARD_PACK_SCHEDULE_VERSION: &str = "actingcommand.schedule.v1";
-/// The largest `schedule.json`: one scheduling catalog document's bound (§3.1, "Size").
-pub const MAX_STANDARD_PACK_SCHEDULE_BYTES: usize = 1_048_576;
+/// The largest `schedule.json`: one scheduling catalog document's bound (§3.1, "Size"), the policy
+/// crate's `MAX_DOCUMENT_BYTES`. Workflow #515 CATALOG-BOUND: 4 MiB (1 MiB before).
+pub const MAX_STANDARD_PACK_SCHEDULE_BYTES: usize = 4_194_304;
 /// The most subsystems one `requires` names.
 pub const MAX_SCHEDULE_REQUIRES: usize = 32;
 /// The longest subsystem name `requires` holds.
@@ -260,7 +261,7 @@ fn segment(name: &str) -> String {
     name.replace('~', "~0").replace('/', "~1")
 }
 
-/// Reads `schedule.json`'s bytes on their own (§3.1): at most 1 MiB of UTF-8 JSON without a
+/// Reads `schedule.json`'s bytes on their own (§3.1): at most 4 MiB of UTF-8 JSON without a
 /// duplicate key, `schema_version` `actingcommand.schedule.v1`, only the members `requires`,
 /// `rules`, `pools`, `activity`, `timeline` and `held` besides it (each absent means empty), and:
 ///
@@ -815,5 +816,43 @@ impl<'de> Visitor<'de> for StrictValue {
             members.insert(key, value);
         }
         Ok(Value::Object(members))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The smallest `schedule.json` (its version alone), padded with trailing whitespace, which
+    /// the reader skips, to `length` bytes.
+    fn padded(length: usize) -> Vec<u8> {
+        let mut bytes =
+            format!("{{\"schema_version\":\"{STANDARD_PACK_SCHEDULE_VERSION}\"}}").into_bytes();
+        assert!(bytes.len() <= length, "{length}");
+        bytes.resize(length, b' ');
+        bytes
+    }
+
+    /// Workflow #515 CATALOG-BOUND: the reader's bound is 4 MiB. A file one byte past the 1 MiB
+    /// of before reads, one of exactly 4 MiB reads, and one byte more is `schedule_invalid` with
+    /// an empty pointer.
+    #[test]
+    fn catalog_bound_a_schedule_past_one_mib_reads_and_one_past_four_mib_is_refused() {
+        assert_eq!(MAX_STANDARD_PACK_SCHEDULE_BYTES, 4_194_304);
+        for length in [1_048_577, 4_194_304] {
+            assert_eq!(
+                parse_standard_pack_schedule(&padded(length)),
+                Ok(StandardPackSchedule::default()),
+                "{length} bytes"
+            );
+        }
+        assert_eq!(
+            parse_standard_pack_schedule(&padded(4_194_305)),
+            Err(StandardPackRootIssue {
+                file: STANDARD_PACK_SCHEDULE_FILE,
+                problem: StandardPackProblem::ScheduleInvalid,
+                pointer: String::new(),
+            })
+        );
     }
 }

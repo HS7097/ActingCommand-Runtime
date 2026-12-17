@@ -48,7 +48,7 @@ Every member but `schema_version` may be absent, which means empty. The reader
 
 | Rule | Problem |
 |---|---|
-| UTF-8 JSON of at most 1 MiB, no duplicate key at any depth, no trailing data; an object | `schedule_invalid` (pointer empty) |
+| UTF-8 JSON of at most 4 MiB (1 MiB before Workflow #515 CATALOG-BOUND), no duplicate key at any depth, no trailing data; an object | `schedule_invalid` (pointer empty) |
 | `schema_version` is `actingcommand.schedule.v1`; no member besides the seven above | `schedule_invalid` |
 | No member named `scope` at any depth of a rule, pool, profile or event (the item's own and those of predicate nodes such as `fact`, `record_deadline`, `fact_time_reached`), a rule's `variables` left out (Workflow #500 SV-2: its members name variables, and a package may name one `scope`) | `schedule_invalid` at the `scope` member |
 | A rule has a string `package_id` (1–128 bytes, no control character), no `entrypoint` and no `procedure_ref`; its `instance_overrides` is absent or empty | `schedule_invalid` at the member |
@@ -60,6 +60,11 @@ Every member but `schema_version` may be absent, which means empty. The reader
 | A pool, profile or event names its `server`, if at all, as a game-root identifier | `schedule_invalid` at `server` |
 | `requires` lists at most 32 distinct names of 1–64 bytes of `[a-z][a-z0-9_]*` | `schedule_invalid` at the entry |
 | `held` lists at most 4096 entries `{package_id, reason, reference?}` with distinct package ids, a non-blank `reason` and `reference` of at most 1024 bytes without a control character | `schedule_invalid` at the member |
+
+Workflow #515 CATALOG-BOUND raised the file's bound to 4 MiB and the composed catalog's to 16 MiB
+("Composition", step 5). A build before it still refuses a file over 1 MiB as above, and cannot
+read back a composed generation over its own bounds; going back to such a build needs files and a
+generation within them.
 
 The V2 members of a rule or an item are not read here; the catalog compiler checks them after
 composition, and its diagnostics are mapped back to the rule or item they came from (see
@@ -1116,7 +1121,7 @@ pure: its caller reads the packages.
    "Reset exclusions and the task's own last result").
 5. **Join and compile**: one V2 catalog `{catalog_id: "standard-packs", catalog_version,
    approval_refs: []}` of the games in name order, compiled by the catalog compiler with the
-   4 MiB catalog bound for each document instead of 1 MiB (`compile_composed_catalog`). Two
+   16 MiB catalog bound for each document instead of 4 MiB (`compile_composed_catalog`). Two
    composed rules, pools, profiles or events with one id are `rule_id_conflict` at the later
    one's `id` (games in name order); a package id that another game's composed rules already
    run (one `procedure_ref` for two games) is `rule_id_conflict` at the rule's `package_id`. A
