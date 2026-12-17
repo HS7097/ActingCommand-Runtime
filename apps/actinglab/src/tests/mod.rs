@@ -494,6 +494,10 @@ mod gate_522_s4b;
 // readers of a saved frame under a rule given.
 #[path = "gate_522_s2.rs"]
 mod gate_522_s2;
+// Workflow #463 SELECT-STAY: the revision table counts a select step that stays on its page as
+// `package` 50, in a `linear_steps` pack, and nothing else so.
+#[path = "gate_select_stay.rs"]
+mod gate_select_stay;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
