@@ -370,7 +370,8 @@ fn focus_read_c2_the_close_after_a_backend_failure_takes_the_lease_as_released_b
 // says the close failed.
 #[test]
 fn focus_read_c3_every_other_close_failure_is_reported_as_before() {
-    let cases: [(fn(&RuntimeRequest) -> ScriptedAnswer, RuntimeErrorCode); 3] = [
+    type Answer = fn(&RuntimeRequest) -> ScriptedAnswer;
+    let cases: [(Answer, RuntimeErrorCode); 3] = [
         (committed, RuntimeErrorCode::LeaseMismatch),
         (denied, RuntimeErrorCode::LeaseMismatch),
         (backend_failed, RuntimeErrorCode::LeaseExpired),
