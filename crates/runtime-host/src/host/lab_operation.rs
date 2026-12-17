@@ -268,6 +268,14 @@ impl HostShared {
         let sent = if record.failure.is_some() {
             None
         } else {
+            // Workflow #522 S4c: an element that follows a recognition target is pressed in the
+            // anchor the target declares, when it declares one.
+            let anchor = record
+                .prepared
+                .selected_element
+                .as_ref()
+                .and_then(|element| element["target_id"].as_str())
+                .and_then(|target_id| observer.target_display_anchor(target_id));
             let converted = lab_selection_input(
                 observer.base(),
                 observer.display_layout(),
@@ -277,7 +285,7 @@ impl HostShared {
                     .before_frame
                     .as_ref()
                     .expect("prepared frame"),
-                &input.selection,
+                (&input.selection, anchor),
                 record.prepared.action.as_ref().expect("prepared action"),
                 record.prepared.geometry.as_ref(),
             );
@@ -1622,14 +1630,20 @@ fn lab_declared_state_invalid() -> RequestFailure {
 /// the map is built with `layout`, the display layout rule the operation's frames were read under
 /// (`lab_display_map_under`; without one, as before), so the input leaves under the same rule; under
 /// a map that is the plain identity it is `action` itself. Fix round 1: with `safe_insets`, the
-/// insets the frames were read with under that rule.
+/// insets the frames were read with under that rule. Workflow #522 S4c: each box with its anchor
+/// in `anchors` (a declared operation's sampling regions carry them,
+/// `actingcommand_display_adapter::sampled_input_boxes`), as a run's exit sends it; none, as
+/// before.
 fn lab_sent_action(
     base: (u32, u32),
     layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
     safe_insets: Option<actingcommand_contract::CaptureInsets>,
     frame: &LabOperationFrame,
     action: &InputAction,
-    boxes: &[actingcommand_display_adapter::Rect],
+    (boxes, anchors): (
+        &[actingcommand_display_adapter::Rect],
+        &[Option<actingcommand_display_adapter::Anchor>],
+    ),
 ) -> Result<InputAction, RequestFailure> {
     let device = (frame.observation.width(), frame.observation.height());
     if layout.is_none() && device == base {
@@ -1639,9 +1653,10 @@ fn lab_sent_action(
     if map.is_plain_identity() {
         return Ok(action.clone());
     }
-    map.send_input(
+    map.send_input_anchored(
         action,
         boxes,
+        anchors,
         actingcommand_contract::CaptureExtent::new(device.0, device.1),
     )
     .map_err(input_send_failure)
@@ -1676,12 +1691,19 @@ fn lab_frame_map(
 ///   naming the device commands, which press in device pixels.
 ///
 /// Fix round 1: the map is built with `safe_insets`, the insets the projection was read with.
+/// Workflow #522 S4c: `anchor` is the `display_anchor` of the recognition target the element follows
+/// (none for any other element and for a coordinate selection); on a translation the element's box
+/// goes back in that anchor's zones alone (`lab_found_box_on_base_anchored`) and leaves with it, as
+/// a run's click that follows the target.
 fn lab_selection_input(
     base: (u32, u32),
     layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
     safe_insets: Option<actingcommand_contract::CaptureInsets>,
     frame: &LabOperationFrame,
-    selection: &LabOperationSelection,
+    (selection, anchor): (
+        &LabOperationSelection,
+        Option<actingcommand_contract::DisplayAnchor>,
+    ),
     action: &InputAction,
     geometry: Option<&Geometry>,
 ) -> Result<InputAction, RequestFailure> {
@@ -1698,16 +1720,18 @@ fn lab_selection_input(
             safe_insets,
             frame,
             action,
-            &geometry.map_or_else(Vec::new, geometry_boxes),
+            (&geometry.map_or_else(Vec::new, geometry_boxes), &[]),
         );
     };
     if !matches!(selection, LabOperationSelection::Element { .. }) {
         return Err(coordinates_refused_on_translation(&map));
     }
-    let (on_base, boxes) = element_input_on_base(&map, action, geometry)?;
-    map.send_input(
+    let (on_base, boxes) = element_input_on_base(&map, action, geometry, anchor)?;
+    let anchors = vec![anchor.map(actingcommand_display_adapter::Anchor::from); boxes.len()];
+    map.send_input_anchored(
         &on_base,
         &boxes,
+        &anchors,
         actingcommand_contract::CaptureExtent::new(device.0, device.1),
     )
     .map_err(input_send_failure)
@@ -1721,10 +1745,16 @@ fn element_input_on_base(
     map: &actingcommand_display_adapter::DisplayMap,
     action: &InputAction,
     geometry: Option<&Geometry>,
+    anchor: Option<actingcommand_contract::DisplayAnchor>,
 ) -> Result<(InputAction, Vec<actingcommand_display_adapter::Rect>), RequestFailure> {
+    // Workflow #522 S4c: in the anchor of the element's target when it declares one.
     let back = |rect: actingcommand_contract::page_projection::Rect| {
-        actingcommand_execution_kernel::lab_found_box_on_base(map, adapter_rect(rect))
-            .map_err(|error| lab_kernel_failure(&error))
+        actingcommand_execution_kernel::lab_found_box_on_base_anchored(
+            map,
+            adapter_rect(rect),
+            anchor,
+        )
+        .map_err(|error| lab_kernel_failure(&error))
     };
     match (action, geometry) {
         (InputAction::Tap { .. }, Some(Geometry::Tap { rect, .. })) => {
@@ -1812,27 +1842,6 @@ fn geometry_boxes(geometry: &Geometry) -> Vec<actingcommand_display_adapter::Rec
             from_rect, to_rect, ..
         } => vec![adapter_rect(*from_rect), adapter_rect(*to_rect)],
     }
-}
-
-/// Workflow #392 DA-5ab: the boxes (base pixels) an attempt of a declared operation drew its
-/// points in, its sampling regions, as a run's step keeps them for its input; none without a draw.
-fn sampling_boxes(
-    sampling: Option<&InputSamplingEvidence>,
-) -> Vec<actingcommand_display_adapter::Rect> {
-    sampling.map_or_else(Vec::new, |sampling| {
-        sampling
-            .source_regions()
-            .iter()
-            .map(|region| {
-                actingcommand_display_adapter::Rect::new(
-                    i64::from(region.x()),
-                    i64::from(region.y()),
-                    i64::from(region.width()),
-                    i64::from(region.height()),
-                )
-            })
-            .collect()
-    })
 }
 
 /// A projection rectangle as the display adapter's box.
@@ -2175,13 +2184,17 @@ impl LabOperationRuntime<'_> {
         // Workflow #392 DA-5ab: the kernel made the input in the package's base; on a frame of
         // another size it leaves through the run's own exit, its points inside the device boxes
         // of the boxes the attempt drew them in, or the operation fails with nothing sent.
+        // Workflow #522 S4c: with the anchor each sampling region carries, as a run's exit reads it.
+        let (boxes, anchors) = actingcommand_display_adapter::sampled_input_boxes(
+            self.attempts[index].sampling.as_ref(),
+        );
         let sent = lab_sent_action(
             self.base,
             self.display_layout.as_ref(),
             self.safe_insets,
             &self.frames.last().ok_or_else(invalid)?.frame,
             &action,
-            &sampling_boxes(self.attempts[index].sampling.as_ref()),
+            (&boxes, &anchors),
         )?;
         self.host.device_state_keepalive(
             self.instance_id,

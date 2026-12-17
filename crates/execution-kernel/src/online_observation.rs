@@ -553,6 +553,20 @@ impl PreparedPageObservation {
         &self.game
     }
 
+    /// Workflow #522 S4c (`contracts/display-adapter.md` section 11): the anchor the package's
+    /// recognition target `target_id` declares for its box (`display_anchor`), which an element that
+    /// follows the target (its centre or an offset from it) is pressed with on a translation; `None`
+    /// for a target that declares none or that the package does not have.
+    pub fn target_display_anchor(
+        &self,
+        target_id: &str,
+    ) -> Option<actingcommand_contract::DisplayAnchor> {
+        crate::contained_task::declared_display_anchor(
+            self.bundle.loaded_bundle().evaluator()?,
+            target_id,
+        )
+    }
+
     /// #479 TPL-ALLOW: the package's evaluator under the observation's allowance: the admitted
     /// one itself without an allowance, otherwise a copy that judges under it. Workflow #392
     /// DA-V: and reading its templates for the observation's template variants; without either the
@@ -1282,7 +1296,9 @@ impl PreparedPageObservation {
                     // Workflow #392 DA-2b-C1: a declared box placed on a translation's scale frame.
                     input => ElementResolution::Declared(
                         geometry(input)
-                            .and_then(|declared| placed_geometry(declared, translation.as_ref()))
+                            .and_then(|declared| {
+                                placed_geometry(declared, translation.as_ref(), None)
+                            })
                             .map_err(|error| {
                                 error.with_ppocr_diagnostics(ppocr_diagnostics.clone())
                             })?,
@@ -1453,28 +1469,35 @@ impl PreparedPageObservation {
 /// box is placed there: moved whole with the zone of its centre, its size kept
 /// (`DisplayMap::map_region`, positional), the point drawn in it moved with it. Without a
 /// translation the geometry itself, in base pixels as before. A box the map refuses is
-/// `display_map_unresolved` with its values.
+/// `display_map_unresolved` with its values. Workflow #522 S4c: a target's `click` whose target
+/// declares its anchor (`anchor`) moves whole with that anchor, placed strictly as an input box
+/// with one is (`DisplayMap::map_input_box`): a box not wholly inside the scale frame is
+/// `display_map_unresolved` (`outside_frame`) at `display_input_map`, as the press would be.
 fn placed_geometry(
     geometry: Geometry,
     translation: Option<&DisplayMap>,
+    anchor: Option<actingcommand_contract::DisplayAnchor>,
 ) -> Result<Geometry, OnlineObservationError> {
     let Some(map) = translation else {
         return Ok(geometry);
     };
+    let anchor = anchor.map(actingcommand_display_adapter::Anchor::from);
     let place = |rect: projection::Rect,
                  point: projection::Point|
      -> Result<(projection::Rect, projection::Point), OnlineObservationError> {
+        let region = DisplayRect::new(
+            i64::from(rect.x),
+            i64::from(rect.y),
+            i64::from(rect.width),
+            i64::from(rect.height),
+        );
+        // Workflow #522 S4c: with an anchor, wholly inside the scale frame as the input box is.
+        if anchor.is_some() {
+            map.map_input_box(region, anchor)
+                .map_err(OnlineObservationError::declared_box_refused)?;
+        }
         let placed = map
-            .map_region(
-                DisplayRect::new(
-                    i64::from(rect.x),
-                    i64::from(rect.y),
-                    i64::from(rect.width),
-                    i64::from(rect.height),
-                ),
-                None,
-                RegionClass::Positional,
-            )
+            .map_region(region, anchor, RegionClass::Positional)
             .map_err(OnlineObservationError::declared_box_refused)?;
         let (across, down) = (placed.x - i64::from(rect.x), placed.y - i64::from(rect.y));
         let integer = |value: i64| {
@@ -1839,7 +1862,9 @@ fn target_geometry(
         point: drive_rect_center(rect).map_err(fact_error)?,
     })?;
     if declared {
-        placed_geometry(tap, translation).map(Some)
+        // Workflow #522 S4c: a target that declares its anchor has its click placed with it.
+        let anchor = crate::contained_task::declared_display_anchor(evaluator, &value.id);
+        placed_geometry(tap, translation, anchor).map(Some)
     } else {
         Ok(Some(tap))
     }

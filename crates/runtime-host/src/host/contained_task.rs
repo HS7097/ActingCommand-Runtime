@@ -2189,6 +2189,13 @@ enum TerminalStepEnd {
     CancelledRun { reset_failed: bool },
 }
 
+/// Workflow #522 S4c: the input boxes (base pixels) of a step's effect intent and the anchor each
+/// carries, as `actingcommand_display_adapter::sampled_input_boxes` reads them.
+type InputBoxes = (
+    Vec<actingcommand_display_adapter::Rect>,
+    Vec<Option<actingcommand_display_adapter::Anchor>>,
+);
+
 pub(super) struct RuntimeContainedTask<'a> {
     pub(super) host: &'a HostShared,
     pub(super) request: &'a ValidatedRuntimeRequest<'a>,
@@ -2268,8 +2275,9 @@ pub(super) struct RuntimeContainedTask<'a> {
     geometry_map: Option<actingcommand_display_adapter::DisplayMap>,
     /// Workflow #392 DA-3: the input boxes (base pixels) the step's effect intent drew its points
     /// in, kept for its input only while the run's map is not the plain identity; the input takes
-    /// them. Under the identity nothing is kept.
-    input_boxes: Option<Vec<actingcommand_display_adapter::Rect>>,
+    /// them. Under the identity nothing is kept. Workflow #522 S4c: with the anchor each box's
+    /// sampling region carries (`display_anchor`), in the same order.
+    input_boxes: Option<InputBoxes>,
     /// Workflow #392 DA-2a (model 392 v1.2 §4.1): the run's game's display declaration, read in
     /// its preparation and fixed for the run, and the run's package base, which every layer of
     /// the run shares.
@@ -3753,11 +3761,13 @@ impl RuntimeContainedTask<'_> {
         action: &InputAction,
         decided: Option<actingcommand_contract::InputFrameReference>,
     ) -> Result<InputAction, RequestFailure> {
-        let boxes = self.input_boxes.take().unwrap_or_default();
-        // Workflow #392 DA-5ab: the exit a Lab operation's input takes too.
-        map.send_input(
+        let (boxes, anchors) = self.input_boxes.take().unwrap_or_default();
+        // Workflow #392 DA-5ab: the exit a Lab operation's input takes too. Workflow #522 S4c: each
+        // box with the anchor its sampling region carries; none carries one, as before.
+        map.send_input_anchored(
             action,
             &boxes,
+            &anchors,
             decided.and_then(|frame| CaptureExtent::new(frame.width, frame.height)),
         )
         .map_err(input_send_failure)
@@ -8266,20 +8276,11 @@ impl RuntimeContainedTask<'_> {
                     .as_ref()
                     .is_some_and(|map| !map.is_plain_identity())
                 {
-                    self.input_boxes = Some(sampling.as_ref().map_or_else(Vec::new, |sampling| {
-                        sampling
-                            .source_regions()
-                            .iter()
-                            .map(|region| {
-                                actingcommand_display_adapter::Rect::new(
-                                    i64::from(region.x()),
-                                    i64::from(region.y()),
-                                    i64::from(region.width()),
-                                    i64::from(region.height()),
-                                )
-                            })
-                            .collect()
-                    }));
+                    // Workflow #522 S4c: and the anchor each region carries (`display_anchor`), by
+                    // the one reading the task evidence takes too.
+                    self.input_boxes = Some(actingcommand_display_adapter::sampled_input_boxes(
+                        sampling.as_ref(),
+                    ));
                 }
                 let payload = match sampling {
                     Some(sampling) => {

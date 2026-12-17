@@ -4037,3 +4037,11 @@ test = "actingcommand-runtime-host::lib::tests::gate_rl1b::gr2s_r4_check_configs
 ruling = "Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17: a composition refused as a whole is its own kind, one result naming no game, no longer one schedule_invalid of each game)"
 reason = "Renamed: the name said the preview names each composed game in a refusal as a whole, while since CATALOG-LOUD it gives one problem naming no game (policy_catalog_compile_failed caused by the compiler's diagnostic with its numbers), which the test now asserts."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_rl1b::gr2s_r4_check_configs_preview_gives_one_problem_naming_no_game_for_a_refusal_as_a_whole, in the host.toml row of Workflow #515 CATALOG-LOUD: the same fixture, the preview leaves no game out and gives exactly that one problem, and compose_configured_standard_packs the same."
+
+# Workflow #522 S4c: host.toml, the row of #503 FACT-R (ledger [3, 17]).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_16"
+ruling = "Workflow #522 S4c (the coordinator's work order of 12-17; contracts/component-interfaces.md, the ledger row of revision 17: the anchor of an effect intent's sampling region, declared [3, 17])"
+reason = "Renamed: the name gave the range [3, 16] the build declared since ACIPB-WIRE, while the test asserts the declaration [3, 17] (ledger max 17), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_17, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 17], the rows of revisions 11 to 16 still say theirs and the row of revision 17 [3, 17]."

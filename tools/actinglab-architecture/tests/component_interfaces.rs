@@ -195,6 +195,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `max` to 16: a backend open record of the input or the capture `acipb`, a run's geometry
 ///   record naming the capture backend `acipb`, the source `acipb_frame_header` and the rotation
 ///   source `frame_header`; revision-3 to revision-15 ledgers are still read, so [3, 16], one way.
+///   Workflow #522 S4c raises `max` to 17: the optional member `display_anchor` of an effect
+///   intent's sampling region, written only for an input that follows a recognition target that
+///   declares its anchor, on a translated display; revision-3 to revision-16 ledgers are still
+///   read, so [3, 17], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -446,7 +450,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 16]),
+    ("ledger", [3, 17]),
     ("package", [3, 50]),
     ("runtime-client", [18, 30]),
     ("runtime-outcomes", [1, 1]),

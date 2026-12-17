@@ -3738,11 +3738,13 @@ impl PreparedContainedTask {
                         )
                     })?;
                     // Workflow #392 DA-2b-B: a target found on a translated frame goes back to
-                    // its base box first; the host maps the input.
-                    click.draw_input_on::<R::Error>(
+                    // its base box first; the host maps the input. Workflow #522 S4c: in its
+                    // declared anchor's zones when it names one.
+                    click.draw_input_anchored::<R::Error>(
                         &self.control.resolution,
                         Some(&frame.display_map),
                         target.as_ref(),
+                        super::target_display_anchor(&self.evaluator, target.as_ref()),
                         draw,
                         &mut runtime_touch_choice(runtime),
                     )?

@@ -98,9 +98,9 @@
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CaptureExtent, CaptureFrameCrop, CaptureFrameTransform, CaptureGeometryObservation,
-    CaptureInsets, CaptureRotation, CaptureRotationObservation, DisplayArea, DisplayInsetsSource,
-    DisplayMapKind, DisplayScaleBy, InputAction, InputPathPoint, StandardPackDisplayLayout,
-    TaskGeometryDisplayMap,
+    CaptureInsets, CaptureRotation, CaptureRotationObservation, DisplayAnchor, DisplayArea,
+    DisplayInsetsSource, DisplayMapKind, DisplayScaleBy, InputAction, InputPathPoint,
+    InputSamplingEvidence, StandardPackDisplayLayout, TaskGeometryDisplayMap,
 };
 use std::cmp::Ordering;
 
@@ -298,6 +298,24 @@ impl Anchor {
             Self::BottomLeft => (Zone::Start, Zone::End),
             Self::Bottom => (Zone::Middle, Zone::End),
             Self::BottomRight => (Zone::End, Zone::End),
+        }
+    }
+}
+
+/// Workflow #522 S4c: the anchor of the word a package declares (`display_anchor`) or an input's
+/// record carries, the same pair of zones.
+impl From<DisplayAnchor> for Anchor {
+    fn from(anchor: DisplayAnchor) -> Self {
+        match anchor {
+            DisplayAnchor::TopLeft => Self::TopLeft,
+            DisplayAnchor::Top => Self::Top,
+            DisplayAnchor::TopRight => Self::TopRight,
+            DisplayAnchor::Left => Self::Left,
+            DisplayAnchor::Center => Self::Center,
+            DisplayAnchor::Right => Self::Right,
+            DisplayAnchor::BottomLeft => Self::BottomLeft,
+            DisplayAnchor::Bottom => Self::Bottom,
+            DisplayAnchor::BottomRight => Self::BottomRight,
         }
     }
 }
@@ -2104,6 +2122,37 @@ fn device_input_span(scale: Scale, start: i64, length: i64) -> Option<(i64, i64)
         return Some((low, high - low));
     }
     Some((scale.up_half_floor(start * 2 + length), 1))
+}
+
+/// Workflow #522 S4c (`contracts/display-adapter.md` section 10, "Records"): the input boxes an
+/// effect intent's sampling regions name (base pixels), in order, and the anchor each carries
+/// (`display_anchor`, ledger revision 17), the two slices [`DisplayMap::send_input_anchored`] and
+/// [`DisplayMap::device_input_anchored`] take. The host's exit and the task evidence read an effect
+/// intent by this one function. Without sampling, no box and no anchor; a region without an anchor
+/// gives `None` in its place, so an input none of whose regions carries one leaves as before.
+pub fn sampled_input_boxes(
+    sampling: Option<&InputSamplingEvidence>,
+) -> (Vec<Rect>, Vec<Option<Anchor>>) {
+    sampling.map_or_else(
+        || (Vec::new(), Vec::new()),
+        |sampling| {
+            sampling
+                .source_regions()
+                .iter()
+                .map(|region| {
+                    (
+                        Rect::new(
+                            i64::from(region.x()),
+                            i64::from(region.y()),
+                            i64::from(region.width()),
+                            i64::from(region.height()),
+                        ),
+                        region.display_anchor().map(Anchor::from),
+                    )
+                })
+                .unzip()
+        },
+    )
 }
 
 /// The insets of `area` (none for the screen); the safe area needs read insets that leave a
