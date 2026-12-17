@@ -1348,7 +1348,8 @@ CATALOG-LOUD it is its own kind instead, one Warning record naming no game ("A c
 as a whole" in "The scheduler workbench" below). A root's metadata
 failure (`standard_pack_root_unreadable`) is recorded again after that game's root has composed in
 between. The notes are memory only and end at the first composition of every game that succeeds;
-while one is held, each check reads and composes again even when nothing changed.
+while one is held, each check reads and composes again even when nothing changed, except while a
+composition refused as a whole is held and its files and bound instances are unchanged (below).
 
 ## Tools
 
@@ -1552,9 +1553,13 @@ nothing.
   policy_catalog_compile_failed count=<n> operation=standard_pack_read [caused_by: <code>
   <values>]` and its `OUTCOME actingd:` line). It is recorded once per set of composed files and
   bound instances, so an instance added or removed while the Runtime runs records it again; until a
-  file or the bound instances change, no check reads, composes or compiles again. The first
-  composition that succeeds after it writes the line `actingd standard_packs composed_again
-  catalog_hash=<hash> activated=<true|false> count=<n>`.
+  file or the bound instances change, no check reads, composes or compiles again. The refusal ends
+  at the first composition that succeeds after it, or at the first check that finds the files and
+  the bound instances back as the active generation was composed from them (an instance added and
+  removed again), which reads and composes nothing; either writes the line `actingd standard_packs
+  composed_again catalog_hash=<hash> activated=<true|false> count=<n>` (`activated=false` when the
+  check activated nothing, the active generation being that composition) and forgets the refusal,
+  so the same refusal met again is recorded and logged again.
 - **Static pool readings.** Under a composed generation a `policy.resources.pools` reading for a
   pool no composed game declares is left out of the evaluation and recorded once as
   `policy_pool_reading_unused` (`pool_id`), so it never stops the other instances.
@@ -1572,9 +1577,11 @@ there is no active generation to fall back on, so a game whose root is broken or
 other games are composed. Workflow #515 CATALOG-LOUD: a composition refused as a whole is one
 problem naming no game, as the workbench records it (`policy_catalog_compile_failed` caused by the
 compiler's diagnostics with their numbers): one problem in check-config's
-`standard_pack_schedule.problems` and one note, check-config still passing; `actingd suspended`'s
-warning `policy_catalog_compile_failed:-:unread`; one warning of the Lab's `packs`; and the
-installer's checks after a placement read it as `composition_refused`.
+`standard_pack_schedule.problems` and one note, check-config still passing; `actingd suspended`
+has no composition to judge against and is refused, `policy_catalog_compile_failed` (`operation`
+`read_suspension_config`, `count` the bound instances) caused by those diagnostics with their
+numbers, one layer; one warning of the Lab's `packs`; and the installer's checks after a placement
+read it as `composition_refused`.
 
 - **The admission after start** ([policy-suspension.md](policy-suspension.md), "Task package
   suspension") waits for the workbench's first check and then admits the packages the composed

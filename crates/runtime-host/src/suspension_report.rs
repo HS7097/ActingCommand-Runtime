@@ -695,7 +695,9 @@ pub fn suspension_report_within(
 /// [`suspension_report`], judged against what the configuration schedules, the composition's
 /// catalog and procedure bindings. A composition refused as a whole is
 /// `policy_catalog_compile_failed` (`operation` `read_suspension_config`), caused by each of its
-/// problems; a game whose files are refused is left out of it, so its pairs are
+/// problems (Workflow #515 CATALOG-LOUD fix round 1: a refusal of the composition as a whole, that
+/// same code, gives its `count` and its causes to it, one layer, [`refused_by_problem`]); a game
+/// whose files are refused is left out of it, so its pairs are
 /// `task_not_in_catalog`. RL-1c fix 1 (#411 M1): each problem of the composition is a warning
 /// `<code>:<game>:sha256:<hex>`, which says why.
 pub fn composed_suspension_report(
@@ -727,8 +729,7 @@ pub fn composed_suspension_report_within(
                 .schedule
                 .problems()
                 .iter()
-                .cloned()
-                .fold(outcome, Outcome::caused_by)
+                .fold(outcome, refused_by_problem)
         })
     })?;
     report(&ReportInputs {
@@ -739,6 +740,23 @@ pub fn composed_suspension_report_within(
         compiled,
         budget,
         composition_warnings: request.schedule.problem_warnings(),
+    })
+}
+
+/// Workflow #515 CATALOG-LOUD fix round 1: `refusal` (`policy_catalog_compile_failed`, the
+/// composition refused) caused by `problem`, one of the composition's problems. A composition
+/// refused as a whole is that same code, so its `count` and its causes (each compiler diagnostic
+/// with its numbers) are the refusal's own, one layer; any other problem is one cause.
+fn refused_by_problem(refusal: Outcome, problem: &Outcome) -> Outcome {
+    if !problem.is(SharedCode::PolicyCatalogCompileFailed) {
+        return refusal.caused_by(problem.clone());
+    }
+    let refusal = match problem.value("count").and_then(Value::as_u64) {
+        Some(count) => refusal.count(count),
+        None => refusal,
+    };
+    problem.causes().iter().fold(refusal, |refusal, link| {
+        refusal.caused_by(link.outcome().clone())
     })
 }
 

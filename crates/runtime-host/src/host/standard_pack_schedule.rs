@@ -38,7 +38,9 @@
 //!   no game, `policy_catalog_compile_failed` caused by the compiler's diagnostics with what the
 //!   composition holds and the bound, and the same in the daemon's log, once per set of files and
 //!   bound instances; until a file or the bound instances change no check composes again, and the
-//!   first composition that succeeds after it says so in the daemon's log.
+//!   first composition that succeeds after it says so in the daemon's log, as (fix round 1) a check
+//!   that finds the inputs the active generation was composed from again does (an instance added
+//!   and removed), which forgets the refusal so that it is recorded again when met again.
 //! - **Static pool readings** (RL-1a review, #386 6399836824, item 1). A reading the configuration
 //!   gives for a pool no composed game declares is left out of the evaluation (policy dispatch),
 //!   and the workbench records `policy_pool_reading_unused` once per pool.
@@ -564,15 +566,17 @@ struct WorkbenchState {
     variable_table: StandardPackVariables,
     /// Workflow #515 CATALOG-LOUD: the inputs of the last check whose composition was refused as
     /// a whole; a check that finds them unchanged reads, composes and records nothing. Cleared by
-    /// every check that reads the roots.
+    /// every check that reads the roots, and (fix round 1) by a check that finds the inputs the
+    /// active generation was composed from.
     refused_whole: Option<RefusedWhole>,
     /// Workflow #515 CATALOG-LOUD: the key of the refusal as a whole last recorded
     /// ([`whole_refusal_key`]: each composed file's sha256 and the bound instances), so the same
     /// refusal is recorded once, and again for other files or other bound instances. Cleared by a
-    /// composition that succeeds, which then says so in the daemon's log.
+    /// composition that succeeds and (fix round 1) by a check that finds the inputs the active
+    /// generation was composed from, each of which then says so in the daemon's log.
     whole_recorded: Option<String>,
-    /// Workflow #515 CATALOG-LOUD, tests only: each daemon line of a composition that succeeded
-    /// after a recorded refusal as a whole ([`composed_again_line`]), as written.
+    /// Workflow #515 CATALOG-LOUD, tests only: each daemon line that a recorded refusal as a whole
+    /// is over ([`composed_again_line`]), as written.
     #[cfg(test)]
     composed_again: Vec<String>,
 }
@@ -615,6 +619,17 @@ fn composed_again_line(catalog_hash: Option<&str>, activated: bool, instances: u
         "actingd standard_packs composed_again catalog_hash={} activated={activated} count={instances}",
         catalog_hash.unwrap_or("none")
     )
+}
+
+/// Workflow #515 CATALOG-LOUD: writes [`composed_again_line`] of `state` (its active generation
+/// and bound instances) to the daemon's log: the refusal as a whole it recorded is over, the
+/// generation activated by this check when `activated`. Fix round 1: one writer for a
+/// composition that succeeds and for a check that finds the active generation's inputs again.
+fn log_composed_again(state: &mut WorkbenchState, activated: bool) {
+    let line = composed_again_line(state.active_hash.as_deref(), activated, state.bound.len());
+    println!("{line}");
+    #[cfg(test)]
+    state.composed_again.push(line);
 }
 
 /// Workflow #463 V2 fix round 1: the key under which a game's `goals.json` that could not be read
@@ -1682,13 +1697,24 @@ impl HostShared {
             self.reread_fact_refresh_bindings(false)?;
         }
         // G-R2s round 2: while a game is noted uncomposed, the check reads and composes again
-        // even when nothing changed, so a root that reads again ends it.
+        // even when nothing changed, so a root that reads again ends it. Workflow #515
+        // CATALOG-LOUD: except while the inputs of a refusal as a whole are found unchanged
+        // (below).
         if failed_roots.is_empty()
             && state.active.is_some()
             && state.bound == bound
             && state.marks == marks
             && state.uncomposed.is_empty()
         {
+            // Workflow #515 CATALOG-LOUD fix round 1: the inputs the active generation was composed
+            // from, found again (an instance added and removed again, a file changed back): a
+            // refusal as a whole kept before is over. What the workbench kept of it is forgotten,
+            // so the same refusal met again is recorded and logged again, and the daemon's log
+            // says that it ended, as a composition that succeeds says it, nothing activated.
+            state.refused_whole = None;
+            if state.whole_recorded.take().is_some() {
+                log_composed_again(state, false);
+            }
             return Ok(());
         }
         // Workflow #515 CATALOG-LOUD: the inputs the last check refused as a whole, unchanged (the
@@ -2174,11 +2200,7 @@ impl HostShared {
         // Workflow #515 CATALOG-LOUD: after a refusal as a whole it recorded, the daemon's log says
         // that the scheduler composes again; a later refusal is recorded again.
         if state.whole_recorded.take().is_some() {
-            let line =
-                composed_again_line(state.active_hash.as_deref(), !unchanged, state.bound.len());
-            println!("{line}");
-            #[cfg(test)]
-            state.composed_again.push(line);
+            log_composed_again(state, !unchanged);
         }
         Ok(())
     }
@@ -2822,8 +2844,8 @@ impl HostShared {
         })
     }
 
-    /// Workflow #515 CATALOG-LOUD, tests only: the daemon lines of the compositions that
-    /// succeeded after a recorded refusal as a whole, as written, in order.
+    /// Workflow #515 CATALOG-LOUD, tests only: the daemon lines that a recorded refusal as a whole
+    /// is over, as written, in order.
     #[cfg(test)]
     pub(super) fn standard_pack_composed_again(&self) -> RuntimeHostResult<Vec<String>> {
         Ok(match self.standard_packs.schedule.as_ref() {
@@ -2831,6 +2853,18 @@ impl HostShared {
                 .composed_again
                 .clone(),
             None => Vec::new(),
+        })
+    }
+
+    /// Workflow #515 CATALOG-LOUD fix round 1, tests only: the monotonic time of the workbench's
+    /// last check (`None` before the first, and in configured mode).
+    #[cfg(test)]
+    pub(super) fn standard_pack_checked_at(&self) -> RuntimeHostResult<Option<u64>> {
+        Ok(match self.standard_packs.schedule.as_ref() {
+            Some(workbench) => {
+                lock(&workbench.state, HostLocation::StandardPackRead)?.checked_at_ms
+            }
+            None => None,
         })
     }
 }
