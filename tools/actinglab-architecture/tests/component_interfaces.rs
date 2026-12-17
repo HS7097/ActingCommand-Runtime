@@ -337,7 +337,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   without it keeps its revision, so [3, 48]. Workflow #522 S4b raises it to 49: a box's
 ///   `display_anchor` on a recognition target or its colour check, which every Runtime before it
 ///   refuses at its declaration gate (`UnknownField` at the member); a pack without it keeps its
-///   revision, so [3, 49].
+///   revision, so [3, 49]. Workflow #463 SELECT-STAY raises it to 50: a `linear_steps` select step
+///   whose destination is its own page, which every Runtime before it refuses at admission
+///   (`contained_task_linear_invalid`, `reason=to_equals_from`); a pack without it keeps its
+///   revision, so [3, 50].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -444,7 +447,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 16]),
-    ("package", [3, 49]),
+    ("package", [3, 50]),
     ("runtime-client", [18, 30]),
     ("runtime-outcomes", [1, 1]),
 ];
