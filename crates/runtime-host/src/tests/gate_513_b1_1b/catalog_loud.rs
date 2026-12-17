@@ -238,13 +238,13 @@ impl Workbench {
     }
 
     /// The workbench's check of the cycle of `step` ran: its last check is at that cycle's
-    /// monotonic time.
+    /// monotonic time, which the host counts from its own start (the fixture's instant).
     fn assert_checked_at(&self, step: u64) {
         assert_eq!(
             self.host
                 .standard_pack_checked_at_for_test()
                 .expect("the workbench's last check"),
-            Some(POLICY_NOW_UNIX_MS + step * SHORT_INTERVAL_MS),
+            Some(step * SHORT_INTERVAL_MS),
             "the check of step {step} ran"
         );
     }
