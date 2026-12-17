@@ -9,9 +9,9 @@
 // - h2: an iOS handset has no adb: the read is Denied `application_foreground_unknown` caused by
 //   `device_system_backend_missing` before anything is asked of it (no `acib` child starts);
 // - h3: a read whose query fails (the resumed activity's, then the focus') is Failed
-//   `application_foreground_unknown` (operation `foreground_view`) for that request alone: no fact
-//   is written or invalidated (`application.foreground` and `device.connected` stay as they were,
-//   and the ledger does not move), the Runtime goes on and the next read is answered.
+//   `application_foreground_unknown` (operation `read_foreground_view`) for that request alone:
+//   no fact is written or invalidated (`application.foreground` and `device.connected` stay as
+//   they were, and the ledger does not move), the Runtime goes on and the next read is answered.
 // The packages and words are made up; nothing sleeps.
 
 use super::gate_369_s6c::{head, send};
@@ -147,7 +147,7 @@ fn focus_read_h3_a_failed_query_fails_its_request_alone_and_touches_no_fact() {
     let scope = RuntimeFactScope::Instance {
         instance_id: instance,
     };
-    let observed_at_unix_ms = unix_ms_now();
+    let observed_at_unix_ms = unix_ms_now().expect("wall clock");
     for (key, value) in [
         (
             APPLICATION_FOREGROUND_FACT_KEY,
@@ -199,7 +199,7 @@ fn focus_read_h3_a_failed_query_fails_its_request_alone_and_touches_no_fact() {
         );
         assert_eq!(
             failed.outcome().value("operation"),
-            Some(&json!("foreground_view")),
+            Some(&json!("read_foreground_view")),
             "{failed:?}"
         );
         assert!(failed.result().is_none(), "{failed:?}");

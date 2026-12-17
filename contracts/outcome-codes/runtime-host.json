@@ -2092,7 +2092,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one. Workflow #515 FOCUS-READ: also the end of a ForegroundView read (operation foreground_view) whose adb query failed, that request alone, nothing recorded or invalidated; of an iOS handset, refused before anything is asked, caused by device_system_backend_missing.",
+      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one. Workflow #515 FOCUS-READ: also the end of a ForegroundView read (operation read_foreground_view) whose adb query failed or named no display's focus, that request alone, nothing recorded or invalidated (but for an adb child left unconfirmed, which fences the instance as the gate's query does, instance_resources_fenced); of an iOS handset, refused before anything is asked, caused by device_system_backend_missing.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -28038,14 +28038,6 @@
       "since": "0.12.0",
       "description": "A Runtime host operation or stage: finish replayed policy outcome."
     },
-    "foreground_view": {
-      "owner": "runtime-host",
-      "layer": "host",
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.174",
-      "description": "A Runtime host operation or stage: foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and each display's window focus; a failed adb query of it is application_foreground_unknown of that request alone."
-    },
     "forget_client_resets": {
       "owner": "runtime-host",
       "layer": "host",
@@ -29842,6 +29834,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A Runtime host operation or stage: read failure identity rows."
+    },
+    "read_foreground_view": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "A Runtime host operation or stage: read foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and the window focus of each display that names one; a failed adb query of it is application_foreground_unknown of that request alone, but for an adb child left unconfirmed, which fences the instance as the foreground gate's query does (instance_resources_fenced)."
     },
     "read_gated_policy_instance": {
       "owner": "runtime-host",

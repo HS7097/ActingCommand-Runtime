@@ -4,10 +4,12 @@
 //! "The foreground gate"): what `ForegroundView` answers, a read-only look at what is in front of
 //! one instance's device now. `resumed` is the activity Android reports as resumed, exactly as the
 //! foreground gate reads it (its package, and its Android user on an Android handset); `displays`
-//! is the window that holds the focus of each display `dumpsys window displays` reports, in the
-//! order it reports them: an application's window (its package and Android user), a system window
-//! (the one word its record names, as written, and the Android user) or none. The Runtime picks no
-//! display. The read records nothing, writes and invalidates no fact and changes no gate.
+//! is the window that holds the focus of each display whose block of `dumpsys window displays`
+//! names one, in the order it reports them, at least one (fix round 1: a device that names no
+//! display's focus fails the read): an application's window (its package and Android user), a
+//! system window (the one word its record names, as written, and the Android user) or none. The
+//! Runtime picks no display. The read records nothing, writes and invalidates no fact and changes
+//! no gate.
 
 use serde::{Deserialize, Serialize};
 
@@ -80,7 +82,8 @@ impl DisplayFocusView {
 }
 
 /// `ForegroundView`'s answer (`RuntimeResult::ForegroundViewed`): the instance, the resumed
-/// activity (absent when the device reports none) and each display's window focus.
+/// activity (absent when the device reports none) and the window focus of each display that names
+/// one, at least one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ForegroundView {
@@ -92,7 +95,8 @@ pub struct ForegroundView {
 
 impl ForegroundView {
     /// Whether the answer holds together: a valid alias, a resumed activity that names a package,
-    /// at most [`MAX_FOREGROUND_VIEW_DISPLAYS`] displays, each well formed and each display once.
+    /// one to [`MAX_FOREGROUND_VIEW_DISPLAYS`] displays (fix round 1: none is no answer), each well
+    /// formed and each display once.
     pub fn is_well_formed(&self) -> bool {
         let mut seen = std::collections::BTreeSet::new();
         crate::validate_instance_alias(&self.instance_alias).is_ok()
@@ -100,6 +104,7 @@ impl ForegroundView {
                 .resumed
                 .as_ref()
                 .is_none_or(|resumed| foreground_view_name(&resumed.package))
+            && !self.displays.is_empty()
             && self.displays.len() <= MAX_FOREGROUND_VIEW_DISPLAYS
             && self
                 .displays

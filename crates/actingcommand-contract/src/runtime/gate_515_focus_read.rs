@@ -9,8 +9,9 @@
 //   nothing, is not on the UI list and completes with its own success code.
 // - f2: the answer names the resumed activity and each display's focus (an application with its
 //   package and user, a system window with its word and user, none with nothing), round-trips and
-//   holds together; a focus that names the wrong members, a display named twice, more displays
-//   than the bound, an empty package and an unknown member do not.
+//   holds together, without a resumed activity too; no display at all (fix round 1), a focus that
+//   names the wrong members, a display named twice, more displays than the bound, an empty package
+//   and an unknown member do not.
 // The packages and words are made up; no Runtime, no clock.
 
 use super::*;
@@ -179,8 +180,8 @@ fn focus_read_f2_the_answer_names_the_resumed_activity_and_each_displays_focus()
         answer
     );
     assert!(view().is_well_formed());
-    // An emulator's resumed activity carries no user; no resumed activity and no display read are
-    // an answer too.
+    // An emulator's resumed activity carries no user; no resumed activity is an answer too, its
+    // displays as read.
     let mut emulator = view();
     emulator.resumed = Some(ForegroundActivityView {
         package: "com.example.game".to_owned(),
@@ -191,15 +192,17 @@ fn focus_read_f2_the_answer_names_the_resumed_activity_and_each_displays_focus()
         serde_json::to_value(&emulator).expect("the view encodes")["resumed"],
         json!({"package": "com.example.game"})
     );
-    let empty = ForegroundView {
-        instance_alias: ALIAS.to_owned(),
-        resumed: None,
-        displays: Vec::new(),
-    };
-    assert!(empty.is_well_formed());
+    let none_resumed = changed(|view| view.resumed = None);
+    assert!(none_resumed.is_well_formed());
 
     let bound = u32::try_from(MAX_FOREGROUND_VIEW_DISPLAYS).expect("a small bound");
     let ill_formed = [
+        // Fix round 1: no display read is no answer, with a resumed activity or without.
+        changed(|view| view.displays = Vec::new()),
+        changed(|view| {
+            view.resumed = None;
+            view.displays = Vec::new();
+        }),
         changed(|view| view.displays[0].user = None),
         changed(|view| view.displays[1].package = Some("com.example.dialog".to_owned())),
         changed(|view| view.displays[2].user = Some(0)),

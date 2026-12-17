@@ -13,6 +13,12 @@
 // 3. Every other close failure is reported as before: a release refused `lease_mismatch` after an
 //    input that was committed or denied, and a release refused for another reason after a backend
 //    failure.
+// 4. Fix round 1, the heartbeat's way to the same lease: after the input that ended with a backend
+//    failure one beat of the manual heartbeat sends a renewal the Runtime refuses `lease_mismatch`,
+//    which ends the heartbeat before the close; the close succeeds all the same (the heartbeat's
+//    refusal, its stop that finds it ended and the release are the Runtime's own release), and the
+//    Lab's combination is the input's failure alone. The same refusal after a committed input still
+//    fails the close.
 // The instances and the packages are made up.
 
 use crate::input::{HeartbeatTimer, RuntimeInputAuthority};
@@ -383,4 +389,103 @@ fn focus_read_c3_every_other_close_failure_is_reported_as_before() {
             assert!(lab.message().contains(CLOSE_FAILED_TOO), "{lab:?}");
         }
     }
+}
+
+/// The renewal's answer: refused with `code`.
+fn renewal_refused(request: &RuntimeRequest, code: RuntimeErrorCode) -> ScriptedAnswer {
+    assert!(
+        matches!(request.operation(), RuntimeOperation::RenewLease { .. }),
+        "a renewal, got {:?}",
+        request.operation()
+    );
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Denied,
+        RuntimeErrorProjection::new(code, false).receipt_outcome(None, None),
+    )
+}
+
+/// [`tap_then_close`] with one beat of the manual heartbeat between the tap and the close, the
+/// renewal it sends refused `lease_mismatch` and so is the close's release: what the tap and the
+/// close returned, after the scripted Runtime received exactly one renewal and one release.
+fn tap_beat_then_close(
+    input: fn(&RuntimeRequest) -> ScriptedAnswer,
+) -> (RuntimeClientResult<RuntimeReceipt>, RuntimeClientResult<()>) {
+    let root = TempDir::new().expect("tempdir");
+    let runtime = ScriptedRuntime::start(root.path(), move |owner_epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(move |request| granted(request, owner_epoch))
+                .request(input)
+                .request(|request| renewal_refused(request, RuntimeErrorCode::LeaseMismatch))
+                .request(|request| release_refused(request, RuntimeErrorCode::LeaseMismatch)),
+        ]
+    });
+    let client = connect(root.path(), crate::RuntimeChannel::Lab);
+    let mut proxy = RuntimeInputProxy::connect_for_test(
+        RuntimeInputAuthority::Client(client.clone()),
+        INSTANCE,
+        DEFAULT_RUNTIME_HEARTBEAT_INTERVAL,
+        HeartbeatTimer::Manual,
+    )
+    .expect("the input proxy");
+    let heartbeat = proxy
+        .manual_heartbeat()
+        .expect("the proxy's manual heartbeat");
+    let tapped = proxy.input(InputAction::Tap { x: 10, y: 20 });
+    assert!(heartbeat.beat(), "the beat reaches the heartbeat");
+    // The refused renewal ends the heartbeat, which closes its channel; until then a further beat
+    // waits in the channel's one slot, so the second further beat at the latest finds it closed.
+    assert!(
+        (0..3).any(|_| !heartbeat.beat()),
+        "the refused renewal ends the heartbeat"
+    );
+    let closed = proxy.close();
+    drop(proxy);
+    drop(heartbeat);
+    drop(client);
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "{:?}", record.unscripted);
+    let connection = &record.connections[0];
+    assert_eq!(
+        connection.count(|operation| matches!(operation, RuntimeOperation::RenewLease { .. })),
+        1,
+        "one beat, one renewal"
+    );
+    assert_eq!(
+        connection.count(|operation| matches!(operation, RuntimeOperation::ReleaseLease { .. })),
+        1,
+        "the close sends its release once"
+    );
+    (tapped, closed)
+}
+
+// 4: the heartbeat renews after the input that ended with a backend failure and is refused
+// `lease_mismatch`; it ends there, before the close begins. The close succeeds, the input's
+// failure is the one the Runtime answered, and the Lab's combination is that failure alone, its
+// severity as it came and no word of a close that failed. After a committed input the same
+// refusal fails the close.
+#[test]
+fn focus_read_c4_the_heartbeats_renewal_after_a_backend_failure_takes_the_lease_as_released_too() {
+    let (tapped, closed) = tap_beat_then_close(backend_failed);
+    let failure = tapped.as_ref().expect_err("the input's backend failure");
+    assert_eq!(
+        failure
+            .projection()
+            .map(|projection| (projection.code, projection.fatal)),
+        Some((RuntimeErrorCode::BackendOperationFailed, false)),
+        "{failure:?}"
+    );
+    assert!(closed.is_ok(), "{closed:?}");
+    let lab = combined(&tapped, &closed).expect_err("the input's failure");
+    assert_eq!(lab.severity(), DeviceErrorSeverity::Transient, "{lab:?}");
+    assert!(!lab.message().contains(CLOSE_FAILED_TOO), "{lab:?}");
+    assert_eq!(lab.message(), as_device(failure).message());
+
+    let (tapped, closed) = tap_beat_then_close(committed);
+    assert!(tapped.is_ok(), "{tapped:?}");
+    assert!(
+        closed.is_err(),
+        "a renewal refused after a committed input fails the close"
+    );
 }

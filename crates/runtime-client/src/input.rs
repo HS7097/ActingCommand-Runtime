@@ -421,7 +421,10 @@ impl RuntimeInputProxy {
                 None,
                 None,
             );
-            if result.is_err() {
+            // Workflow #515 FOCUS-READ fix round 1: a heartbeat that ended on a renewal the Runtime
+            // refused because it released the lease itself takes no stop; that is its end, not a
+            // failure to stop it.
+            if result.is_err() && !self.heartbeat_ended_on_reclaimed_lease() {
                 merge_failure(
                     &mut failure,
                     RuntimeClientError::fatal(
@@ -469,7 +472,13 @@ impl RuntimeInputProxy {
         }
         match lock_proxy(&self.state) {
             Ok(state) => {
-                if let Some(error) = &state.heartbeat_failure {
+                // Workflow #515 FOCUS-READ fix round 1: once an input ended with a backend
+                // failure, the heartbeat's next renewal finds the lease the Runtime released
+                // (`lease_mismatch`, `lease_missing`), as the release below does; that renewal is
+                // not the close's failure either. Every other heartbeat failure is, as before.
+                if let Some(error) = &state.heartbeat_failure
+                    && !self.reclaimed_by_runtime(error)
+                {
                     merge_failure(&mut failure, error.clone());
                 }
                 #[cfg(feature = "test-observation")]
@@ -504,13 +513,32 @@ impl RuntimeInputProxy {
                     // gone (`lease_mismatch`, `lease_missing`), which is that release, not a
                     // failure to close. Any other refusal, and every refusal after no such
                     // input, is the close's failure as before.
-                    Err(error) if self.lease_reclaimed && released_by_runtime(&error) => {}
+                    Err(error) if self.reclaimed_by_runtime(&error) => {}
                     Err(error) => merge_failure(&mut failure, error),
                 }
             }
             Err(error) => merge_failure(&mut failure, error),
         }
         failure.map_or(Ok(()), Err)
+    }
+
+    /// Workflow #515 FOCUS-READ: whether `error`, a refusal of this proxy's release or of its
+    /// heartbeat's renewal, says the lease is gone after an input of this proxy ended with a
+    /// backend failure, the Runtime having released it itself.
+    fn reclaimed_by_runtime(&self, error: &RuntimeClientError) -> bool {
+        self.lease_reclaimed && released_by_runtime(error)
+    }
+
+    /// Workflow #515 FOCUS-READ fix round 1: whether the heartbeat ended on a renewal refused so
+    /// ([`Self::reclaimed_by_runtime`]). Read only once its stop found no heartbeat to take it,
+    /// when the heartbeat has stored its failure and let its state go; a poisoned state is not.
+    fn heartbeat_ended_on_reclaimed_lease(&self) -> bool {
+        lock_proxy(&self.state).is_ok_and(|state| {
+            state
+                .heartbeat_failure
+                .as_ref()
+                .is_some_and(|error| self.reclaimed_by_runtime(error))
+        })
     }
 }
 

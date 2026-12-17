@@ -4014,7 +4014,7 @@
       "layer": "client",
       "review": "pending",
       "status": "active",
-      "since": "0.12.174",
+      "since": "0.12.175",
       "description": "A runtime client operation: read what is in front of an instance's device now, the resumed activity as the foreground gate reads it and the window that holds each display's focus (ForegroundView, Workflow #515 FOCUS-READ)."
     }
   }

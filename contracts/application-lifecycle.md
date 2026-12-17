@@ -224,22 +224,25 @@ are not gated.
   code that is not the instance's (the execution or capture-geometry kernel closed or
   poisoned).
 
-**The read of what is in front** (Workflow #515 FOCUS-READ, `runtime-client` 31): the request
-`ForegroundView` (the Lab's `foreground`) answers, through the same endpoint, the resumed activity
-the gate reads and the window that holds the focus of each display, `dumpsys window displays`
-filtered on the device as the gate's query is (`mCurrentFocus` of each `mDisplayId` block: an
-application's `<package>/<activity>` with its user, a system window's word as written, or `null`),
-every display it reports, none picked. It is a read only: it records nothing, writes and
-invalidates no fact and changes nothing the gate compares; a query that fails ends that request
-alone (`application_foreground_unknown`, operation `foreground_view`), and an iOS handset is
-refused as every operation it has no backend for.
-
 Rule (ADB baseline, Alice 09-19): whatever other connection is open, the ADB endpoint must
 stay bound and answering; Nemu never replaces ADB as instance identity (the port, #322) or as
 the health anchor. The per-input query is that health probe while inputs flow; no separate
 periodic ADB probe is added by this slice. A handset's baseline (Workflow #398 RD-1b,
 [device-binding.md](device-binding.md)) is its USB transport, addressed by its bound serial:
 no path runs `adb connect` against it, the ADB baseline probe included.
+
+**The read of what is in front** (Workflow #515 FOCUS-READ, `runtime-client` 31): the request
+`ForegroundView` (the Lab's `foreground`) answers, through the same endpoint, the resumed activity
+the gate reads and the window that holds the focus of each display that names one, `dumpsys window
+displays` filtered on the device as the gate's query is (the `mCurrentFocus` line of each block
+whose header is `Display: mDisplayId=<n>`: an application's `<package>/<activity>` with its user, a
+system window's word as written, or `null`): every display whose focus line it reports, at least
+one, none picked; an answer that names no display's focus is a failed read. The resumed activity
+and the focus are two queries, one after the other, not one moment. It is a read only: it records
+nothing, writes and invalidates no fact and changes nothing the gate compares; a query that fails
+ends that request alone (`application_foreground_unknown`, operation `read_foreground_view`), but
+an adb child or pipe it leaves unconfirmed fences the instance as the gate's query does
+(`instance_resources_fenced`); an iOS handset is refused as every operation it has no backend for.
 
 ## The handset start gate (Workflow #398 RD-5b)
 

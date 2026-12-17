@@ -88,7 +88,8 @@ pub(super) struct FakeState {
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #515 FOCUS-READ: what every window focus query of the instance answers while it is
-    // set (each display's focus, or the query's error); unset, no display is read.
+    // set (each display's focus, or the query's error); unset, the query fails as on a device that
+    // names no display's focus (fix round 1: never an empty read).
     window_focus:
         std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
     // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
@@ -2218,7 +2219,7 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer
-    // while it is set; unset, no display is read.
+    // while it is set; unset, the failed read of a device that names no display's focus.
     fn observe_window_focus(
         &self,
         instance_alias: &str,
@@ -2233,7 +2234,11 @@ impl ExecutionBackendProvider for FakeProvider {
                     .expect("scripted window focus")
                     .clone()
             })
-            .unwrap_or_else(|| Ok(Vec::new()))
+            .unwrap_or_else(|| {
+                Err(DeviceError::fatal(
+                    "synthetic window focus query: no display named its focus",
+                ))
+            })
     }
 
     // Workflow #437 MAPP-2a: the instance's assigned application, from memory.
