@@ -1274,3 +1274,11 @@ tests = [
     "actingcommand-contract::lib::runtime_fact::gate_515_instance_facts::instance_facts_i5_a_record_list_past_its_bound_is_refused_naming_its_key_and_rows",
 ]
 incident = ["#515 INSTANCE-FACTS"]
+
+# Workflow #515 CATALOG-BOUND (the coordinator's work order of 12-17; contracts/standard-pack-schedule.md, "The file"), the reader: a game root's schedule.json of its version alone padded with trailing whitespace reads at 1 MiB and one byte and at exactly 4 MiB, and one byte more is schedule_invalid with an empty pointer
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::standard_pack_schedule::tests::catalog_bound_a_schedule_past_one_mib_reads_and_one_past_four_mib_is_refused",
+]
+incident = ["#515 CATALOG-BOUND"]

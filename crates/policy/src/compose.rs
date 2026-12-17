@@ -53,7 +53,7 @@
 //!    `<id>@<alias>` in each copy, every reference to it inside that copy is rewritten, and a
 //!    rule's copy continues `<id>` (`continues_from`, Workflow #372 K5).
 //! 5. **Join and compile**: one V2 catalog `{catalog_id: "standard-packs", catalog_version,
-//!    approval_refs: []}` of the games in name order, compiled with the 4 MiB catalog bound
+//!    approval_refs: []}` of the games in name order, compiled with the 16 MiB catalog bound
 //!    ([`compile_composed_catalog`]). Ids are unique across the games in use, and two games'
 //!    rules never name one package id (`rule_id_conflict`).
 //!
