@@ -261,16 +261,18 @@ input, receipt `denied`, the lease kept):
   dialog; its package alone), else `application_not_foreground`;
 - (d) the window holding the focus of the handset's default display (display 0), read as
   `ForegroundView` reads it, is an application's window of the named package, else
-  `application_not_foreground` (another package, a system window, no focus, no block of that
-  display, or a focus read that fails; nothing invalidated, an adb child left unconfirmed fences the
-  instance as above). Both refusals of (c) and (d) name `expected=` the named package in their
-  detail. For now the window's Android user is recorded, not compared: the input's intent names the
-  package and that user (`named_application`, `ledger` 18), until samples of a clone's dialog settle
-  which user it runs under.
+  `application_not_foreground` (another package, a system window, no focus, or no block of that
+  display); a focus read that fails is `application_foreground_unknown`, as a failed read of the
+  gate's own query is (nothing invalidated; an adb child left unconfirmed fences the instance as
+  above). Every refusal of (c) and (d) names `expected=` the named package in its detail. For now
+  the window's Android user is recorded, not compared: the input's intent names the package and that
+  user (`named_application`, `ledger` 18), until samples of a clone's dialog settle which user it runs
+  under.
 
-The handset's touch then binds the named package for that one tap ([device-binding.md](device-binding.md),
-"The ACIPB backends"). A tap that names no package, every other input and the store taps above pass
-the gate byte for byte as before.
+A handset whose touch is ACIPB then binds the named package for that one tap
+([device-binding.md](device-binding.md), "The ACIPB backends"); a handset's other touch backends
+have only the host's gate above. A tap that names no package, every other input and the store taps
+above pass the gate byte for byte as before.
 
 ## The handset start gate (Workflow #398 RD-5b)
 

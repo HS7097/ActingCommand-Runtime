@@ -42,7 +42,9 @@
 //! own application (its package and user) or the named package (its package alone); (d) the window
 //! holding the focus of the handset's default display, read as `ForegroundView` reads it, must be an
 //! application's window of the named package (its user is recorded, not compared). (c) and (d)
-//! refuse with `application_not_foreground`, whose detail names `expected=` the named package.
+//! refuse with `application_not_foreground`, but for a focus read that fails, which (d) refuses
+//! with `application_foreground_unknown` as the gate's own failed read; each detail names
+//! `expected=` the named package.
 
 use super::emulator_instance::DEVICE_CONNECTED_FACT_KEY;
 use super::runtime_facts::TASK_PAGE_FACT_KEY;
@@ -273,10 +275,11 @@ impl HostShared {
     /// ([`actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY`]), read as `ForegroundView` reads it
     /// (`observe_window_focus`), must be an application's window of the package `named`; its user
     /// is answered for the intent, not compared. Another package's window, a system window, no
-    /// focus, no block of that display and a read that fails each refuse the tap
-    /// `application_not_foreground` (its detail `expected=` the named package), nothing recorded or
-    /// invalidated; a read whose adb child or pipe is left unconfirmed fences the instance first, as
-    /// the gate's own query does, and the tap fails with the fence.
+    /// focus and no block of that display each refuse the tap `application_not_foreground`; a read
+    /// that fails refuses it `application_foreground_unknown`, as the gate's own query and
+    /// `ForegroundView` answer a failed read. Each detail names `expected=` the named package;
+    /// nothing is recorded or invalidated. A read whose adb child or pipe is left unconfirmed fences
+    /// the instance first, as the gate's own query does, and the tap fails with the fence.
     fn require_named_window(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -289,9 +292,9 @@ impl HostShared {
         let instance_id = resolved.instance_id();
         let alias = resolved.instance_alias.as_str();
         let display = actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY;
-        let refused = |focus: String| {
+        let refused = |code: HostCode, focus: String| {
             gate_error(
-                HostCode::ApplicationNotForeground,
+                code,
                 instance_id,
                 format!("instance_alias={alias}; display={display}; {focus}; expected={named}"),
             )
@@ -299,7 +302,10 @@ impl HostShared {
         let displays = match self.execution()?.observe_window_focus(alias) {
             Ok(displays) => displays,
             Err(error) => {
-                let refusal = refused(format!("focus_failed={error}"));
+                let refusal = refused(
+                    HostCode::ApplicationForegroundUnknown,
+                    format!("focus_failed={error}"),
+                );
                 if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) {
                     let mut unconfirmed = RuntimeHostError::fatal(
                         HostCode::ApplicationForegroundUnknown,
@@ -343,7 +349,7 @@ impl HostShared {
                 focus_user: *user,
             });
         }
-        let error = refused(focus_detail(focus));
+        let error = refused(HostCode::ApplicationNotForeground, focus_detail(focus));
         Err(self.reject_input(request, token, action, run_links, error)?)
     }
 

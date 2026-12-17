@@ -15,8 +15,9 @@
 // - t3: the named package's own activity resumed (an activity's dialog) and its window holding the
 //   focus: sent.
 // - t4: the instance's application holding the focus (the dialog gone), a system window's word, no
-//   focus, no block of the default display and a focus read that fails are each denied
-//   `application_not_foreground`, its detail `expected=` the named package; nothing sent.
+//   focus and no block of the default display are each denied `application_not_foreground`, a
+//   focus read that fails `application_foreground_unknown` (fix round 1: one code, one cause), each
+//   detail `expected=` the named package; nothing sent.
 // - t5: a third package resumed, the named package's window holding the focus: denied
 //   `application_not_foreground` at (c), the focus not read; nothing sent.
 // - t6: an emulator instance and an iOS handset are denied
@@ -24,10 +25,16 @@
 //   no `acib` child).
 // - t7: a long tap and a swipe that name a package are refused by the request's validation
 //   (`invalid_input_named_action`); nothing sent.
+// - t8 (fix round 1): the focus read of (d) whose adb child is left unconfirmed fences the instance
+//   (one `instance_resources_fenced` record caused by `application_foreground_unknown`, the status
+//   naming the fence), the tap is denied with the fence, its `runtime.failed` is
+//   `application_foreground_unknown` naming `expected=` the named package; nothing sent. The
+//   unconfirmed read is built as `gate_387_d1cg` builds the gate's foreground query's.
 // The packages are made up, the serial is a neutral fake; nothing sleeps.
 
 use super::gate_369_s6c::send;
 use super::gate_398_rd1b::{bound, resolved_handset};
+use super::gate_403::{assert_fence, fence_records, status_fence};
 use super::gate_479_f3a::{ScriptedAcib, host_of, ios_registration, prepared};
 use super::*;
 use actingcommand_contract::codes::RuntimeContractCode;
@@ -35,6 +42,7 @@ use actingcommand_contract::{
     DisplayFocusView, InputIntentPayload, InputNamedApplication, RuntimeConfigManifest,
     RuntimePayload, WindowFocusKind,
 };
+use actingcommand_device::DeviceResourceQuiescence;
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
 };
@@ -52,6 +60,8 @@ const OTHER: &str = "com.example.other";
 const NOT_ALLOWED: &str = "application_named_tap_not_allowed";
 const NOT_HANDSET: &str = "application_named_tap_not_android_handset";
 const NOT_FOREGROUND: &str = "application_not_foreground";
+const FOREGROUND_UNKNOWN: &str = "application_foreground_unknown";
+const FENCED: &str = "instance_resources_fenced";
 /// The Android user of the dialog's window, as the device reports it.
 const FOCUS_USER: u32 = 10;
 
@@ -121,6 +131,7 @@ fn dialog_in_focus() -> Vec<DisplayFocusView> {
 struct Fixture {
     _root: TempDir,
     host: RuntimeHost,
+    instance: InstanceId,
     state: Arc<FakeState>,
     resumed_reads: Arc<AtomicUsize>,
 }
@@ -159,6 +170,7 @@ fn fixture(
     Fixture {
         _root: root,
         host,
+        instance: id,
         state,
         resumed_reads,
     }
@@ -392,40 +404,45 @@ fn named_tap_t4_a_focus_that_is_not_the_named_window_is_denied_naming_what_was_e
     let run = fixture(true, Some(&[DIALOG]), GAME, dialog_in_focus());
     let token = lease(&run.host, ALIAS, 5164);
     let reached = run.reached();
-    let cases: [(&str, FocusAnswer); 5] = [
+    let cases: [(&str, FocusAnswer, &str); 5] = [
         (
             "the dialog gone",
             Ok(vec![
                 application(0, GAME, 0),
                 system_window(2, "NotificationShade"),
             ]),
+            NOT_FOREGROUND,
         ),
         (
             "a system window",
             Ok(vec![system_window(0, "NotificationShade")]),
+            NOT_FOREGROUND,
         ),
-        ("no focus", Ok(vec![no_focus(0)])),
+        ("no focus", Ok(vec![no_focus(0)]), NOT_FOREGROUND),
         (
             "no block of the default display",
             Ok(vec![application(2, DIALOG, FOCUS_USER)]),
+            NOT_FOREGROUND,
         ),
         (
             "a failed read",
             Err(DeviceError::fatal(
                 "synthetic window focus query: dumpsys exited with status 1",
             )),
+            FOREGROUND_UNKNOWN,
         ),
     ];
-    for (index, (case, focus)) in cases.into_iter().enumerate() {
+    for (case, focus, code) in cases {
         *run.state.window_focus.lock().expect("window focus") = Some(focus);
+        let before = refusal_texts(&run.host, code).len();
         let receipt = tap(&run.host, &token, Some(DIALOG), 5164);
-        assert_denied(&receipt, NOT_FOREGROUND);
-        let texts = refusal_texts(&run.host, NOT_FOREGROUND);
-        assert_eq!(texts.len(), index + 1, "{case}: one refusal each");
+        assert_denied(&receipt, code);
+        let texts = refusal_texts(&run.host, code);
+        assert_eq!(texts.len(), before + 1, "{case}: one refusal each");
         assert!(
-            texts[index].contains(&format!("expected={DIALOG}")),
+            texts[before].contains(&format!("expected={DIALOG}")),
             "{case}: {}",
-            texts[index]
+            texts[before]
         );
     }
     assert_eq!(run.reached(), reached, "nothing sent, no intent");
@@ -532,5 +549,44 @@ fn named_tap_t7_a_long_tap_or_a_swipe_that_names_a_package_is_refused_by_its_val
     }
     assert_eq!(run.reached(), reached, "nothing sent, no intent");
     drop(client);
+    run.close();
+}
+
+#[test]
+fn named_tap_t8_an_unconfirmed_focus_read_fences_the_instance_and_sends_nothing() {
+    let run = fixture(true, Some(&[DIALOG]), GAME, dialog_in_focus());
+    let token = lease(&run.host, ALIAS, 5168);
+    let reached = run.reached();
+    assert_eq!(status_fence(&run.host, ALIAS), None, "no fence before");
+    let unconfirmed = DeviceError::fatal("synthetic window focus query left its child unconfirmed")
+        .with_resource_summary(DeviceResourceQuiescence::Unconfirmed, 1);
+    *run.state.window_focus.lock().expect("window focus") = Some(Err(unconfirmed));
+
+    let receipt = tap(&run.host, &token, Some(DIALOG), 5168);
+    assert_denied(&receipt, FENCED);
+
+    let ledger = events(&run.host);
+    let fences = fence_records(&ledger);
+    let [(record, outcome)] = fences.as_slice() else {
+        panic!("one fence record: {fences:#?}");
+    };
+    assert_eq!(record.links().instance_id(), Some(&run.instance));
+    assert_fence(outcome, run.instance, FOREGROUND_UNKNOWN);
+    let fence = status_fence(&run.host, ALIAS).expect("the instance is fenced");
+    assert_eq!(fence.cause.as_str(), FOREGROUND_UNKNOWN, "{fence:?}");
+
+    let texts = refusal_texts(&run.host, FOREGROUND_UNKNOWN);
+    let [text] = texts.as_slice() else {
+        panic!("one refusal: {texts:?}");
+    };
+    assert!(
+        text.contains("focus_failed=") && text.contains(&format!("expected={DIALOG}")),
+        "{text}"
+    );
+    assert!(
+        refusal_texts(&run.host, NOT_FOREGROUND).is_empty(),
+        "one code for the failed read"
+    );
+    assert_eq!(run.reached(), reached, "nothing sent, no intent");
     run.close();
 }

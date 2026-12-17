@@ -4051,12 +4051,13 @@ actingcommand_contract::outcome_locations! {
 actingcommand_contract::outcome_codes! {
     /// The host's codes of a client's plain tap that names the package of the window it is for
     /// (Workflow #515 NAMED-TAP). No existing code says either cause; a named window that does not
-    /// hold the focus is the existing `application_not_foreground`.
+    /// hold the focus is the existing `application_not_foreground`, a focus read that fails the
+    /// existing `application_foreground_unknown`.
     pub(crate) enum NamedTapCode {
-        /// Error. The instance is no Android handset (an emulator, an iOS handset): the tap is
-        /// refused at its admission, before anything of the device is read and nothing sent
-        /// (`operation` `require_foreground_application`). Keys `alias`, `application_id` (the
-        /// named package).
+        /// Error. The instance is no Android handset (any other instance: an emulator, an iOS
+        /// handset, a fixture): the tap is refused at its admission, before anything of the
+        /// device is read and nothing sent (`operation` `require_foreground_application`). Keys
+        /// `alias`, `application_id` (the named package).
         NotAndroidHandset => "application_named_tap_not_android_handset": error / none,
         /// Error. `named_tap.allowed_application_ids` does not list the named package: the tap is
         /// refused before the foreground is read, nothing sent (`operation`
