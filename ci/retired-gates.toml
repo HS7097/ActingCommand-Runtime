@@ -4030,3 +4030,10 @@ test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledg
 ruling = "Workflow #515 ACIPB-WIRE (the coordinator's work order of 12-16; contracts/component-interfaces.md, the ledger row of revision 16: a backend open record of acipb and a geometry record of an ACIPB frame, declared [3, 16])"
 reason = "Renamed: the name gave the range [3, 15] the build declared since an OCR region between two templates, while the test asserts the declaration [3, 16] (ledger max 16), so the name said a range the build no longer declares."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_16, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 16], the rows of revisions 11 to 15 still say theirs and the row of revision 16 [3, 16]."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_rl1b::gr2s_r4_check_configs_preview_names_each_game_of_a_composition_refused_as_a_whole"
+ruling = "Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17: a composition refused as a whole is its own kind, one result naming no game, no longer one schedule_invalid of each game)"
+reason = "Renamed: the name said the preview names each composed game in a refusal as a whole, while since CATALOG-LOUD it gives one problem naming no game (policy_catalog_compile_failed caused by the compiler's diagnostic with its numbers), which the test now asserts."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_rl1b::gr2s_r4_check_configs_preview_gives_one_problem_naming_no_game_for_a_refusal_as_a_whole, in the host.toml row of Workflow #515 CATALOG-LOUD: the same fixture, the preview leaves no game out and gives exactly that one problem, and compose_configured_standard_packs the same."

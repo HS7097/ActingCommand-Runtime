@@ -3595,3 +3595,13 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_inst1_update::preflight_515_g2_a_target_report_without_the_manifest_fails_the_config_part_naming_the_read",
 ]
 incident = ["#515 CONFIG-PREFLIGHT"]
+
+# Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17; contracts/standard-pack-schedule.md, "A composition refused as a whole" and "The readers of composer mode"), the tools: a game's schedule.json of 1025 pools, one past the catalog's 1024 (limit_exceeded at /pools, naming no game), so the composition is refused as a whole. check-config in process still passes and notes it exactly once, naming no game: policy_catalog_compile_failed (operation standard_pack_read, count 1) caused by limit_exceeded (count 1025, limit_count 1024), no standard_pack_root_invalid (c); the Lab's packs lists no composed row and warns of it exactly once the same way, no standard_pack_root_invalid (p); the rescue module's checks after a cold placement, its fake check-config passing with that one problem naming no game caused by catalog_too_large (actual_bytes, limit_bytes) in its note and report, fail the row check_config with the problem whole in composition_refused, its cause's code and two numbers there, nothing in composition_problems, collisions or game_notes (r)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_rl1c::catalog_loud_check_config_notes_a_refusal_as_a_whole_once_naming_no_game",
+    "actingcommand-lab-ops::lib::packs::tests::catalog_loud_a_refusal_as_a_whole_is_one_warning_naming_no_game",
+    "actingcommand-lab-rescue::lib::install::gate_453_cold_place::catalog_loud_a_refusal_as_a_whole_fails_the_row_with_its_cause_and_numbers",
+]
+incident = ["#515 CATALOG-LOUD"]

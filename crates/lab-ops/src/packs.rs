@@ -743,7 +743,8 @@ impl Rows {
     /// against the Runtime's). Each game root that cannot be read is `package_binding_unreadable`,
     /// each broken root and each refused `schedule.json` is `standard_pack_root_invalid`, and that
     /// game is left out while the others are composed; a composition refused as a whole lists
-    /// no row. Workflow #429 R-11: a row also carries the composed tasks that run its package
+    /// no row and (Workflow #515 CATALOG-LOUD) is one warning naming no game,
+    /// `policy_catalog_compile_failed` caused by the compiler's diagnostics. Workflow #429 R-11: a row also carries the composed tasks that run its package
     /// (`task_ids`, by `procedure_ref`, in id order) and whether the package is irreversible
     /// ([`Rows::irreversible`]). Workflow #477 PC-1: and, when its game root holds a
     /// `pack-catalog.json` whose business part keeps every rule ([`Rows::game_catalog`]), the
@@ -849,35 +850,37 @@ impl Rows {
             };
             let mut refused = BTreeSet::new();
             for issue in failure.issues() {
-                // A refusal of the composition as a whole is each composed game's problem: every
-                // `standard_pack_root_invalid` names its game and file.
-                let games = match &issue.game_id {
-                    Some(game) => vec![game.clone()],
-                    None => schedules.keys().cloned().collect(),
+                // A refused file names its game and the file.
+                let Some(game) = &issue.game_id else {
+                    continue;
                 };
-                for game in &games {
-                    // Workflow #477 CV-2: a refusal in `pack-catalog.json` names that file.
-                    let mut warning = Outcome::new(SharedCode::StandardPackRootInvalid)
-                        .game(game.as_str())
-                        .path(root.join(game).join(issue.issue.file))
-                        .standard_pack_problem(issue.issue.problem)
-                        .json_pointer(issue.issue.pointer.clone());
-                    // RL-1c fix 1 (#411 M1): the refused file, by its sha256.
-                    if let Some(schedule) = schedules.get(game) {
-                        warning = warning.actual_digest(format!(
-                            "sha256:{:x}",
-                            <sha2::Sha256 as sha2::Digest>::digest(schedule)
-                        ));
-                    }
-                    self.warn(warning);
+                // Workflow #477 CV-2: a refusal in `pack-catalog.json` names that file.
+                let mut warning = Outcome::new(SharedCode::StandardPackRootInvalid)
+                    .game(game.as_str())
+                    .path(root.join(game).join(issue.issue.file))
+                    .standard_pack_problem(issue.issue.problem)
+                    .json_pointer(issue.issue.pointer.clone());
+                // RL-1c fix 1 (#411 M1): the refused file, by its sha256.
+                if let Some(schedule) = schedules.get(game) {
+                    warning = warning.actual_digest(format!(
+                        "sha256:{:x}",
+                        <sha2::Sha256 as sha2::Digest>::digest(schedule)
+                    ));
                 }
-                if let Some(game) = &issue.game_id {
-                    refused.insert(game.clone());
-                }
+                self.warn(warning);
+                refused.insert(game.clone());
             }
             let before = schedules.len();
             schedules.retain(|game, _| !refused.contains(game));
             if schedules.len() == before {
+                // Workflow #515 CATALOG-LOUD: a refusal of the composition as a whole is one
+                // warning naming no game, `policy_catalog_compile_failed` caused by the compiler's
+                // diagnostics with what the composition holds and the bound, as the Runtime and
+                // check-config give it (until then one `standard_pack_root_invalid` of each
+                // composed game); a round that takes out a game gives none.
+                if let Some(refusal) = failure.whole_refusal(bound.len()) {
+                    self.warn(refusal);
+                }
                 break None;
             }
         };
@@ -2505,6 +2508,77 @@ mod tests {
         assert_eq!(
             warnings[0].value("json_pointer"),
             Some(&Value::from("/packs/0/package_id"))
+        );
+    }
+
+    /// Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17, the tools' tests): the
+    /// R-11 fixture's game root with its `schedule.json` declaring 1 025 pools, one past the
+    /// catalog's 1 024 (`limit_exceeded` at `/pools`, which names no game): the composition is
+    /// refused as a whole. `packs` lists no composed row and warns of it exactly once, naming no
+    /// game: `policy_catalog_compile_failed` with `count` 1 (the bound instance), caused by
+    /// `limit_exceeded` with `count` 1 025 and `limit_count` 1 024; no `standard_pack_root_invalid`
+    /// (before, one naming the game and its `schedule.json`).
+    #[test]
+    fn catalog_loud_a_refusal_as_a_whole_is_one_warning_naming_no_game() {
+        use crate::standard_pack_schedule_fixture::write_json;
+        let root = TempDir::new().expect("tempdir");
+        let config = r11_install(
+            root.path(),
+            &[(
+                GAME,
+                vec![("fixture.one", PLAIN, Some(plain_control(PLAIN)))],
+            )],
+            &[("node-a", GAME)],
+        );
+        let path = root
+            .path()
+            .join("packages")
+            .join(GAME)
+            .join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut schedule: Value =
+            serde_json::from_slice(&fs::read(&path).expect("schedule.json")).expect("JSON");
+        schedule["pools"] = Value::Array(
+            (0..1025)
+                .map(|index| fixture_pool(&format!("pool.fixture_x{index:04}")))
+                .collect(),
+        );
+        write_json(&path, &schedule);
+
+        let answer = r11_answer(&config);
+
+        assert_eq!(installation_rows(&answer), serde_json::json!([]));
+        let warnings = answer.warnings();
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.is(SharedCode::StandardPackRootInvalid)),
+            "{warnings:?}"
+        );
+        let refused = warnings
+            .iter()
+            .filter(|warning| warning.is(SharedCode::PolicyCatalogCompileFailed))
+            .collect::<Vec<_>>();
+        assert_eq!(refused.len(), 1, "{warnings:?}");
+        assert_eq!(refused[0].value("game"), None, "{warnings:?}");
+        assert_eq!(refused[0].value("count"), Some(&Value::from(1)));
+        let causes = refused[0]
+            .causes()
+            .iter()
+            .map(|link| {
+                (
+                    link.relation().as_str().to_owned(),
+                    link.outcome().code().as_str().to_owned(),
+                    Value::Object(link.outcome().values().clone()),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            causes,
+            [(
+                "caused_by".to_owned(),
+                "limit_exceeded".to_owned(),
+                serde_json::json!({"count": 1025, "limit_count": 1024})
+            )]
         );
     }
 }

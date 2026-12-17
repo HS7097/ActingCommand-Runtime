@@ -519,6 +519,75 @@ fn gr2s_check_config_notes_each_package_it_cannot_read() {
     );
 }
 
+/// Workflow #515 CATALOG-LOUD: a pool of the game's `schedule.json` of constant capacity read from
+/// a fact, as the composer takes one, the `index`th of a crowd.
+fn crowded_pool(index: usize) -> Value {
+    json!({
+        "id": format!("pool.fixture_x{index:04}"),
+        "capacity": 1000,
+        "projection": {"kind": "none"},
+        "observation": {"kind": "fact", "fact_key": format!("resource.fixture_x{index:04}")},
+        "value_source": {"kind": "ledger_fact", "minimum_confidence_milli": 500},
+        "group_delay": {"minimum_delay_ms": 60000, "maximum_delay_ms": 300000}
+    })
+}
+
+/// Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17, the tools' tests): the
+/// game's `schedule.json` declares 1 025 pools, one past the catalog's 1 024 (`limit_exceeded` at
+/// `/pools`, which names no game), so the composition is refused as a whole. check-config still
+/// passes and notes that refusal exactly once, naming no game: `policy_catalog_compile_failed`
+/// (`operation` `standard_pack_read`, `count` 1, the bound instance), caused by `limit_exceeded`
+/// with `count` 1 025 and `limit_count` 1 024; no `standard_pack_root_invalid` (before, one
+/// naming the game and its `schedule.json`, `schedule_invalid`).
+#[test]
+fn catalog_loud_check_config_notes_a_refusal_as_a_whole_once_naming_no_game() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let fixture = Fixture::new(
+        temp.path().to_path_buf(),
+        &[CLOCK_PACKAGE],
+        &[rule(CLOCK_ONLY, CLOCK_PACKAGE, true)],
+    );
+    let mut crowded = fixture.rules.clone();
+    crowded["pools"] = Value::Array((0..1025).map(crowded_pool).collect());
+    write_json(&fixture.game().join("schedule.json"), &crowded);
+
+    let notes = check_notes(&fixture.composer(&[]));
+
+    assert!(
+        values_of(&notes, "standard_pack_root_invalid").is_empty(),
+        "{notes:#?}"
+    );
+    let refused = notes
+        .iter()
+        .filter(|note| note.code().as_str() == "policy_catalog_compile_failed")
+        .collect::<Vec<_>>();
+    assert_eq!(refused.len(), 1, "{notes:#?}");
+    assert_eq!(
+        Value::Object(refused[0].values().clone()),
+        json!({"count": 1, "operation": "standard_pack_read"}),
+        "{notes:#?}"
+    );
+    let causes = refused[0]
+        .causes()
+        .iter()
+        .map(|link| {
+            (
+                link.relation().as_str().to_owned(),
+                link.outcome().code().as_str().to_owned(),
+                Value::Object(link.outcome().values().clone()),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        causes,
+        [(
+            "caused_by".to_owned(),
+            "limit_exceeded".to_owned(),
+            json!({"count": 1025, "limit_count": 1024})
+        )]
+    );
+}
+
 /// C-2 (work order item 2): `actingd suspended` in composer mode composes the configuration's
 /// rules and goes on to read its ledger (here a state root that does not exist,
 /// `suspended_ledger_unavailable`) instead of answering `suspended_policy_unconfigured`.

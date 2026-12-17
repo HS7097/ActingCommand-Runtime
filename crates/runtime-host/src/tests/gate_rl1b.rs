@@ -345,7 +345,42 @@ pub(super) fn resources(pools: &[&str]) -> EvaluationResources {
     resources
 }
 
-/// One host, its game roots and its manual clock.
+/// Workflow #515 CATALOG-LOUD: the daemon's log as actingd's reporter writes it: the warnings the
+/// host hands it, in order.
+#[derive(Default)]
+struct DaemonLog {
+    warnings: std::sync::Mutex<Vec<Outcome>>,
+}
+
+impl RuntimeDaemonReporter for DaemonLog {
+    fn fatal_latched(&self, _outcome: &Outcome) {}
+
+    fn step_skipped(&self, _outcome: &Outcome) {}
+
+    fn warning_recorded(&self, outcome: &Outcome) {
+        self.warnings
+            .lock()
+            .expect("daemon log")
+            .push(outcome.clone());
+    }
+}
+
+impl DaemonLog {
+    /// The warnings of `code` handed to the log so far, in order.
+    fn of(&self, code: impl Into<Code>) -> Vec<Outcome> {
+        let code = code.into();
+        self.warnings
+            .lock()
+            .expect("daemon log")
+            .iter()
+            .filter(|outcome| outcome.is(code))
+            .cloned()
+            .collect()
+    }
+}
+
+/// One host, its game roots and its manual clock; Workflow #515 CATALOG-LOUD: and its daemon's
+/// log.
 struct Bench {
     host: RuntimeHost,
     clock: Arc<ManualRuntimeClock>,
@@ -356,6 +391,7 @@ struct Bench {
     facts: EvaluationFacts,
     resources: EvaluationResources,
     manifest: Option<RuntimeConfigManifest>,
+    log: Arc<DaemonLog>,
 }
 
 impl Bench {
@@ -383,6 +419,7 @@ impl Bench {
         let packs = TempDir::new().expect("standard-pack root");
         let instances = bound.iter().map(|_| instance_id()).collect::<Vec<_>>();
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+        let log = Arc::new(DaemonLog::default());
         let host = Self::start_host(
             &state,
             &packs,
@@ -392,6 +429,7 @@ impl Bench {
             &clock,
             composer,
             manifest.clone(),
+            &log,
         );
         Self {
             host,
@@ -403,6 +441,7 @@ impl Bench {
             facts,
             resources: resources(pools),
             manifest,
+            log,
         }
     }
 
@@ -416,12 +455,14 @@ impl Bench {
         clock: &Arc<ManualRuntimeClock>,
         composer: bool,
         manifest: Option<RuntimeConfigManifest>,
+        log: &Arc<DaemonLog>,
     ) -> RuntimeHost {
         let mut host_config = config(state)
             .with_policy_inputs(PolicyInputSnapshot::new(facts.clone(), policy_resources()))
             .with_runtime_clock(clock.clone())
             .with_standard_packs_root(Some(packs.path().to_owned()))
-            .with_standard_pack_schedule(composer);
+            .with_standard_pack_schedule(composer)
+            .with_daemon_reporter(log.clone());
         if let Some(manifest) = manifest {
             host_config = host_config.with_config_manifest(manifest);
         }
@@ -449,6 +490,7 @@ impl Bench {
             facts,
             resources,
             manifest,
+            log,
         } = self;
         host.close().expect("close the workbench host");
         let host = Self::start_host(
@@ -460,6 +502,7 @@ impl Bench {
             &clock,
             composer,
             manifest.clone(),
+            &log,
         );
         Self {
             host,
@@ -471,6 +514,7 @@ impl Bench {
             facts,
             resources,
             manifest,
+            log,
         }
     }
 
@@ -1869,7 +1913,10 @@ fn gr2s_r2_a_damaged_root_voids_the_goals_of_its_game_until_it_composes() {
 /// not change, so the active generation composes it as it is and its candidate keeps the goal's
 /// numbers. Game A's file restored, the two compose again and game A's goal applies as before.
 /// Fix round 3: the refusal is recorded naming each composed game and its `schedule.json` (it
-/// named none, which broke its catalog entry).
+/// named none, which broke its catalog entry). Workflow #515 CATALOG-LOUD (its name kept): the
+/// refusal is recorded once, naming no game: `policy_catalog_compile_failed`, `count` 2 (the bound
+/// instances), caused by `limit_exceeded` with `count` 1 025 and `limit_count` 1 024; no
+/// `standard_pack_root_invalid`.
 #[test]
 fn gr2s_r2_a_composition_refused_as_a_whole_voids_the_goals_of_the_changed_game() {
     let bench = gr2s_two_games();
@@ -1878,29 +1925,29 @@ fn gr2s_r2_a_composition_refused_as_a_whole_voids_the_goals_of_the_changed_game(
 
     let schedule = bench.path(GAME_A, "schedule.json");
     let good = fs::read(&schedule).expect("game A's schedule.json");
-    let mut crowded = schedule_a(&[(RULE_1, PACKAGE_1, 100)]);
-    let pools = crowded["pools"].as_array_mut().expect("game A's pools");
-    for index in 0..1023 {
-        pools.push(pool(&format!("fixture-pool-x{index:04}")));
-    }
-    write_json(&schedule, &crowded);
+    write_json(&schedule, &schedule_a_crowded(1023));
     let (a, b) = gr2s_both(&bench.cycle(POLICY_NOW_UNIX_MS, 2 * INTERVAL_MS));
     assert_eq!(
         bench.events(EventType::CatalogActivated).len(),
         activations,
         "the composition is refused and the active generation kept"
     );
-    for game in [GAME_A, GAME_B] {
-        let refused = bench.reads_of(SharedCode::StandardPackRootInvalid, Some(game));
-        assert_eq!(refused.len(), 1, "{game}: {refused:#?}");
-        let path = bench.path(game, "schedule.json");
-        let expected = path.to_string_lossy();
-        assert_eq!(
-            refused[0].value("path").and_then(Value::as_str),
-            Some(&*expected),
-            "{game}"
-        );
-    }
+    let refused = bench.whole_refusals();
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    assert_eq!(refused[0].1.value("game"), None, "{refused:#?}");
+    assert_eq!(refused[0].1.value("count"), Some(&json!(2)), "{refused:#?}");
+    assert_eq!(
+        causes(&refused[0].1),
+        [limit_exceeded_at_pools(1025)],
+        "{refused:#?}"
+    );
+    assert!(
+        bench
+            .reads_of(SharedCode::StandardPackRootInvalid, None)
+            .is_empty(),
+        "{:#?}",
+        bench.standard_pack_reads()
+    );
     assert_eq!(
         (&a.0, &a.1),
         (&before.0.0, &before.0.1),
@@ -2111,19 +2158,20 @@ fn gr2s_r4_a_game_the_active_generation_holds_otherwise_is_voided_and_recorded()
 /// Fix round 4 (item 5): check-config's preview of a composition refused as a whole. Game A's
 /// `schedule.json` holds 1 023 more pools, so game A alone holds the catalog's 1 024 pools and the
 /// two games together one too many (`limit_exceeded` at `/pools`, which names no game). The
-/// preview gives only `standard_pack_root_invalid` problems, each naming a composed game and that
-/// game's `schedule.json` (the keys the code's catalog entry requires), both games named, and
-/// leaves no game out.
+/// preview leaves no game out. Workflow #515 CATALOG-LOUD (renamed from
+/// `gr2s_r4_check_configs_preview_names_each_game_of_a_composition_refused_as_a_whole`, whose one
+/// `standard_pack_root_invalid` per composed game it replaces): the preview gives exactly one
+/// problem, naming no game: `policy_catalog_compile_failed` (`operation` `standard_pack_read`,
+/// `count` 2, the bound instances), caused by `limit_exceeded` with `count` 1 025 and
+/// `limit_count` 1 024; and the configuration's composition for check-config's other readers and
+/// `actingd suspended` (`compose_configured_standard_packs`) composes nothing and gives the same
+/// one problem, its offline warning `policy_catalog_compile_failed:-:unread`.
 #[test]
-fn gr2s_r4_check_configs_preview_names_each_game_of_a_composition_refused_as_a_whole() {
+fn gr2s_r4_check_configs_preview_gives_one_problem_naming_no_game_for_a_refusal_as_a_whole() {
+    let state = TempDir::new().expect("state root");
     let packs = TempDir::new().expect("standard-pack root");
-    let mut crowded = schedule_a(&[(RULE_1, PACKAGE_1, 100)]);
-    let pools = crowded["pools"].as_array_mut().expect("game A's pools");
-    for index in 0..1023 {
-        pools.push(pool(&format!("fixture-pool-x{index:04}")));
-    }
     for (game, server, package, schedule) in [
-        (GAME_A, SERVER_A, PACKAGE_1, crowded),
+        (GAME_A, SERVER_A, PACKAGE_1, schedule_a_crowded(1023)),
         (GAME_B, SERVER_B, PACKAGE_B, schedule_b(100, true)),
     ] {
         let directory = packs.path().join(game);
@@ -2140,37 +2188,237 @@ fn gr2s_r4_check_configs_preview_names_each_game_of_a_composition_refused_as_a_w
     let preview =
         crate::host::preview_standard_pack_schedule(Some(packs.path()), &instances, None, true);
     assert!(preview.left_out.is_empty(), "{preview:#?}");
-    let named = preview
-        .problems
+    assert_eq!(preview.rules_digest, None, "{preview:#?}");
+    assert_eq!(preview.problems.len(), 1, "{preview:#?}");
+    let problem = &preview.problems[0];
+    assert!(
+        problem.is(SharedCode::PolicyCatalogCompileFailed),
+        "{problem:?}"
+    );
+    assert_eq!(problem.value("game"), None, "{problem:?}");
+    assert_eq!(
+        problem.value("operation"),
+        Some(&json!("standard_pack_read")),
+        "{problem:?}"
+    );
+    assert_eq!(problem.value("count"), Some(&json!(2)), "{problem:?}");
+    assert_eq!(
+        causes(problem),
+        [limit_exceeded_at_pools(1025)],
+        "{problem:?}"
+    );
+
+    let host = config(&state)
+        .with_policy_inputs(PolicyInputSnapshot::new(
+            facts(&[BOUND_A, BOUND_B]),
+            policy_resources(),
+        ))
+        .with_standard_packs_root(Some(packs.path().to_owned()))
+        .with_standard_pack_schedule(true);
+    let configured = crate::compose_configured_standard_packs(&host)
+        .unwrap_or_else(|error| panic!("compose the configuration's rules: {error}"));
+    assert!(configured.compiled().is_none(), "nothing composes");
+    assert_eq!(configured.problems(), std::slice::from_ref(problem));
+    assert_eq!(
+        configured.problem_warnings(),
+        ["policy_catalog_compile_failed:-:unread".to_owned()]
+    );
+}
+
+/// Workflow #515 CATALOG-LOUD: game A's `schedule.json` of rule 1 with `extra` more pools: with N
+/// instances bound to game A, the composed catalog holds N × (1 + `extra`) pools of game A.
+fn schedule_a_crowded(extra: usize) -> Value {
+    let mut crowded = schedule_a(&[(RULE_1, PACKAGE_1, 100)]);
+    let pools = crowded["pools"].as_array_mut().expect("game A's pools");
+    for index in 0..extra {
+        pools.push(pool(&format!("fixture-pool-x{index:04}")));
+    }
+    crowded
+}
+
+/// Workflow #515 CATALOG-LOUD: each cause of `outcome` as (relation, code, values).
+fn causes(outcome: &Outcome) -> Vec<(String, String, Value)> {
+    outcome
+        .causes()
         .iter()
-        .map(|problem| {
-            assert!(
-                problem.is(SharedCode::StandardPackRootInvalid),
-                "{problem:?}"
-            );
+        .map(|link| {
             (
-                problem
-                    .value("game")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                problem
-                    .value("path")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                link.relation().as_str().to_owned(),
+                link.outcome().code().as_str().to_owned(),
+                Value::Object(link.outcome().values().clone()),
             )
         })
-        .collect::<BTreeSet<_>>();
-    let expected = [GAME_A, GAME_B]
-        .map(|game| {
-            let path = packs.path().join(game).join("schedule.json");
-            (
-                Some(game.to_owned()),
-                Some(path.to_string_lossy().into_owned()),
-            )
-        })
-        .into_iter()
-        .collect::<BTreeSet<_>>();
-    assert_eq!(named, expected, "{preview:#?}");
+        .collect()
+}
+
+/// Workflow #515 CATALOG-LOUD: the cause of a composition refused as a whole whose `count` pools
+/// are past the catalog's 1 024: `limit_exceeded` at `/pools`.
+fn limit_exceeded_at_pools(count: usize) -> (String, String, Value) {
+    (
+        "caused_by".to_owned(),
+        "limit_exceeded".to_owned(),
+        json!({"count": count, "limit_count": 1024}),
+    )
+}
+
+impl Bench {
+    /// Workflow #515 CATALOG-LOUD: the `standard_pack_read` records of a composition refused as a
+    /// whole (`policy_catalog_compile_failed`), each with its severity, in ledger order.
+    fn whole_refusals(&self) -> Vec<(EventSeverity, Outcome)> {
+        self.events(EventType::RuntimeLifecycleObserved)
+            .iter()
+            .filter_map(|event| match event.payload() {
+                EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) => {
+                    match value.phase() {
+                        RuntimeLifecyclePhase::StandardPackRead { outcome }
+                            if outcome.is(SharedCode::PolicyCatalogCompileFailed) =>
+                        {
+                            Some((event.severity(), outcome.clone()))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Workflow #515 CATALOG-LOUD: an instance bound to game A only from the check the test binds it
+/// at, as a hot addition binds one; the bench registers it from the start.
+const INSTANCE_C: &str = "fixture-instance-c";
+const BOUND_C: Bound = (INSTANCE_C, GAME_A, SERVER_A);
+
+/// Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17, the workbench's tests): game
+/// A composes on instance A, one generation active. Its `schedule.json` then holds 1 024 more
+/// pools, 1 025 with instance A alone, one past the catalog's 1 024 (`limit_exceeded` at `/pools`,
+/// which names no game). The check keeps the active generation and records exactly one Warning
+/// `standard_pack_read` record naming no game, `policy_catalog_compile_failed` (`operation`
+/// `standard_pack_read`, `count` 1, the bound instances) caused by `limit_exceeded` with `count`
+/// 1 025 and `limit_count` 1 024, and hands the same outcome to the daemon's log (its line `ERROR
+/// actingd: policy_catalog_compile_failed count=1 operation=standard_pack_read [caused_by:
+/// limit_exceeded count=1025 limit_count=1024]`); no `standard_pack_root_invalid`. Two more checks
+/// open `schedule.json` no more, record nothing and log nothing. Instance C bound to game A
+/// besides (the bound instances change): the next check composes again, and records and logs the
+/// refusal once more, `count` 2, its cause 2 050 pools. Game A's file restored, the next check
+/// activates a new generation and the daemon's log says once that the scheduler composes again
+/// (`actingd standard_packs composed_again catalog_hash=<the new generation> activated=true
+/// count=2`); nothing more is recorded or logged as a refusal. A manual clock, no sleep.
+#[test]
+fn catalog_loud_a_refusal_as_a_whole_is_one_warning_with_its_numbers_per_inputs() {
+    let mut bench = Bench::with_facts(
+        &[BOUND_A, BOUND_C],
+        &[POOL_A],
+        true,
+        None,
+        facts(&[BOUND_A]),
+    );
+    bench.place(
+        GAME_A,
+        SERVER_A,
+        &[PACKAGE_1],
+        Some(&schedule_a(&[(RULE_1, PACKAGE_1, 100)])),
+    );
+    bench.cycle(POLICY_NOW_UNIX_MS, 0);
+    let good = bench.active();
+    let activations = bench.events(EventType::CatalogActivated).len();
+    let logged = || bench.log.of(SharedCode::PolicyCatalogCompileFailed);
+    let composed_again = || {
+        bench
+            .host
+            .standard_pack_composed_again_for_test()
+            .expect("the workbench's lines")
+    };
+
+    write_json(
+        &bench.path(GAME_A, "schedule.json"),
+        &schedule_a_crowded(1024),
+    );
+    bench.cycle(POLICY_NOW_UNIX_MS, INTERVAL_MS);
+    assert_eq!(bench.active(), good, "the active generation is kept");
+    assert_eq!(bench.events(EventType::CatalogActivated).len(), activations);
+    let refused = bench.whole_refusals();
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    let (severity, refusal) = &refused[0];
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(
+        refusal.to_string(),
+        "policy_catalog_compile_failed count=1 operation=standard_pack_read \
+         [caused_by: limit_exceeded count=1025 limit_count=1024]"
+    );
+    assert_eq!(refusal.value("game"), None, "{refusal:?}");
+    assert_eq!(causes(refusal), [limit_exceeded_at_pools(1025)]);
+    assert!(
+        bench
+            .reads_of(SharedCode::StandardPackRootInvalid, None)
+            .is_empty(),
+        "{:#?}",
+        bench.standard_pack_reads()
+    );
+    let told = logged();
+    assert_eq!(told.len(), 1, "{told:#?}");
+    assert_eq!(told[0].to_string(), refusal.to_string());
+
+    let reads = bench
+        .host
+        .standard_pack_schedule_reads_for_test(GAME_A)
+        .expect("reads");
+    for step in 2..4 {
+        bench.cycle(POLICY_NOW_UNIX_MS, step * INTERVAL_MS);
+    }
+    assert_eq!(
+        bench
+            .host
+            .standard_pack_schedule_reads_for_test(GAME_A)
+            .expect("reads"),
+        reads,
+        "the same inputs are not read, composed or compiled again"
+    );
+    assert_eq!(bench.whole_refusals().len(), 1);
+    assert_eq!(logged().len(), 1);
+    assert_eq!(bench.active(), good);
+
+    bench.facts = facts(&[BOUND_A, BOUND_C]);
+    bench.cycle(POLICY_NOW_UNIX_MS, 4 * INTERVAL_MS);
+    assert_eq!(bench.active(), good, "the active generation is kept");
+    let refused = bench.whole_refusals();
+    assert_eq!(refused.len(), 2, "{refused:#?}");
+    let (severity, again) = &refused[1];
+    assert_eq!(*severity, EventSeverity::Warning);
+    assert_eq!(again.value("game"), None, "{again:?}");
+    assert_eq!(again.value("count"), Some(&json!(2)), "{again:?}");
+    assert_eq!(causes(again), [limit_exceeded_at_pools(2050)]);
+    let told = logged();
+    assert_eq!(told.len(), 2, "{told:#?}");
+    assert_eq!(told[1].to_string(), again.to_string());
+    assert!(composed_again().is_empty());
+
+    // A changed priority of another length: the file's size changes with its content.
+    bench.place(
+        GAME_A,
+        SERVER_A,
+        &[PACKAGE_1],
+        Some(&schedule_a(&[(RULE_1, PACKAGE_1, 99)])),
+    );
+    bench.cycle(POLICY_NOW_UNIX_MS, 5 * INTERVAL_MS);
+    let recovered = bench.active();
+    assert!(recovered.catalog_version() > good.catalog_version());
+    assert_eq!(
+        bench.events(EventType::CatalogActivated).len(),
+        activations + 1
+    );
+    assert_eq!(
+        composed_again(),
+        [format!(
+            "actingd standard_packs composed_again catalog_hash={} activated=true count=2",
+            recovered.catalog_hash()
+        )]
+    );
+    bench.cycle(POLICY_NOW_UNIX_MS, 6 * INTERVAL_MS);
+    assert_eq!(composed_again().len(), 1, "said once");
+    assert_eq!(bench.whole_refusals().len(), 2);
+    assert_eq!(logged().len(), 2);
+    bench.close();
 }
 
 /// Workflow #453 S5b fix round 1: two packages game A's `schedule.json` holds from the start.

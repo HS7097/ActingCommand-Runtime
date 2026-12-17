@@ -4225,6 +4225,14 @@ impl RuntimeHost {
             .standard_pack_schedule_reads(game)
     }
 
+    /// Workflow #515 CATALOG-LOUD, test only: the daemon lines of the scheduler workbench's
+    /// compositions that succeeded after a recorded refusal as a whole, in order.
+    #[cfg(test)]
+    pub(crate) fn standard_pack_composed_again_for_test(&self) -> RuntimeHostResult<Vec<String>> {
+        self.shared_ref(HostLocation::StandardPackRead)?
+            .standard_pack_composed_again()
+    }
+
     /// #503 PLACE-R, test only: the recognition maintenance package the host holds bound to
     /// `instance_alias`, with its marks as last read; `None` when none is bound.
     #[cfg(test)]
