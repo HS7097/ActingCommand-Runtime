@@ -917,6 +917,12 @@ impl HostShared {
             // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): an application's pools read now
             // under the evaluation's gates; it records nothing and stores nothing.
             RuntimeOperation::PoolView { instance_alias } => self.pool_view(instance_alias),
+            // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): the resumed
+            // activity and each display's window focus, read through adb now; it records nothing
+            // and writes or invalidates no fact.
+            RuntimeOperation::ForegroundView { instance_alias } => {
+                self.foreground_view(validated, instance_alias)
+            }
         }
     }
 }

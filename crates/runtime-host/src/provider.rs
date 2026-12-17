@@ -1453,6 +1453,22 @@ impl ExecutionBackendEntry {
         ))
     }
 
+    /// Workflow #515 FOCUS-READ (`contracts/application-lifecycle.md`, "The foreground gate"): the
+    /// window focus of each display, through the bound endpoint and the adb of
+    /// [`Self::observe_foreground_application`] (an emulator's `HOST:PORT`, one connect allowed when
+    /// the query fails; a bound handset's serial, never a connect), one read-only `dumpsys` query.
+    /// No session is opened and nothing is written. An iOS handset, an unbound handset and a
+    /// pending endpoint are refused as every adb operation of the entry is (`require_bound`).
+    fn observe_window_focus(&self) -> DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        let application_target = {
+            let endpoint = self.endpoint();
+            endpoint.require_bound(ContractLocation::ObserveWindowFocus)?;
+            endpoint.application_target.clone()
+        };
+        Adb::new(self.application_adb.clone())
+            .window_focus(&application_target.adb_arg(), application_target.connect)
+    }
+
     /// Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): the adb and the target the
     /// entry's own application commands use, which an external runner is handed: the adb's path
     /// as the registration gives it and the target's adb argument (the serial, else
@@ -2498,6 +2514,17 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             RegistryEntry::Real(entry) => entry.observe_foreground_application(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => fixtures::FixtureEntry::observe_foreground_application(),
+        }
+    }
+
+    fn observe_window_focus(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_window_focus(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => fixtures::FixtureEntry::observe_window_focus(),
         }
     }
 

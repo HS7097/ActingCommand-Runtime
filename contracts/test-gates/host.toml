@@ -6650,3 +6650,13 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::catalog_preflight::catalog_preflight_2_a_preview_refuses_an_active_generation_past_its_bound",
 ]
 incident = ["#515 CATALOG-PREFLIGHT"]
+
+# Workflow #515 FOCUS-READ (the coordinator's work order of 12-17, items 2, 3 and 7; contracts/application-lifecycle.md, "The foreground gate"), through the host's own request entry on a fake device: the device reporting the assigned application resumed while a dialog's window holds display 0's focus and the notification shade display 2's, ForegroundView answers request_foreground_view_completed with both, the resumed activity as the gate reads it and every display as reported, and the ledger's head does not move (h1); a bound iOS handset's read is Denied application_foreground_unknown caused by device_system_backend_missing, no acib child started (h2); with application.foreground and device.connected recorded, a read whose resumed-activity query fails and one whose focus query fails are each Failed application_foreground_unknown (operation read_foreground_view) with no result, the ledger's head and both facts as they were, the Runtime not fatal, and the next read is answered (h3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_515_focus_read::focus_read_h1_the_answer_names_the_resumed_activity_and_each_displays_focus",
+    "actingcommand-runtime-host::lib::tests::gate_515_focus_read::focus_read_h2_an_ios_handset_is_refused_before_anything_is_asked",
+    "actingcommand-runtime-host::lib::tests::gate_515_focus_read::focus_read_h3_a_failed_query_fails_its_request_alone_and_touches_no_fact",
+]
+incident = ["#515 FOCUS-READ"]

@@ -114,7 +114,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// (`lab_ops::core_ops`), its answer cut to this server's budget and never exported.
 /// #517 TAKEOVER (`517-TAKEOVER`): its rows `takeover` and `handback` (`ac_takeover`,
 /// `ac_handback`), served in this process (`lab_ops::core_ops`).
-pub(crate) const ACTINGLAB_SLICES: [&str; 24] = [
+/// Workflow #515 FOCUS-READ (`515-FOCUS`): its row `foreground` (`ac_foreground`), served in this
+/// process (`lab_ops::core_ops`).
+pub(crate) const ACTINGLAB_SLICES: [&str; 25] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -126,6 +128,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 24] = [
     "464-P3",
     "477-PC1",
     "503-LIST-A3",
+    "515-FOCUS",
     "517-LOOK2",
     "517-TAKEOVER",
     "LAB-1",

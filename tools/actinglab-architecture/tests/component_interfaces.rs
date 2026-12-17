@@ -439,7 +439,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   were; no request or answer shape changes, so `min` stays: [18, 29]. Workflow #515 ACIPB-WIRE
 ///   raises `max` to 30: the value `acipb` of `RuntimeCaptureBackend`, which only an observation of
 ///   an instance whose capture is `acipb` carries and a reader of 29 or lower refuses; no request
-///   changes, so `min` stays: [18, 30].
+///   changes, so `min` stays: [18, 30]. Workflow #515 FOCUS-READ raises `max` to 31: the request
+///   kind `ForegroundView` with its result `ForegroundViewed`, which no client of 30 sends; every
+///   earlier request is answered as before, so `min` stays: [18, 31].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -452,7 +454,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 17]),
     ("package", [3, 50]),
-    ("runtime-client", [18, 30]),
+    ("runtime-client", [18, 31]),
     ("runtime-outcomes", [1, 1]),
 ];
 

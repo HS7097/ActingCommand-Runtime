@@ -1218,6 +1218,25 @@
       "notes": "POOL-VIEW (runtime-client 23): requests add Status, the read that resolves <inst>; the Runtime reads its catalog in force, its fact store and its list readings at the request and records nothing. An answer over the caller's budget (MCP's) is cut, its last pools first, and marked pools_truncated true, pools_total still every pool; it is never written to a file. A Runtime before runtime-client 23 answers runtime_operation_unsupported"
     },
     {
+      "name": "foreground",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"}
+      ],
+      "help": "Reads what is in front of an instance's device now: the resumed activity and the window that holds each display's focus. It presses nothing.",
+      "output": "the foreground view (ForegroundViewed): instance_alias, resumed {package, user} (absent when no activity is resumed; user on an Android handset only) and displays, each {display_id, focus (application, system_window or none), package or window, user}",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab"],
+      "requests": ["ForegroundView", "Status"],
+      "source": [],
+      "new": "Workflow #515 FOCUS-READ (ForegroundView)",
+      "slice": "515-FOCUS",
+      "status": "planned",
+      "notes": "Workflow #515 FOCUS-READ (runtime-client 31): requests add Status, the read that resolves <inst>. Through the instance's ADB endpoint (an emulator's host and port, a bound handset's serial) the Runtime reads the resumed activity as the foreground gate reads it and then each display's window focus from dumpsys window displays, every display whose focus line it reports and at least one (one that reports none fails the read); it records nothing, writes or invalidates no fact and changes no gate. A query that fails is application_foreground_unknown (operation read_foreground_view) of that call alone, but an adb child left unconfirmed fences the instance as the foreground gate's query does (instance_resources_fenced); an iOS handset is refused application_foreground_unknown caused by device_system_backend_missing. A Runtime before runtime-client 31 answers runtime_operation_unsupported"
+    },
+    {
       "name": "crash-log",
       "module": "core",
       "params": [

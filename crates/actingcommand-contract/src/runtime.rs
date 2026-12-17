@@ -96,6 +96,10 @@ pub use display_rule::*;
 // POOL-VIEW (`runtime-client` 23): one application's pools read now, the answer of `PoolView`.
 mod pool_view;
 pub use pool_view::*;
+// Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of one instance's device now,
+// the answer of `ForegroundView`.
+mod foreground_view;
+pub use foreground_view::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -181,7 +185,10 @@ pub use pool_view::*;
 // empty; the rows and every request and answer shape are as before; `min` stays 18, declared
 // [18, 29]. Revision 30 (Workflow #515 ACIPB-WIRE): the value `acipb` of `RuntimeCaptureBackend`,
 // which only an observation of an instance whose capture is `acipb` carries and a reader of 29 or
-// lower refuses; no request changes; `min` stays 18, declared [18, 30].
+// lower refuses; no request changes; `min` stays 18, declared [18, 30]. Revision 31 (Workflow #515
+// FOCUS-READ): the request kind `ForegroundView` with its result `ForegroundViewed`
+// (`foreground_view.rs`), which no client of 30 sends; every earlier request is answered as
+// before; `min` stays 18, declared [18, 31].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4865,6 +4872,15 @@ pub enum RuntimeOperation {
     PoolView {
         instance_alias: String,
     },
+    // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): what is in front of
+    // one instance's device now, a read no client of revision 30 sends.
+    /// Reads what is in front of the device of `instance_alias` now (`ForegroundView`): the
+    /// activity Android reports as resumed, as the foreground gate reads it, and the window that
+    /// holds the focus of each display. A general read through the instance's ADB endpoint that
+    /// records nothing, writes and invalidates no fact and changes no gate.
+    ForegroundView {
+        instance_alias: String,
+    },
 }
 
 impl RuntimeOperation {
@@ -5089,7 +5105,9 @@ impl RuntimeOperation {
             | Self::GoalView { instance_alias }
             | Self::EditGoal { instance_alias, .. }
             // POOL-VIEW: the alias alone.
-            | Self::PoolView { instance_alias } => validate_instance_alias(instance_alias),
+            | Self::PoolView { instance_alias }
+            // Workflow #515 FOCUS-READ: the alias alone.
+            | Self::ForegroundView { instance_alias } => validate_instance_alias(instance_alias),
             // Workflow #455 RR4b-1: the alias, then the part's names, the limit and the cursor's
             // form and part; what only the Runtime knows (a moved source, a name the root does
             // not have) is the host's.
@@ -5326,7 +5344,10 @@ impl RuntimeOperation {
             | Self::EditGoal { instance_alias, .. }
             // Workflow #429 R-7a: the player hold's two kinds, bound to one instance as R-0's.
             | Self::AcquirePlayerHold { instance_alias, .. }
-            | Self::ReleasePlayerHold { instance_alias, .. } => Some(instance_alias),
+            | Self::ReleasePlayerHold { instance_alias, .. }
+            // Workflow #515 FOCUS-READ: the read of one instance's device, whose failure the
+            // request door contains against that instance as a read-only observation's.
+            | Self::ForegroundView { instance_alias } => Some(instance_alias),
             Self::RecordClientAction { action } => action.instance_alias(),
             _ => None,
         }
@@ -5459,6 +5480,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::ApplyInstanceChange { .. } => "RuntimeOperation::ApplyInstanceChange(<redacted>)",
             Self::DisplayRuleView { .. } => "RuntimeOperation::DisplayRuleView(<redacted>)",
             Self::PoolView { .. } => "RuntimeOperation::PoolView(<redacted>)",
+            Self::ForegroundView { .. } => "RuntimeOperation::ForegroundView(<redacted>)",
         })
     }
 }
@@ -6456,6 +6478,11 @@ pub enum RuntimeResult {
     /// POOL-VIEW (`runtime-client` 23): `PoolView`: the application's pools read now.
     PoolViewed {
         view: Box<PoolView>,
+    },
+    /// Workflow #515 FOCUS-READ (`runtime-client` 31): `ForegroundView`: the resumed activity and
+    /// each display's window focus, read now.
+    ForegroundViewed {
+        view: ForegroundView,
     },
 }
 
@@ -7694,3 +7721,8 @@ mod gate_fact_prefix;
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).
 #[cfg(test)]
 mod gate_pause_expiry;
+
+// Workflow #515 FOCUS-READ: the request `ForegroundView`, its answer's shape, and the status read
+// byte for byte as under revision 30 (`runtime-client` 31).
+#[cfg(test)]
+mod gate_515_focus_read;

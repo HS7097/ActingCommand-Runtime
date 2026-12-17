@@ -94,6 +94,23 @@ impl FixtureEntry {
         )
     }
 
+    /// Workflow #515 FOCUS-READ: a fixture has no ADB baseline, so no window focus to read.
+    pub(super) fn observe_window_focus()
+    -> DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        Err(
+            DeviceError::fatal("window focus observation unsupported by this provider")
+                .with_diagnostic(
+                    DeviceErrorCategory::Protocol,
+                    ContractLocation::ApplicationForegroundUnsupported,
+                )
+                .with_diagnostic_context(
+                    "execution_backend_provider",
+                    ContractLocation::ObserveWindowFocus,
+                    DeviceErrorSensitivity::Sensitive,
+                ),
+        )
+    }
+
     pub(super) fn probe_adb_baseline_until(
         deadline: Instant,
         stopped: &dyn Fn() -> bool,

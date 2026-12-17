@@ -18508,6 +18508,20 @@
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; the result carries the answer."
     },
+    "request_foreground_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "A completed receipt of a ForegroundView request (Workflow #515 FOCUS-READ, runtime-client 31): what is in front of the instance's device now, read through its ADB endpoint. resumed is the activity Android reports as resumed, as the foreground gate reads it (its package, and its Android user on an Android handset), absent when none is; displays is the window that holds the focus of each display whose block of dumpsys window displays names one, at least one, in its order (display_id; focus application with its package and user, system_window with its word as written and user, or none). The read records nothing, writes and invalidates no fact and changes no gate. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
     "invalid_contained_task_variable_count": {
       "category": "error",
       "ladder_class": "none",
@@ -18916,6 +18930,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "An operation several owners name with one meaning (contract-owned, A2a D3): observe foreground application."
+    },
+    "observe_window_focus": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): observe the window focus of each display of an instance's device (Workflow #515 FOCUS-READ), the kernel's provider default and the host's registry; a provider without an ADB baseline refuses it at the stage application_foreground_unsupported."
     },
     "observe_readonly": {
       "owner": "contract",

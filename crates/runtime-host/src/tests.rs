@@ -835,6 +835,10 @@ mod gate_479_ios_run;
 // writer's seat `device_in_use`, never a code that climbs the ladder); a handset whose touch is
 // ACIPB is awake and unlocked by convention, its power and its keyguard never read.
 mod gate_515_acipb_wire;
+// Workflow #515 FOCUS-READ: `ForegroundView` answers the resumed activity and each display's window
+// focus through the host's own entry; an iOS handset is refused before anything is asked, and a
+// failed query fails its request alone, writing and invalidating no fact.
+mod gate_515_focus_read;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

@@ -9,7 +9,10 @@ use crate::{
     DeviceError, DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceResourceCloseOutcome,
     DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence, DeviceResult,
 };
-use actingcommand_contract::{ApplicationLifecycleAction, CaptureWmSizeKind, FencedWrite};
+use actingcommand_contract::{
+    ApplicationLifecycleAction, CaptureWmSizeKind, DisplayFocusView, FencedWrite,
+    MAX_FOREGROUND_VIEW_DISPLAYS, WindowFocusKind, foreground_view_name,
+};
 use std::ffi::OsString;
 use std::io::{self, Read};
 #[cfg(windows)]
@@ -485,6 +488,7 @@ impl Adb {
         foreground_with_recheck(
             serial,
             connect_allowed,
+            FOREGROUND_QUERY_NAME,
             &mut || self.query_foreground_package(serial),
             &mut |_, args| self.run(args),
         )
@@ -493,6 +497,22 @@ impl Adb {
     fn query_foreground_package(&self, serial: &str) -> DeviceResult<Option<ForegroundActivity>> {
         let output = self.run(&["-s", serial, "shell", FOREGROUND_QUERY])?;
         foreground_query_result(&output)
+    }
+
+    /// Workflow #515 FOCUS-READ (`contracts/application-lifecycle.md`, "The foreground gate"):
+    /// read-only, the window that holds the focus of each display whose block names one
+    /// (`dumpsys window displays`, filtered on the device to the block headers, the focus lines
+    /// and dumpsys' own status, as [`Self::foreground_package`] filters its query;
+    /// [`parse_window_focus`]): [`window_focus_with`] on this adb. An error is an ADB failure, an
+    /// answer the parser does not know or one that names no display's focus, never an empty read.
+    /// The transport is re-checked as for the foreground query: only when the query itself fails,
+    /// one `adb connect` only when `connect_allowed`.
+    pub fn window_focus(
+        &self,
+        serial: &str,
+        connect_allowed: bool,
+    ) -> DeviceResult<Vec<DisplayFocusView>> {
+        window_focus_with(serial, connect_allowed, &mut |args| self.run(args))
     }
 
     pub fn screencap(&self, serial: &str, timeout: Duration) -> DeviceResult<BinaryOutput> {
@@ -1018,14 +1038,217 @@ fn foreground_query_result(output: &CommandOutput) -> DeviceResult<Option<Foregr
     }
 }
 
-/// Workflow #191 E1: the foreground query first; only a failed query re-checks the
-/// transport, and only a connect that brought adbd back to `device` repeats the query.
-fn foreground_with_recheck(
+/// Workflow #515 FOCUS-READ: every line [`parse_window_focus`] reads (a display block's header and
+/// a focus) plus dumpsys' own exit status, filtered on the device as [`FOREGROUND_QUERY`] is. Fix
+/// round 1: of the lines naming a display only the block headers pass.
+pub(crate) const FOCUS_QUERY: &str = "{ dumpsys window displays; echo ac_dumpsys_rc=$?; } | grep -e 'Display: mDisplayId=' -e mCurrentFocus= -e ac_dumpsys_rc=";
+/// Workflow #515 FOCUS-READ fix round 1: how a display block's header begins once the leading
+/// blanks are passed over; no other line opens a block, whatever display it names.
+const DISPLAY_HEADER: &str = "Display: mDisplayId=";
+/// Workflow #515 FOCUS-READ: the marker of a display's focus.
+const FOCUS_MARKER: &str = "mCurrentFocus=";
+/// Workflow #515 FOCUS-READ: how a window record opens, and the focus of a display that has none.
+const WINDOW_RECORD: &str = "Window{";
+const NO_FOCUS: &str = "null";
+/// Workflow #515 FOCUS-READ fix round 1: how a query names itself when the transport re-check
+/// after its failure fails too ([`foreground_with_recheck`]); the foreground query's words are
+/// those of before, byte for byte.
+const FOREGROUND_QUERY_NAME: &str = "foreground query";
+const FOCUS_QUERY_NAME: &str = "window focus query";
+
+/// Workflow #515 FOCUS-READ fix round 1: [`Adb::window_focus`] with every adb command through
+/// `run`: the filtered query `-s <serial> shell` [`FOCUS_QUERY`], and only when it fails the
+/// transport re-check of the foreground query ([`foreground_with_recheck`]: get-state, one
+/// connect only when `connect_allowed`, get-state, then the query once more).
+pub(crate) fn window_focus_with(
     serial: &str,
     connect_allowed: bool,
-    query: &mut dyn FnMut() -> DeviceResult<Option<ForegroundActivity>>,
+    run: &mut dyn FnMut(&[&str]) -> DeviceResult<CommandOutput>,
+) -> DeviceResult<Vec<DisplayFocusView>> {
+    // The query and the re-check take turns on the one adb, never at once.
+    let run = std::cell::RefCell::new(run);
+    foreground_with_recheck(
+        serial,
+        connect_allowed,
+        FOCUS_QUERY_NAME,
+        &mut || {
+            let output = (run.borrow_mut())(&["-s", serial, "shell", FOCUS_QUERY])?;
+            window_focus_query_result(&output)
+        },
+        &mut |_, args| (run.borrow_mut())(args),
+    )
+}
+
+/// Workflow #515 FOCUS-READ: the filtered focus query's verdict, as the foreground query's
+/// ([`foreground_query_result`]): the text before the last status marker is parsed; a missing or
+/// non-integer status, a non-zero dumpsys status and an answer the parser does not know or that
+/// names no display's focus are errors.
+pub(crate) fn window_focus_query_result(
+    output: &CommandOutput,
+) -> DeviceResult<Vec<DisplayFocusView>> {
+    let Some((body, status)) = output.stdout.trim_end().rsplit_once(FOREGROUND_STATUS) else {
+        return Err(DeviceError::fatal(format!(
+            "adb window focus query returned no dumpsys status; stdout: {}; stderr: {}",
+            bounded_text(&output.stdout),
+            bounded_text(&output.stderr)
+        )));
+    };
+    match status.parse::<i32>() {
+        Ok(0) => parse_window_focus(body),
+        Ok(code) => Err(DeviceError::fatal(format!(
+            "dumpsys window displays exited with status {code}; stderr: {}",
+            bounded_text(&output.stderr)
+        ))),
+        Err(error) => Err(DeviceError::fatal(format!(
+            "adb window focus query returned a non-integer dumpsys status ({error}); stdout: {}; stderr: {}",
+            bounded_text(&output.stdout),
+            bounded_text(&output.stderr)
+        ))),
+    }
+}
+
+/// Workflow #515 FOCUS-READ (`contracts/application-lifecycle.md`, "The foreground gate"): pure
+/// parse of `dumpsys window displays`, filtered to its block headers and focus lines: one display
+/// per block, in the order the device reports them, with the focus its block names. The Runtime
+/// picks no display here.
+///
+/// - A block header, a line that begins (its leading blanks passed over) with
+///   `Display: mDisplayId=<n>`, opens the block of display `n`; a header of the display the open
+///   block already has stays in that block. A display named again after another is not reported
+///   twice. Fix round 1: no other line opens a block, whatever display it names.
+/// - A block's first `mCurrentFocus=` line is its focus; later ones are passed over. A focus line
+///   before any header belongs to no display and is passed over; a block without a focus line is
+///   not reported, so only displays whose focus was read are named.
+/// - `mCurrentFocus=null` is no focus. `mCurrentFocus=Window{<hash> u<user> <title>}` is an
+///   application's window when the title's first word holds a `/` (`<package>/<activity>`: the
+///   package is the text before the first `/`, so `android/<activity>`, an activity of the
+///   system's own package, is the application `android`), and otherwise a system window, whose
+///   word is the title as written (`NotificationShade`, `PopupWindow:<hash>`, `android`); the
+///   user is the record's `u<user>`. A word after the component, such as `EXITING`, is not part
+///   of the package.
+/// - Anything else is an answer the parser does not know (`Err`, the reason in its text): a header
+///   without a number, a focus record of another shape, a package or a word longer than the
+///   answer's bound or with a control character, more displays than
+///   [`MAX_FOREGROUND_VIEW_DISPLAYS`]. Fix round 1: so is an answer that names no display's focus
+///   (no focus line in any block, or no block at all), never read as no display.
+pub fn parse_window_focus(dumpsys: &str) -> DeviceResult<Vec<DisplayFocusView>> {
+    let mut displays: Vec<DisplayFocusView> = Vec::new();
+    // The open block: its display and whether its focus was read already.
+    let mut block: Option<(u32, bool)> = None;
+    for line in dumpsys.lines() {
+        if let Some(rest) = line.trim_start().strip_prefix(DISPLAY_HEADER) {
+            let digits = rest
+                .find(|character: char| !character.is_ascii_digit())
+                .map_or(rest, |end| &rest[..end]);
+            let display_id = digits
+                .parse::<u32>()
+                .map_err(|_| unknown_focus_shape("a block header names no display number"))?;
+            if block.is_none_or(|(open, _)| open != display_id) {
+                let read = displays
+                    .iter()
+                    .any(|display| display.display_id == display_id);
+                block = Some((display_id, read));
+            }
+            continue;
+        }
+        let Some(index) = line.find(FOCUS_MARKER) else {
+            continue;
+        };
+        let Some((display_id, read)) = block.as_mut() else {
+            continue;
+        };
+        if *read {
+            continue;
+        }
+        if displays.len() >= MAX_FOREGROUND_VIEW_DISPLAYS {
+            return Err(unknown_focus_shape(&format!(
+                "more than {MAX_FOREGROUND_VIEW_DISPLAYS} displays name their focus"
+            )));
+        }
+        displays.push(display_focus(
+            *display_id,
+            &line[index + FOCUS_MARKER.len()..],
+        )?);
+        *read = true;
+    }
+    if displays.is_empty() {
+        return Err(unknown_focus_shape("no display named its focus"));
+    }
+    Ok(displays)
+}
+
+/// Workflow #515 FOCUS-READ fix round 1: the error of a `dumpsys window displays` answer the parser
+/// does not know, `what` saying how, a fatal device error as every other verdict of the focus
+/// query is ([`window_focus_query_result`]).
+fn unknown_focus_shape(what: &str) -> DeviceError {
+    DeviceError::fatal(format!(
+        "dumpsys window displays answered a shape the parser does not know: {what}"
+    ))
+}
+
+/// Workflow #515 FOCUS-READ: the focus `record` (the text after `mCurrentFocus=`) of the display
+/// `display_id` ([`parse_window_focus`]).
+fn display_focus(display_id: u32, record: &str) -> DeviceResult<DisplayFocusView> {
+    let record = record.trim();
+    if record == NO_FOCUS {
+        return Ok(DisplayFocusView {
+            display_id,
+            focus: WindowFocusKind::NoFocus,
+            package: None,
+            window: None,
+            user: None,
+        });
+    }
+    let unknown = || {
+        unknown_focus_shape(&format!(
+            "the focus of display {display_id} is no window record and not null"
+        ))
+    };
+    let body = record.strip_prefix(WINDOW_RECORD).ok_or_else(unknown)?;
+    let body = &body[..body.find('}').ok_or_else(unknown)?];
+    let mut words = body.split_whitespace();
+    words.next().ok_or_else(unknown)?;
+    let user = words
+        .next()
+        .and_then(|word| word.strip_prefix('u'))
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<AndroidUserId>().ok())
+        .ok_or_else(unknown)?;
+    let title = words.collect::<Vec<_>>();
+    let first = title.first().ok_or_else(unknown)?;
+    let (focus, package, window) = match first.split_once('/') {
+        Some((package, _)) => (WindowFocusKind::Application, Some(package.to_owned()), None),
+        None => (WindowFocusKind::SystemWindow, None, Some(title.join(" "))),
+    };
+    if !package
+        .as_deref()
+        .or(window.as_deref())
+        .is_some_and(foreground_view_name)
+    {
+        return Err(unknown_focus_shape(&format!(
+            "the focus of display {display_id} names an empty or overlong package or word"
+        )));
+    }
+    Ok(DisplayFocusView {
+        display_id,
+        focus,
+        package,
+        window,
+        user: Some(user),
+    })
+}
+
+/// Workflow #191 E1: the foreground query first; only a failed query re-checks the
+/// transport, and only a connect that brought adbd back to `device` repeats the query.
+/// Workflow #515 FOCUS-READ: the window focus query takes the same way, its answer its own; fix
+/// round 1: a failed re-check names the query that failed first, `query_name`.
+fn foreground_with_recheck<T>(
+    serial: &str,
+    connect_allowed: bool,
+    query_name: &str,
+    query: &mut dyn FnMut() -> DeviceResult<T>,
     run: &mut dyn FnMut(DeviceStateStep, &[&str]) -> DeviceResult<CommandOutput>,
-) -> DeviceResult<Option<ForegroundActivity>> {
+) -> DeviceResult<T> {
     let query_error = match query() {
         Err(error)
             if error.resource_quiescence() != Some(DeviceResourceQuiescence::Unconfirmed) =>
@@ -1042,7 +1265,7 @@ fn foreground_with_recheck(
     sequence.into_ensured(serial).map_err(|error| {
         let severity = error.severity();
         let message = format!(
-            "{}; foreground query failed first: {query_error}",
+            "{}; {query_name} failed first: {query_error}",
             error.message()
         );
         error.with_severity_and_message(severity, message)

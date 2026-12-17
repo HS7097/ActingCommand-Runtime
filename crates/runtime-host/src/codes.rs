@@ -2740,6 +2740,9 @@ actingcommand_contract::outcome_locations! {
         ReadFactSource => "read_fact_source",
         ReadFactTombstone => "read_fact_tombstone",
         ReadFailureIdentityRows => "read_failure_identity_rows",
+        // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's device
+        // now.
+        ReadForegroundView => "read_foreground_view",
         ReadGatedPolicyInstance => "read_gated_policy_instance",
         ReadGovernanceConnection => "read_governance_connection",
         ReadHostKey => "read_host_key",

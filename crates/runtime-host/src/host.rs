@@ -288,6 +288,9 @@ mod policy_wake;
 // POOL-VIEW (`runtime-client` 23): `PoolView`, an application's pools read now; its names' copy
 // is the tests' too.
 pub(crate) mod pool_view;
+// Workflow #515 FOCUS-READ (`runtime-client` 31): `ForegroundView`, what is in front of an
+// instance's device now, read through adb without recording or changing anything.
+mod foreground_view;
 mod ppocr_diagnostic;
 mod prerequisite;
 mod read_events;

@@ -455,6 +455,9 @@ runtime_operation_kinds! {
     DisplayRuleView,
     // POOL-VIEW (`runtime-client` 23): one application's pools read now.
     PoolView,
+    // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of one instance's device
+    // now.
+    ForegroundView,
 }
 
 impl RuntimeOperationKind {
@@ -495,7 +498,10 @@ impl RuntimeOperationKind {
             | Self::DisplayRuleView
             // POOL-VIEW: an application's pools read now, a general read that records nothing;
             // on the UI list.
-            | Self::PoolView => GENERAL_QUERY,
+            | Self::PoolView
+            // Workflow #515 FOCUS-READ: what is in front of an instance's device now, a general
+            // read that records nothing; not on the UI list.
+            | Self::ForegroundView => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery.
             Self::ObserveReadonly | Self::CaptureSequence | Self::DiscoverInstances => {
                 GENERAL_RECORDED_READ
@@ -760,6 +766,8 @@ impl RuntimeOperationKind {
             Self::DisplayRuleView => Some(ReceiptCode::DisplayRuleViewCompleted.code()),
             // POOL-VIEW (`runtime-client` 23).
             Self::PoolView => Some(ReceiptCode::PoolViewCompleted.code()),
+            // Workflow #515 FOCUS-READ (`runtime-client` 31).
+            Self::ForegroundView => Some(ReceiptCode::ForegroundViewCompleted.code()),
         }
     }
 }
@@ -858,6 +866,7 @@ impl RuntimeOperation {
             Self::ApplyInstanceChange { .. } => Kind::ApplyInstanceChange,
             Self::DisplayRuleView { .. } => Kind::DisplayRuleView,
             Self::PoolView { .. } => Kind::PoolView,
+            Self::ForegroundView { .. } => Kind::ForegroundView,
         }
     }
 
@@ -1025,6 +1034,9 @@ mod tests {
             // POOL-VIEW (`runtime-client` 23): an application's pools read now, a general read
             // that records nothing.
             K::PoolView => (General, Some(Read), false),
+            // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's
+            // device now, a general read that records nothing.
+            K::ForegroundView => (General, Some(Read), false),
         }
     }
 

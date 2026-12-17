@@ -1031,6 +1031,8 @@ fn served(
         // POOL-VIEW: one application's pools read now, cut to the caller's budget, never written
         // to a file.
         "pools" => pools_view(params, client, budget)?,
+        // Workflow #515 FOCUS-READ: what is in front of an instance's device now, whole.
+        "foreground" => foreground_view(params, client)?,
         "run start" => run_start(params, client)?,
         "run stop" => run_stop(params, client)?,
         "reset" => {
@@ -1234,6 +1236,22 @@ fn pools_view(
     Ok(cli_line::success(
         cli_line::members(answer, RESULT_MEMBER),
         &Outcome::new(ReceiptCode::PoolViewCompleted),
+    ))
+}
+
+/// Workflow #515 FOCUS-READ (`runtime-client` 31): `foreground <inst>`, `ForegroundView`: the
+/// resumed activity and each display's window focus as the Runtime reads them now, beside the
+/// read's success code. The answer is a few displays and is never cut or exported. A refusal or a
+/// failed read is the client's failure.
+fn foreground_view(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
+    let alias = alias_of(client, required_text(params, "instance")?)?;
+    let view = client
+        .foreground_view(&alias)
+        .map_err(|error| client_failed(&error))?;
+    let answer = serde_json::to_value(&view).map_err(|error| output_failed(&error))?;
+    Ok(cli_line::success(
+        cli_line::members(answer, RESULT_MEMBER),
+        &Outcome::new(ReceiptCode::ForegroundViewCompleted),
     ))
 }
 
