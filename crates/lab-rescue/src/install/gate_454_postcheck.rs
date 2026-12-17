@@ -967,9 +967,9 @@ fn aliased_root(base: &Path, name: &str, host: &FakeHost, aliases: &[&str]) -> P
 }
 
 // The review's first point: a `config replace` whose new file removes an instance. The
-// restarted Runtime no longer binds it, and `bindings` judges the new file: it passes. (The hold's
-// pause on the removed instance is not restored, so `pauses` fails, and nothing else:
-// contracts/install-cli.md, "Taking it back".)
+// restarted Runtime no longer binds it, and `bindings` judges the new file: it passes. Workflow
+// #515 CATALOG-PREFLIGHT: `pauses` judges the new file too, so the hold's pause on the removed
+// instance is not expected (before, the row failed on it): nothing fails and the command is done.
 #[test]
 fn postcheck_454_bindings_judges_the_new_configuration_without_a_removed_instance() {
     let temp = TempDir::new().expect("tempdir");
@@ -1002,8 +1002,13 @@ fn postcheck_454_bindings_judges_the_new_configuration_without_a_removed_instanc
         }),
         "{step}"
     );
-    assert_eq!(exit, 1, "{line}");
-    assert_eq!(line["failed_checks"], json!(["pauses"]), "{line}");
+    assert_eq!(
+        row_of(&step["evidence"], "pauses")["result"],
+        "pass",
+        "{step}"
+    );
+    assert_eq!(step["evidence"]["failed"], json!([]), "{step}");
+    assert_eq!(exit, 0, "{line}");
 }
 
 // The review's first point: `instance add`. `bindings` judges the new file: the added instance

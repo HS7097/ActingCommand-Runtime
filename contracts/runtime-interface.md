@@ -1089,7 +1089,13 @@ fact an apply of the file records over them (`config.subsystems`, `host.config_o
 rows change, each `config.parameters.<fact section>` that changes) must be one the ledger takes,
 checked as the apply checks it before it writes (`candidate_invalid`, the record's refusal its
 cause: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key`,
-`count` and `limit_count`), so a dry run refuses what the apply would. A dry run (`dry_run` `true`) names the candidate `part`,
+`count` and `limit_count`), so a dry run refuses what the apply would. Workflow #515
+CATALOG-PREFLIGHT: a dry run of an instance added, in composer mode, then composes the scheduler
+workbench's rules with it bound beside the instances bound now; a composition refused as a whole
+refuses it `candidate_invalid` (`alias` the instance) caused by `policy_catalog_compile_failed`
+(`count` the instances composed, caused by the compiler's diagnostic with `actual_bytes` and
+`limit_bytes`, or `count` and `limit_count`), as [standard-pack-schedule.md](standard-pack-schedule.md)
+says ("A composition refused as a whole"); the apply does not compose. A dry run (`dry_run` `true`) names the candidate `part`,
 a file name beside the configuration file of the form the Lab writes (`<file>.new-<digits>.part`;
 never a path), whose sha256 must be `config_sha256` (a hash not of the form `sha256:` and 64
 lowercase hexadecimal digits is refused `config_changed` before anything is read); it records

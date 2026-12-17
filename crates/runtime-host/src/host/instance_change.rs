@@ -41,7 +41,16 @@
 //!   of the file records over those rows (`HostShared::applied_config_facts`) must be one the
 //!   ledger takes (`candidate_invalid`, the record's refusal its cause: for a record list past its
 //!   bound `runtime_fact_record_list_too_large` naming the record and the bound), the apply's own
-//!   check of them. An apply makes the same checks with the same functions.
+//!   check of them. An apply makes the same checks with the same functions. Workflow #515
+//!   CATALOG-PREFLIGHT: a dry run of an instance added in composer mode then composes the
+//!   scheduler workbench's rules with that instance bound (its game and server as the candidate's
+//!   policy facts give them, [`ReassembledCandidate::added_binding`]) beside the instances bound
+//!   now, from the game roots as they are (`HostShared::standard_pack_refusal_with`); a
+//!   composition refused as a whole refuses the change (`candidate_invalid` naming the instance,
+//!   caused by that refusal: `policy_catalog_compile_failed` with `count` the instances composed,
+//!   caused by the compiler's diagnostic with what the composition holds and the bound), as no
+//!   check of the workbench could take the instance in. The apply that follows a dry run that
+//!   passed does not compose again.
 //! - **The host's own failures are not the candidate's.** A check context the host cannot build,
 //!   a lock of its configuration that is poisoned, or instruction rows of its own that do not
 //!   restore fail the request as every request's own failure does (the fatal path), never as a
@@ -71,7 +80,9 @@ const INSTANCE_COUNT_ROWS: [&str; 3] = [
 /// the change is of (alias and id; `None` for `unchanged`), the members of that instance's part
 /// that differ (for `change`), the manifest a start would hand the host for it, and the instances
 /// its assembly binds by discovery (`instance_index` or `instance_name`), which a start of it
-/// would register as such.
+/// would register as such. Workflow #515 CATALOG-PREFLIGHT: and, of an instance it adds, the game
+/// and server its policy facts bind that instance to (`policy.facts.instances`; `None` for any
+/// other change and for an instance without a row there).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReassembledCandidate {
     pub config_sha256: String,
@@ -80,6 +91,7 @@ pub struct ReassembledCandidate {
     pub changed_members: Vec<String>,
     pub manifest: RuntimeConfigManifest,
     pub discovery_bound: BTreeSet<InstanceId>,
+    pub added_binding: Option<(String, String)>,
 }
 
 /// Workflow #513 B1-1b: an instance bound by discovery as the Runtime holds it, which an added
@@ -446,6 +458,21 @@ impl HostShared {
                 None => refused,
             };
             return Err(refused.denied());
+        }
+        // Workflow #515 CATALOG-PREFLIGHT (module documentation): an instance added is composed
+        // beside the instances bound now, as the scheduler workbench would compose it; a
+        // composition refused as a whole refuses the change before anything is written.
+        if candidate.kind == InstanceChangeKind::Add
+            && let (Some((alias, _)), Some((game, server))) =
+                (&candidate.instance, &candidate.added_binding)
+            && let Some(cause) = self.standard_pack_refusal_with(alias, game, server)?
+        {
+            return Err(
+                InstanceChangeRefusal::new(InstanceChangeProblem::CandidateInvalid)
+                    .with_alias(alias.as_str())
+                    .caused_by(cause)
+                    .denied(),
+            );
         }
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,

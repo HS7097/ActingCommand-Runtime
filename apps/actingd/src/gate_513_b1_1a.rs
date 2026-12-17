@@ -210,6 +210,12 @@ fn in_use_bound(ids: Vec<InstanceId>, entries: Vec<Value>, rows: Option<Vec<Valu
         bind(root.path(), rows);
     }
     let json = file(root.path(), entries);
+    in_use_written(root, ids, json)
+}
+
+/// The configuration `json` (its instances' ids `ids`) written as `actingd.config.json` under
+/// `root`, read and assembled as a start reads and assembles it, and its reader.
+fn in_use_written(root: TempDir, ids: Vec<InstanceId>, json: Value) -> InUse {
     let live = root.path().join(LIVE);
     write(&live, &json);
     let read_file =
@@ -949,4 +955,87 @@ fn ag1_a4_a_member_added_beside_another_difference_still_takes_the_restart_path(
         let apply = refused_apply(&in_use, &candidate, vec![member_row(D), member_row(E)]);
         assert_joins_group(&apply, E, &[D], &format!("{case}, the apply"));
     }
+}
+
+// ---- Workflow #515 CATALOG-PREFLIGHT fix round 1 (the review of its first round) ----
+
+/// Workflow #515 CATALOG-PREFLIGHT fix round 1: the game and server A and B are bound to, the one
+/// C is bound to, and the host every row names.
+const GAME: &str = "b1_1a.game";
+const SERVER: &str = "b1_1a.server";
+const GAME_C: &str = "b1_1a.game.c";
+const SERVER_C: &str = "b1_1a.server.c";
+const HOST: &str = "b1_1a.host";
+
+/// Workflow #515 CATALOG-PREFLIGHT fix round 1: the `policy.facts.instances` row of `alias`, bound
+/// to `game` and `server` on [`HOST`].
+fn policy_row(alias: &str, game: &str, server: &str) -> Value {
+    json!({
+        "instance_id": alias,
+        "server_id": server,
+        "game_id": game,
+        "host_id": HOST,
+        "available": true,
+        "capability_operation_ids": ["operation.neutral"],
+        "preferred_task_ids": []
+    })
+}
+
+// catalog_preflight_515_actingd (the review's "not covered": `added_binding`, which the host's dry
+// run of an instance added composes the scheduler workbench's rules with, was only ever written by
+// hand). A and B in use in composer mode (a `policy` without a catalog, both rows bound to one game
+// and server, and the standard-pack root): C added last with its row bound to another game and
+// server is C's add, and the candidate names C's game and server as the file's row gives them; B
+// changed is B's change and names none.
+#[test]
+fn catalog_preflight_515_actingd_an_added_instances_game_and_server_are_read_from_its_row() {
+    let root = TempDir::new().expect("tempdir");
+    fs::create_dir_all(root.path().join("packages")).expect("the standard-pack root");
+    let ids = vec![instance_id(), instance_id()];
+    let mut json = file(root.path(), vec![entry(A, ids[0]), entry(B, ids[1])]);
+    json["standard_packs"] = json!({"root": "packages"});
+    json["policy"] = json!({
+        "facts": {
+            "ledger_position": 0,
+            "fact_snapshot_id": "b1_1a",
+            "facts": [],
+            "outcomes": [],
+            "tasks": [],
+            "instances": [policy_row(A, GAME, SERVER), policy_row(B, GAME, SERVER)]
+        },
+        "resources": {
+            "pools": [],
+            "hosts": [{
+                "host_id": HOST,
+                "cpu_available_milli": 1000,
+                "gpu_available_milli": 1000,
+                "io_available_milli": 1000
+            }]
+        }
+    });
+    let in_use = in_use_written(root, ids, json);
+
+    let added = instance_id();
+    let mut candidate = with_last(&in_use, entry(C, added));
+    candidate["policy"]["facts"]["instances"]
+        .as_array_mut()
+        .expect("the rows")
+        .push(policy_row(C, GAME_C, SERVER_C));
+    let judged = in_use
+        .judge(61, &candidate)
+        .unwrap_or_else(|refusal| panic!("C added: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Add);
+    assert_eq!(judged.instance, Some((C.to_owned(), added)));
+    assert_eq!(
+        judged.added_binding,
+        Some((GAME_C.to_owned(), SERVER_C.to_owned()))
+    );
+
+    let mut changed = in_use.json();
+    changed["instances"][1]["start_paused"] = json!(true);
+    let judged = in_use
+        .judge(62, &changed)
+        .unwrap_or_else(|refusal| panic!("B changed: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Change);
+    assert_eq!(judged.added_binding, None);
 }

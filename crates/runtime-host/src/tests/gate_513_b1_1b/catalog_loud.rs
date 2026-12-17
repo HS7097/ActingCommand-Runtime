@@ -203,6 +203,7 @@ impl Workbench {
                     changed_members: Vec::new(),
                     manifest: composer_manifest(),
                     discovery_bound: BTreeSet::new(),
+                    added_binding: None,
                 },
                 host: if added {
                     host.with_start_paused(BTreeSet::from([id]))
