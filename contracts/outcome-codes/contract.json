@@ -6645,6 +6645,46 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "invalid_input_named_action": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "Runtime contract validation refused an Input request that names a package (named_application_id) on an action other than a plain tap (Workflow #515 NAMED-TAP, runtime-client 31; contracts/application-lifecycle.md, The foreground gate): only a tap may name the window it is for; nothing was sent.",
+      "common_causes": "A caller that sent named_application_id with a long tap, a swipe, a drag, a key, a text or a reset.",
+      "handling": "Name a package on a plain tap only; send every other input without it."
+    },
+    "invalid_input_named_application": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "Runtime contract validation refused an Input request whose named_application_id is no Android package name (two or more dot-separated segments, each a letter followed by letters, digits or _, at most 256 bytes; Workflow #515 NAMED-TAP, runtime-client 31); nothing was sent.",
+      "common_causes": "An empty, malformed or overlong package name, or a window title in place of a package.",
+      "handling": "Name the Android package of the window the tap is for, as named_tap.allowed_application_ids lists it."
+    },
     "invalid_sha256": {
       "category": "error",
       "ladder_class": "none",

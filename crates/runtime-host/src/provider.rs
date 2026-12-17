@@ -2913,6 +2913,11 @@ impl InputBackend for DeviceRegistryInputDiagnosticBackend {
         self.backend.rest_on(frame);
     }
 
+    // Workflow #515 NAMED-TAP: the package the next input names reaches the backend it wraps.
+    fn name_application(&mut self, package: Option<&str>) {
+        self.backend.name_application(package);
+    }
+
     fn tap(&mut self, witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
         self.run(DeviceLocation::InputTap, |backend| {
             backend.tap(witness, x, y)

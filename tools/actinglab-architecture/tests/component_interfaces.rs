@@ -144,7 +144,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `launch_component`; revisions 5 to 53 are still read, so [5, 54]. Workflow #515 ACIPB-WIRE
 ///   raises it to 55: the value `acipb` of an Android handset's `touch_backend` and
 ///   `capture_backend`, which an earlier Runtime refuses; revisions 5 to 54 are still read, so
-///   [5, 55].
+///   [5, 55]. Workflow #515 NAMED-TAP raises it to 56: the section `named_tap`
+///   (`allowed_application_ids`), which an earlier Runtime refuses; revisions 5 to 55 are still
+///   read, so [5, 56].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -198,7 +200,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   Workflow #522 S4c raises `max` to 17: the optional member `display_anchor` of an effect
 ///   intent's sampling region, written only for an input that follows a recognition target that
 ///   declares its anchor, on a translated display; revision-3 to revision-16 ledgers are still
-///   read, so [3, 17], one way.
+///   read, so [3, 17], one way. Workflow #515 NAMED-TAP raises `max` to 18: the optional member
+///   `named_application` of an input intent's provenance, written only for a plain tap that names
+///   the package of the window it is for; revision-3 to revision-17 ledgers are still read, so
+///   [3, 18], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -441,18 +446,20 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   an instance whose capture is `acipb` carries and a reader of 29 or lower refuses; no request
 ///   changes, so `min` stays: [18, 30]. Workflow #515 FOCUS-READ raises `max` to 31: the request
 ///   kind `ForegroundView` with its result `ForegroundViewed`, which no client of 30 sends; every
-///   earlier request is answered as before, so `min` stays: [18, 31].
+///   earlier request is answered as before, so `min` stays: [18, 31]. Workflow #515 NAMED-TAP
+///   shares revision 31: the optional request member `Input.named_application_id`, which only a
+///   plain tap that names a package sends.
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 55]),
+    ("actingd-config", [5, 56]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 17]),
+    ("ledger", [3, 18]),
     ("package", [3, 50]),
     ("runtime-client", [18, 31]),
     ("runtime-outcomes", [1, 1]),

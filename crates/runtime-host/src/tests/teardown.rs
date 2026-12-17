@@ -624,6 +624,7 @@ fn required_failure_events_preserve_cleanup_detail() {
                     frame: None,
                     token: token.clone(),
                     action: InputAction::Reset,
+                    named_application_id: None,
                 });
                 assert_eq!(client.send(&prime).state(), RuntimeReceiptState::Completed);
                 state.fail_capture.store(true, Ordering::Release);
@@ -683,6 +684,7 @@ fn required_failure_events_preserve_cleanup_detail() {
                         frame: None,
                         token,
                         action: InputAction::Reset,
+                        named_application_id: None,
                     }
                 },
             );

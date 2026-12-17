@@ -244,6 +244,36 @@ ends that request alone (`application_foreground_unknown`, operation `read_foreg
 an adb child or pipe it leaves unconfirmed fences the instance as the gate's query does
 (`instance_resources_fenced`); an iOS handset is refused as every operation it has no backend for.
 
+**A named tap** (Workflow #515 NAMED-TAP, `runtime-client` 31): a client `Input`'s plain `tap` may
+name the Android package of the window it is for (`named_application_id`; the Lab's `tap
+--named-application-id`), such as a system dialog over the game; any other action that names one
+is refused by the request's validation (`invalid_input_named_action`). Such a tap passes, in order,
+each step stopping it with nothing sent (`command.rejected` and `runtime.failed` as every refused
+input, receipt `denied`, the lease kept):
+
+- (a) the instance is an Android handset, else `application_named_tap_not_android_handset` at the
+  input's admission, before anything of the device is read (an emulator, an iOS handset);
+- (b) `named_tap.allowed_application_ids` lists the package ([runtime-config.md](runtime-config.md),
+  "The `named_tap` section"; default `[]`), else `application_named_tap_not_allowed` before the
+  foreground is read;
+- (c) the resumed activity, read and recorded (`application.foreground`) as for every input, is the
+  instance's own application (its package and user, as above) or the named package (an activity's
+  dialog; its package alone), else `application_not_foreground`;
+- (d) the window holding the focus of the handset's default display (display 0), read as
+  `ForegroundView` reads it, is an application's window of the named package, else
+  `application_not_foreground` (another package, a system window, no focus, or no block of that
+  display); a focus read that fails is `application_foreground_unknown`, as a failed read of the
+  gate's own query is (nothing invalidated; an adb child left unconfirmed fences the instance as
+  above). Every refusal of (c) and (d) names `expected=` the named package in its detail. For now
+  the window's Android user is recorded, not compared: the input's intent names the package and that
+  user (`named_application`, `ledger` 18), until samples of a clone's dialog settle which user it runs
+  under.
+
+A handset whose touch is ACIPB then binds the named package for that one tap
+([device-binding.md](device-binding.md), "The ACIPB backends"); a handset's other touch backends
+have only the host's gate above. A tap that names no package, every other input and the store taps
+above pass the gate byte for byte as before.
+
 ## The handset start gate (Workflow #398 RD-5b)
 
 Before the first step of every package run on a bound handset (a direct run, a routine run, a

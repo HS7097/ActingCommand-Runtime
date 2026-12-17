@@ -1020,6 +1020,7 @@ fn f3a_fix1_h10_a_refused_picture_beside_an_unconfirmed_resource_is_an_unconfirm
             token: token.clone(),
             action: InputAction::Reset,
             frame: None,
+            named_application_id: None,
         },
         4813,
     );

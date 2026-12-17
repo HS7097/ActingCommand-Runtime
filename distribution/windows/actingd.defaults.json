@@ -635,6 +635,9 @@
   "store_foreground": {
     "allowed_application_ids": []
   },
+  "named_tap": {
+    "allowed_application_ids": []
+  },
   "artifact_store": {
     "stream_admit_chunk_bytes": 1048576
   }

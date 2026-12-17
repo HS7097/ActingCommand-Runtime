@@ -3619,3 +3619,11 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::catalog_preflight_515_actingd_an_added_instances_game_and_server_are_read_from_its_row",
 ]
 incident = ["#515 CATALOG-PREFLIGHT"]
+
+# Workflow #515 NAMED-TAP (the coordinator's work order of 12-17, items 1 and 9; actingd-config 56; contracts/runtime-config.md, "The named_tap section"): actingd's start-up assembly reports named_tap.allowed_application_ids, [] from the defaults file and not settable without the section, a listed package as written, and refuses the start and check-config naming the key when the list names a configured instance's own application_id, alone or beside another package (section_check), or a malformed entry (out_of_range) (a1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_named_tap::named_tap_a1_the_list_defaults_to_empty_and_never_names_an_instances_own_application",
+]
+incident = ["#515 NAMED-TAP"]

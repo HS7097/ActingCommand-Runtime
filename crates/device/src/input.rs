@@ -431,6 +431,13 @@ pub trait InputBackend {
     /// the screen such a frame shows keeps it (for that input alone); every other ignores it.
     fn rest_on(&mut self, _frame: Option<InputFrameShape>) {}
 
+    /// Workflow #515 NAMED-TAP: the package the next input names as the one whose window it is for
+    /// (`None` when it names none), handed over just before that input, after its frame. Only a
+    /// backend that binds the window it presses on (ACIPB) binds that package for that input alone,
+    /// and checks the package it bound but not its Android user; every other ignores it, the
+    /// Runtime's foreground gate having checked the window for it.
+    fn name_application(&mut self, _package: Option<&str>) {}
+
     fn tap(&mut self, witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()>;
 
     fn tap_in_frame(

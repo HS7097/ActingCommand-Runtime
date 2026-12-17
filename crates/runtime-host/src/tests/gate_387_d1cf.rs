@@ -35,6 +35,7 @@ fn d1cf_a_direct_input_swipe_that_breaks_its_contract_is_refused_before_any_inpu
             slope_in: 2,
             slope_out: 0,
         },
+        named_application_id: None,
     });
     // The brake end lies 50 px above the corner instead of the contract's 100.
     let mut wire = serde_json::to_value(&valid).expect("request wire shape");

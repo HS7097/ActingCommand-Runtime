@@ -72,6 +72,7 @@ fn failed_input(alias: &str, error: DeviceError, at_open: bool) -> RuntimeReceip
         frame: None,
         token,
         action: InputAction::Reset,
+        named_application_id: None,
     });
     let receipt = client.send(&input);
     drop(client);
@@ -392,6 +393,7 @@ fn acipb_wire_fix1_an_input_its_touch_does_not_perform_is_denied_before_its_inte
             frame,
             token: token.clone(),
             action,
+            named_application_id: None,
         });
         let receipt = client.send(&request);
         assert_eq!(
@@ -461,6 +463,7 @@ fn acipb_wire_fix1_a_refusal_the_session_meets_is_recorded_not_performed() {
             frame: None,
             token,
             action: InputAction::Reset,
+            named_application_id: None,
         });
         let receipt = client.send(&input);
         assert_eq!(

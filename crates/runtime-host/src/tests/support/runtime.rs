@@ -419,6 +419,7 @@ fn assert_input_denied(client: &mut TestClient, token: LeaseToken, expected: Run
         frame: None,
         token,
         action: InputAction::Tap { x: 10, y: 20 },
+        named_application_id: None,
     });
     let receipt = client.send(&request);
     assert_eq!(receipt.state(), RuntimeReceiptState::Denied);

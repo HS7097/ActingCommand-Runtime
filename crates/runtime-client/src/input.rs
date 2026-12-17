@@ -128,12 +128,20 @@ impl RuntimeInputAuthority {
         token: &LeaseToken,
         action: InputAction,
         frame: Option<InputFrameReference>,
+        named_application_id: Option<String>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
         match self {
-            Self::Client(client) => client.input_with_frame(token, action, frame),
-            Self::Debug(session) => session.input_with_frame(token, action, frame),
+            Self::Client(client) => client.input_named(token, action, frame, named_application_id),
+            Self::Debug(session) => session.input_named(token, action, frame, named_application_id),
+            // The scripted authority answers no named input: a test that sent one fails here.
             #[cfg(test)]
-            Self::Fake(fake) => fake.input(token, action, frame),
+            Self::Fake(fake) => {
+                assert!(
+                    named_application_id.is_none(),
+                    "the scripted input authority answers no named input"
+                );
+                fake.input(token, action, frame)
+            }
         }
     }
 
@@ -347,6 +355,18 @@ impl RuntimeInputProxy {
         action: InputAction,
         frame: Option<InputFrameReference>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
+        self.input_named(action, frame, None)
+    }
+
+    /// Workflow #515 NAMED-TAP (`runtime-client` 31): [`Self::input_with_frame`], a plain tap
+    /// naming `named_application_id`, the package of the window it is for, under this proxy's
+    /// lease (`RuntimeClient::input_named`); `None` sends the input as before.
+    pub fn input_named(
+        &mut self,
+        action: InputAction,
+        frame: Option<InputFrameReference>,
+        named_application_id: Option<String>,
+    ) -> RuntimeClientResult<RuntimeReceipt> {
         if self.closed {
             return Err(RuntimeClientError::fatal(
                 ClientCode::RuntimeInputProxyClosed,
@@ -374,7 +394,9 @@ impl RuntimeInputProxy {
             None,
             Some(&state.token),
         );
-        let result = self.authority.input(&state.token, action, frame);
+        let result = self
+            .authority
+            .input(&state.token, action, frame, named_application_id);
         #[cfg(feature = "test-observation")]
         record_active(
             ObservationStage::ProxyInputResult,

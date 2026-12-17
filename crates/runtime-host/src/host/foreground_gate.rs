@@ -31,23 +31,53 @@
 //! (checked again here, `application_store_not_allowed`, before the foreground is read). A store
 //! update package's own run checks the list before any capture or input too
 //! (`HostShared::admit_store_foreground`).
+//!
+//! Workflow #515 NAMED-TAP (`contracts/application-lifecycle.md`, "The foreground gate"): a client
+//! `Input`'s plain tap may name the package of the window it is for (`named_application_id`). In
+//! order, each step stopping the tap when it does not pass, nothing sent: (a) the instance must be
+//! an Android handset (`application_named_tap_not_android_handset`, at the input's admission, before
+//! anything is read: `HostShared::refuse_named_tap_off_android_handset`); (b) the package must be in
+//! `named_tap.allowed_application_ids` (`application_named_tap_not_allowed`, before the foreground
+//! is read); (c) the resumed activity, read and recorded as for every input, must be the instance's
+//! own application (its package and user) or the named package (its package alone); (d) the window
+//! holding the focus of the handset's default display, read as `ForegroundView` reads it, must be an
+//! application's window of the named package (its user is recorded, not compared). (c) and (d)
+//! refuse with `application_not_foreground`, but for a focus read that fails, which (d) refuses
+//! with `application_foreground_unknown` as the gate's own failed read; each detail names
+//! `expected=` the named package.
 
 use super::emulator_instance::DEVICE_CONNECTED_FACT_KEY;
 use super::runtime_facts::TASK_PAGE_FACT_KEY;
 use super::*;
-use crate::codes::{HostCode, HostLocation, StoreForegroundCode, StoreForegroundLocation};
+use crate::codes::{
+    HostCode, HostLocation, NamedTapCode, StoreForegroundCode, StoreForegroundLocation,
+};
 use actingcommand_contract::outcome::{Code, Location};
-use actingcommand_contract::{APPLICATION_FOREGROUND_FACT_KEY, FactValue};
+use actingcommand_contract::{
+    APPLICATION_FOREGROUND_FACT_KEY, DisplayFocusView, FactValue, WindowFocusKind,
+};
 use actingcommand_device::DeviceResourceQuiescence;
 
 const GATE_OPERATION: HostLocation = HostLocation::RequireForegroundApplication;
+
+/// Workflow #515 NAMED-TAP: what the gate read of a named tap it let pass, for the tap's intent: the
+/// package the tap named and the Android user of the window that held the focus of the handset's
+/// default display (recorded, not compared).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct NamedWindow {
+    pub(super) application_id: String,
+    pub(super) focus_user: Option<u32>,
+}
 
 impl HostShared {
     /// Refuses a pointer input or a key whose foreground package is not the application it
     /// expects (`store_tap`: the assigned application, or for a declared store step's tap the
     /// store, which must still be allowed). Workflow #463 KB-1 (the coordinator's ruling of 11-16):
     /// a key is an input and passes the gate a tap passes, a package's key and the Lab's `key`
-    /// alike. Text, the reset and fixture instances pass untouched.
+    /// alike. Text, the reset and fixture instances pass untouched. Workflow #515 NAMED-TAP: a
+    /// plain tap that names a package (`InputForeground::Named`) passes (b) to (d) of the module's
+    /// description, and what the gate read of it is answered for its intent ([`NamedWindow`]);
+    /// every other input answers `None`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn require_foreground_application(
         &self,
@@ -58,20 +88,20 @@ impl HostShared {
         run_links: Option<RuntimeRunLinks>,
         foreground_expected: &InputForeground,
         input_frame: Option<actingcommand_contract::InputFrameReference>,
-    ) -> Result<(), RequestFailure> {
+    ) -> Result<Option<NamedWindow>, RequestFailure> {
         if resolved.provenance() != ExecutionBackendProvenance::PhysicalDevice
             || !(coordinate_input(action) || matches!(action, InputAction::Key { .. }))
         {
-            return Ok(());
+            return Ok(None);
         }
         // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
         // gate"): an iOS handset reports no Android foreground; its gate asks `acib front` for the
         // frame the input was decided on (its key and text never reach here).
         if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios) {
             return match input_frame {
-                Some(frame) => {
-                    self.require_ios_front(request, token, resolved, action, run_links, frame)
-                }
+                Some(frame) => self
+                    .require_ios_front(request, token, resolved, action, run_links, frame)
+                    .map(|()| None),
                 // The input's admission refused a coordinate input without a frame before this.
                 None => {
                     let mut refused = RuntimeHostError::request(
@@ -96,6 +126,17 @@ impl HostShared {
                 .map_err(RequestFailure::poison_without_terminal)?
         {
             let error = store_not_allowed(GATE_OPERATION, instance_id, alias, store);
+            return Err(self.reject_input(request, token, action, run_links, error)?);
+        }
+        // Workflow #515 NAMED-TAP (b): the named package meets its list before the foreground is
+        // read, so a package the operator did not list is never tapped.
+        let named = named_tap(foreground_expected, action);
+        if let Some(named) = named
+            && !self
+                .named_tap_allowed(named)
+                .map_err(RequestFailure::poison_without_terminal)?
+        {
+            let error = named_tap_refusal(NamedTapCode::NotAllowed, instance_id, alias, named);
             return Err(self.reject_input(request, token, action, run_links, error)?);
         }
         let observation = match self
@@ -165,16 +206,24 @@ impl HostShared {
             .map_err(RequestFailure::poison_without_terminal)?;
         // Workflow #515 T3: on an Android handset the expected application is its package under
         // the instance's Android user, a store's too; the same package under another user is not
-        // in front.
+        // in front. Workflow #515 NAMED-TAP (c): a named tap passes on that too, or on the named
+        // package itself resumed (an activity's dialog), compared by its package alone.
         let expected = store.unwrap_or(observation.assigned.as_str());
-        if !observation.shows(expected, observation.assigned_user) {
-            let detail = match store {
-                Some(store) => format!(
+        if !(observation.shows(expected, observation.assigned_user)
+            || named.is_some_and(|named| foreground == named))
+        {
+            let detail = match (store, named) {
+                (Some(store), _) => format!(
                     "instance_alias={alias}; foreground={foreground}; expected={store}; assigned={}{}",
                     observation.assigned,
                     users_detail(&observation)
                 ),
-                None => format!(
+                (None, Some(named)) => format!(
+                    "instance_alias={alias}; foreground={foreground}; expected={named}; assigned={}{}",
+                    observation.assigned,
+                    users_detail(&observation)
+                ),
+                (None, None) => format!(
                     "instance_alias={alias}; foreground={foreground}; assigned={}{}",
                     observation.assigned,
                     users_detail(&observation)
@@ -183,7 +232,125 @@ impl HostShared {
             let error = gate_error(HostCode::ApplicationNotForeground, instance_id, detail);
             return Err(self.reject_input(request, token, action, run_links, error)?);
         }
-        Ok(())
+        match named {
+            Some(named) => self
+                .require_named_window(request, token, resolved, action, run_links, named)
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Workflow #515 NAMED-TAP (a) (`contracts/application-lifecycle.md`, "The foreground gate"): a
+    /// plain tap that names a package on an instance that is no Android handset (an emulator, an
+    /// iOS handset, a fixture) is refused `application_named_tap_not_android_handset` at the input's
+    /// admission, before anything of the device is read or looked at (the same `command.rejected`
+    /// and `runtime.failed` as every refusal of the gate); every other input passes untouched.
+    pub(super) fn refuse_named_tap_off_android_handset(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        resolved: &RegisteredInstance,
+        action: &InputAction,
+        run_links: Option<RuntimeRunLinks>,
+        foreground_expected: &InputForeground,
+    ) -> Result<(), RequestFailure> {
+        let Some(named) = named_tap(foreground_expected, action) else {
+            return Ok(());
+        };
+        if resolved.provenance() == ExecutionBackendProvenance::PhysicalDevice
+            && resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Android)
+        {
+            return Ok(());
+        }
+        let error = named_tap_refusal(
+            NamedTapCode::NotAndroidHandset,
+            resolved.instance_id(),
+            resolved.instance_alias.as_str(),
+            named,
+        );
+        Err(self.reject_input(request, token, action, run_links, error)?)
+    }
+
+    /// Workflow #515 NAMED-TAP (d): the window focus of the handset's default display
+    /// ([`actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY`]), read as `ForegroundView` reads it
+    /// (`observe_window_focus`), must be an application's window of the package `named`; its user
+    /// is answered for the intent, not compared. Another package's window, a system window, no
+    /// focus and no block of that display each refuse the tap `application_not_foreground`; a read
+    /// that fails refuses it `application_foreground_unknown`, as the gate's own query and
+    /// `ForegroundView` answer a failed read. Each detail names `expected=` the named package;
+    /// nothing is recorded or invalidated. A read whose adb child or pipe is left unconfirmed fences
+    /// the instance first, as the gate's own query does, and the tap fails with the fence.
+    fn require_named_window(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        resolved: &RegisteredInstance,
+        action: &InputAction,
+        run_links: Option<RuntimeRunLinks>,
+        named: &str,
+    ) -> Result<NamedWindow, RequestFailure> {
+        let instance_id = resolved.instance_id();
+        let alias = resolved.instance_alias.as_str();
+        let display = actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY;
+        let refused = |code: HostCode, focus: String| {
+            gate_error(
+                code,
+                instance_id,
+                format!("instance_alias={alias}; display={display}; {focus}; expected={named}"),
+            )
+        };
+        let displays = match self.execution()?.observe_window_focus(alias) {
+            Ok(displays) => displays,
+            Err(error) => {
+                let refusal = refused(
+                    HostCode::ApplicationForegroundUnknown,
+                    format!("focus_failed={error}"),
+                );
+                if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) {
+                    let mut unconfirmed = RuntimeHostError::fatal(
+                        HostCode::ApplicationForegroundUnknown,
+                        GATE_OPERATION,
+                        RuntimeErrorCode::RuntimeHalted,
+                    )
+                    .with_native_detail(format!("instance_alias={alias}; focus_failed={error}"));
+                    unconfirmed.lifecycle.instance_id = Some(instance_id);
+                    unconfirmed.lifecycle.resource_quiescence =
+                        Some(ResourceQuiescence::Unconfirmed);
+                    let mut links = self.events.request_links(
+                        request,
+                        Some(token.instance_id()),
+                        Some(token.lease_id()),
+                        None,
+                    );
+                    if let Some(run_links) = run_links {
+                        links = run_links.apply(links);
+                    }
+                    let fence = self
+                        .settle_unconfirmed_adb(unconfirmed, instance_id, links)
+                        .map_err(RequestFailure::poison_without_terminal)?;
+                    return Err(self
+                        .reject_input(request, token, action, run_links, refusal)?
+                        .fenced(fence));
+                }
+                return Err(self.reject_input(request, token, action, run_links, refusal)?);
+            }
+        };
+        let focus = displays.iter().find(|view| view.display_id == display);
+        if let Some(DisplayFocusView {
+            focus: WindowFocusKind::Application,
+            package: Some(package),
+            user,
+            ..
+        }) = focus
+            && package == named
+        {
+            return Ok(NamedWindow {
+                application_id: named.to_owned(),
+                focus_user: *user,
+            });
+        }
+        let error = refused(HostCode::ApplicationNotForeground, focus_detail(focus));
+        Err(self.reject_input(request, token, action, run_links, error)?)
     }
 
     /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
@@ -512,7 +679,61 @@ fn store_tap<'a>(foreground: &'a InputForeground, action: &InputAction) -> Optio
         InputForeground::Store(store) if matches!(action, InputAction::Tap { .. }) => {
             Some(store.as_str())
         }
-        InputForeground::Store(_) | InputForeground::Assigned => None,
+        InputForeground::Store(_) | InputForeground::Named(_) | InputForeground::Assigned => None,
+    }
+}
+
+/// Workflow #515 NAMED-TAP: the package a client `Input`'s plain `Tap` names as the one whose
+/// window it is for; `None` for every other input (the request's validation refuses a named package
+/// on any other action before this).
+fn named_tap<'a>(foreground: &'a InputForeground, action: &InputAction) -> Option<&'a str> {
+    match foreground {
+        InputForeground::Named(named) if matches!(action, InputAction::Tap { .. }) => {
+            Some(named.as_str())
+        }
+        InputForeground::Named(_) | InputForeground::Store(_) | InputForeground::Assigned => None,
+    }
+}
+
+/// Workflow #515 NAMED-TAP: the gate's refusal `code` of the plain tap on the instance
+/// `instance_alias` that names `application_id` (values `alias`, `application_id`).
+fn named_tap_refusal(
+    code: NamedTapCode,
+    instance_id: InstanceId,
+    instance_alias: &str,
+    application_id: &str,
+) -> RuntimeHostError {
+    let mut error =
+        RuntimeHostError::request(code, GATE_OPERATION, RuntimeErrorCode::InvalidRequest)
+            .with_native_detail(format!(
+                "instance_alias={instance_alias}; named={application_id}"
+            ))
+            .with_outcome_values(|outcome| {
+                outcome.alias(instance_alias).application_id(application_id)
+            });
+    error.lifecycle.instance_id = Some(instance_id);
+    error
+}
+
+/// Workflow #515 NAMED-TAP (d): what a refusal's native detail says of the default display's focus
+/// `focus`: an application's package with its user, a system window's word with its user, `null`,
+/// or `absent` when the device named no focus of that display.
+fn focus_detail(focus: Option<&DisplayFocusView>) -> String {
+    let Some(view) = focus else {
+        return "focus=absent".to_owned();
+    };
+    match view.focus {
+        WindowFocusKind::Application => format!(
+            "focus={}; focus_user={:?}",
+            view.package.as_deref().unwrap_or_default(),
+            view.user
+        ),
+        WindowFocusKind::SystemWindow => format!(
+            "focus=system_window:{}; focus_user={:?}",
+            view.window.as_deref().unwrap_or_default(),
+            view.user
+        ),
+        WindowFocusKind::NoFocus => "focus=null".to_owned(),
     }
 }
 

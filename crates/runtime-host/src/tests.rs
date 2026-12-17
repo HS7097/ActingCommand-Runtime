@@ -839,6 +839,10 @@ mod gate_515_acipb_wire;
 // focus through the host's own entry; an iOS handset is refused before anything is asked, and a
 // failed query fails its request alone, writing and invalidating no fact.
 mod gate_515_focus_read;
+// Workflow #515 NAMED-TAP: a client's plain tap that names the package of the window it is for
+// passes the gate's list, its resumed activity and the default display's window focus, and its
+// intent names the package; every refusal sends nothing.
+mod gate_515_named_tap;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
