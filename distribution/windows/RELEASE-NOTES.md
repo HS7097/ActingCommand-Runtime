@@ -9,6 +9,44 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.173
+
+预发布。`package` 接口从 [3, 49] 变成 [3, 50]，其余接口不变。两件：排程目录的合成被整体拒绝时看得见了；步骤计划里的选择步点完以后可以留在本页。
+
+### 装之前要知道的
+
+- **用了「选择步留在本页」的包要这一版或更新的 Runtime**（`package` 50）。更早的版本在准入时拒绝这样的包（`contained_task_linear_invalid`，`reason=to_equals_from`）。不用这种写法的包不受影响。
+- 回到更早的版本以前，先把用了这种写法的包撤下来。
+- `ledger` 没有变。
+
+### 改动
+
+- **合成被整体拒绝时看得见**（接着 v0.12.172 抬高的上限）。排程目录超过大小或条数的上限、合成被整体拒绝时，Runtime 照旧沿用上一代目录，同时：
+  - 账本里记一条 `standard_pack_read` 记录：`policy_catalog_compile_failed`，不带游戏，`count` 是参加合成的应用数，原因挂在它下面——`catalog_too_large`、`document_too_large` 带 `actual_bytes` 和 `limit_bytes`，`limit_exceeded` 带 `count` 和 `limit_count`。这条记录是 error 级。
+  - 守护日志打一行 `ERROR actingd: policy_catalog_compile_failed count=<n> operation=standard_pack_read [caused_by: <code> <values>]`，和它的 `OUTCOME actingd:` 一行。
+  - 同一组文件、同一组应用被拒过，就不再每个周期重读重算；文件或应用一变再算，再被拒就再记一条、再打一行。
+  - 之后第一次合成成功，或者输入回到上一次合成成功的那一组，守护日志打一行 `actingd standard_packs composed_again catalog_hash=<hash> activated=<true|false> count=<n>`。
+  - `check-config` 的预览、Lab 的 `packs` 和 `actingd suspended` 都照这一种报法：一条、不带游戏、原因码和两个数；放置的装后检查把它读成合成被整体拒绝（`composition_refused`）。以前是每个游戏各报一条 `standard_pack_root_invalid`（`schedule_invalid`），看不出是大小。`check-config` 仍然答通过。
+- **步骤计划里的选择步可以留在本页**（`package` 50）。选择步的 `to` 可以写成它的 `from`，这样能在一页上连着做几个选择步、每步选一项，最后由另一步确认。
+  - 这样的步必须声明自己的 `expect_identity`，否则准入拒绝（`reason=select_stay_identity`）；不能放在循环体里（`loop_member`），也不能放在 `again` 的块里（`again_member`）。
+  - 点完以后先等这一步声明的点后等待，再在本页读身份；读到的不是这一步选中的那一项，就以 `selection_identity_mismatch` 结束，后面的步不发任何输入。包要声明够长的 `post_delay_ms`：页面没刷新完就读会失配。
+  - 身份读数只证明页面显示的是选中的那一项，不证明这一下是选上还是取消；包自己要用守卫保证，比如只取还没选上的项。
+  - 在入口页上，这种步和按键次数步一样，不单独切成一个读数分段。
+  - Lab 的版本表认得这种写法，会报出它需要 `package` 50。
+
+### 已知的，这一版没改
+
+- 不重启的加应用、换配置、放置在动手以前还不做合成的预检：会让合成被整体拒绝的改动仍然做得进去，只是之后看得见了。
+- Lab 的录制不会生成留在本页的选择步，要手改步骤。
+
+### 接口
+
+`actingd-config` [5, 55]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 16]、`runtime-client` [18, 30]、`package` [3, 50]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。只有 `package` 变了，其余和 v0.12.172 一样。
+
+### 新的结果码
+
+这一版没有新的结果码。`select_stay_identity` 是 `contained_task_linear_invalid` 的一个 `reason` 值，不是新码。
+
 ## v0.12.172
 
 预发布。接口都不变。排程规则文件和合成出来的排程目录，字节上限抬高。
