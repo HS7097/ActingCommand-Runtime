@@ -1052,7 +1052,9 @@ fn follow_package(region_x: u32, click: Value) -> Vec<u8> {
 }
 
 /// The outcomes of the failed terminals of `host`'s ledger.
-fn failed_terminals(host: &RuntimeHost) -> Vec<actingcommand_contract::outcome::Outcome> {
+pub(super) fn failed_terminals(
+    host: &RuntimeHost,
+) -> Vec<actingcommand_contract::outcome::Outcome> {
     host.query_persisted_events_for_test(EventQuery {
         event_type: Some(EventType::TaskFailed),
         ..EventQuery::default()

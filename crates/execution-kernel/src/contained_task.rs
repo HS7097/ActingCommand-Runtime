@@ -32,11 +32,15 @@ use actingcommand_contract::{
 use actingcommand_contract::{TaskPhaseRefusal, validate_task_phases_located};
 // Workflow #392 DA-2a: the run's display declaration, the frame gate's scale frame.
 use actingcommand_contract::StandardPackDisplayLayout;
+// Workflow #522 S4c: the anchor a recognition target declares, which the input that follows it takes.
+use actingcommand_contract::DisplayAnchor;
 use display_gate::{FramePixels, ScaleFrame};
 // Workflow #392 DA-5ab: the Lab's frames and inputs take the frame gate's own map and resample.
 pub use display_gate::{LabBaseScene, lab_display_map, lab_scene_on_base};
 // Workflow #392 DA-2b-C1: and, in the Runtime, under the rule a run of their instance takes.
-pub use display_gate::{lab_display_map_under, lab_found_box_on_base, lab_scene_under};
+pub use display_gate::{
+    lab_display_map_under, lab_found_box_on_base, lab_found_box_on_base_anchored, lab_scene_under,
+};
 // #411 A44: each candidate page's verdict (ledger revision 4, register §1.153 LR-8).
 use actingcommand_contract::{
     RecognitionCandidateScore, RecognitionCandidateScores, TASK_RECOGNITION_CANDIDATE_SCORE_LIMIT,
@@ -452,6 +456,10 @@ mod gate_522_s3a;
 // box that does not fit fails its own target alone, one without the member the whole pack as before.
 #[cfg(test)]
 mod gate_522_s4b;
+// Workflow #522 S4c: the input that follows a target that declares its anchor goes back to the base
+// and leaves in that anchor's zones, its sampling regions carrying it.
+#[cfg(test)]
+mod gate_522_s4c;
 // Workflow #392 DA-2b-S: a select step's scan and a list reading on a translated frame, their
 // tracking area and readable band placed by the dispatched frame's map.
 #[cfg(test)]
@@ -727,6 +735,20 @@ impl ContainedTaskError {
     /// (`layer_outcome_key`); the failure's code, timing and detail are unchanged.
     pub fn with_layer_outcome_key(self, key: &str) -> Self {
         let outcome = self.outcome().layer_outcome_key(key);
+        self.with_values(outcome)
+    }
+
+    /// Workflow #522 S4c fix round 1: the failure whose outcome also names the recognition target
+    /// `target_id` (`target_id`), when the key table takes the name as an id; its code, detail and
+    /// every other mark and value unchanged.
+    fn naming_target(self, target_id: &str) -> Self {
+        if !actingcommand_contract::outcome::key_text_fits(
+            actingcommand_contract::outcome::KeyKind::Id,
+            target_id,
+        ) {
+            return self;
+        }
+        let outcome = self.outcome().target_id(target_id);
         self.with_values(outcome)
     }
 
@@ -6769,14 +6791,20 @@ impl PreparedContainedTask {
                                         })?;
                                         let frame = rechecked.as_ref().unwrap_or(observed);
                                         // Workflow #392 DA-2b-B: a target found on a translated
-                                        // frame goes back to its base box first.
-                                        let (action, sampling) = click.draw_input_on::<R::Error>(
-                                            &self.control.resolution,
-                                            Some(&frame.display_map),
-                                            target.as_ref(),
-                                            draw,
-                                            &mut runtime_touch_choice(runtime),
-                                        )?;
+                                        // frame goes back to its base box first. Workflow #522
+                                        // S4c: in its declared anchor's zones when it names one.
+                                        let (action, sampling) = click
+                                            .draw_input_anchored::<R::Error>(
+                                                &self.control.resolution,
+                                                Some(&frame.display_map),
+                                                target.as_ref(),
+                                                target_display_anchor(
+                                                    &self.evaluator,
+                                                    target.as_ref(),
+                                                ),
+                                                draw,
+                                                &mut runtime_touch_choice(runtime),
+                                            )?;
                                         (action, sampling, frame.input_context.clone())
                                     }
                                 };
@@ -11884,6 +11912,40 @@ fn declared_target_rect(
     })
 }
 
+/// Workflow #522 S4c (`contracts/resource-declarations.md`, "A box's display anchor"): the anchor
+/// the recognition target `target` (a click's guard target, as evaluated) declares for its box
+/// (`display_anchor`), which a click that follows what it found takes; `None` without a target, for
+/// a target that declares none and for a kind that takes none.
+pub(crate) fn target_display_anchor(
+    evaluator: &RecognitionEvaluator,
+    target: Option<&TargetEvaluation>,
+) -> Option<DisplayAnchor> {
+    declared_display_anchor(evaluator, &target?.id)
+}
+
+/// Workflow #522 S4c: the anchor the recognition target `target_id` of `evaluator`'s pack declares
+/// for its box (`display_anchor`); `None` for a target that declares none or is not in the pack.
+pub(crate) fn declared_display_anchor(
+    evaluator: &RecognitionEvaluator,
+    target_id: &str,
+) -> Option<DisplayAnchor> {
+    evaluator
+        .pack()
+        .targets
+        .iter()
+        .find(|declared| recognition_target_id(declared) == target_id)
+        .and_then(|declared| match declared {
+            RecognitionTarget::Template(declared) => declared.display_anchor,
+            RecognitionTarget::Color(declared) => declared.display_anchor,
+            RecognitionTarget::ColorDigest(declared) => declared.display_anchor,
+            RecognitionTarget::Ocr(declared) => declared.display_anchor,
+            RecognitionTarget::Nn(declared) => declared.display_anchor,
+            RecognitionTarget::ClickOnly(_)
+            | RecognitionTarget::Composite(_)
+            | RecognitionTarget::ValueTest(_) => None,
+        })
+}
+
 fn recognition_target_id(target: &RecognitionTarget) -> &str {
     match target {
         RecognitionTarget::Template(target) => &target.id,
@@ -13659,7 +13721,9 @@ impl TaskClick {
     /// a `target_center` tap is the base point placed at the centre of its box
     /// (`display_gate::base_centre_tap`); under every other map, and without one, both are as
     /// before. Fix round 1 (review item 2): the click's own offset is added to the box as found,
-    /// in the scale frame, before it goes back to the base.
+    /// in the scale frame, before it goes back to the base. Tests only since Workflow #522 S4c:
+    /// [`Self::draw_input_anchored`] with no anchor.
+    #[cfg(test)]
     fn draw_input_on<E>(
         &self,
         resolution: &Resolution,
@@ -13668,6 +13732,34 @@ impl TaskClick {
         draw: PointDraw,
         choose: &mut TouchChoice<'_, E>,
     ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        self.draw_input_anchored(resolution, map, target, None, draw, choose)
+    }
+
+    /// Workflow #522 S4c (`contracts/display-adapter.md` section 10, "Found boxes"): the click's
+    /// input and its sampling evidence as [`Self::draw_input_on`] draws them, `anchor` the
+    /// `display_anchor` of the recognition target the click follows. Under a translation a box
+    /// found of such a target goes back to the base in the anchor's zones alone
+    /// (`display_gate::base_click_box_anchored`: never `between_zones`, `outside_frame` at
+    /// `display_input_map` unless it lies wholly inside the scale frame where the anchor places
+    /// it; fix round 1: that refusal names the target, `target_id`), and every sampling region of
+    /// the input carries the anchor (`display_anchor`, ledger revision 17), so that the host sends
+    /// it and the task evidence pairs it in those zones; a
+    /// `target_center` tap is the base box's centre, drawn as the one-pixel box there so that its
+    /// region carries the anchor (a seedless draw records no evidence and sends it by its own
+    /// zone). Without an anchor, and under every map but a translation, as before, byte for byte.
+    fn draw_input_anchored<E>(
+        &self,
+        resolution: &Resolution,
+        map: Option<&actingcommand_display_adapter::DisplayMap>,
+        target: Option<&TargetEvaluation>,
+        anchor: Option<DisplayAnchor>,
+        draw: PointDraw,
+        choose: &mut TouchChoice<'_, E>,
+    ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        // Workflow #522 S4c: an anchor moves anything only on a translation.
+        let anchor = anchor.filter(|_| {
+            map.is_some_and(|map| map.kind() == actingcommand_contract::DisplayMapKind::Translate)
+        });
         let (action, sampling) = match self.kind.as_str() {
             "point" => (
                 InputAction::Tap {
@@ -13813,17 +13905,49 @@ impl TaskClick {
                     };
                 }
                 if let Some(map) = map {
-                    rect = display_gate::base_click_box(map, rect)?;
+                    // Workflow #522 S4c: in the anchor's zones alone when the target declares one.
+                    // Fix round 1: a refusal of such a box names the target (`target_id`).
+                    rect = display_gate::base_click_box_anchored(map, rect, anchor).map_err(
+                        |refused| {
+                            if anchor.is_some() {
+                                refused.naming_target(&target.id)
+                            } else {
+                                refused
+                            }
+                        },
+                    )?;
                 }
                 rect.validate(resolution)?;
-                if self.kind == "target_center" {
-                    let (x, y) = match map {
-                        Some(map) => display_gate::base_centre_tap(map, rect)?,
-                        None => (rect.x + rect.width / 2, rect.y + rect.height / 2),
-                    };
-                    (InputAction::Tap { x, y }, None)
-                } else {
-                    drawn_tap(rect, draw, choose)?
+                match (self.kind == "target_center", map, anchor) {
+                    // Workflow #522 S4c: the base box's centre, which the anchor's zones place at
+                    // the centre of the box as found, drawn as the one-pixel box there.
+                    (true, Some(_), Some(anchor)) => {
+                        let centre = ClickRect {
+                            x: rect.x + rect.width / 2,
+                            y: rect.y + rect.height / 2,
+                            width: 1,
+                            height: 1,
+                        };
+                        let (action, sampling) = drawn_tap(centre, draw, choose)?;
+                        (
+                            action,
+                            sampling.map(|sampling| sampling.with_display_anchor(Some(anchor))),
+                        )
+                    }
+                    (true, _, _) => {
+                        let (x, y) = match map {
+                            Some(map) => display_gate::base_centre_tap(map, rect)?,
+                            None => (rect.x + rect.width / 2, rect.y + rect.height / 2),
+                        };
+                        (InputAction::Tap { x, y }, None)
+                    }
+                    (false, _, _) => {
+                        let (action, sampling) = drawn_tap(rect, draw, choose)?;
+                        (
+                            action,
+                            sampling.map(|sampling| sampling.with_display_anchor(anchor)),
+                        )
+                    }
                 }
             }
             _ => {

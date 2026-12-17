@@ -41,7 +41,7 @@ use actingcommand_contract::{
     TaskGeometryObservation, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_display_adapter::{
-    DisplayMap, DisplayObservation, DisplayRule, InputCoordinates, Rect, Scale,
+    DisplayMap, DisplayObservation, DisplayRule, InputCoordinates, Scale, sampled_input_boxes,
 };
 use actingcommand_ledger::PersistedEvent;
 use std::cell::RefCell;
@@ -273,24 +273,13 @@ fn input_under(
     if map.is_plain_identity() {
         return SentInput::AsAsked;
     }
-    let boxes = sampling.map_or_else(Vec::new, |sampling| {
-        sampling
-            .source_regions()
-            .iter()
-            .map(|region| {
-                Rect::new(
-                    i64::from(region.x()),
-                    i64::from(region.y()),
-                    i64::from(region.width()),
-                    i64::from(region.height()),
-                )
-            })
-            .collect()
-    });
+    // Workflow #522 S4c (`ledger` revision 17): each box with the anchor its sampling region
+    // carries, read as the host's exit reads it (`sampled_input_boxes`); without one, as before.
+    let (boxes, anchors) = sampled_input_boxes(sampling);
     if map.admit_input(asked).is_err() {
         return SentInput::Refused;
     }
-    map.device_input(asked, &boxes, InputCoordinates::Display)
+    map.device_input_anchored(asked, &boxes, &anchors, InputCoordinates::Display)
         .map_or(SentInput::Refused, SentInput::Converted)
 }
 
@@ -879,6 +868,59 @@ mod tests {
                 device,
                 Some(&record)
             ));
+        }
+    }
+
+    /// Workflow #522 S4c (`ledger` revision 17): a sampling region that carries the anchor of the
+    /// target its input follows converts in that anchor's zones, as the host's exit sent it (both
+    /// read the effect intent by `sampled_input_boxes`). The record of the factor 1734 (867/500) on
+    /// 2400x1080 with its anchors on the screen: the scale frame 1384x623, rooms of 104 across and
+    /// -97 down. The tap (1254, 310) drawn in (1244, 300, 20, 20) under `top` was sent at
+    /// (2265, 538): 1306 · 1.734 = 2264.60 and 310 · 1.734 = 537.54; the same region without the
+    /// anchor, its centre in the last third across and the middle down, at (2355, 453): 1358 ·
+    /// 1.734 = 2354.77 and 261 · 1.734 = 452.57. Each pairs with its own and not with the other's.
+    #[test]
+    fn s4c_an_anchored_input_pairs_in_its_anchors_zones() {
+        let device = Some(extent(2400, 1080));
+        let record = recorded(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 867,
+            scale_den: 500,
+            scale_width: 1384,
+            scale_height: 623,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        });
+        let asked = tap(1254, 310);
+        let plain = sampling(&[(1244, 300, 20, 20)]);
+        let anchored = plain
+            .clone()
+            .with_display_anchor(Some(actingcommand_contract::DisplayAnchor::Top));
+        assert_eq!(
+            input_as_sent(&asked, Some(&anchored), device, Some(&record)),
+            SentInput::Converted(tap(2265, 538))
+        );
+        assert_eq!(
+            input_as_sent(&asked, Some(&plain), device, Some(&record)),
+            SentInput::Converted(tap(2355, 453))
+        );
+        for (sent, with_anchor, pairs) in [
+            (tap(2265, 538), true, true),
+            (tap(2355, 453), true, false),
+            (tap(2355, 453), false, true),
+            (tap(2265, 538), false, false),
+        ] {
+            let sampling = if with_anchor { &anchored } else { &plain };
+            assert_eq!(
+                sent_as_recorded(&sent, &asked, Some(sampling), device, Some(&record)),
+                pairs,
+                "{sent:?} anchored {with_anchor}"
+            );
         }
     }
 }

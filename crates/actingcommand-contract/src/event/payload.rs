@@ -4970,6 +4970,12 @@ pub struct InputSamplingRegion {
     y: i32,
     width: i32,
     height: i32,
+    /// Ledger revision 17 (Workflow #522 S4c; `contracts/display-adapter.md` section 10): the
+    /// anchor the box and the point drawn in it move with on a translated display, the
+    /// `display_anchor` of the recognition target whose box the input follows. Absent, the box is
+    /// placed by the zones of its centre and the region keeps its revision-16 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_anchor: Option<crate::DisplayAnchor>,
 }
 
 impl InputSamplingRegion {
@@ -4979,9 +4985,25 @@ impl InputSamplingRegion {
             y,
             width,
             height,
+            display_anchor: None,
         };
         value.validate()?;
         Ok(value)
+    }
+
+    /// Workflow #522 S4c: the region with `display_anchor`, the anchor its box moves with (`None`:
+    /// the zones of its centre, as before).
+    #[must_use]
+    pub const fn with_display_anchor(self, display_anchor: Option<crate::DisplayAnchor>) -> Self {
+        Self {
+            display_anchor,
+            ..self
+        }
+    }
+
+    /// Workflow #522 S4c: the anchor the region's box moves with, when one was recorded.
+    pub const fn display_anchor(&self) -> Option<crate::DisplayAnchor> {
+        self.display_anchor
     }
 
     pub const fn x(&self) -> i32 {
@@ -5118,6 +5140,19 @@ impl InputSamplingEvidence {
 
     pub fn source_regions(&self) -> &[InputSamplingRegion] {
         &self.source_regions
+    }
+
+    /// Workflow #522 S4c (ledger revision 17): the evidence with every source region given
+    /// `display_anchor`, the anchor of the recognition target the input follows; `None` leaves
+    /// each region as it is.
+    #[must_use]
+    pub fn with_display_anchor(mut self, display_anchor: Option<crate::DisplayAnchor>) -> Self {
+        if display_anchor.is_some() {
+            for region in &mut self.source_regions {
+                *region = region.with_display_anchor(display_anchor);
+            }
+        }
+        self
     }
 
     /// Reserved (register X12): the values a centre-hotspot draw used.

@@ -792,6 +792,9 @@ mod gate_392_da2b_c1;
 // Workflow #392 (`runtime-client` 22): `DisplayRuleView` answers as the frame gate judges a frame
 // of that size in the same fixture.
 mod gate_392_rev22;
+// Workflow #522 S4c fix round 1: through the host's entries, a run whose click follows an anchored
+// target and does not fit ends naming it, and the Lab projects and presses with each target's anchor.
+mod gate_522_s4c;
 // Workflow #522 S5: on an instance that declares a device model, the Lab's requests the Runtime
 // serves take the insets a run's frame takes, frame by frame.
 mod gate_522_s5;

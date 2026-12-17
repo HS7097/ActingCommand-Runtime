@@ -549,7 +549,10 @@ target (a `template`, `color`, `color_digest`, `ocr` or `nn` target whose `regio
 and on its `color_check`; a target without it derives byte for byte as before. A value that is no
 text is `InvalidType`, a word outside the nine `InvalidValue`, and the member beside a `full_frame`
 region, a region relative to a match (`template_relative`, between two templates) or a colour check
-relative to its template `UnconsumedField`, each at the member. A loading copy's target
+relative to its template `UnconsumedField`, each at the member. Workflow #522 S4c: on a translated
+display the target's `click`, and every input that follows a box found of it (a `target`,
+`target_center` or `offset` click, a `rect_move`), take its anchor too ([display-adapter.md](display-adapter.md),
+section 10, "Found boxes"). A loading copy's target
 (`resources/loading.json`) takes none in this slice (`UnconsumedField`). A target's `click`, an
 operation, a navigation edge, a control point and their boxes and points, a check, a value test, a
 candidate layout and a scan keep their members, so the name there is `UnknownField` as before. A

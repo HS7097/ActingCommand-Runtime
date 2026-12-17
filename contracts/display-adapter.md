@@ -27,6 +27,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 | #522 S4a | the adapter's placements for a box or a point with an anchor, which no package can declare yet and no production caller gives (every one gives none, so every run is as before, byte for byte): a search hint moved whole with its anchor and never grown, cut to the frame; a positional box or an input box placed strictly, wholly inside the scale frame or `outside_frame`, never cut; an input's boxes and points given their anchors; a found box and a `target_center` tap brought back to the base in the given anchor's zones alone, never `between_zones` | sections 3, 4 and 10, 0.12.170 |
 | #522 S4b | a package declares a box's anchor on the recognition side (`display_anchor`, `package` 49): a recognition target's own box and its rectangular colour check are placed with it by S4a's placements; such a box that does not fit leaves its own target unread, and a page recognition judges a page by that target only where the page's match depends on it (fix round 1); the placed copies are kept per map and per kind of rule; a target without the member, every `click` and every input as before, byte for byte | sections 3, 4 and 8, 0.12.170 |
+| #522 S4c | the input that follows a recognition target that declares its anchor: on a translation the box a click follows (found, or the target's own `click`, an `offset` and a `rect_move` from it) goes back to the base in that anchor's zones alone, never `between_zones`, and leaves placed strictly with it (`outside_frame` at `display_input_map` naming the target, nothing sent; in the Lab's projection a target's `click` that does not fit leaves its element alone not actionable, `invalid_frame_geometry`); the anchor rides on the effect intent's sampling regions (`ledger` 17), so the host's exit, the task evidence and the Lab's press read one anchor; every other input, and every input under the identity and a pure scale, as before, byte for byte | sections 3, 4, 10 and 11 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
 | #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
 
@@ -178,9 +179,10 @@ frame–display check below.
   places each such box with its anchor by S4a's placements: a search hint (a template's search
   region, a region a text is located in) moved whole and never grown, a positional box (a colour
   probe, a colour digest, a colour check, a plain text area, an NN region) wholly inside the scale
-  frame or `outside_frame` (section 8, "A declared anchor"). A box without the member, a target's
-  `click` (its input box is placed by the zones of its centre on both sides, as before), every
-  input and every box under the identity and a pure scale are placed as before, byte for byte. On
+  frame or `outside_frame` (section 8, "A declared anchor"). A box without the member and every
+  box under the identity and a pure scale are placed as before, byte for byte; from Workflow #522
+  S4c a target's `click` and every input that follows the target (section 10, "Found boxes") take
+  its anchor too, and every other input is placed as before. On
   2400×1080 by the factor 1734 with insets of 30 left and right on the safe area a colour probe
   (1254, 300, 20, 20) under `top` is read at (1306, 300, 20, 20) of the scale frame (its left edge
   the device pixel 2265), a text area (512, 400, 60, 30) under `right` at (599, 351, 60, 30) (1039),
@@ -225,7 +227,9 @@ rule: a search hint is not grown by S3a and is cut to the frame, a positional bo
 inside the scale frame, else its own target is left unread, which a page recognition depends on
 only where a page's match does (section 8, "A declared anchor"). Every
 box of a candidate layout, every input box and the kernel's own regions take no declared anchor in
-this slice and are placed as below.
+this slice and are placed as below. Workflow #522 S4c: an input box that follows a target that
+declares its anchor (its `click`, a box found of it) takes that anchor, placed strictly (section
+10); an operation's own boxes still take none.
 
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
@@ -888,9 +892,12 @@ with no interface revision, no new code and no record gaining a member.
   with an anchor is placed with it strictly (section 3: wholly inside the scale frame, else
   `outside_frame`, nothing sent) and its points move with the anchor's zones; a point drawn in no box
   with an anchor moves with the anchor's zones, bound by the frame; a brake's end follows its corner
-  as before. No package can declare an anchor yet and no production caller gives one (the host, the
-  task evidence and the Lab send through `send_input` and `device_input`, which give none), so every
-  input leaves as before, byte for byte.
+  as before. Workflow #522 S4c (`ledger` 17): the host, the task evidence and the Lab's declared
+  operation give each box the anchor its effect intent's sampling region carries (`display_anchor`,
+  read by `sampled_input_boxes`), which only an input that follows a target that declares its anchor
+  carries ("Found boxes"); the Lab's press of an element has no effect intent and takes the anchor
+  the package declares for the element's target instead (section 11); every other input leaves as
+  before, byte for byte.
   - *At most one device pixel* (on one axis, `s = num / den ≥ 1`, which every map has: a smaller
     factor is `scale_below_base`). A box `a ≤ v < b` whose device box `⌈a · s⌉ ≤ X < ⌊b · s⌋`
     holds a pixel sends its point `P = ⌊v · s + ½⌋`, and `⌊a · s + ½⌋ ≤ P ≤ ⌊(b − 1) · s + ½⌋`.
@@ -987,7 +994,22 @@ with no interface revision, no new code and no record gaining a member.
   (450, 100, 20, 20), its centre 460 between the start's stretch (centres below 443 2/3) and the
   middle's (from 478 2/3), is `between_zones` without an anchor and goes back to (398, 100, 20, 20)
   under `top`, its tap to (408, 110). Given no anchor both answer as `base_input_box` and
-  `base_point_in`, which the kernel calls, byte for byte.
+  `base_point_in`, byte for byte.
+
+  Workflow #522 S4c (`ledger` 17): a click that follows a recognition target that declares its
+  anchor (`display_anchor`: a `target`, `target_center` or `offset` click and a `rect_move` on its
+  match or located text, and in the Lab an element that presses the target's centre, its own
+  `click` or an offset from it) takes that anchor on a translation. The box goes back to the base in
+  the anchor's zones alone (`base_input_box_anchored`, never `between_zones`, never cut) and must lie
+  wholly inside the scale frame where the anchor places it again, else `display_map_unresolved`
+  (`outside_frame`) at `display_input_map`, naming the target (`target_id`, fix round 1), with
+  nothing drawn, recorded or sent and no later step run. Each sampling
+  region of the effect intent records the anchor (`display_anchor`), and the input leaves placed
+  with it, so the point lands where the box was found and the task evidence pairs it. A
+  `target_center` tap is the base box's centre, drawn as the one-pixel box there so that its region
+  carries the anchor. The Lab places a target's own `click` in its projection with the anchor too,
+  strictly; one that does not fit leaves its element alone not actionable (section 11). Every
+  other click, and every click under the identity and a pure scale, as before, byte for byte.
 - **Kinds.** A tap and a long press map their point; a swipe its press and its end; a drag with a
   pause and a brake its press and end, and its brake's cross `round_half_up(|d| · s)` with its
   sign from its end as sent (DA-NEAREST: the brake's end is bound by the frame, "Points"); a path
@@ -997,7 +1019,8 @@ with no interface revision, no new code and no record gaining a member.
 - **Records.** The task's effect intent keeps what the package asked for, in base pixels: the
   input, its sampling regions (the base boxes) and the device frame's size (`frame_extent`). The
   input intent records what is sent, in device pixels: the input of its provenance and its
-  execution plan. No record gains a member; a reader that needs the scale finds it in the run's
+  execution plan. No record gains a member (but, from Workflow #522 S4c, `ledger` 17, a sampling
+  region's `display_anchor`, "Found boxes"); a reader that needs the scale finds it in the run's
   `task.geometry_observed` record (`display_map`, section 8). The Lab's `run evidence` reads them
   so: a step's `action` (its `point` and its `rect`) is the effect intent's, in base pixels, and a
   recognised target's `box` is the recognition record's, in device-frame pixels (section 8,
@@ -1134,16 +1157,24 @@ translation", below).
   and the base is still refused), and every rectangle and point of the projection is a scale-frame
   pixel: a template's match as it was found; a declared box (a non-template target's `click`, a
   navigation edge's, page operation's or control point's own box) moved whole with the zone of its
-  centre, its size kept and its point with it, as an input box is placed (section 3). No projection
-  mixes the two spaces. Its RGB8 hash is the scale frame's. On 1560×720 by height the scale frame
-  is the device frame (`s` = 1); on 1334×750 it is 1281×720, not 1280×720.
+  centre, its size kept and its point with it, as an input box is placed (section 3). Workflow #522
+  S4c: a target's `click` whose target declares its anchor (`display_anchor`) is moved whole with
+  that anchor instead, placed strictly as an input box with one is; fix round 1: one that does not
+  lie wholly inside the scale frame leaves that element alone not actionable (`blocked_reason`
+  `invalid_frame_geometry`, no `input`), the page and every other element as they are, since a run
+  never presses that box. No projection mixes the two spaces. Its RGB8 hash is the scale frame's.
+  On 1560×720 by height the scale frame is the device frame (`s` = 1); on 1334×750 it is 1281×720,
+  not 1280×720.
   `ContainedPageObservation::validate` takes such a frame (it is the device frame or of its shape),
   so no interface revision moves. An element's press: its rectangle and point go back to the base
   as a run brings back the box a click follows (section 10, "Found boxes": the base box placed
   there, `base_input_box`, its longest part with one when the whole has none, and the tap at the
   centre of the box it is placed at, `base_point_in`; a box wholly between two zones' stretches is
   `display_map_unresolved` (`between_zones`) at `display_input_map` with nothing sent), then leave
-  through the run's exit under the same map, drawn in those base boxes. A declared operation's
+  through the run's exit under the same map, drawn in those base boxes. Workflow #522 S4c: an
+  element whose entry names a recognition target that declares its anchor (read from the package's
+  declaration of that target) goes back in that anchor's zones alone, never `between_zones`, its tap
+  the base box's centre, and leaves placed with the anchor. A declared operation's
   input is the kernel's, in the base, and leaves under the same map. The map a request reads under
   and the map its input leaves under come from the one rule. A coordinate selection (`--tap`,
   `--swipe`, a recorded click) is refused before anything is sent, `display_map_unresolved`
