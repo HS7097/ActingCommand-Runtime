@@ -66,11 +66,11 @@
 //! back"; `package` revision 50): a select step's `to` may be its `from`, so that several steps
 //! choose one item each on one page and a later step confirms them. Such a step declares its own
 //! `expect_identity` (`select_stay_identity` otherwise), stands in no loop's body (`loop_member`)
-//! and is held to every other rule of a select step. Its tap goes on as any select step's does: the
-//! post-input wait, then the arrival of its own page on a frame captured after that wait, which is
-//! the first frame its own `expect_identity` reads; nothing captured before the tap is read again.
-//! Like a press step it ends no segment of a path on the entry page and makes no again decision on
-//! the block's page. A task without such a step is admitted, run and recorded as before.
+//! and in no again block (`again_member`), and is held to every other rule of a select step. Its
+//! tap goes on as any select step's does: the post-input wait, then the arrival of its own page on
+//! a frame captured after that wait, which is the first frame its own `expect_identity` reads;
+//! nothing captured before the tap is read again. Like a press step it ends no segment of a path on
+//! the entry page. A task without such a step is admitted, run and recorded as before.
 //!
 //! Workflow #463 K2 (`contracts/linear-steps.md`, "Endings"; the coordinator's rulings 4 and 5 on
 //! board #463): a `scheduling_outcome` mapping whose terminal page is neither the target page nor a
@@ -459,8 +459,8 @@ struct LinearCandidates<'p> {
 /// watches for the page of the block of the plan's `again`, P.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AgainWatch<'p> {
-    /// The step is no step of the block (or a press step on P, Workflow #463 SELECT-STAY a select
-    /// step that stays on P, or one that arrives on P itself): nothing is watched.
+    /// The step is no step of the block (or a press step on P, or one that arrives on P itself):
+    /// nothing is watched.
     None,
     /// A step of the block that leaves another page: P is its last candidate, after its own, and
     /// passing it ends the round.
@@ -756,9 +756,8 @@ impl LinearPlan {
     /// LINEAR-AGAIN (`contracts/linear-steps.md`, "Going again"; ruling A2): how operation
     /// `index` watches for the page of the block of `again`: not at all outside the block; a step
     /// of it that leaves that page makes the again decision after a missed arrival (a press step,
-    /// whose own page is that page, none, nor (Workflow #463 SELECT-STAY) a select step that stays
-    /// on it); any other step of it awaits that page after its own candidates, unless it arrives
-    /// there itself.
+    /// whose own page is that page, none); any other step of it awaits that page after its own
+    /// candidates, unless it arrives there itself.
     fn again_watch(&self, index: usize) -> AgainWatch<'_> {
         let Some(again) = self.again.as_ref().filter(|again| again.holds(index)) else {
             return AgainWatch::None;
@@ -766,7 +765,7 @@ impl LinearPlan {
         let step = &self.steps[index];
         match &step.from {
             LinearFrom::Page(from) if *from == again.page => {
-                if step.presses.is_none() && !step.select_stays() {
+                if step.presses.is_none() {
                     AgainWatch::Decision
                 } else {
                     AgainWatch::None
@@ -3372,8 +3371,10 @@ impl PreparedContainedTask {
             return Err(ConfirmationProblem::UnjudgedTimeShort);
         }
         let mut pages = candidates.pages.clone();
-        // Workflow #477 LR-1: a press step's own page is its candidate already, awaited once; every
-        // other step's own page is none of its candidates (admission keeps them apart).
+        // Workflow #477 LR-1: a press step's own page is its candidate already, awaited once, and so
+        // (Workflow #463 SELECT-STAY) is a select step's that stays on it: that page passing in the
+        // decision reads `input_not_taken`, though such a tap may have chosen. Every other step's
+        // own page is none of its candidates (admission keeps them apart).
         if !pages.contains(&own_page.as_str()) {
             pages.push(own_page.as_str());
         }

@@ -5,13 +5,17 @@
 // words): a select step of a `linear_steps` package may stay on its page, its `to` its `from`, so
 // that several select steps each choose one item on one page and a later step confirms them. Such
 // a step declares its own `expect_after.expect_identity` (`select_stay_identity` otherwise) and
-// stands in no loop's body (`loop_member`). After its tap it goes on as any select step does: its
+// stands in no loop's body (`loop_member`) and (fix round 1, the review's M1) in no `again` block,
+// on any page of it (`again_member`). After its tap it goes on as any select step does: its
 // post-input wait, then the arrival of its own page on a frame captured after that wait, the first
 // frame its own `expect_identity` reads; a name other than its choice ends the run with
 // `selection_identity_mismatch` before any later input, and a decision other than `selected` ends
-// it before the step taps. A package without such a step is admitted, run and recorded as before.
+// it before the step taps. On the entry page it ends no segment of a path a requested key set may
+// leave out, as a press step does (fix round 1, the review's M2). A package without such a step is
+// admitted, run and recorded as before.
 //
-// Every expected value comes from the work order and the package values below, never from the code.
+// Every expected value comes from the work order, the review and the package values below, never
+// from the code.
 // The package is a synthetic `neutral` package on frames of 9 x 1: pixel 0 names the page (home,
 // list, done), pixel 1 is the select steps' guard, pixels 2-3, 4-5 and 6-7 are the list's three
 // cards, each a name code and an open mark, and pixel 8 is the name the list shows for the card
@@ -23,6 +27,7 @@
 
 use super::super::tests::scripted::ScriptedEvent;
 use super::*;
+use std::collections::BTreeMap;
 
 const STAY_WIDTH: u32 = 9;
 // The third card's name code and the texts of the four codes.
@@ -332,14 +337,14 @@ fn stay_prepared() -> PreparedContainedTask {
     .unwrap_or_else(|error| panic!("the package of select steps that stay: refused: {error}"))
 }
 
-// The step plan of `task` as linear admission reads it: its refusal, if any.
-fn stay_admission(task: Value) -> Result<(), ContainedTaskError> {
+// The step plan of `task` as linear admission reads it, or its refusal.
+fn stay_admission(task: Value) -> Result<linear::LinearPlan, ContainedTaskError> {
     let steps = task["operations"].as_array().map_or(0, Vec::len);
     let control = parse_task_control_declaration(stay_control(steps)).expect("a valid control");
     let program: TaskProgram = serde_json::from_value(task).expect("a task program");
     let page_set: PageSet = serde_json::from_value(stay_pages()).expect("page set");
     let detector = PageDetector::new(page_set).expect("page detector");
-    program.validate_linear(&control, &detector).map(drop)
+    program.validate_linear(&control, &detector)
 }
 
 // The screens of the work order's path: home; the list after `open`, nothing open; after `clear`
@@ -375,8 +380,10 @@ fn stay_intended(device: &Device) -> Vec<(u32, &str)> {
 // Test 1, admission: the work order's path, its three select steps staying on the list each with
 // its own `expect_identity`, is admitted. Refused, each `contained_task_linear_invalid` with its
 // reason and the operation at fault: `pick_b` staying without its `expect_identity`
-// (`select_stay_identity`), and `pick_b` as the body of a loop, its own `expect_identity` declared
-// (`loop_member`).
+// (`select_stay_identity`), `pick_b` as the body of a loop, its own `expect_identity` declared
+// (`loop_member`), and (fix round 1, the review's M1) an `again` block from `pick_a` to `confirm`,
+// its page the list and `confirm` leading to done, whose first step stays on the list
+// (`again_member` at `pick_a`).
 #[test]
 fn ss_admission_takes_a_select_step_that_stays_only_with_its_own_identity_and_out_of_a_loop() {
     stay_admission(stay_task(stay_operations()))
@@ -391,6 +398,9 @@ fn ss_admission_takes_a_select_step_that_stays_only_with_its_own_identity_and_ou
     let mut looped = stay_task(stay_operations());
     looped["loop"] = json!({"first": "pick_b", "last": "pick_b", "rounds": {"at_most": 2},
                             "round_ms": 1_000});
+    let mut again = stay_task(stay_operations());
+    again["again"] = json!({"first": "pick_a", "last": "confirm", "at_most": 2,
+                            "settle_ms": 100});
     for (case, task, detail) in [
         (
             "a select step that stays without its own expect_identity",
@@ -401,6 +411,11 @@ fn ss_admission_takes_a_select_step_that_stays_only_with_its_own_identity_and_ou
             "a select step that stays as the body of a loop",
             looped,
             "reason=loop_member operation=pick_b",
+        ),
+        (
+            "select steps that stay in an again block",
+            again,
+            "reason=again_member operation=pick_a",
         ),
     ] {
         let error = stay_admission(task)
@@ -684,4 +699,34 @@ fn ss_a_package_without_a_select_step_that_stays_is_admitted_run_and_recorded_as
         .map(|inputs| device.script.captures_after(inputs))
         .collect::<Vec<_>>();
     assert_eq!(captured, [1, 2, 1, 1]);
+}
+
+// Test 8 (fix round 1, the review's M2), the segments a requested key set may leave out: a path
+// whose entry and target page is the list, `pick_a` and `pick_b` staying on it, `confirm` from the
+// list to done and `back` to the list, is one segment from `pick_a` to `back`, as a press step on
+// the entry page ends none. With no page read by a mark that one segment is left out whole; with
+// done read by a mark, it reaches done and none is left out. A select step that ended a segment of
+// its own would leave out its choice and still let `confirm` press.
+#[test]
+fn ss_select_steps_that_stay_on_the_entry_page_end_no_segment() {
+    let mut task = stay_task(vec![
+        stay_pick("pick_a"),
+        stay_pick("pick_b"),
+        tap("confirm", "list", "done"),
+        tap("back", "done", "list"),
+    ]);
+    task["entry_page"] = json!("list");
+    task["target_page"] = json!("list");
+    task["scheduling_outcome"] = json!({"mappings": [mapping(DONE_KEY, "list")]});
+    let plan = stay_admission(task)
+        .unwrap_or_else(|error| panic!("select steps that stay on the entry page: {error}"));
+
+    assert_eq!(
+        plan.segments_without_reads(|_| false),
+        BTreeMap::from([(0, 4)])
+    );
+    assert!(
+        plan.segments_without_reads(|page| page == DONE_PAGE)
+            .is_empty()
+    );
 }

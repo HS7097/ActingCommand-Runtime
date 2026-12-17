@@ -79,11 +79,13 @@ fn revision_of(entries: &[Entry]) -> u64 {
 }
 
 // A `linear_steps` pack whose select step `pick` stays on the list needs 50, whichever of `to` and
-// `expect_after.page_id` it writes, a page or a list of one page, with or without the game's prefix.
-// Nothing else does: the same pack whose `pick` leads to the detail page keeps row 13's select step,
-// and so does one whose two destinations disagree, which admission refuses before it compares a
-// page with `from`; the same task in a page-graph pack needs nothing above 3. This build's range,
-// [3, 50], holds 50, and one that ends at 49, every earlier build's, does not.
+// `expect_after.page_id` it writes, a page or a list of one page, with or without the game's prefix
+// (fix round 1: on both destinations beside a `from` written without it, as a Runtime admits only
+// two destinations written alike). Nothing else does: the same pack whose `pick` leads to the
+// detail page keeps row 13's select step, and so does one whose two destinations disagree, which
+// admission refuses before it compares a page with `from`; the same task in a page-graph pack
+// needs nothing above 3. This build's range, [3, 50], holds 50, and one that ends at 49, every
+// earlier build's, does not.
 #[test]
 fn stay_a_select_step_that_stays_on_its_page_needs_revision_50_in_a_linear_pack_only() {
     let page = |name: &str| Some(json!(name));
@@ -92,7 +94,11 @@ fn stay_a_select_step_that_stays_on_its_page_needs_revision_50_in_a_linear_pack_
         ("to alone", page("list"), None),
         ("page_id alone", None, page("list")),
         ("a list of one page", Some(json!(["list"])), page("list")),
-        ("the game's prefix", page("neutral/list"), page("list")),
+        (
+            "the game's prefix on both destinations",
+            page("neutral/list"),
+            page("neutral/list"),
+        ),
     ] {
         assert_eq!(
             revision_of(&[control("linear_steps"), task(to, page_id)]),

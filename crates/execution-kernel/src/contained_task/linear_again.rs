@@ -106,8 +106,9 @@ impl TaskAgain {
     /// built by `invalid`, the step plan's own refusal. In this order: `again_bounds` (`first` and
     /// `last` name operations, `first` not after `last`), `again_page` (P, `first`'s page, is no
     /// `any` and not the target page), `again_last` (`last` does not arrive on P), `again_member`
-    /// (no application step, no list reading, no select step that declares `on_empty` and
-    /// (Workflow #501 S3) no external step in the block), `again_optional` (no optional step in the block, nor right after `last`),
+    /// (no application step, no list reading, no select step that declares `on_empty`, (Workflow
+    /// #501 S3) no external step and (Workflow #463 SELECT-STAY) no select step that stays on its
+    /// page in the block), `again_optional` (no optional step in the block, nor right after `last`),
     /// `again_retry` (a step of the block that leaves P declares no retry), `again_transition` (a
     /// step of the block that leaves another page declares no intermediate page), `again_loading`
     /// (nor names P among its confirmation's loading pages), `again_spend` (no resource adjustment
@@ -137,12 +138,17 @@ impl TaskAgain {
             return Err(invalid("again_last", Some(&operations[last])));
         }
         let block = first..=last;
-        // Workflow #501 S3 (K3): nor an external step.
+        // Workflow #501 S3 (K3): nor an external step. Workflow #463 SELECT-STAY: nor a select step
+        // that stays on its page, on any page of the block, as a loop's body holds none: a round
+        // that did not take goes through the block again on a page that still shows the round's
+        // choices, where its tap would take one out or choose another, and `last` would confirm
+        // them.
         if let Some(member) = block.clone().find(|index| {
             matches!(
                 steps[*index].effect,
                 LinearEffect::Application(_) | LinearEffect::ReadList | LinearEffect::External
             ) || operations[*index].on_empty_key().is_some()
+                || steps[*index].select_stays()
         }) {
             return Err(invalid("again_member", Some(&operations[member])));
         }
