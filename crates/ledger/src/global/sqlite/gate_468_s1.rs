@@ -3,9 +3,10 @@
 // Workflow #468 S1 (`contracts/ledger-observer.md` §11.9): the run index `ledger_run_facts`,
 // written with each batch and read by nothing yet.
 // - (a) a run's dispatch intent, its main admission and its terminals (completed, failed,
-//   cancelled) each give their row; a record of no instance, a task record that is no semantic
-//   fact, a dispatch intent without a run link, an entry layer, another semantic fact and a
-//   semantic fact without its run's whole identity give none;
+//   cancelled) each give their row, and (Workflow #468 S2c) a dispatch intent of no instance
+//   gives its row without an instance; a task record of no instance, a task record that is no
+//   semantic fact, a dispatch intent without a run link, an entry layer, another semantic fact and
+//   a semantic fact without its run's whole identity give none;
 // - (b) after several batches of the writer, and of the synthetic appender (many records a
 //   batch), the rows are exactly the rows each record gives, and the extent is `1..=head`;
 // - (c) a batch whose index statement fails commits, without its row; the extent stays and the
@@ -25,7 +26,10 @@
 // - (h) when the open's own step fails (here the reset of an untrusted extent cannot delete the
 //   extent row), the open goes on, its timing reports the failed step with its code and operation
 //   in one line, and the extent and the rows are as they were (the reset's delete of every row is
-//   taken back with the rest).
+//   taken back with the rest);
+// - (i) Workflow #468 S2c: a run whose dispatch intent links no instance, and whose admission and
+//   terminal link one, gives three rows: its intent's without an instance, its admission's and
+//   its terminal's with it.
 //
 // Real formal SQLite roots; fixed timestamps, no clock, no sleep.
 
@@ -99,12 +103,13 @@ fn received(text: String) -> CodeStr {
     serde_json::from_value(serde_json::Value::String(text)).expect("a code's text")
 }
 
-/// One stored row of the run index; its code read back as a received code.
+/// One stored row of the run index; its code read back as a received code. The instance is none
+/// only for a dispatch intent that links none (Workflow #468 S2c).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct IndexRow {
     pub(super) sequence: u64,
     pub(super) run: String,
-    pub(super) instance: String,
+    pub(super) instance: Option<String>,
     pub(super) kind: String,
     pub(super) key: Option<String>,
     pub(super) code: Option<CodeStr>,
@@ -139,7 +144,7 @@ pub(super) fn rows(database: &RuntimeDatabase) -> Vec<IndexRow> {
             Ok(IndexRow {
                 sequence: decode(stored.get(0)?),
                 run: stored.get(1)?,
-                instance: stored.get(2)?,
+                instance: stored.get::<_, Option<String>>(2)?,
                 kind: stored.get(3)?,
                 key: stored.get(4)?,
                 code: stored.get::<_, Option<String>>(5)?.map(received),
@@ -261,11 +266,11 @@ fn terminal(task_result: TaskOutcome, code: Option<Code>) -> TaskSemanticFact {
 }
 
 /// A run of the fixture: the links of its records (its instance, when it has one, and its whole
-/// identity) and the texts of its run and instance.
+/// identity) and the texts of its run and instance (none when it has none).
 struct Run {
     links: EventLinksDraft,
     run: String,
-    instance: String,
+    instance: Option<String>,
 }
 
 /// The records of the fixtures, appended to `ledger`.
@@ -302,7 +307,7 @@ impl<'a> Records<'a> {
                 None => links,
             },
             run: canonical(run.transport()),
-            instance: instance.map_or_else(String::new, |instance| canonical(instance.transport())),
+            instance: instance.map(|instance| canonical(instance.transport())),
         }
     }
 
@@ -407,7 +412,7 @@ fn s1_a_each_kind_of_record_gives_its_row_and_the_others_none() {
     let debug = records.run(Some(instance));
 
     let dispatch = records.dispatch(done.links.clone(), POLICY_TASK);
-    // A dispatch intent without a run link, and one of no instance: no row.
+    // A dispatch intent without a run link: no row.
     records.dispatch(
         EventLinksDraft::default()
             .with_instance_id(instance)
@@ -415,7 +420,8 @@ fn s1_a_each_kind_of_record_gives_its_row_and_the_others_none() {
             .with_task_id(records.ids.mint_task_id().expect("task")),
         POLICY_TASK,
     );
-    records.dispatch(lab.links.clone(), POLICY_TASK);
+    // Workflow #468 S2c: a dispatch intent of no instance gives its row, without an instance.
+    let unplaced = records.dispatch(lab.links.clone(), POLICY_TASK);
     let admission = records.semantic(done.links.clone(), admitted(PACKAGE));
     // Another semantic fact and an entry layer's admission: no row.
     records.semantic(done.links.clone(), TaskSemanticFact::RunStarted);
@@ -436,7 +442,7 @@ fn s1_a_each_kind_of_record_gives_its_row_and_the_others_none() {
         cancelled.links.clone(),
         terminal(TaskOutcome::Cancelled, Some(registered(CANCELLED_CODE))),
     );
-    // A run of no instance (a Lab debug run's admission and terminal): no row.
+    // A run of no instance (a Lab debug run's admission and terminal): no row, as before S2c.
     records.semantic(lab.links.clone(), admitted("neutral.lab"));
     records.semantic(lab.links.clone(), terminal(TaskOutcome::Success, None));
     // Task records that are no semantic fact (a debug package's run): no row.
@@ -463,10 +469,18 @@ fn s1_a_each_kind_of_record_gives_its_row_and_the_others_none() {
     let head = ledger.latest_sequence().expect("head");
     ledger.close().expect("close the writer");
 
+    assert_eq!(lab.instance, None, "the run of no instance");
     let expected = vec![
         row(
             dispatch.sequence(),
             &done,
+            "dispatch",
+            Some(POLICY_TASK),
+            None,
+        ),
+        row(
+            unplaced.sequence(),
+            &lab,
             "dispatch",
             Some(POLICY_TASK),
             None,
@@ -1000,4 +1014,69 @@ fn s1_h_a_failed_open_step_keeps_the_index_as_it_was_and_reports_the_failure_in_
     // The step's transaction is taken back whole, the delete of every row with it.
     assert_eq!(rows(&database), stored, "the rows stay");
     assert_eq!(extent(&database), Some((1, past)), "the extent stays");
+}
+
+#[test]
+fn s1_i_an_intent_of_no_instance_and_its_runs_admission_and_terminal_on_one_give_their_rows() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger);
+    let instance = records.instance();
+    // One run: its dispatch intent links the run and no instance; its admission, start and
+    // terminal link the instance and the run's whole identity.
+    let unplaced = records.run(None);
+    let placed = Run {
+        links: unplaced.links.clone().with_instance_id(instance),
+        run: unplaced.run.clone(),
+        instance: Some(canonical(instance.transport())),
+    };
+    let intent = records.dispatch(unplaced.links.clone(), POLICY_TASK);
+    let admission = records.semantic(placed.links.clone(), admitted(PACKAGE));
+    let started = records.semantic(placed.links.clone(), TaskSemanticFact::RunStarted);
+    let failure = records.semantic(
+        placed.links.clone(),
+        terminal(TaskOutcome::Failure, Some(registered(FAILED_CODE))),
+    );
+    let head = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+
+    let expected = vec![
+        row(
+            intent.sequence(),
+            &unplaced,
+            "dispatch",
+            Some(POLICY_TASK),
+            None,
+        ),
+        row(
+            admission.sequence(),
+            &placed,
+            "admitted",
+            Some(PACKAGE),
+            None,
+        ),
+        row(
+            failure.sequence(),
+            &placed,
+            "failed",
+            None,
+            Some(registered(FAILED_CODE)),
+        ),
+    ];
+    assert_eq!(unplaced.instance, None, "the intent links no instance");
+    assert_eq!(
+        rows(&database),
+        expected,
+        "the intent's row without an instance, the admission's and the terminal's with it"
+    );
+    assert_eq!(
+        rows(&database),
+        derived(&[intent, admission, started, failure]),
+        "each record's row"
+    );
+    assert_eq!(
+        extent(&database),
+        Some((1, head)),
+        "the extent follows each batch"
+    );
 }
