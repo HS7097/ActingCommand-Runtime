@@ -9,6 +9,63 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.175
+
+预发布。四个接口变了：`actingd-config` 到 56、`ledger` 到 18（单向）、`runtime-client` 到 31、`package` 到 51。四件：能读一台设备前面是什么；安卓手机上可以点名去点别的包的窗口（比如压在游戏上的系统框）；操作自己的固定框和点能声明显示锚；安卓手机的触控改说输入桥的新协议，哪个窗口在前面改由 Runtime 的前台门来读。
+
+### 装之前要知道的
+
+- **先把监控台升到 UI v0.12.82（或更新）。** 这一版的 `ledger` 是 18，要监控台认得这个修订才搭得上。安装器不检查监控台的版本，监控台自己也不比对，所以这个先后要自己排：先换监控台，再装这一版。
+- **`ledger` 18 是单向的。** 这一版成为现役以后退不回 v0.12.174 和更早的版本（回退的闸门会拒）。新形状的记录只在点名的点按上才写。
+- **安卓手机的输入桥模块要是无锁触控的那一版。** 这一版不再绑定应用、不再发 `bind`／`unbind`，帧里也不带绑定代号。还在用绑定协议的模块会拒掉每一个手势（报出来，什么都不按）。
+- **安卓手机上，前面的窗口不是这次输入期望的应用时，输入被拒。** 以前只有触控走输入桥的手机在按下那一刻由手机自己核；现在所有安卓手机实例、每一次过门的输入（点、长按、滑、拖、按键）都由前台门核。系统框、别的应用的窗口压在游戏上时，普通输入一律 `application_not_foreground`，什么都不发。模拟器和 iOS 手机不变。
+- **点名的点按要先在配置里列出包**（`named_tap.allowed_application_ids`，缺省是空表）。没列的包一律拒。
+- **写了输入锚的包要这一版或更新的 Runtime**（`package` 51）。更早的版本在准入以前就拒这样的包。不写的包不受影响；回到更早的版本以前，先把写了的包撤下来。
+
+### 改动
+
+- **读一台设备前面是什么**（`runtime-client` 31）。新的只读请求 `ForegroundView`（Lab 的 `foreground`，MCP 的 `ac_foreground`）：回答恢复活动，和每一块报了焦点行的显示上握着焦点的窗口（应用的窗口带包、活动和用户；系统窗口照原样的词；或者没有）。两次查询一先一后，不是同一刻。它什么都不记、不写也不作废任何事实；查询失败只结束这一次请求（`application_foreground_unknown`）；iOS 手机照旧按没有后端拒。
+- **点名的点按**（`actingd-config` 56、`ledger` 18、`runtime-client` 31）。客户端 `Input` 的普通 `tap` 可以点名它要点的那个窗口的安卓包（`named_application_id`；Lab 的 `tap --named-application-id`）。依次过四步，哪一步不过都什么都不发、租约留着：
+  - 实例是安卓手机，否则 `application_named_tap_not_android_handset`；
+  - 包在 `named_tap.allowed_application_ids` 里，否则 `application_named_tap_not_allowed`；
+  - 恢复活动是本实例的应用（包和用户）或者点名的包，否则 `application_not_foreground`；
+  - 缺省显示上握着焦点的是点名的包的应用窗口，否则 `application_not_foreground`；焦点读失败是 `application_foreground_unknown`。后两步的细节里都写 `expected=` 点名的包。
+  - 别的动作点名一个包，在请求校验时就拒（`invalid_input_named_action`）。
+  - 发出去的输入，意图里记下点名的包和那个窗口的安卓用户（`named_application`）。窗口的用户现在只记、不比。
+- **操作自己的固定框和点能声明显示锚**（`package` 51）。
+  - 操作的 `click` 是 `point`、`rect`、`specific_rect`、`long_press`、`long_tap`、`drag`、带竖向刹车的拖动时，可以写 `display_anchor`（九个锚词之一），这个 click 的每个框和点都跟它走；导航边、页操作、控制点的 `click`（`point`、`rect`、`specific_rect`、`long_press`、`long_tap`、`drag`）同样。
+  - 只在平移的显示上起作用：每个这样的框（点记成一个像素的框）按锚严格放，不整框落在尺度帧里的是 `display_map_unresolved`（`outside_frame`，阶段 `display_input_map`，带操作的名字），什么都不发。效果意图的采样区带上这个锚，宿主发送、任务证据的配对、Lab 读的是同一个。
+  - 带 `click` 的识别目标可以在旁边写 `click_display_anchor`，代替目标自己的锚去摆这个 click。**它只在 Lab 的投影和元素按下里读**；运行时跟目标的点按仍按目标自己的锚。
+  - 跟着找到的框的 click（`target`、`target_center`、`offset`、操作自己写的 `rect_move`）、路径拖动、分段拖动的导航 click 不收这个成员（`UnconsumedField`）；从模板源带来的 `rect_move` 碰上它，在编译源时拒（`package_invalid`）。
+  - 不写这两个成员的包、恒等和纯缩放的显示上，和以前逐字节一样。
+- **安卓手机的触控改说输入桥的无锁触控协议。**
+  - 设备层不再绑定应用：手势的会话握手以后问一次 `capabilities`，核屏幕的宽、高、转向和输入依据的那一帧一致（不一致什么都不按，`frame_stale`），然后按下。回包按十三个成员读；错误词换成模块现行的十七个，不认识的词一律当结果不知道、不重发。
+  - 哪个窗口在前面由前台门来读：安卓手机实例每一次过门的输入，在恢复活动核过以后，再读缺省显示上握着焦点的窗口，必须是这次输入期望的那个应用的窗口（本实例的应用；商店步是商店；点名的是点名的包），只比包。别的包的窗口、系统窗口、没有焦点、没有那一块显示，是 `application_not_foreground`（细节写显示号、读到的焦点和 `expected=`）；读失败是 `application_foreground_unknown`。
+  - `acipb_problem` 里的 `not_in_front`、`bind_refused`、`bound_other_package`、`bound_other_user` 四个词不再给出（词留在词表里）。
+
+### 已知的，这一版没改
+
+- 点名的点按还只能由客户端和 Lab 发；包里的步还不能点名。
+- 手机上一次输入现在是三次 adb 调用（恢复活动、焦点、触控会话）。前台门读完焦点到真正按下之间隔着起会话的时间，这中间弹出来的窗口不会被拦住。
+- 息屏的手机在按下那一步被模块拒时，原因落成泛泛的 `touch_rejected`。
+- 标题里不带 `/` 的可获焦点窗口算系统窗口：游戏自己弹这种窗口时，它显示期间的输入会被拒。
+- 候选布局、列表和扫描不读锚。
+
+### 接口
+
+`actingd-config` [5, 56]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 18]、`runtime-client` [18, 31]、`package` [3, 51]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。`actingd-config`、`ledger`、`runtime-client`、`package` 变了，其余和 v0.12.174 一样。
+
+- `actingd-config` 56：新的一节 `named_tap`，一个键 `allowed_application_ids`（包名的列表，缺省 `[]`）。
+- `ledger` 18（单向）：输入的效果意图多一个可选成员 `named_application`（点名的包，和那个窗口的安卓用户），只有点名的点按才写。
+- `runtime-client` 31：请求 `ForegroundView`、回答 `ForegroundViewed`；`Input` 的普通 `tap` 多一个可选成员 `named_application_id`。
+- `package` 51：click 的 `display_anchor`、识别目标的 `click_display_anchor`。
+
+### 新的结果码
+
+- **读前面是什么：** `request_foreground_view_completed`（成功；`ForegroundView` 请求完成的回执）。新位置名三个：`runtime_foreground_view`（客户端的这一种操作）、`read_foreground_view`（宿主读恢复活动和各显示焦点的那一步）、`observe_window_focus`（读窗口焦点，各层共用的操作名）。
+- **点名的点按：** `application_named_tap_not_android_handset`（错误；点名的点按发给了不是安卓手机的实例）；`application_named_tap_not_allowed`（错误；点名的包不在 `named_tap.allowed_application_ids` 里）。两个都带值 `alias` 和 `application_id`（点名的那个包）。请求校验多两个：`invalid_input_named_action`（错误；点名的动作不是普通 `tap`）、`invalid_input_named_application`（错误；`named_application_id` 不是安卓包名）。四个都是什么都没发。
+- **已有的码，没有新词：** `application_not_foreground`、`application_foreground_unknown` 现在也是安卓手机上前台门读窗口焦点的结果；`capture_frame_stale` 旁边的 `frame_stale` 比的是手势会话 `capabilities` 答的屏幕。`acipb_problem` 的 `not_in_front`、`bind_refused`、`bound_other_package`、`bound_other_user` 不再给出。
+
 ## v0.12.174
 
 预发布。`ledger` 升到修订 17（单向），别的接口不变。两件：声明了显示锚的识别目标，从它带出来的点按跟着同一个锚走；加应用、换配置以前先看排程目录合不合得出来。
