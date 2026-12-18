@@ -551,6 +551,17 @@ impl HoldMachine {
             .is_some_and(|(at_ms, awake)| !awake && now_ms.saturating_sub(at_ms) <= fresh_ms)
     }
 
+    /// Workflow #526 A2, the idle check's rest on a handset: whether the latest reading of the
+    /// screen (a sample's, or the start gate's) found it awake and is at most `fresh_ms` old at
+    /// `now_ms`. No reading, an older one, or a handset the machine does not watch: not known
+    /// awake. Nothing reaches the handset.
+    pub(super) fn read_awake(&self, instance_id: InstanceId, now_ms: u64, fresh_ms: u64) -> bool {
+        self.handsets
+            .get(&instance_id)
+            .and_then(|handset| handset.screen_read)
+            .is_some_and(|(at_ms, awake)| awake && now_ms.saturating_sub(at_ms) <= fresh_ms)
+    }
+
     /// Workflow #515 NO-WAKE: the check before an input under `wait` found the latest reading not
     /// awake: `asleep` enters the hold.
     pub(super) fn hold_asleep(&mut self, instance_id: InstanceId) -> Vec<HoldChange> {
@@ -1236,6 +1247,26 @@ impl HostShared {
         Ok(resolved.configuration().is_some_and(|configuration| {
             configuration.input_backend == actingcommand_contract::ACIPB_BACKEND
         }))
+    }
+
+    /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): whether the screen
+    /// of the bound handset `instance_id` (`instance_alias`) is known awake now, for the idle
+    /// check's rest: taken as awake by convention (Workflow #515 ACIPB-WIRE), or its latest reading
+    /// found it awake and is at most `device_state.fact_ttl_ms` old by the sampler's own clock
+    /// ([`HoldMachine::read_awake`]). Nothing reaches the handset.
+    pub(super) fn screen_known_awake(
+        &self,
+        instance_id: InstanceId,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        if self.screen_by_convention(instance_alias)? {
+            return Ok(true);
+        }
+        let fresh_ms = self.device_state_config()?.fact_ttl_ms;
+        let now_ms = self.monotonic_ms()?;
+        Ok(lock(&self.device_states, DeviceStateLocation::Read)?
+            .machine
+            .read_awake(instance_id, now_ms, fresh_ms))
     }
 
     /// One handset's part of a sample whose changes of its holds the machine made (`changes`): its

@@ -129,6 +129,14 @@
 //! stop its emulator ([`IdleView::may_stop_emulator`]); an instance idle after another action is
 //! woken at once when its action becomes `return_home` (a switched action).
 //!
+//! Workflow #526 A2: a handset alone on its device has no emulator ([`IdleView::handset`]).
+//! `return_home` alone acts on it; every other action leaves it as it was (`close_app`, the
+//! default, would stop its application). Its rest is decided on the conditions above with "it may
+//! rest" ([`HandsetRest`]) in place of a running emulator. One that may not rest at the check that
+//! would rest it gives this idle stretch up as if it had rested: no step, nothing recorded, no rest
+//! later in the stretch, and only work on it starts the next one. So does one found unable to rest
+//! again on the rest's key ([`IdlePlanner::rest_forgone`]).
+//!
 //! #486 ASLEEP-1 (0.12.77; register §1.497): an instance whose emulator its idle action stops or
 //! holds stopped ([`IdlePlanner::emulators_held_stopped`]) is asleep when nothing but that stop
 //! withdrew its availability (`HostShared::asleep_for_policy`); the evaluation judges it as if it
@@ -234,11 +242,34 @@ pub(crate) struct IdleView {
     /// (`PolicyHost::idle_latest_admission`); none: it holds none. One later than a wake's
     /// answers that wake ([`IdlePlanner::check_with_due_task`]).
     pub(crate) latest_admission: Option<u64>,
+    /// Workflow #526 A2: the instance is a handset, which has no emulator (`emulator_on` is false
+    /// on it), with whether it may rest now; none: an emulator's instance. Only `return_home` acts
+    /// on a handset.
+    pub(crate) handset: Option<HandsetRest>,
+}
+
+/// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): whether a handset may
+/// rest now, as the host reads it from memory: it is bound, no device-link or device-state hold
+/// holds it, its stored self-check passes, no fence holds it, and an Android handset not taken as
+/// awake by convention has its latest screen reading awake and fresh. Nothing reaches the handset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HandsetRest {
+    /// It may rest.
+    Ready,
+    /// It may not: a rest decided now gives the idle stretch up instead.
+    Unready,
 }
 
 impl IdleView {
     const fn in_use(&self) -> bool {
         self.leased || self.queued || self.manual
+    }
+
+    /// What stands for a running emulator in the conditions of an action ([`settled`]): the
+    /// instance's emulator runs, or (Workflow #526 A2) it is a handset, which has none; whether a
+    /// handset may rest is asked where its rest is decided ([`decide`]).
+    const fn runs(&self) -> bool {
+        self.emulator_on || self.handset.is_some()
     }
 
     /// What the instance lacks to be brought back after `action`; none when it can be (and for
@@ -1162,6 +1193,18 @@ impl IdlePlanner {
         entry.readings_apart = false;
     }
 
+    /// Workflow #526 A2: the rest asked for on `alias`, a handset, was not carried out because on
+    /// its key the handset may no longer rest ([`HandsetRest::Unready`]): as at a check that finds
+    /// it so, the idle stretch is given up, nothing recorded, and only work on it starts the next
+    /// one. Any other phase is left as it is.
+    pub(crate) fn rest_forgone(&mut self, alias: &str) {
+        if let Some(entry) = self.instances.get_mut(alias)
+            && entry.phase == Phase::Resting
+        {
+            entry.phase = Phase::Rested;
+        }
+    }
+
     /// Whether the instance's emulator is stopped, or being stopped, by its idle action: the
     /// emulator watch does not start it again before its wake.
     pub(crate) fn emulator_held_stopped(&self, alias: &str) -> bool {
@@ -1599,7 +1642,8 @@ impl IdlePlanner {
 /// An active instance's check: the action, when every condition holds. IDLE-2: under `auto` the
 /// tier by the gap; `rested`, the instance rested in this idle stretch, so a rest is not taken
 /// again (a higher tier is). Workflow #526 A1: under `return_home` the rest alone, from its
-/// threshold on, never again in the stretch.
+/// threshold on, never again in the stretch. Workflow #526 A2: on a handset `return_home` alone,
+/// and a handset that may not rest then gives the stretch up instead.
 fn decide(
     entry: &mut InstanceIdle,
     config: &IdleConfig,
@@ -1623,6 +1667,11 @@ fn decide(
         if !matches!(action, IdleAction::Auto(_)) {
             return None;
         }
+    }
+    // Workflow #526 A2: on a handset `return_home` alone acts; every other action leaves it as it
+    // was (`close_app`, the default, would stop its application).
+    if view.handset.is_some() && !matches!(action, IdleAction::ReturnHome(_)) {
+        return None;
     }
     // #503 MEM-R fix round 1 (register §1.561, ruling 3): what relief's stop asks of the instance
     // too, in one place ([`settled`]); its callers have already left out an instance in use or in
@@ -1672,6 +1721,12 @@ fn decide(
         // is or with none; never a higher tier.
         IdleAction::ReturnHome(return_home_min_gap_ms) => {
             if gap_ms.is_some_and(|gap| gap < return_home_min_gap_ms) {
+                return None;
+            }
+            // Workflow #526 A2: a handset that may not rest as its rest is decided gives this idle
+            // stretch up: no rest, nothing recorded, none later in the stretch.
+            if view.handset == Some(HandsetRest::Unready) {
+                entry.phase = Phase::Rested;
                 return None;
             }
             return take_rest(
@@ -1753,7 +1808,8 @@ fn take_rest(
 /// at its gap, in one place, so that a condition added here holds for both: nothing holds it in
 /// use (no lease, no queued request, no keyless work); it is active or rested (no action, rest or
 /// wake of its own under way, not idle, not failed); no pause or blackout holds it; its emulator
-/// runs; and a plan was made after its work settled. A plan made before does not know what follows
+/// runs (Workflow #526 A2: or it is a handset, [`IdleView::runs`]); and a plan was made after its
+/// work settled. A plan made before does not know what follows
 /// that work: IDLE-3 (#447), for the runs the policy dispatched, a plan whose evaluation did not
 /// count the end of each of them (`run_uncounted`), whatever time it was evaluated at; for other
 /// work, one evaluated before the last check that found the instance in use. Then the plan, and
@@ -1768,7 +1824,7 @@ fn settled(
     if view.in_use()
         || !matches!(entry.phase, Phase::Active | Phase::Rested)
         || view.paused
-        || !view.emulator_on
+        || !view.runs()
     {
         return None;
     }

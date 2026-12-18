@@ -1553,13 +1553,23 @@ three gaps is not asked. For the scheduler it is as `none`: an instance under it
 relief and the ladder's emulator-restart hand-off never stop its emulator (as for `none`); when
 every emulator on is one relief may not stop, it says so once, `emulator_relief_unavailable`, as
 before. An instance idle after another action whose action becomes `return_home` is woken at once
-(the switch); a start that cannot read what the action left restores nothing closed for it. It
-takes effect where the idle check acts at all, on an instance whose emulator the Runtime reads
-running; an instance with no emulator reading (a handset) takes no idle step under it, as under
-`close_app` and `auto`, with one difference: on such an instance with no startup package
-configured, those two first give one `instance_idle_action_unsupported` (`member`
-`startup_package`), `return_home` none. A member of a device group of several is refused it as
-every value but `none` (`section_check`, [device-group.md](device-group.md)).
+(the switch); a start that cannot read what the action left restores nothing closed for it. On
+an emulator's instance it takes effect where the idle check acts at all, one whose emulator the
+Runtime reads running. A handset alone on its device (Workflow #526 A2) rests under it on the same
+conditions, "it may rest" standing for "its emulator running": it is bound, no device-link or
+device-state hold holds it, its stored self-check passes, no fence holds it, and an Android handset
+not taken as awake by convention (ACIPB) has its latest screen reading (a sample's, or a start
+gate's) awake and at most `device_state.fact_ttl_ms` old by the sampler's clock; an iOS handset
+has neither a link nor a screen reading. All of it is read from memory: nothing is sent to the
+handset and nothing read from the ledger. A handset that may not rest at the check that would rest
+it gives this idle stretch up: no rest, no record, and none later in the stretch, however soon it
+could rest again (only work on it starts the next stretch); so does one found unable to rest again
+on the rest's key, its key released. A dark screen is never a reason to wake it, under `wait` or
+`wake`. `close_app`, `auto` and `stop_emulator` take no idle step on a handset (`close_app` is the
+default), only the one `instance_idle_action_unsupported` each gives, as on any instance, when it
+cannot bring the handset back (no startup package; for `stop_emulator` no configured emulator start
+either); `return_home` gives none. A member of a device group of several is refused it as every
+value but `none` (`section_check`, [device-group.md](device-group.md)).
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle

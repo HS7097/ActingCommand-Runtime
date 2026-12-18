@@ -855,6 +855,10 @@ mod gate_515_free_touch;
 // threshold on however far the next task is, never closes or stops, sleeps as `none` for the
 // scheduler, is never relief's, and the console sets each instance's threshold.
 mod gate_526_a1;
+// Workflow #526 A2: `return_home` on a handset alone on its device: it rests when it may (bound,
+// no link or device-state hold, its self-check passing, no fence, an Android screen read awake and
+// fresh), and gives the idle stretch up when it may not; `close_app` and `auto` leave it as it was.
+mod gate_526_a2;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

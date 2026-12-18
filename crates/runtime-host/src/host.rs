@@ -2466,6 +2466,8 @@ impl RuntimeHost {
             #[cfg(test)]
             idle_action_finished_hook_for_test: Mutex::new(None),
             #[cfg(test)]
+            idle_rest_on_key_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
             network_connectivity_for_test: config.network_connectivity_for_test.clone(),
             #[cfg(test)]
             commit_sample_for_test: config.commit_sample_for_test.clone(),
@@ -8181,6 +8183,10 @@ struct HostShared {
     /// the planner learned its end and before its claim releases the key.
     #[cfg(test)]
     idle_action_finished_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Workflow #526 A2, test only: the hook a rest runs once on its key, before it is checked
+    /// there again.
+    #[cfg(test)]
+    idle_rest_on_key_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     network_connectivity_for_test: Option<NetworkConnectivityForTest>,
     /// #503 MEM, test only: see [`RuntimeHostConfig::with_commit_sample_for_test`].
