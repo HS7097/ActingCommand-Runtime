@@ -269,11 +269,12 @@ fn s2_max_ms_outside_one_to_half_an_hour_is_out_of_range() {
     );
 }
 
-// Any `device_access` but `lent`: the word of a later revision, or `lent` in capitals.
+// Any `device_access` but `lent` and (Workflow #501 P2, `actingd-config` 51) `proxy`: a word no
+// revision takes, or either word in capitals.
 #[test]
-fn s2_a_device_access_other_than_lent_is_device_access_unknown() {
+fn s2_a_device_access_outside_its_words_is_device_access_unknown() {
     let root = TempDir::new().expect("tempdir");
-    for word in ["proxy", "LENT"] {
+    for word in ["shared", "LENT", "PROXY"] {
         let mut runner = entry(&root);
         runner["device_access"] = json!(word);
         refused_as(&root, &section(runner), "device_access_unknown");
@@ -959,4 +960,50 @@ fn s4_fix1_a_runners_handshake_ms_takes_its_default_its_bounds_and_nothing_outsi
         );
     }
     refused_as(&root, &with_handshake(Some(json!("30000"))), "wrong_type");
+}
+
+// Workflow #501 P2 (the coordinator's first item; `actingd-config` 51): `device_access` `proxy` is
+// taken, and the recheck hands it back; a runner's optional `capture_interval_ms`, the shortest
+// time between two frames a proxy program's run takes for it: left out it is 1000; 200 and 10000
+// are taken as written, and the recheck hands each back; 199 and 10001 are `out_of_range` with the
+// range and the runner named; a text is `wrong_type`.
+#[test]
+fn p2_a_proxy_runner_and_its_capture_interval_take_their_default_their_bounds_and_nothing_outside()
+{
+    let root = TempDir::new().expect("tempdir");
+    let with_interval = |interval: Option<Value>| {
+        let mut runner = entry(&root);
+        runner["device_access"] = json!("proxy");
+        if let Some(interval) = interval {
+            runner["capture_interval_ms"] = interval;
+        }
+        section(runner)
+    };
+    let in_effect = |interval: Option<Value>| {
+        let assembly = assemble(&root, instance_id(), Some(with_interval(interval)))
+            .unwrap_or_else(|(code, _)| panic!("the section assembles: {code:?}"));
+        let runners = EffectiveConfig::from_manifest(&assembly.manifest)
+            .and_then(|effective| effective.external_runners())
+            .expect("the section in effect");
+        let declared = runners.get(RUNNER).expect("the runner");
+        assert_eq!(declared.device_access, DeviceAccess::Proxy);
+        let verified = runners.recheck(RUNNER).expect("every file matches");
+        assert_eq!(verified.device_access(), DeviceAccess::Proxy);
+        assert_eq!(declared.capture_interval_ms, verified.capture_interval_ms());
+        verified.capture_interval_ms()
+    };
+    assert_eq!(in_effect(None), 1_000, "left out");
+    assert_eq!(in_effect(Some(json!(200))), 200);
+    assert_eq!(in_effect(Some(json!(10_000))), 10_000);
+    for number in [199_u64, 10_001] {
+        let outcome = refused_as(&root, &with_interval(Some(json!(number))), "out_of_range");
+        assert_eq!(outcome.value("range_min"), Some(&json!(200)), "{number}");
+        assert_eq!(outcome.value("range_max"), Some(&json!(10_000)), "{number}");
+        assert_eq!(
+            outcome.value("external_runner"),
+            Some(&json!(RUNNER)),
+            "{number}"
+        );
+    }
+    refused_as(&root, &with_interval(Some(json!("1000"))), "wrong_type");
 }

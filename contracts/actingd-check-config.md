@@ -55,8 +55,16 @@ passes: the Lab decides. One thing a start knows that this check does not: which
 discovery binds, so a `start_emulator` instruction on an instance no discovery binds (a handset)
 is never dropped here, as for the configuration itself (the Lab refuses that instruction by its
 key). A file that cannot be read, is not of that shape, or holds a row a start would refuse is
-`check_config_instructions_invalid` naming it. Without the option the check and its report are
-what they were.
+`check_config_instructions_invalid` naming it. Workflow #515 CONFIG-PREFLIGHT: then the
+configuration in effect over the restored rows passes the two checks a start makes of what it
+records from it, before anything is recorded: each record it writes (`config.subsystems`,
+`config.selection`, the restored `host.config_overrides`, and each `config.parameters.<fact
+section>`, one per instance for the per-instance rows) is one the ledger takes, and the manifest in
+effect passes the manifest's own check. A configuration that does not is refused at stage
+`config_validate` with the start's refusal (for a record list past its bound
+`runtime_fact_record_list_too_large` with `fact_key` the record, `count` its rows against
+`limit_count` 256, or the fields of its widest row against 64): a start of it would not get past
+its configuration stage. Without the option the check and its report are what they were.
 
 `--config <path>` is required. `--install-root <root>` (Workflow #421 INST-1,
 [install-cli.md](install-cli.md)) judges the install root as `<root>` instead of

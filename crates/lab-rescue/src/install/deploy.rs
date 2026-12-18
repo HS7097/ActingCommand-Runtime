@@ -50,6 +50,21 @@
 //! add`) also sets one global pause with the hold's reason after the instance pauses, unless a
 //! global pause is in effect, and records it in `own_pauses`; [`owned_hold`] reads it back and the
 //! release hands it back first, with the hold's other pauses.
+//!
+//! Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
+//! configuration"): a `config_replace` operation with a hold (`config replace`, `config restore`,
+//! and `instance add` and `instance device` on their restart path) whose new start ends without
+//! readiness returns by itself, once, to the file it replaced: the same build, so no rollback
+//! gate; the close (none when no Runtime runs), the swapped files put back (in the reverse of the
+//! order they were swapped in, the last one first), the start on the replaced file, its checks
+//! (`config` judged against that file) and the release of the hold. Once every step of the return
+//! ran, the command ends refused `config_rolled_back`, caused by the new start's
+//! `runtime_start_failed`. Every answer of such an operation says where it stands (`rollback`).
+//! Fix round 2: a close of the return that is refused (the Runtime does not stop; after it, the
+//! owner lock held, an actingd under the root or processes that cannot be read) leaves the
+//! operation unfinished, as the reversal's own check does, never ended on the new files; a return
+//! that stopped names `op resume` alone; and an end reads the return as made by its files put back
+//! (`reversed_at_unix_ms`), not by its record, which is written before the return's steps.
 
 use super::guards;
 use super::hold::{self, HoldInputs, HoldReport, PauseIntent, ReleaseEvidence, ReleaseIntent};
@@ -70,10 +85,15 @@ use crate::codes::{
 };
 use crate::watchdog::decide::CLOCK_SLACK_MS;
 use actingcommand_contract::SchedulingPauseReason;
-use actingcommand_contract::outcome::{CauseRelation, Outcome};
+use actingcommand_contract::outcome::{CauseRelation, Outcome, OutcomeEnvelope};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
+
+/// Workflow #515 START-ROLLBACK: the input of a `config_replace` journal that records the SHA-256
+/// of the file the operation replaces (`super::config_swap::open`), what its automatic return puts
+/// back and judges `config` against.
+const REPLACED_SHA256: &str = "replaced_sha256";
 
 /// How one INST-2 step ended.
 pub(crate) enum StepEnd {
@@ -181,9 +201,33 @@ fn acks_of(journal: &journal::Journal) -> Vec<String> {
         .collect()
 }
 
-/// Whether the operation is a composite update, the only operation that rolls back by itself.
+/// Whether the operation is a composite update, the only operation that rolls back its build by
+/// itself (Workflow #515 START-ROLLBACK: a `config_replace` with a hold returns to its replaced file,
+/// [`config_with_hold`]).
 fn composite_update(journal: &journal::Journal) -> bool {
     journal.kind == OperationKind::Update
+        && journal
+            .steps
+            .iter()
+            .any(|step| step.kind == StepKind::Pause)
+        && journal
+            .steps
+            .iter()
+            .any(|step| step.kind == StepKind::Start)
+}
+
+/// Workflow #515 START-ROLLBACK: whether the operation is a `config_replace` with a hold that starts
+/// the Runtime on the file it put in place (`config replace` and `config restore`, `instance add`
+/// and `instance device` on their restart path), and records the file it replaced: the operations
+/// whose new start that ends without readiness returns to that file by itself
+/// ([`begin_config_rollback`]). Not `instance remove` (no start), nor an operation without a hold.
+fn config_with_hold(journal: &journal::Journal) -> bool {
+    journal.kind == OperationKind::ConfigReplace
+        && journal
+            .inputs
+            .get(REPLACED_SHA256)
+            .and_then(Value::as_str)
+            .is_some()
         && journal
             .steps
             .iter()
@@ -308,7 +352,9 @@ fn pause(
             // Workflow #479 INST-H fix round 1: `instance add` and `instance device`, after the
             // pause and before the close: the running Runtime's instructions restored over the
             // candidate as a start restores them; one it would not restore as it was ends the
-            // operation refused with the hold handed back, before any file changes.
+            // operation refused with the hold handed back, before any file changes. Workflow #515
+            // CONFIG-PREFLIGHT: `config replace` and `config restore` too, refused when a start of
+            // the file over them could not record its configuration.
             if rescue {
                 let refused = match super::config_swap::instructions_refusal(operation, loaded) {
                     Ok(refused) => refused,
@@ -558,10 +604,15 @@ fn close(
         .and_then(Value::as_u64)
         .unwrap_or(loaded.settings.stop_shutdown_wait_ms);
     let rollback = of_rollback(&intent);
+    // Workflow #515 START-ROLLBACK fix round 2: the close of a `config_replace` operation's return,
+    // which runs on the new files with the hold kept.
+    let config_return = rollback && operation.journal().kind == OperationKind::ConfigReplace;
     // The rollback gate before the new Runtime closes (Workflow #421 6441776975, P12): a gate
     // that fails ends the command before anything is closed, and the new Runtime keeps running,
-    // held. A close resumed past the gate's pass does not evaluate it again.
+    // held. A close resumed past the gate's pass does not evaluate it again. Workflow #515
+    // START-ROLLBACK: a `config_replace` operation's return keeps its build, so no gate is judged.
     if rollback
+        && operation.journal().kind != OperationKind::ConfigReplace
         && let Some(reverse) = reversal_after(operation.journal(), n)
         && !gate_passed(operation.journal(), reverse)
         && let Some(end) = rollback_gate(operation, reverse, loaded, notes, false)?
@@ -581,6 +632,11 @@ fn close(
     let answered = hold::run_close(host, &paths.root, &loaded.state_root, command, wait_ms);
     let (evidence, caveat) = match answered {
         Ok(closed) => closed,
+        // Workflow #515 START-ROLLBACK fix round 2: of a `config_replace` operation's return, both
+        // files are still the new ones and the hold stays: ended here, the next start would take
+        // the new files again. The operation stays unfinished (`install_operation_interrupted`,
+        // the close `stopped_at`), for `op resume` once the cause is gone.
+        Err(refusal) if config_return => return Err(refusal),
         Err(refusal) if rollback => {
             // The new Runtime does not stop: nothing is killed; the rollback ends here.
             let failed = rollback_failed(operation.journal());
@@ -608,6 +664,12 @@ fn close(
     if rollback {
         // The rollback's close of the new Runtime: S0 stays the operation's own.
         if let Err(refusal) = launch::refuse_running(host, &paths, &loaded.state_root, command) {
+            // Workflow #515 START-ROLLBACK fix round 2: an actingd still under the root, the owner
+            // lock held or processes that cannot be read leave a `config_replace` operation's
+            // return unfinished, as `reverse_config`'s own check does.
+            if config_return {
+                return Err(refusal);
+            }
             return Ok(StepEnd::Ends(
                 refusal,
                 hold_kept(&paths, reason.as_ref(), false),
@@ -748,6 +810,13 @@ fn start(
     {
         return begin_rollback(operation, n, loaded, vec!["ready".to_owned()], evidence);
     }
+    // Workflow #515 START-ROLLBACK: a `config_replace` operation with a hold returns to the file it
+    // replaced, once: a start that is the return's own never begins another (its failure ends the
+    // operation below, the hold kept; `end` adds `rollback`).
+    if !launched.left_running && config_with_hold(operation.journal()) && !of_rollback(&step.intent)
+    {
+        return begin_config_rollback(operation, n, loaded, evidence);
+    }
     let refusal = super::refusal(command, InstallRefusal::RuntimeStartFailed)
         .path(launched.log.as_path())
         .joined(CauseRelation::CausedBy, failure);
@@ -806,8 +875,17 @@ fn post_check(
     };
     // Workflow #454 (register §1.348): the close's first epoch speaks of the Runtime S0 closed,
     // whose next start is the operation's own; an automatic rollback's start follows the new
-    // build's Runtime instead, so its checks judge without it.
-    let first_epoch = !rollback && closed_first_epoch(&journal, n);
+    // build's Runtime instead, so its checks judge without it. Workflow #515 START-ROLLBACK: a
+    // `config_replace` operation's return follows the Runtime S0 closed (the new file's start never
+    // came ready), so its checks read that close's first epoch, and judge `config` against the file
+    // it put back (`replaced_sha256`), not the new one.
+    let config_rollback = rollback && journal.kind == OperationKind::ConfigReplace;
+    let first_epoch = (!rollback || config_rollback) && closed_first_epoch(&journal, n);
+    let begun_input = if config_rollback {
+        REPLACED_SHA256
+    } else {
+        "config_sha256"
+    };
     operation.start(n)?;
     let rows = postcheck::evaluate(
         operation.host(),
@@ -822,7 +900,7 @@ fn post_check(
             hold: hold.as_ref(),
             config: &given_config,
             config_sha256: &config_sha256,
-            begun_config_sha256: journal.inputs.get("config_sha256").and_then(Value::as_str),
+            begun_config_sha256: journal.inputs.get(begun_input).and_then(Value::as_str),
             state: &state,
             added_keys: &added,
         },
@@ -915,6 +993,230 @@ fn begin_rollback(
     let mut evidence = evidence;
     evidence["rollback"] = json!({"to": previous, "failed": failed});
     Ok(StepEnd::Done(Some(evidence)))
+}
+
+/// Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
+/// configuration"): the automatic return of a `config_replace` operation with a hold whose new
+/// start (step `n`) ended without readiness, to the file it replaced. The same build runs, so no
+/// rollback gate is judged. The rollback record (`to` the replaced file's SHA-256, `failed`
+/// `["ready"]`) and the return's steps are journalled before anything acts, the planned steps not
+/// begun (the new file's checks) done `{"skipped": "rollback"}`: the close (`rollback: true`;
+/// nothing to close when no Runtime runs), `reverse_files` ([`reverse_config`]), the start on the
+/// replaced file and its checks (`rollback: true`), and the release of the hold (when its checks
+/// pass). Planned once: this step run again after a crash finds them journalled. The current step
+/// is done with `evidence`. Fix round 2: the record is written before the steps, so a crash between
+/// the writes leaves a record whose return never ran; [`config_returned`] judges an end by the
+/// files put back (`reversed_at_unix_ms`), not by the record.
+fn begin_config_rollback(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+    evidence: Value,
+) -> Result<StepEnd, Outcome> {
+    let journal = operation.journal().clone();
+    let to = journal
+        .inputs
+        .get(REPLACED_SHA256)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let failed = vec!["ready".to_owned()];
+    let mut evidence = evidence;
+    evidence["rollback"] = json!({"to": to, "failed": failed});
+    if journal.steps[n..]
+        .iter()
+        .any(|step| of_rollback(&step.intent))
+    {
+        return Ok(StepEnd::Done(Some(evidence)));
+    }
+    let commit = journal.steps[n - 1]
+        .intent
+        .get("commit")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut steps: Vec<PlannedStep> = vec![
+        (
+            StepKind::Close,
+            "runtime".to_owned(),
+            json!({"rollback": true, "shutdown_wait_ms": loaded.settings.stop_shutdown_wait_ms}),
+        ),
+        (
+            StepKind::ReverseFiles,
+            "runtime".to_owned(),
+            json!({"rollback": true, "to": to, "failed": failed}),
+        ),
+        (
+            StepKind::Start,
+            "runtime".to_owned(),
+            json!({"commit": commit, "rollback": true}),
+        ),
+        (
+            StepKind::PostCheck,
+            "runtime".to_owned(),
+            json!({"commit": commit, "rollback": true}),
+        ),
+    ];
+    if let Some(reason) = hold_of(&journal) {
+        steps.push((
+            StepKind::ReleaseHold,
+            "runtime".to_owned(),
+            ReleaseIntent::value(&reason, true),
+        ));
+    }
+    let started_at_unix_ms = operation.host().now_unix_ms();
+    operation.record_rollback(RollbackRecord {
+        started_at_unix_ms,
+        to,
+        failed,
+        reversed_at_unix_ms: None,
+    })?;
+    operation.skip_planned(n + 1, "rollback")?;
+    operation.append_steps(steps)?;
+    Ok(StepEnd::Done(Some(evidence)))
+}
+
+/// Workflow #515 START-ROLLBACK fix round 2: whether the `config_replace` operation `journal`
+/// returned to the file it replaced: its return's `reverse_files` put every swap back
+/// (`reversed_at_unix_ms` recorded). A rollback record alone does not say so: it is written before
+/// the return's steps, and a crash between the two writes leaves it with nothing returned, so that
+/// `op resume` starts the new files again.
+fn config_returned(journal: &journal::Journal) -> bool {
+    journal
+        .rollback
+        .as_ref()
+        .is_some_and(|rollback| rollback.reversed_at_unix_ms.is_some())
+}
+
+/// Workflow #515 START-ROLLBACK: whether a Runtime of `state_root` answers now (a status that
+/// cannot be read counts as none).
+fn answers(host: &dyn Host, state_root: &Path) -> bool {
+    matches!(host.runtime().status(state_root), Ok(Some(_)))
+}
+
+/// Workflow #515 START-ROLLBACK: the evidence of the operation's own start (not a return's), `null`
+/// when none recorded any.
+fn candidate_start(journal: &journal::Journal) -> Value {
+    journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::Start && !of_rollback(&step.intent))
+        .and_then(|step| step.evidence.clone())
+        .unwrap_or(Value::Null)
+}
+
+/// Workflow #515 START-ROLLBACK: the start path's own code a start step's evidence `started`
+/// recorded (its `failure`, a warning's envelope), as an outcome; `None` when it recorded none.
+fn recorded_failure(started: &Value) -> Option<Outcome> {
+    serde_json::from_value::<OutcomeEnvelope>(started.get("failure")?.get("outcome")?.clone())
+        .ok()
+        .map(OutcomeEnvelope::into_outcome)
+}
+
+/// Workflow #515 START-ROLLBACK: the refusal of a `config_replace` operation whose new file did not
+/// start: `runtime_start_failed` of `command`, `path` that start's log and the start path's own
+/// code (`exited_during_startup` with its `exit_code` and `log`) as its cause, as the journal's
+/// start step recorded them. Fix round 1 (the coordinator's ruling of 12-16): the cause of
+/// `config_rolled_back`, the answer of a return whose every step ran ([`finish`]).
+fn config_start_failed(command: InstallLocation, journal: &journal::Journal) -> Outcome {
+    let started = candidate_start(journal);
+    let refusal = super::refusal(command, InstallRefusal::RuntimeStartFailed);
+    let refusal = match started.get("log").and_then(Value::as_str) {
+        Some(log) => refusal.path(log),
+        None => refusal,
+    };
+    match recorded_failure(&started) {
+        Some(failure) => refusal.joined(CauseRelation::CausedBy, failure),
+        None => refusal,
+    }
+}
+
+/// Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
+/// configuration"): the answer's `rollback` of a `config_replace` operation that began its return
+/// to the file it replaced: `to` (that file's SHA-256); `candidate`, the new file's start that did
+/// not come ready (`config_sha256` the new file's, `failure` the start path's own code, `terminal`
+/// the code its start log ended with, `log`); `config_restored` (the swapped files are put back);
+/// `runtime_running` (a Runtime answers now); the return's `start` and `post_check` once they ran;
+/// `released` (its release handed the hold back).
+fn config_rollback_value(journal: &journal::Journal, runtime_running: bool) -> Value {
+    let started = candidate_start(journal);
+    let terminal = started["attempts"]
+        .as_array()
+        .and_then(|attempts| attempts.last())
+        .map_or(Value::Null, |attempt| attempt["terminal"].clone());
+    let released = evidence_of(journal, StepKind::ReleaseHold, true)
+        .iter()
+        .any(|release| release.get("resumed").is_some());
+    json!({
+        "to": journal.rollback.as_ref().map(|rollback| rollback.to.clone()),
+        "candidate": {
+            "config_sha256": journal.inputs.get("config_sha256"),
+            "failure": started["failure"],
+            "terminal": terminal,
+            "log": started["log"],
+        },
+        "config_restored": journal
+            .rollback
+            .as_ref()
+            .is_some_and(|rollback| rollback.reversed_at_unix_ms.is_some()),
+        "runtime_running": runtime_running,
+        "start": evidence_of(journal, StepKind::Start, true).first(),
+        "post_check": evidence_of(journal, StepKind::PostCheck, true).first(),
+        "released": released,
+    })
+}
+
+/// Workflow #515 START-ROLLBACK: of the `config_replace` operation `operation_id` whose return to
+/// the file it replaced stopped before its end (the journal unfinished: a swap that could not be
+/// put back; fix round 2: a close refused, or a Runtime found running before the files moved; a
+/// crash), the members of the rescue module's answer: `operation_id`; `rollback`
+/// ([`config_rollback_value`], with `stopped_at`, the first of the return's steps not done, `{n,
+/// kind}`); `hold` kept; and `next` naming `op resume` of the operation alone (once the cause is
+/// gone it closes, puts back what is left, starts, checks and releases). Fix round 2: never `undo`:
+/// of a swap whose kept copy is gone it would set the new file aside and leave its path empty, and
+/// with an actingd running it would move files under it. `None` for any other operation and for a
+/// journal that cannot be read.
+pub(crate) fn config_rollback_stopped(
+    host: &dyn Host,
+    paths: &Paths,
+    state_root: &Path,
+    operation_id: &str,
+) -> Option<Map<String, Value>> {
+    let operation =
+        Operation::load(host, paths, operation_id, InstallLocation::ConfigReplace).ok()?;
+    let journal = operation.journal();
+    if journal.finished()
+        || journal.kind != OperationKind::ConfigReplace
+        || journal.rollback.is_none()
+    {
+        return None;
+    }
+    let mut rollback = config_rollback_value(journal, answers(host, state_root));
+    if let Some(step) = journal
+        .steps
+        .iter()
+        .find(|step| of_rollback(&step.intent) && step.state != StepState::Done)
+    {
+        rollback["stopped_at"] = json!({"n": step.n, "kind": step.kind});
+    }
+    let mut members = Map::new();
+    members.insert("operation_id".to_owned(), json!(operation_id));
+    members.insert("rollback".to_owned(), rollback);
+    if let Some(reason) = hold_of(journal) {
+        members.insert(
+            "hold".to_owned(),
+            HoldReport {
+                reason: &reason,
+                kept: true,
+                release: None,
+            }
+            .value(),
+        );
+    }
+    members.insert(
+        "next".to_owned(),
+        json!({"resume": ["op", "resume", operation_id]}),
+    );
+    Some(members)
 }
 
 /// Why the automatic rollback began: its reversal step's `failed`.
@@ -1064,6 +1366,10 @@ fn reverse_files(
     loaded: &Loaded,
     notes: &mut Vec<Outcome>,
 ) -> Result<StepEnd, Outcome> {
+    // Workflow #515 START-ROLLBACK: a `config_replace` operation's return, its own branch.
+    if operation.journal().kind == OperationKind::ConfigReplace {
+        return reverse_config(operation, n, loaded);
+    }
     let command = operation.journal().kind.location();
     let paths = operation.paths().clone();
     let step = operation.journal().steps[n - 1].clone();
@@ -1120,6 +1426,61 @@ fn reverse_files(
         .cloned();
     Ok(StepEnd::Done(Some(
         json!({"to": to, "kept": kept, "gate_passed": true, "rollback_gate": gate}),
+    )))
+}
+
+/// Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
+/// configuration"): the reversal of a `config_replace` operation's return. No owner lock held and no
+/// actingd running under the root, checked every time (otherwise the operation stays unfinished,
+/// as an update's reversal does); then each swap the operation made is put back as it was before
+/// the operation ([`super::config_swap::put_back`]: a copy of the new file kept as its part, the
+/// replaced file renamed over it in one replacing rename, both checked by their SHA-256, so no path
+/// goes without a file), in the reverse of the order they were swapped in, the last one first, as
+/// `install undo` puts them back ([`super::config_swap::put_back_order`]: a return stopped between
+/// two of them leaves the state the forward order passes through, a handset the binding file does
+/// not bind), each recorded undone once it is back; then each part set aside as `install undo` sets
+/// it aside (`.abandoned-<ms2>`, kept), and the rollback record's `reversed_at_unix_ms`. A swap
+/// that cannot be put back fails the step there (`swap_not_reversed` with `files`, the cause of
+/// `install_operation_interrupted`): nothing more is put back or started, the hold stays, and `op
+/// resume` goes on from that swap.
+fn reverse_config(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+) -> Result<StepEnd, Outcome> {
+    let command = operation.journal().kind.location();
+    let paths = operation.paths().clone();
+    let to = operation.journal().steps[n - 1]
+        .intent
+        .get("to")
+        .cloned()
+        .unwrap_or(Value::Null);
+    operation.start(n)?;
+    launch::refuse_running(operation.host(), &paths, &loaded.state_root, command)?;
+    let steps = operation.journal().steps.clone();
+    let mut put_back = Vec::new();
+    for swap in super::config_swap::put_back_order(&steps) {
+        super::config_swap::put_back(operation, swap)?;
+        operation.undone(swap, Some(json!({"kept": [], "put_back": true})))?;
+        put_back.push(steps[swap - 1].target.clone());
+    }
+    let ms2 = operation.host().now_unix_ms();
+    let previous = operation.journal().previous.clone();
+    let mut kept = Vec::new();
+    for step in steps.iter().rev().filter(|step| {
+        step.kind == StepKind::StageFile
+            && matches!(step.state, StepState::Started | StepState::Done)
+    }) {
+        let evidence = super::undo::reverse_step(operation, step, &previous, ms2)?;
+        kept.extend(evidence.iter().cloned());
+        operation.undone(step.n, Some(json!({ "kept": evidence })))?;
+    }
+    if let Some(mut rollback) = operation.journal().rollback.clone() {
+        rollback.reversed_at_unix_ms = Some(operation.host().now_unix_ms());
+        operation.record_rollback(rollback)?;
+    }
+    Ok(StepEnd::Done(Some(
+        json!({"to": to, "put_back": put_back, "kept": kept}),
     )))
 }
 
@@ -1507,10 +1868,24 @@ pub(crate) fn guard_caveats(operation: &Operation<'_>, notes: &mut Vec<Outcome>)
 pub(crate) fn end(
     operation: Operation<'_>,
     refusal: Outcome,
-    members: Map<String, Value>,
+    mut members: Map<String, Value>,
     mut notes: Vec<Outcome>,
     loaded: &Loaded,
 ) -> Result<Answer, Outcome> {
+    // Workflow #515 START-ROLLBACK: a `config_replace` operation that returned to the file it
+    // replaced says where it stands in every refused end (its return's start or release refused):
+    // `rollback`, whether a Runtime answers now read here. Fix round 2: once its files are back
+    // ([`config_returned`]); a refused close of the return no longer ends the operation.
+    if operation.journal().kind == OperationKind::ConfigReplace
+        && config_returned(operation.journal())
+        && !members.contains_key("rollback")
+    {
+        let running = answers(operation.host(), &loaded.state_root);
+        members.insert(
+            "rollback".to_owned(),
+            config_rollback_value(operation.journal(), running),
+        );
+    }
     hold_caveats(&operation, &loaded.config, &mut notes);
     guard_caveats(&operation, &mut notes);
     // The operation's id on the family's own refusal; a fatal cause that tops it (the
@@ -1549,7 +1924,8 @@ fn evidence_of(journal: &journal::Journal, kind: StepKind, rollback: bool) -> Ve
 
 /// The end of an operation whose steps all ran: its outcome by kind (an update or rollback
 /// done, or refused `deploy_rolled_back` after an automatic rollback; a stop, start or release
-/// done) with the operation's members, its caveats as `note` links.
+/// done; Workflow #515 START-ROLLBACK, a `config_replace` that returned to the file it replaced
+/// refused `config_rolled_back`) with the operation's members, its caveats as `note` links.
 pub(crate) fn finish(
     operation: Operation<'_>,
     mut notes: Vec<Outcome>,
@@ -1707,9 +2083,28 @@ pub(crate) fn finish(
                     insert("next", next);
                 }
             }
-            super::done(command)
-                .install_operation_id(operation_id.clone())
-                .installation_changed(true)
+            // Workflow #515 START-ROLLBACK: the new file did not start and the operation returned
+            // to the file it replaced by itself: never a success. Fix round 1 (the coordinator's
+            // ruling of 12-16; one code, one end): every step of the return ran, so the refusal is
+            // `config_rolled_back`, caused by the new start's `runtime_start_failed` (its log, its
+            // start path's code as its own cause); `rollback` says the file is back and whether a
+            // Runtime answers now. Fix round 2: judged by the files put back ([`config_returned`]),
+            // not by the record: one a crash left before the return's steps, its new files started
+            // by `op resume`, is the operation's own end.
+            if config_returned(&journal) {
+                let running = answers(operation.host(), &loaded.state_root);
+                insert("rollback", config_rollback_value(&journal, running));
+                super::refusal(command, InstallRefusal::ConfigRolledBack)
+                    .install_operation_id(operation_id.clone())
+                    .joined(
+                        CauseRelation::CausedBy,
+                        config_start_failed(command, &journal),
+                    )
+            } else {
+                super::done(command)
+                    .install_operation_id(operation_id.clone())
+                    .installation_changed(true)
+            }
         }
         // Workflow #434 LAB-3: the rescue module's `place`: the game, each item placed and the
         // checks after the placement.
@@ -1862,6 +2257,9 @@ fn pauses_seen(
         .collect()
 }
 
+/// The hold's reads and guards from the running Runtime, before anything is paused or recorded.
+/// PAUSE-EXPIRY fix round 2: `deadlines` says what the hold does with another party's pause that
+/// has a deadline on an instance it takes ([`hold::DeadlinePauses`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hold_start(
     host: &dyn Host,
@@ -1872,6 +2270,7 @@ pub(crate) fn hold_start(
     with_memory: bool,
     acks: &[String],
     face: super::Face,
+    deadlines: hold::DeadlinePauses,
 ) -> Result<Result<HoldStart, Answer>, Outcome> {
     let runtime = host.runtime();
     let seen = match runtime.status(&loaded.state_root) {
@@ -1914,6 +2313,29 @@ pub(crate) fn hold_start(
     } else {
         hold.clone()
     };
+    // PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"): a
+    // pause with a deadline ends by itself. Fix round 2 (the coordinator's rule): a hold that
+    // stops or restarts the Runtime anyway borrows it as another party's pause without a deadline
+    // (`Borrow`: listed as a known pause, never released by the hold); every other one is refused
+    // here, `scheduling_pause_held_until_deadline` its causes, one per such instance, before
+    // anything is recorded or paused. Only the instances the hold takes count (`only`).
+    if deadlines == hold::DeadlinePauses::Refuse
+        && let Some(refusal) = hold::held_until_deadline(
+            &seen,
+            seen.instances
+                .iter()
+                .filter(|instance| {
+                    hold.only
+                        .as_ref()
+                        .is_none_or(|only| only.contains(&instance.alias))
+                })
+                .map(|instance| instance.alias.as_str()),
+            &hold.reason,
+            operation,
+        )
+    {
+        return Err(refusal);
+    }
     let mut held = hold::held_instances(&seen, &hold.reason);
     if let Some(only) = &hold.only {
         held.retain(|alias| only.contains(alias));
@@ -1968,7 +2390,12 @@ pub(crate) fn open_composite<'h>(
             .pid(image.pid);
         return Ok(Err(planned.answer(refusal)?));
     }
-    let begun = match hold_start(host, paths, loaded, operation, hold, start, acks, face)? {
+    // PAUSE-EXPIRY fix round 2: a pause with a deadline is borrowed only when the build installed
+    // reads deadlines (its `runtime-client`); else it would come back without one at the start.
+    let deadlines = hold::deadlines_for_install(planned.target.speaks().as_ref());
+    let begun = match hold_start(
+        host, paths, loaded, operation, hold, start, acks, face, deadlines,
+    )? {
         Ok(begun) => begun,
         Err(answer) => return Ok(Err(answer)),
     };
@@ -2047,7 +2474,17 @@ pub(crate) fn stop_command(
     let acks = guards::parse_acks(&flags.list("--ack-guard"))?;
     journal::refuse_unfinished(STOP, &paths)?;
     let loaded = plan::load(&paths, STOP)?;
-    let begun = match hold_start(host, &paths, &loaded, STOP, &hold, false, &acks, face)? {
+    let begun = match hold_start(
+        host,
+        &paths,
+        &loaded,
+        STOP,
+        &hold,
+        false,
+        &acks,
+        face,
+        hold::DeadlinePauses::Borrow,
+    )? {
         Ok(begun) => begun,
         Err(answer) => return Ok(answer),
     };

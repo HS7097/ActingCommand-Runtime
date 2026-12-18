@@ -87,7 +87,7 @@ one operation is at fault; an existing check keeps its existing code.
 | a page the operation's `expect_after.loading.add` names, and its wait page, is none of its own pages: not its `from`, its destination or its `page` transition's page (Workflow #407 LOAD-2, since 0.12.37); nor (LOAD-4b, since 0.12.38) any other page its waits await, an optional page its input may reach or its run's skip target ("Loading pages" below) | `loading_page` |
 | no operation declares an `expect_after.target_present` or `target_gone`, judged by the page-graph confirmation (ACT-4, since 0.12.37, `resource-declarations.md`, "Final-state targets"); checked right after `wait` | `expect_targets` |
 | each operation's `to` / `expect_after` names exactly one page | `destination` |
-| each operation's destination differs from its `from`, but a list reading's, whose `to` is its `from` (Workflow #428 S168-LK), an external step's, which may be its `from` (Workflow #501 S3), and (Workflow #477 LR-1, since 0.12.79) a press step's, whose destination must be its `from`: one that declares `presses` and whose resolved destination is another page is refused too (the declaration gate refuses one written so first, "Pressing on one page") | `to_equals_from` |
+| each operation's destination differs from its `from`, but a list reading's, whose `to` is its `from` (Workflow #428 S168-LK), an external step's, which may be its `from` (Workflow #501 S3), (Workflow #463 SELECT-STAY, `package` 50) a select step's, which may be its `from` where the step declares its own `expect_identity` ("Select steps"), and (Workflow #477 LR-1, since 0.12.79) a press step's, whose destination must be its `from`: one that declares `presses` and whose resolved destination is another page is refused too (the declaration gate refuses one written so first, "Pressing on one page") | `to_equals_from` |
 | (Workflow #477 LR-1 fix round 1) a step that declares `presses` comes after a step of the plan that leads into its page from another page, so never first (the declaration gate refuses one written so first, "Pressing on one page") | `presses_not_entered` |
 | `entry_page` declared and equal to the first operation's `from` (both `"any"` for an application entry) | `entry_page` |
 | each operation's destination equals the next operation's `from` | `chain` |
@@ -104,7 +104,7 @@ one operation is at fault; an existing check keeps its existing code.
 | the application rules of "Application steps" below | `application_retry`, `any_from`, `any_requires_application`, `input_after_application_stop`, `application_without_home` |
 | an application entry declares no `prerequisite_package_id` ("Prerequisite packages" below) | `prerequisite_with_application_entry` |
 | the optional-step rules of "Optional steps" below | `optional_first_step`, `optional_application`, `optional_restart_segment_end`, `optional_settle`, `optional_candidates`, `transition_page` |
-| the select-step rules of "Select steps" below (Workflow #463 K1; LINEAR-IDENTITY, `package` 43: `expect_identity_optional`, `expect_identity_ending`, checked once the whole plan is known) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal`, `expect_identity_optional`, `expect_identity_ending` |
+| the select-step rules of "Select steps" below (Workflow #463 K1; LINEAR-IDENTITY, `package` 43: `expect_identity_optional`, `expect_identity_ending`, checked once the whole plan is known; SELECT-STAY, `package` 50: `select_stay_identity`, checked where `to_equals_from` is) | `select_optional`, `select_retry`, `expect_identity`, `any_requires_application`, `select_on_empty_target`, `select_on_empty_terminal`, `expect_identity_optional`, `expect_identity_ending`, `select_stay_identity` |
 | the key-step rules of "Key steps" below (Workflow #463 KP-1, since 0.12.69) | `key_unknown`, `key_retry`, `any_requires_application` |
 | the list-reading rules of "List reading steps" below (Workflow #428 S168-LK, since 0.12.78) | `read_list_before_optional`, `read_list_last`, `any_requires_application`, `when` |
 | the loop rules of "A bounded loop" below (Workflow #506 S1, since 0.12.106): once every operation and the runs of optional steps are admitted, before the rules that read the whole plan (the loading pages' second check, the scheduling outcome's and the endings'); then (fix round 1) `loop_continue` where the task's targets are checked, and `loop_select_fact` among the select steps' rules; (Workflow #506 S2, since 0.12.108) the rules of `reads` after `loop_first_retry`; (Workflow #482 LOOP-EMPTY, since 0.12.112) `loop_select_on_empty` is no rule any more: a select `first` that declares `on_empty` is held to the select steps' rules | `loop_bounds`, `loop_page`, `loop_last`, `loop_rounds`, `loop_round_ms`, `loop_condition`, `loop_member`, `loop_optional`, `loop_first_retry`, `loop_reads_first`, `loop_reads_duplicate`, `loop_reads_mark`, `loop_reads_agreement`, `loop_continue`, `loop_select_fact` |
@@ -216,7 +216,8 @@ the run does not wait, and a successful run joins the readings before `Finalizin
 starts on a page, ends on it and returns to it on the way, without optional operations, has one
 segment per return: each leaves the entry page, reaches its pages and comes back (Workflow #477
 LR-1: a press step on the entry page does not leave it and ends no segment; its presses belong to
-the segment after it, and after the path's last return to no segment, so they always run). A run given a
+the segment after it, and after the path's last return to no segment, so they always run; Workflow
+#463 SELECT-STAY: so does a select step that stays on the entry page, its choice). A run given a
 requested key set (the scheduler's reading dispatch) does not run a segment that reaches no page
 marking one of its keys, so it stays on the entry page; every other path, and every run without
 a key set, runs whole.
@@ -388,6 +389,9 @@ and then by these rules (`contained_task_linear_invalid`, `operation=<id>`):
 | no operation's `expect_after` declares an `expect_identity` whose `choice_of` names a select step, but (LINEAR-IDENTITY, `package` 43) a select step's own, whose `choice_of` names the step itself ("Reading the choice back" below): one on any other step, or one that names another select step, is refused | `expect_identity` |
 | (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the operation before a run of optional steps, whose tap may reach the run's pages or its skip target | `expect_identity_optional` |
 | (LINEAR-IDENTITY) a select step that declares its own `expect_identity` is not the last step where an ending page is a candidate beside its destination ("Endings") | `expect_identity_ending` |
+| (SELECT-STAY, `package` 50) a select step whose resolved destination is its own page declares its own `expect_identity` ("Reading the choice back" below), the one evidence of its choice on a page that does not change; checked where `to_equals_from` is | `select_stay_identity` |
+| (SELECT-STAY) such a step stands in no loop's body ("A bounded loop"): a round's end goes on to the step after the loop, which would confirm the choices of a round made in part | `loop_member` |
+| (SELECT-STAY) nor in `again`'s block, on any page of it ("Going again"): a round that did not take goes through the block again on a page that still shows the round's choices, where the step's tap would take one out or choose another, and `last` would confirm them | `again_member` |
 | a select step does not start from `any` ("Application steps") | `any_requires_application` |
 | the page of a select step that declares `on_empty` is not the task's target page: that page's one mapping would be the `on_empty` key's, and the host, which keys a run by the page it finished on ("Ledger"), would record a run that reached the target page as one that found nothing. Workflow #482 LOOP-EMPTY (since 0.12.112): this and the next rule hold a loop's select `first` that declares `on_empty` too, its page the loop page ("A bounded loop") | `select_on_empty_target` |
 | a select step that declares `on_empty`: exactly one `scheduling_outcome` mapping lists its page, and that mapping's key is its `on_empty` key (the one keyed-terminal rule; the page-graph coverage check that gives a page graph this rule is not run). Workflow #482 K1-S2 (since 0.12.112): the mappings counted are those without `uncertain`; when the step also declares `passed_over_key`, exactly one mapping with `uncertain` lists its page too, and that mapping's key is the second key ([selection-graph.md](selection-graph.md), "A second key for a passed-over end") | `select_on_empty_terminal` |
@@ -401,6 +405,14 @@ stand wherever a click step may: first (it decides on the entry frame), last, be
 optional steps (with that run's candidates) or after one (on the frame that ended the settle). A
 package with a select step that declares `on_empty` is no prerequisite and no return-home package
 (`select_on_empty`; [selection-graph.md](selection-graph.md), "Declaration").
+
+**Choosing on one page** (Workflow #463 SELECT-STAY, `package` revision 50). A select step may stay
+on its page: its `to` (and its `expect_after.page_id`) is its `from`, so that several select steps
+in a row each choose one item on one page and a later step confirms them. Such a step declares its
+own `expect_identity`, read on its page after its tap ("Reading the choice back"), and every other
+rule above holds for it; several of them chain as any steps do. Like a press step it ends no
+segment of a path on the entry page ("Reading marks"), and it stands in no again block
+(`again_member`, "Going again"). Every Runtime before revision 50 refuses it (`to_equals_from`).
 
 **Execution.** The attempt is the page graph's own ([selection-graph.md](selection-graph.md),
 "Execution", "Select over a scan"). The step's gap (ACT-2) and a fresh frame of its page come
@@ -465,6 +477,17 @@ name, this reading does not catch it. A poll whose capture fails (a black pictur
 the run as on the page graph, with no input. It is a second piece of evidence, not a guarantee.
 A Lab recording generates it from an OCR mark of the dialog's step that declares `identity_of`
 ([lab-recording.md](lab-recording.md), "Reading the choice back on the next step").
+
+On a step that stays on its page (SELECT-STAY, "Choosing on one page" above) the target is a name
+the page shows for the item chosen last, read the same way. Its first frame is the arrival's, which
+the run captures after the step's post-input wait, never a frame taken before the tap; but up to
+the moment the page redraws, that name may still be the one an earlier step chose, and a Known name
+other than this step's choice fails at once. So the package declares a `post_delay_ms` long enough
+for the page to show the new choice: a page read before it has redrawn fails the run with
+`selection_identity_mismatch`, and no later step sends anything. A name that reads is the step's
+only evidence: it does not show whether the tap selected the item or took it out of the selection,
+so the package holds that by its own guards (for example a policy gate that takes only an item not
+selected yet).
 
 **A list without its end** (Workflow #463 K-c, since 0.12.70, `package` revision 18; the owner's
 ruling on board #463, option A of question 221). A select that knows the item it wants scrolls
@@ -1029,7 +1052,7 @@ and (S2 fix round 1) `loop_reads_substitute` last of them, where the select step
 | `at_most` from 1, and the operations' count plus (`at_most` − 1) times the body's length at most 1000 ("The step bound" below) | `loop_rounds` |
 | `round_ms` from 1 to the task timeout | `loop_round_ms` |
 | the loop has a condition: a `continue`, or a select step as `first`, whose decision is one; (fix round 1) a `continue` of `absent` only beside a positive reading of the round's own frame, a select step as `first` or a guard on `first` (below) | `loop_condition` |
-| the body holds no application step, no list reading (which runs once per run) and no press step whose count reads a fact (inside a loop the turns are rounds, so a count read from `run_cap` would multiply them); a press step of a constant count may stand in it | `loop_member` |
+| the body holds no application step, no list reading (which runs once per run) and no press step whose count reads a fact (inside a loop the turns are rounds, so a count read from `run_cap` would multiply them); a press step of a constant count may stand in it; (Workflow #463 SELECT-STAY) nor a select step that stays on its page ("Select steps") | `loop_member` |
 | `first`, `last` and the operation after `last` are not optional, and a run of optional steps lies wholly inside the body or wholly outside it | `loop_optional` |
 | (until 0.12.111) a select step as `first` declares no `on_empty`. Workflow #482 LOOP-EMPTY (since 0.12.112) dropped the rule: such a `first` may declare `on_empty`, and its page, the loop page, is then held to the rules of any step that declares it, where the select steps' rules are checked ("Select steps": exactly one mapping lists the loop page and its key is the `on_empty` key, `select_on_empty_terminal`; the loop page is not the target page, `select_on_empty_target`) | none (was `loop_select_on_empty`) |
 | (fix round 1) `first` declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): the round's condition is judged on its first attempt, and a second attempt would press again on a new frame without it and without counting a round (a select or a key step declares none already, `select_retry`, `key_retry`) | `loop_first_retry` |
@@ -1356,7 +1379,7 @@ when one operation is at fault), in this order:
 | `first` and `last` name operations of the task, `first` not after `last` | `again_bounds` |
 | P, `first`'s resolved `from`, is no `any` and not the target page (operation `first`) | `again_page` |
 | `last`'s resolved destination is not P (operation `last`) | `again_last` |
-| the block holds no application step, no list reading and no select step that declares `on_empty` | `again_member` |
+| the block holds no application step, no list reading and no select step that declares `on_empty`; (Workflow #463 SELECT-STAY, `package` 50) nor a select step that stays on its page, on any page of the block ("Select steps"): a round that did not take goes through the block again on a page that still shows the round's choices, where its tap would take one out or choose another, and `last` would confirm them | `again_member` |
 | no step of the block is optional, and neither is the step right after `last` (this version) | `again_optional` |
 | a step of the block that leaves P declares no retry (`retryable`, `max_attempts`, `retry_interval_ms`): P passing after its press has one meaning | `again_retry` |
 | a step of the block that leaves another page declares no `page` transition (its wait would await the intermediate page alone and miss P) | `again_transition` |
@@ -1717,8 +1740,10 @@ not, the run ends with `external_runner_unknown`, nothing captured, sent or lent
 the host answers from the configuration's `external_runners` ([runtime-config.md](runtime-config.md),
 "External runners"), and a runner whose program or a file of it does not pass the recheck now
 (missing, unreadable, another digest) ends the run there with `external_runner_hash_mismatch`
-(its file's place and state). The host asks the same once the run's start is recorded and before
-anything of the run touches the device: before the store's foreground, a handset's start gate, an
+(its file's place and state); Workflow #501 P2 fix round 1: so does a `proxy` runner on an
+instance whose entry declares a handset (`device.kind`, bound or not), with
+`external_proxy_backend_unsupported`. The host asks the same once the run's start is recorded and
+before anything of the run touches the device: before the store's foreground, a handset's start gate, an
 entry gate's first capture and every prerequisite, navigation or return-home layer, so such a
 package is refused before any layer runs (`PreparedContainedTask::refuse_unready_runners`). The
 offline simulation and a fixture name no runner.
@@ -1745,7 +1770,13 @@ offline simulation and a fixture name no runner.
    `index` the argument's place among the step's own, from 0); after its handshake its stream
    broke the line protocol (`external_proxy_protocol_invalid`, its detail adding
    `reason=<word>`); the wait for it or the read of its output failed, its tree ended and confirmed
-   empty (`external_run_wait_failed`). A stop of the run (its deadline, a stop request, a person's
+   empty (`external_run_wait_failed`; Workflow #501 P2: or the write of an answer to a `proxy`
+   program that had not exited 2 s after it, `external_run_stage` `write`); (Workflow #501 P2) a
+   `proxy` runner on a handset
+   (`external_proxy_backend_unsupported`), or a `proxy` program's input on another frame than the
+   last one handed to it (`external_proxy_input_frame_stale`); a gate of the run that refused one of
+   a `proxy` program's requests ends it with that gate's own failure, as the run's own input meets
+   it ("The host", 9). A stop of the run (its deadline, a stop request, a person's
    pause whose drain timed out) ends it by the run's existing stop path, with no code of its own;
    the host's shutdown, which asks no stop of the run, ends it as a halted Runtime answers
    (`runtime_halted`). None of these ends writes a `StepFinished`. Workflow #501 S4 fix round 1: a
@@ -1773,7 +1804,8 @@ the records there are (`StepStarted`, `EffectCompleted`, `StepFinished`); lendin
 process, its output and the members its records carry are the host's ("The host" below).
 
 **The host** (Workflow #501 S4; the coordinator's rulings E5 to E8, H2, H3, LD2, LD4 and PR3 to
-PR5). This build serves the `lent` form of `device_access`:
+PR5). This build serves the `lent` form of `device_access` (items 1 to 8) and (Workflow #501 P2)
+the `proxy` form (item 9):
 
 1. Only a run on an instance with a physical device lends it; any other answers `Unsupported`.
    The runner is read from the configuration and rechecked (its program and files opened for
@@ -1861,6 +1893,41 @@ PR5). This build serves the `lent` form of `device_access`:
    that did not pass) writes no `EffectCompleted`; the run's failed or cancelled terminal carries
    the result instead, its exit code and handshake only when there was one. A run without an
    external step writes every record as before, byte for byte.
+9. **The `proxy` form** (Workflow #501 P2; the coordinator's work order of 12-16, items 1 to 13;
+   [external-proxy.md](external-proxy.md), "How the host serves a `proxy` program"). A runner
+   whose `device_access` is `proxy` ([runtime-config.md](runtime-config.md), "External runners")
+   is served on an emulator alone: on a handset the step's recheck refuses it before anything
+   starts (`external_proxy_backend_unsupported`; fix round 1: the run's question before any of
+   its layers already refuses it, by the instance's declared device kind, "The runner" above), and
+   a step argument `{adb_path}` or `{device_address}` for it is refused
+   (`external_run_argument_refused`, its place). Items 1 to 3 and 5 to 8 hold as for `lent`, but
+   nothing is lent: no session is closed, no `begin` is written, the instance and the run's lease
+   are not marked lent (a keyless observation of it is not refused, and a client's claim of higher
+   priority pre-empts the run at its next input as at any input), and the device does not come
+   back: its foreground fact stays (it follows the run's own application effects), and (fix round
+   1) its page fact is dropped at the step's end once the run sent an input or did an application's
+   action for the program, kept after a step of captures alone. The greeting names the device by an
+   id made for the run (sixteen random bytes). Once the program's `ready` is checked the run's
+   worker thread serves its requests in the step, one at a time, each through the run's own
+   capture, input or application effect after the run's stop, deadline and pause, a fence of the
+   instance and the run's key are read: a capture is answered with the device's own frame (the
+   run's evidence as every frame of the run), at most one every `capture_interval_ms` (one asked
+   sooner waits, the stop and the limit read at least every 25 ms; fix round 1: what the program
+   writes meanwhile is taken as it comes, and its next request is held, nothing past it read, so
+   at most one frame waits); an input must name the last frame handed and lie within it and is
+   sent in the device's pixels, no display map applied (fix round 1: an application's action
+   leaves no frame handed until the next capture). A gate that refuses a request ends the step with
+   its own failure; fix round 1: one that does not stop the run (the fence, the foreground) is
+   answered `refused`, the run's own stop (a stop, the deadline, a pause, its key) ending the tree
+   without an answer. Once the run's stop or the step's limit came nothing more is read or served
+   and the tree is ended, so no input follows it. Fix round 1: an answer the program does not take
+   ends the serving; its exit within 2 s ends the step as its exit does (its code), else
+   `external_run_wait_failed` (`external_run_stage` `write`); a `refused` it does not take changes
+   nothing. The records: each `capture.requested` and `application.intent` of the step names it
+   (`source_step_action_id`, ledger revision 14), each input intent names it as every step's input
+   does, the step's tag names `device_access` `proxy`, and its result adds `proxy`
+   `{captures, inputs}`; one warning `external_proxy_request_unsupported` a step counts the
+   requests answered `unsupported`.
 
 **Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
 step lends the instance only in a run of the package a catalog task's dispatch or a direct run
@@ -2293,6 +2360,7 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #501 S3: an external step ended without its process's own exit: no external step run, the runner unknown, a program or file missing or hashing otherwise, no adb path or address, no start, no handshake, its `max_ms` reached | `contained_task_linear_external_unsupported`, `external_runner_unknown`, `external_runner_hash_mismatch`, `external_run_unsupported_backend` (class `declaration_error`), `external_run_spawn_failed`, `external_run_handshake_failed`, `external_run_timed_out` (class `environment_fault`, the last with `timeout_ms`), detail `operation=<id> runner=<id>`, `external_runner_hash_mismatch` with `external_runner_file` and `state`, no `EffectCompleted` | none |
 | Workflow #501 S4: an external step's filled argument refused, its stream broken after the handshake, or the wait for its process failed; a file of its runner that does not pass the recheck now, asked before any layer of the run | `external_run_argument_refused` (class `declaration_error`, with `index`), `external_proxy_protocol_invalid` (class `declaration_error`, detail adding `reason=<word>`), `external_run_wait_failed` (class `environment_fault`), detail `operation=<id> runner=<id>`; `external_runner_hash_mismatch` before the first frame; no `EffectCompleted` | none |
 | Workflow #501 S4: an external step's process tree not confirmed empty once ended | `instance_resources_fenced` caused by `external_run_tree_unconfirmed` (class `environment_fault`, values `pack_operation_id`, `external_runner`): the instance alone fenced; no `EffectCompleted` | none |
+| Workflow #501 P2: a `proxy` runner on a handset (fix round 1: before the first frame, as "The runner" asks), or a `proxy` program's input on another frame than the last one handed ("External steps", "The host", 9) | `external_proxy_backend_unsupported`, `external_proxy_input_frame_stale` (each class `declaration_error`, values `pack_operation_id`, `external_runner`), detail `operation=<id> runner=<id>`; no `EffectCompleted` | none |
 | Workflow #501 S3: after an external step's exit with 0, the next step's page does not pass in its budget | `contained_task_linear_external_unconfirmed` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> attempts=1 transition=none intermediate_seen=false` (with `awaited=` as below), values `pack_operation_id` and `external_runner`, and the loading values where its wait ended on its allowance | `postcondition` / `postcondition`, `limit_ms` the spent budget |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |

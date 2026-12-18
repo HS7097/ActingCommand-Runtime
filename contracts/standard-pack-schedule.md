@@ -48,7 +48,7 @@ Every member but `schema_version` may be absent, which means empty. The reader
 
 | Rule | Problem |
 |---|---|
-| UTF-8 JSON of at most 1 MiB, no duplicate key at any depth, no trailing data; an object | `schedule_invalid` (pointer empty) |
+| UTF-8 JSON of at most 4 MiB (1 MiB before Workflow #515 CATALOG-BOUND), no duplicate key at any depth, no trailing data; an object | `schedule_invalid` (pointer empty) |
 | `schema_version` is `actingcommand.schedule.v1`; no member besides the seven above | `schedule_invalid` |
 | No member named `scope` at any depth of a rule, pool, profile or event (the item's own and those of predicate nodes such as `fact`, `record_deadline`, `fact_time_reached`), a rule's `variables` left out (Workflow #500 SV-2: its members name variables, and a package may name one `scope`) | `schedule_invalid` at the `scope` member |
 | A rule has a string `package_id` (1–128 bytes, no control character), no `entrypoint` and no `procedure_ref`; its `instance_overrides` is absent or empty | `schedule_invalid` at the member |
@@ -60,6 +60,11 @@ Every member but `schema_version` may be absent, which means empty. The reader
 | A pool, profile or event names its `server`, if at all, as a game-root identifier | `schedule_invalid` at `server` |
 | `requires` lists at most 32 distinct names of 1–64 bytes of `[a-z][a-z0-9_]*` | `schedule_invalid` at the entry |
 | `held` lists at most 4096 entries `{package_id, reason, reference?}` with distinct package ids, a non-blank `reason` and `reference` of at most 1024 bytes without a control character | `schedule_invalid` at the member |
+
+Workflow #515 CATALOG-BOUND raised the file's bound to 4 MiB and the composed catalog's to 16 MiB
+("Composition", step 5). A build before it still refuses a file over 1 MiB as above, and cannot
+read back a composed generation over its own bounds; going back to such a build needs files and a
+generation within them.
 
 The V2 members of a rule or an item are not read here; the catalog compiler checks them after
 composition, and its diagnostics are mapped back to the rule or item they came from (see
@@ -433,6 +438,41 @@ package presses the maximum and that does not opt in can never run under the sch
 - A rule whose task opts in may still be refused at a dispatch, where something of the evaluation
   bounds what it may spend (`spend_bounded` true or `run_cap` carried); the files do not settle
   that, so nothing warns of it.
+
+### A rule that runs again after nothing was done
+
+STOP-LINT (since 0.12.168). A rule whose package can end a run on an end where nothing was done,
+and that neither stops on that end nor waits for anything of its own, stays due after such a run:
+its `feedback_stop` is false, its trigger is still true, and only its `cooldown_ms` stands between
+two dispatches. The Runtime's scheduling does not change; the files tell it before the rule runs.
+
+- **An end on which a run did nothing**: a mapping of the package's entry task that is a normal end
+  (not `busy`, no `remedy`, not `uncertain`: the ends `standard-pack adopt` derives a stop from,
+  one reading of the contract crate, `scheduling_outcome_normal_end`) and, of a page-graph package,
+  of the effect `no_designated_effect`; of a `linear_steps` package, which declares no designated
+  effect, one none of whose `terminal_pages` is the task's `target_page` (an ending page or the
+  page of a select step's `on_empty`). The Runtime's metadata reader reads them
+  (`no_effect_end_keys`).
+- **A rule bounded by something of its own** is not judged: its `trigger` reaches, from its root
+  through `all` alone, a `clock`, a `dependency_completed` with `since_own_run: true`, a
+  `fact_time_reached`, a `fact` or `record_deadline` on a `resource.` or `inventory.` key (a probe
+  included) or a `resource_projection` (an `any` when each of its members does; nothing under
+  `not`); or it declares `reserves`; or its `loop_budget` writes `daily_limit` or
+  `window_iteration_limit`; or its `feedback_stop` reads such a key or a pool, or stops, at its
+  root or through `any`, on its own `dependency_completed` that takes `succeeded`.
+- **The comparison** is one function of the policy crate (`standard_pack_ends_not_stopped`): every
+  rule of the file, **held or not**, in file order; each end above of its package that its
+  `trigger` or `feedback_stop` does not name of its own outcome (through `all`, `any` and `not`
+  alike) is one finding. A package whose declaration cannot be read is not judged here.
+- **`actinglab standard-pack check`** lists one `standard_pack_rule_end_not_stopped` per rule and
+  end among its warnings, after the maximum press's, with `game`, `path` the file, `json_pointer`
+  the rule's `feedback_stop` (`/rules/<i>/feedback_stop`), `task_id` the rule, `package_id` its
+  package and `outcome_key` the end; **`package bundle --schedule`** lists the same after its
+  comparisons of the stops; **the Runtime's scheduler workbench** records it once per rule and end
+  while it stays so, beside the maximum press's records. Each is a warning: the root is checked,
+  the bundle written and the generation activated as without it. A rule meant to try again after a
+  while after such an end is told alike: it waits on what changes (a clock, an edge, a reading) or
+  a run-count bound.
 
 ### A run's consumption read from a fact
 
@@ -1081,7 +1121,7 @@ pure: its caller reads the packages.
    "Reset exclusions and the task's own last result").
 5. **Join and compile**: one V2 catalog `{catalog_id: "standard-packs", catalog_version,
    approval_refs: []}` of the games in name order, compiled by the catalog compiler with the
-   4 MiB catalog bound for each document instead of 1 MiB (`compile_composed_catalog`). Two
+   16 MiB catalog bound for each document instead of 4 MiB (`compile_composed_catalog`). Two
    composed rules, pools, profiles or events with one id are `rule_id_conflict` at the later
    one's `id` (games in name order); a package id that another game's composed rules already
    run (one `procedure_ref` for two games) is `rule_id_conflict` at the rule's `package_id`. A
@@ -1303,10 +1343,14 @@ voids the failed games and every game in use whose files the check did not find 
 its last composed read: at the first check after a start, which holds no file marks, every game in
 use. A refusal as a whole is recorded once per set of files composed, as one
 `standard_pack_root_invalid` per composed game naming that game and its `schedule.json` (it named
-no game before, which broke its catalog entry), as check-config gives it. A root's metadata
+no game before, which broke its catalog entry), as check-config gives it. Since Workflow #515
+CATALOG-LOUD it is its own kind instead, one `standard_pack_read` record naming no game, an error
+record as its outcome's category makes it ("A composition refused as a whole" in "The scheduler
+workbench" below). A root's metadata
 failure (`standard_pack_root_unreadable`) is recorded again after that game's root has composed in
 between. The notes are memory only and end at the first composition of every game that succeeds;
-while one is held, each check reads and composes again even when nothing changed.
+while one is held, each check reads and composes again even when nothing changed, except while a
+composition refused as a whole is held and its files and bound instances are unchanged (below).
 
 ## Tools
 
@@ -1499,6 +1543,44 @@ nothing.
   `pack-catalog.json` (once per pair of the two files' sha256), and the game keeps its last good
   rules: the active generation's fragment with the catalog kept with it, also when
   `schedule.json` itself did not change.
+- **A composition refused as a whole** (Workflow #515 CATALOG-LOUD). A compiler diagnostic no
+  game's rule or item gave, the composed catalog's size (`catalog_too_large`,
+  `document_too_large`) or one of its lists past its bound (`limit_exceeded` at `/tasks`,
+  `/pools`, `/profiles` or `/events`), refuses the composition as a whole: the workbench keeps the
+  active generation and records one `standard_pack_read` record naming no game,
+  `policy_catalog_compile_failed` (`count` the bound instances) caused by each such diagnostic with
+  what the composition holds and the bound (`actual_bytes` and `limit_bytes`, or `count` and
+  `limit_count`); a record's severity is its outcome's category, so it is an error record. The
+  workbench writes the same outcome to the daemon's log (`ERROR actingd:
+  policy_catalog_compile_failed count=<n> operation=standard_pack_read [caused_by: <code>
+  <values>]` and its `OUTCOME actingd:` line). It is recorded once per set of composed files and
+  bound instances, so an instance added or removed while the Runtime runs records it again; until a
+  file or the bound instances change, no check reads, composes or compiles again. The refusal ends
+  at the first composition that succeeds after it, or at the first check that finds the files and
+  the bound instances back as the active generation was composed from them (an instance added and
+  removed again), which reads and composes nothing; either writes the line `actingd standard_packs
+  composed_again catalog_hash=<hash> activated=<true|false> count=<n>` (`activated=false` when the
+  check activated nothing, the active generation being that composition) and forgets the refusal,
+  so the same refusal met again is recorded and logged again. Workflow #515 CATALOG-PREFLIGHT:
+  two kinds of change that would meet it are refused before they are made, an instance added
+  without a restart and a file put in place with one; a placement is not among them, and a
+  composition it makes refused as a whole is still found only after its files are in place, by
+  the row `composition` of its `post_check` ([install-cli.md](install-cli.md), "The composition
+  after a placement"). The dry run of `ApplyInstanceChange` of an
+  instance added composes the game roots as they are, with that instance bound (its game and
+  server as the candidate's `policy.facts.instances` row gives them) beside the instances bound
+  now, as the offline readers compose (a game whose own file is refused left out); refused as a
+  whole, the dry run is refused `instance_change_refused` (`candidate_invalid`, `alias` the
+  instance) caused by that `policy_catalog_compile_failed`, nothing recorded, so the Lab's rescue
+  module refuses the command `config_refused_by_target` before anything is held or swapped; the
+  apply after a dry run that passed does not compose again. A file put in place with a restart
+  (`config replace`, `config restore`, and the restart path of `instance add` and `instance
+  device`) is refused alike by the rescue module when check-config reports its own composition
+  refused as a whole and the file makes the composition worse: the live file's composition is not
+  refused as a whole, or the file binds an instance the live file does not
+  ([install-cli.md](install-cli.md)); while the live one is refused too, a file that binds no
+  instance more goes through. Check-config itself keeps it a note and passes. An instance removed
+  is not composed first.
 - **Static pool readings.** Under a composed generation a `policy.resources.pools` reading for a
   pool no composed game declares is left out of the evaluation and recorded once as
   `policy_pool_reading_unused` (`pool_id`), so it never stops the other instances.
@@ -1513,7 +1595,14 @@ schedules: the composition the workbench makes for the configured instances, by 
 composer over the same games in use, with the procedure bindings the workbench installs. Offline
 there is no active generation to fall back on, so a game whose root is broken or whose
 `schedule.json` is refused is left out (its problem is reported where it was before), and the
-other games are composed.
+other games are composed. Workflow #515 CATALOG-LOUD: a composition refused as a whole is one
+problem naming no game, as the workbench records it (`policy_catalog_compile_failed` caused by the
+compiler's diagnostics with their numbers): one problem in check-config's
+`standard_pack_schedule.problems` and one note, check-config still passing; `actingd suspended`
+has no composition to judge against and is refused, `policy_catalog_compile_failed` (`operation`
+`read_suspension_config`, `count` the bound instances) caused by those diagnostics with their
+numbers, one layer; one warning of the Lab's `packs`; and the installer's checks after a placement
+read it as `composition_refused`.
 
 - **The admission after start** ([policy-suspension.md](policy-suspension.md), "Task package
   suspension") waits for the workbench's first check and then admits the packages the composed
@@ -1531,8 +1620,9 @@ other games are composed.
   contract crate's root check, the policy crate's composer) but cannot see the Runtime's
   subsystems, so `requires` is not checked there (check-config checks it). A game root that
   cannot be read adds `package_binding_unreadable`, a broken one or a refused `schedule.json`
-  adds `standard_pack_root_invalid`, and that game has no row. The overview reads the same file
-  without composing. Workflow #429 R-11 (since 0.12.36): each row also carries `task_ids`, the
+  adds `standard_pack_root_invalid`, and that game has no row; a composition refused as a whole
+  adds one `policy_catalog_compile_failed` naming no game, and no game has a row. The overview
+  reads the same file without composing. Workflow #429 R-11 (since 0.12.36): each row also carries `task_ids`, the
   composed tasks that run its package in id order (the rule's id, or `<rule id>@<alias>` for a
   rule composed for two or more instances), `irreversible` when the package's `control.json`
   reads, and its game's `ui.json` entry for the package and `display`

@@ -18,7 +18,8 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
     DeviceBackendSwitchedPayload, FactScalar, InstanceStuckRecovery, RuntimeConfigManifest,
-    RuntimeLifecyclePhase, RuntimePayload, SchedulingPauseScope, config_parameters_fact_key,
+    RuntimeLifecyclePhase, RuntimePayload, SchedulingPauseScope,
+    config_instance_parameters_fact_key, config_parameter_fact_section, config_parameters_fact_key,
 };
 use actingcommand_execution_kernel::{
     DiscoveredInstanceBinding, PendingAdbEndpoint, ResolvedInstanceEndpoint,
@@ -250,7 +251,8 @@ fn overrides_records(host: &RuntimeHost) -> usize {
     .count()
 }
 
-/// The value in effect of `key` and its source, from the Runtime's `config.parameters.instance`.
+/// The value in effect of `key` and its source, from the Runtime's fact of the key's instance,
+/// `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS).
 fn in_effect(host: &RuntimeHost, ids: &IdentifierIssuer, key: &str) -> (String, String) {
     let receipt = send(
         host,
@@ -260,15 +262,16 @@ fn in_effect(host: &RuntimeHost, ids: &IdentifierIssuer, key: &str) -> (String, 
     let Some(RuntimeResult::RuntimeFactSnapshot { snapshot, .. }) = receipt.result() else {
         panic!("expected the runtime fact snapshot: {receipt:?}");
     };
+    let fact_key = config_parameters_fact_key(config_parameter_fact_section(key));
     let rows = snapshot
         .records
         .iter()
-        .find(|record| record.key == config_parameters_fact_key("instance"))
+        .find(|record| record.key == fact_key)
         .map(|record| match &record.value {
             ContractFactValue::RecordList(rows) => rows.clone(),
-            other => panic!("config.parameters.instance is a record list: {other:?}"),
+            other => panic!("{fact_key} is a record list: {other:?}"),
         })
-        .expect("config.parameters.instance");
+        .unwrap_or_else(|| panic!("{fact_key}"));
     let row = rows
         .iter()
         .find(|row| row.get("key") == Some(&FactScalar::String(key.to_owned())))
@@ -330,9 +333,10 @@ fn hs2_switch_free_instance_commits_and_records() {
         in_effect(&host, &ids, &capture_key(a.id)),
         ("droidcast_raw".to_owned(), "instruction".to_owned())
     );
-    // The records, in order: received, host.config_overrides, config.parameters.instance,
-    // device.backend_switched, validated. The command's records and the switch record carry the
-    // request's links; the two configuration facts are the Runtime's own, between them.
+    // The records, in order: received, host.config_overrides, the instance's own
+    // config.parameters.instance.<instance id>, device.backend_switched, validated. The command's
+    // records and the switch record carry the request's links; the two configuration facts are
+    // the Runtime's own, between them.
     let correlated = of_correlation(&host, &request);
     let everything = events(&host, EventQuery::default());
     let position = |recorded: &[PersistedEvent], matches: &dyn Fn(&PersistedEvent) -> bool| {
@@ -380,7 +384,7 @@ fn hs2_switch_free_instance_commits_and_records() {
     ));
     let section = between(position(
         &everything,
-        &fact(config_parameters_fact_key("instance")),
+        &fact(config_instance_parameters_fact_key(&id_text(a.id))),
     ));
     assert_eq!(overrides.len(), 1, "{everything:#?}");
     assert_eq!(section.len(), 1, "{everything:#?}");
@@ -564,6 +568,7 @@ fn hs2_paused_instance_switches() {
                 .expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
         },
     );
     assert_eq!(

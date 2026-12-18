@@ -121,9 +121,18 @@ pub const TOUCH_BACKEND: &str = "touch_backend";
 pub const CAPTURE_BACKEND: &str = "capture_backend";
 /// #402 HS-1: the values of [`TOUCH_BACKEND`], the device layer's explicit touch backends by
 /// their own names (`auto` and `auto-fastest` are none: every instance names its backend).
-pub const TOUCH_BACKEND_TOKENS: &[&str] = &["adb_shell_input", "maatouch", "minitouch", "nemu_ipc"];
+/// Workflow #515 ACIPB-WIRE: `acipb`, an Android handset's alone.
+pub const TOUCH_BACKEND_TOKENS: &[&str] = &[
+    "acipb",
+    "adb_shell_input",
+    "maatouch",
+    "minitouch",
+    "nemu_ipc",
+];
 /// #402 HS-1: the values of [`CAPTURE_BACKEND`], the device layer's explicit capture backends.
-pub const CAPTURE_BACKEND_TOKENS: &[&str] = &["adb", "droidcast_raw", "nemu_ipc", "scrcpy"];
+/// Workflow #515 ACIPB-WIRE: `acipb`, an Android handset's alone.
+pub const CAPTURE_BACKEND_TOKENS: &[&str] =
+    &["acipb", "adb", "droidcast_raw", "nemu_ipc", "scrcpy"];
 /// #402 HS-1: Nemu IPC, a word of both lists; Nemu touch works only beside Nemu capture.
 const NEMU_IPC: &str = "nemu_ipc";
 /// The [`DEVICE_KIND`] of a handset.

@@ -7,11 +7,14 @@
 //! - A start restores the instruction values of `host.config_overrides` before any instance is
 //!   prepared, by the later-change-wins rule (§12 question 3), records each value not restored
 //!   as it was, and records `config.subsystems`, `config.selection`, the restored
-//!   `host.config_overrides` and one `config.parameters.<section>` per section.
+//!   `host.config_overrides` and one `config.parameters.<fact section>` per fact section
+//!   (Workflow #515 INSTANCE-FACTS: a section, or one instance's `instance.<instance id>`).
 //! - `ConfigureSettings` (a general instruction): the command record, then, all changes or
-//!   none, the new `host.config_overrides` and each changed `config.parameters.<section>`
+//!   none, the new `host.config_overrides` and each changed `config.parameters.<fact section>`
 //!   (§5.7), then the values take effect at once. A refusal leaves everything as it was and
-//!   records only `command.rejected`.
+//!   records only `command.rejected`. Workflow #515 CONFIG-PREFLIGHT: each of those records is
+//!   checked as the ledger takes it before the first is written, so a record the ledger would
+//!   refuse is the request's refusal, never a stop after `host.config_overrides`.
 //! - Workflow #389 MCP-9a (register A5): `config.catalog`, the active policy catalog generation,
 //!   at start, after each committed catalog transition and after each approval decision, each
 //!   time only when it changed.
@@ -103,8 +106,11 @@ impl HostShared {
             let stored = facts
                 .get(&RuntimeFactScope::Runtime, CONFIG_OVERRIDES_FACT_KEY)
                 .cloned();
-            // A section an earlier start recorded that this manifest no longer has is recorded
-            // empty, so no stale row is read as in effect.
+            // A fact section an earlier start recorded that this manifest no longer has is
+            // recorded empty, so no stale row is read as in effect. Workflow #515
+            // INSTANCE-FACTS: the sections are compared whole, so the one `instance` fact of a
+            // build before that slice, whose key is the start of every instance's own key now, is
+            // recorded empty at the first start of this build, after the instances' own facts.
             let sections = manifest.parameter_sections();
             let stale = facts
                 .records()
@@ -190,8 +196,9 @@ impl HostShared {
     /// back, in the start's order (their observation times are set when recorded): before the
     /// restore's notes, `config.subsystems` and `config.selection` of the file (`manifest`,
     /// `selection`); after them, `host.config_overrides` when its rows over the file (`applied`)
-    /// are not those in effect (`current`), and each `config.parameters.<section>` whose rows
-    /// differ, a section the file no longer has empty. Pure: the apply checks every record before
+    /// are not those in effect (`current`), and each `config.parameters.<fact section>` whose rows
+    /// differ (Workflow #515 INSTANCE-FACTS: an added instance's own fact, not every instance's), a
+    /// fact section the file no longer has empty. Pure: the apply checks every record before
     /// it records any ([`RuntimeFactRecord::validate`]).
     pub(super) fn applied_config_facts(
         manifest: &RuntimeConfigManifest,
@@ -420,7 +427,10 @@ impl HostShared {
     /// AGT-1b) the aliases of `agent_wake.rules` checked against the registered instances, as
     /// the start checks them (the section check has no instance list). A refusal is the request's
     /// error, with its values; #402 HS-2: a broken Nemu pair carries the registry's own code as
-    /// its `caused_by` (`nemu_input_requires_paired_capture`).
+    /// its `caused_by` (`nemu_input_requires_paired_capture`). Workflow #515 CONFIG-PREFLIGHT:
+    /// then every record the commit writes ([`settings_records_refusal`]) is checked as the ledger
+    /// takes it, before anything is recorded or switched, so a record the ledger would refuse
+    /// refuses the request and leaves no `host.config_overrides` behind.
     pub(super) fn apply_settings(
         &self,
         current: &EffectiveConfig,
@@ -435,7 +445,7 @@ impl HostShared {
         .values()
         .map(|instance| instance.instance_alias.clone())
         .collect::<Vec<_>>();
-        current
+        let applied = current
             .apply(changes, stamp, context)
             .and_then(|applied| {
                 refuse_wake_rule_aliases(&applied, &aliases)?;
@@ -455,7 +465,11 @@ impl HostShared {
                 } else {
                     error
                 }
-            })
+            })?;
+        if let Some(refused) = settings_records_refusal(&applied) {
+            return Err(refused);
+        }
+        Ok(applied)
     }
 
     /// The refusal of a `ConfigureSettings`: its `command.rejected` carrying `error` as its
@@ -525,12 +539,15 @@ impl HostShared {
     }
 
     /// Commits `applied` once its `host.config_overrides` is recorded (`persist_settings`): each
-    /// changed section's `config.parameters.<section>`, then (#402 HS-2) the switch's
+    /// changed fact section's `config.parameters.<fact section>` (Workflow #515 INSTANCE-FACTS:
+    /// `AppliedSettings::fact_sections`), then (#402 HS-2) the switch's
     /// `device.backend_switched` when the request switched an instance's backends, then
     /// `command.validated`, and the values take effect. Once `host.config_overrides` is recorded,
     /// a refused section record would leave the ledger apart from the values in effect, so it
     /// stops the Runtime; the next start restores the recorded values (§5.6, all changes or
-    /// none).
+    /// none). Workflow #515 CONFIG-PREFLIGHT: `apply_settings` checked each of these records as
+    /// the ledger takes it before `host.config_overrides` was written, so only a failure of the
+    /// ledger's own reaches that stop.
     pub(super) fn commit_settings(
         &self,
         applied: AppliedSettings,
@@ -538,7 +555,9 @@ impl HostShared {
         switched: Option<(EventLinksDraft, DeviceBackendSwitched)>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let in_effect = applied.config.manifest();
-        for section in &applied.sections {
+        // Workflow #515 INSTANCE-FACTS: the facts the change records again, not the sections it
+        // checked: one instance's own for a key of that instance.
+        for section in &applied.fact_sections {
             self.record_config_fact(in_effect.parameter_section_fact_record(
                 section,
                 0,
@@ -808,6 +827,20 @@ impl HostShared {
                 .iter()
                 .any(|(configured, _)| *configured == instance_id)),
         }
+    }
+
+    /// Workflow #501 P2 fix round 1 (the review's second finding): whether the entry of
+    /// `instance_id` declares a handset (`device.kind` `handset`), bound or not: a `proxy` runner
+    /// is refused on one before any layer of a run runs. An entry that names no kind (an
+    /// emulator's, a fixture's) declares none.
+    pub(super) fn instance_declares_handset(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        Ok(
+            lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+                .declares_handset(&crate::failure_identity::identifier_text(&instance_id)),
+        )
     }
 
     /// Workflow #501 S4 (`contracts/runtime-config.md`, "External runners"): the
@@ -1713,6 +1746,24 @@ impl HostShared {
             })
     }
 
+    /// Workflow #515 NAMED-TAP (`contracts/runtime-config.md`, "The `named_tap` section"): whether
+    /// `named_tap.allowed_application_ids` in effect lists `application_id`, read at each plain tap
+    /// that names a package, before its foreground is read. The key is not settable, so the list
+    /// is the configuration file's as the Runtime started with it.
+    pub(super) fn named_tap_allowed(&self, application_id: &str) -> RuntimeHostResult<bool> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .named_tap()
+            .map(|allowlist| allowlist.allows(application_id))
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// Workflow #386 SR-1: `scheduling.recognition.sample_timeout_retries` in effect, read at
     /// each step of a contained run (the kernel's `step_pacing()`).
     pub(super) fn sample_timeout_retries(&self) -> RuntimeHostResult<u32> {
@@ -1726,6 +1777,40 @@ impl HostShared {
                 )
                 .with_outcome_values(|outcome| failure.with_values(outcome))
             })
+    }
+
+    /// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured"):
+    /// `execution.scan.measured_margin_milli` in effect, read at each step of a contained run and
+    /// handed to the kernel with the step's pacing.
+    pub(super) fn scan_measured_margin_milli(&self) -> RuntimeHostResult<u32> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .scan_measured_margin_milli()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
+    /// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured", "When
+    /// it takes effect"): the pacing of each step of a Lab operation under the configuration in
+    /// effect, its scan margin read as a run's step reads it
+    /// ([`super::lab_operation::lab_step_pacing`]).
+    pub(super) fn lab_step_pacing(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_execution_kernel::StepPacing> {
+        let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
+        super::lab_operation::lab_step_pacing(&config).map_err(|failure| {
+            RuntimeHostError::fatal(
+                failure.failure_code(),
+                ConfigHostLocation::ReadRuntimeConfig,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+            .with_outcome_values(|outcome| failure.with_values(outcome))
+        })
     }
 
     /// Workflow #406 T12 (plan Q13): the `touch` section in effect, read at each step of a
@@ -2118,8 +2203,8 @@ impl HostShared {
 /// #402 HS-1 (HS-M §2.1): the backends each kind of device has, by the device layer's own rule
 /// (`TouchBackendChoice::allowed_on`, `CaptureBackendChoice::allowed_on`, which actingd's device
 /// check applies to the file too): an emulator has every touch backend and every capture backend
-/// but `scrcpy`; a handset has no `nemu_ipc` and no `droidcast_raw`. The configuration's
-/// whole-instance backend check reads them from its check context, since
+/// (`scrcpy` too since #402 SCRCPY-EMU); a handset has no `nemu_ipc` and no `droidcast_raw`. The
+/// configuration's whole-instance backend check reads them from its check context, since
 /// `actingcommand-runtime-config` depends on the contract only; a fixture has none, by the check's
 /// own rule.
 pub fn backend_kind_rules() -> actingcommand_runtime_config::BackendKindRules {
@@ -2161,6 +2246,15 @@ impl AppliedConfigFacts {
     pub(super) fn records(&self) -> impl Iterator<Item = &RuntimeFactRecord> {
         self.before_notes.iter().chain(&self.after_notes)
     }
+
+    /// Workflow #515 CONFIG-PREFLIGHT: the refusal of the first of [`Self::records`] the ledger
+    /// would not take ([`RuntimeFactRecord::refusal`]: its code, and for a record list past its
+    /// bound the record's key and the bound it passes); `None` when it takes every one. The apply
+    /// and the dry run of a change of one instance judge the change by it before anything is
+    /// written.
+    pub(super) fn refusal(&self) -> Option<Outcome> {
+        self.records().find_map(RuntimeFactRecord::refusal)
+    }
 }
 
 /// The `host.config_overrides` fact of these rows; its observation time is set when recorded.
@@ -2173,6 +2267,31 @@ fn overrides_record(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecor
         source: OriginModule::Runtime,
         ttl_ms: None,
     }
+}
+
+/// Workflow #515 CONFIG-PREFLIGHT (`contracts/runtime-config.md`, "`ConfigureSettings`"): the
+/// refusal of the first record a commit of `applied` would write that the ledger would not take,
+/// checked as `RuntimeFactRecord::validate` checks it: the whole new `host.config_overrides`, then
+/// each fact section's `config.parameters.<fact section>` the change records again
+/// (`AppliedSettings::fact_sections`). The request's refusal (Denied), with the record's code and,
+/// for a record list past its bound, the record's key and the bound it passes (`fact_key`, `count`,
+/// `limit_count`); `None` when every record passes. Pure.
+fn settings_records_refusal(applied: &AppliedSettings) -> Option<RuntimeHostError> {
+    let in_effect = applied.config.manifest();
+    std::iter::once(overrides_record(applied.config.override_rows()))
+        .chain(applied.fact_sections.iter().map(|section| {
+            in_effect.parameter_section_fact_record(section, 0, OriginModule::Runtime)
+        }))
+        .find_map(|record| {
+            record.validate().err().map(|error| {
+                RuntimeHostError::request(
+                    error.code(),
+                    ConfigHostLocation::ConfigureSettings,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| record.with_refusal_values(outcome))
+            })
+        })
 }
 
 fn overrides_invalid() -> RuntimeHostError {

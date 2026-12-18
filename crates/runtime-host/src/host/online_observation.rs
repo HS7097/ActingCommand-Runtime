@@ -138,7 +138,7 @@ impl HostShared {
             None,
         )?;
         // Admission does not open a capture backend or request an input lease.
-        let prepared = (|| {
+        let (mut prepared, by_frame) = (|| {
             let path = Path::new(input.package_path());
             if !path.is_absolute() {
                 return Err(observation_admission_error(
@@ -175,9 +175,13 @@ impl HostShared {
             // Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display
             // layout rule a run of the instance maps its frames under, settled now as a run's
             // preparation settles it, and nothing recorded (fix round 1: with the safe insets a
-            // run's frames of the instance take under it).
+            // run's frames of the instance take under it; Workflow #522 S5: or, for an instance that
+            // declares a device model, the insets of the frame it captures, below).
             let display = self.lab_display_layout(instance_alias, observer.game())?;
-            Ok(observer.with_display_layout(display.layout, display.safe_insets))
+            Ok((
+                observer.with_display_layout(display.layout, display.safe_insets),
+                display.by_frame,
+            ))
         })()
         .map_err(|error| {
             self.observation_failure(
@@ -228,6 +232,27 @@ impl HostShared {
             links.clone(),
             RecognitionPayloadDraft::requested(EventAction::RecognitionObserve, AuditInput::new()),
         )?;
+        // Workflow #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): an instance that
+        // declares a device model under a rule on the safe area reads the observation under the
+        // insets its declaration gives the observation's frame, by the display and the rotation
+        // its capture recorded, as a run's frame takes them; the declaration's refusal of the frame
+        // refuses the observation with the run's code for it.
+        if by_frame {
+            let insets = self
+                .lab_frame_safe_insets(
+                    resolved.instance_id(),
+                    prepared.display_layout(),
+                    (
+                        completed.observation.width(),
+                        completed.observation.height(),
+                    ),
+                    &completed.producer_geometry,
+                )?
+                .map_err(|refused| {
+                    self.observation_failure(refused, links.clone(), RuntimeReceiptState::Failed)
+                })?;
+            prepared.set_safe_insets(insets);
+        }
         // #411 Lab L5b: the page's candidate layouts that need more frames take their series.
         let mut series = SeriesTransactions {
             host: self,

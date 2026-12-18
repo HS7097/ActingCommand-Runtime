@@ -532,6 +532,51 @@ before on every frame. A `repeated_anchor` anchor's instances and a candidate la
 read at an offset and its pool are compared once, as before. Nothing in a package declares it, and
 a frame of the base's size is judged as before.
 
+### A box's display anchor
+
+Workflow #522 S4b (0.12.170, `package` 49; [display-adapter.md](display-adapter.md), sections 3,
+4 and 8). A recognition target with a box of its own may write `display_anchor`, the anchor the
+game moves that box with on a display of another shape than the base: one of the nine words
+`top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right`
+(across, the `left` words keep to the start, `top`, `center` and `bottom` to the middle, the
+`right` words to the end; down, the `top` words to the start, `left`, `center` and `right` to the
+middle, the `bottom` words to the end). In a task file it stands on an `anchors[]`,
+`verify_templates[]`, `color_probes[]` (either kind) or `ocr_targets[]` entry whose `region` is of
+the mode `rect`, and on such an entry's `color_check` whose region is a rectangle; a colour check
+without one of its own takes its entry's. Each field of a reading or a field list is an OCR target
+of its own and writes its own. The derived recognition pack carries the member as written, on the
+target (a `template`, `color`, `color_digest`, `ocr` or `nn` target whose `region` is four numbers)
+and on its `color_check`; a target without it derives byte for byte as before. A value that is no
+text is `InvalidType`, a word outside the nine `InvalidValue`, and the member beside a `full_frame`
+region, a region relative to a match (`template_relative`, between two templates) or a colour check
+relative to its template `UnconsumedField`, each at the member. Workflow #522 S4c: on a translated
+display the target's `click`, and every input that follows a box found of it (a `target`,
+`target_center` or `offset` click, a `rect_move`), take its anchor too ([display-adapter.md](display-adapter.md),
+section 10, "Found boxes"). A loading copy's target
+(`resources/loading.json`) takes none in this slice (`UnconsumedField`). A target's `click` (a bare
+rectangle), an operation and a control point themselves, a check, a value test, a candidate layout
+and a scan keep their members, so the name there is `UnknownField` as before. A package that writes
+the member needs `package` 49 ([component-interfaces.md](component-interfaces.md)); one that does
+not keeps its revision.
+
+Workflow #522 S4d (`package` 51; [display-adapter.md](display-adapter.md), sections 10 and 11): an
+input with a box or a point of its own may name its anchor too. A click of the kinds `point`,
+`rect`, `specific_rect`, `long_press`, `long_tap`, `drag` and
+`single_touch_drag_with_vertical_brake_v1` writes `display_anchor` in the click itself, one word for
+the whole click (its point, its box, a drag's two ends, a vertical-brake drag's press and corner);
+so may a navigation edge's, a page operation's and a control point's `click` of the kinds `point`,
+`rect`, `specific_rect`, `long_press`, `long_tap` and `drag` (the operations a source's task file
+declares carry it into the navigation they derive). A recognition target with a `click` names that
+click's own anchor beside it, `click_display_anchor` (in a task file an `ocr_targets[]` entry; in a
+recognition pack a `color`, `ocr` or `nn` target), since its `display_anchor` names the anchor of
+its `region`; a click without it takes the target's, and a target without either is placed as
+before. A word outside the nine is `InvalidValue` and a value that is no text `InvalidType`; the
+member on a click that follows a found box (`target`, `target_center`, `offset`, or a click a
+`rect_move` turns into an offset), on a path drag, on a navigation click of a segmented drag, on one
+end of a navigation drag, and `click_display_anchor` beside no `click`, are `UnconsumedField`, each
+at the member. A package that writes either needs `package` 51; one that does not keeps its
+revision.
+
 ### Pack schema `0.7` declarations
 
 Task schemas `0.6` through `0.9` accept the following declarations without a schema change.

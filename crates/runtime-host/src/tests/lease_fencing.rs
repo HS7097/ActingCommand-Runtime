@@ -23,6 +23,7 @@ fn different_instances_acquire_and_execute_independently() {
                 frame: None,
                 token: token.clone(),
                 action: InputAction::Reset,
+                named_application_id: None,
             });
             assert_eq!(client.send(&input).state(), RuntimeReceiptState::Completed);
             let release = client.request(RuntimeOperation::ReleaseLease { token });
@@ -271,6 +272,7 @@ fn every_fencing_field_is_checked_before_backend_use() {
         frame: None,
         token: token.clone(),
         action: InputAction::Tap { x: 10, y: 20 },
+        named_application_id: None,
     });
     let receipt = intruder.send(&cross_connection);
     assert_eq!(receipt.state(), RuntimeReceiptState::Denied);

@@ -195,6 +195,11 @@ mod gate_480_pg2c;
 // by hand (PG-2c's leftover test).
 #[cfg(test)]
 mod gate_480_pg2d;
+// Test-only: PAUSE-EXPIRY fix rounds 1 and 2, which of the holds borrows a pause with a deadline
+// (`down`, a deploy of a build that reads deadlines, an instance add) and which is refused by one
+// (the pause step, a deploy of an older build, a placement, an instance remove).
+#[cfg(test)]
+mod gate_pause_expiry;
 // Test-only: #480 PG-2e, `runtime-client` `min` 12 ([12, 13] with revision 13): the update from
 // 0.12.74 and the way back to 0.12.74 and 0.12.73 pass, a build whose tools end at 11 is refused
 // (register §1.485). FGBG-1: `min` 18 ([18, 25]), the update from the build before and the way
@@ -288,6 +293,21 @@ mod gate_install_busy;
 // root's Runtime declares `runtime-client` 27, so that a stop passes a store over one frame.
 #[cfg(test)]
 mod gate_fact_prefix;
+// Test-only: Workflow #515 START-ROLLBACK, a `config_replace` with a hold whose new file does not
+// start returns to the file it replaced by itself, and `release-hold` after an undo hands back the
+// hold's global pause and each instance pause.
+#[cfg(test)]
+mod gate_515_start_rollback;
+// Test-only: Workflow #515 CONFIG-PREFLIGHT, `config replace` and `config restore` hand the running
+// Runtime's instructions to check-config in their hold, and a configuration a start could not
+// record over them is refused before the close, its hold handed back.
+#[cfg(test)]
+mod gate_515_preflight;
+// Test-only: Workflow #515 CATALOG-PREFLIGHT, a file whose composition check-config reports refused
+// as a whole is refused before the hold of a running Runtime, and the post-start check `pauses` does
+// not expect the pause of an instance the file removed.
+#[cfg(test)]
+mod gate_515_catalog_preflight;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

@@ -172,7 +172,11 @@ The target of [Ledger observer](ledger-observer.md) for this store (LEDG §3.1�
 **Capacity of `config.parameters`.** The one-revision v0.12.0 configuration adds about 170 keys;
 the row budget is booked in [the v0.12.0 register](v012-register.md#51-capacity-of-configparameters).
 Since Workflow #387 D1b the rows are one `config.parameters.<section>` fact per section, each
-at most 256 rows ([runtime-config.md](runtime-config.md)).
+at most 256 rows ([runtime-config.md](runtime-config.md)). Since Workflow #515 INSTANCE-FACTS
+(`runtime-client` 29) the per-instance rows are one fact per instance,
+`config.parameters.instance.<instance id>` (`config_parameter_fact_section`), so their number
+does not grow with the instances; a record list past 256 rows is refused naming its `fact_key` and
+its rows (`count` against `limit_count`).
 
 ## Startup replay
 
@@ -457,7 +461,10 @@ the backend self-check facts (source `device-proxy` or `capture`).
   instance scope, a bound handset only, source `runtime`, each with the lifetime
   `device_state.fact_ttl_ms`: what the device-state sampling read while the
   link is `device`. `device.screen` is `awake`, `asleep`, `dozing` or
-  `dreaming`; `device.keyguard` is `none`, `insecure` or `secure`;
+  `dreaming`; `device.keyguard` is `none`, `insecure` or `secure`; both are
+  `by_convention` for a handset whose touch backend in effect is `acipb`, whose
+  power and keyguard are never read (Workflow #515 ACIPB-WIRE,
+  [device-binding.md](device-binding.md), "The ACIPB backends");
   `device.battery` is one `record_list` row (`level` 0-100, `plugged`
   `unplugged`/`ac`/`usb`/`wireless`/`dock`, `status`
   `unknown`/`charging`/`discharging`/`not_charging`/`full`,
@@ -627,7 +634,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
     ignored override is never silent (`contracts/actingd-check-config.md`,
     "Environment overrides").
   - `config.parameters.<section>` rows (the section is the key's first
-    segment, `top_level` for a key without a dot): `key` (string), `value`
+    segment, `top_level` for a key without a dot; since Workflow #515
+    INSTANCE-FACTS a per-instance key `instance.<instance id>.<member>` is a
+    row of its instance's own `config.parameters.instance.<instance id>`, the
+    row itself as before, and the bound of 256 parameters holds per fact):
+    `key` (string, the whole key), `value`
     (the effective scalar: `string`, `integer`, `boolean` or `duration_ms`),
     `source` (`explicit` for a value set in the configuration file, `default`
     for a library default, `instruction` for a value a `ConfigureSettings`
@@ -688,9 +699,10 @@ the backend self-check facts (source `device-proxy` or `capture`).
 - `host.scheduling_pause` (Workflow #361 B1) — runtime scope, `record_list`,
   no lifetime: the operator's held scheduling pauses, one row per pause
   (`scope`, `instance_alias`, `pause_reason`, `since_unix_ms`,
-  `set_in_owner_epoch`, `restored_from_owner_epoch`), recorded before every
-  pause or resume changes the gate and again by the start that restores them
-  (`contracts/scheduling-pause.md`, "Persistence, no expiry").
+  `set_in_owner_epoch`, `restored_from_owner_epoch`; PAUSE-EXPIRY: and
+  `expires_at_unix_ms` on the row of an instance pause that has a deadline),
+  recorded before every pause or resume changes the gate and again by the start
+  that restores them (`contracts/scheduling-pause.md`, "Persistence and expiry").
 - `host.contained_settlement` (#411 A65, 0.12.12) — runtime scope, `integer`,
   no lifetime: the ledger sequence of the start event (`runtime.started` or
   `runtime.takeover`) of the last start that completed the settlement of

@@ -2071,6 +2071,25 @@ actingcommand_contract::outcome_codes! {
         /// lift it.
         InputIosPressUnsettled => "input_ios_press_unsettled": error / environment_fault,
         // ---- Workflow #479 IOS-RUN: end
+        // ---- Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB
+        // backends"): begin. Inputs an Android handset's ACIPB touch refuses before anything is
+        // sent, with no ladder class.
+        /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch
+        /// is ACIPB names no frame the Runtime committed: its touch presses only on the screen
+        /// such a frame shows. Denied at the input's admission, before its foreground gate and
+        /// its intent; nothing is sent. The session's own check, when the input got past the
+        /// admission, refuses it the same way before anything is pressed (value `acipb_problem`
+        /// `frame_missing`), its record saying its effect not performed.
+        InputAcipbFrameRequired => "input_acipb_frame_required": error / none,
+        /// Error. An input a handset whose touch is ACIPB does not perform, its one cause the
+        /// required value `acipb_problem`: a point outside the frame it rests on
+        /// (`point_outside`), a plan whose longest gap between two frames is not under the idle
+        /// time of its touch's open less one second (`plan_unusable`), a key other than the back
+        /// key (`key_unsupported`) or a text (`text_unsupported`). Denied at the input's
+        /// admission, before its intent; one the session meets after the admission is refused
+        /// the same way before anything is pressed, its record saying its effect not performed.
+        InputAcipbUnsupported => "input_acipb_unsupported": error / none,
+        // ---- Workflow #515 ACIPB-WIRE fix round 1: end
         // ---- Workflow #463 S3-8 (`contracts/runtime-interface.md`, "The variable values of a
         // contained run"): begin. Each refuses a direct run in its preparation, before any record,
         // claim or lease (keys `package_id` the run's package, `variable_name` the value's name).
@@ -2174,6 +2193,28 @@ actingcommand_contract::outcome_codes! {
         /// does.
         SchedulingResumeReconnectDeferred => "scheduling_resume_reconnect_deferred": info / none,
         // ---- RESUME-DEFER: end
+        // ---- PAUSE-EXPIRY (`contracts/scheduling-pause.md`, "Persistence and expiry"): begin
+        /// Info (since 0.12.169). The Runtime lifted a tool's instance hold at the deadline its
+        /// request gave it (keys `pause_reason` the hold's reason, `due_at_unix_ms` its deadline,
+        /// `pause_stage` the stage it had reached; `alias` on a start's line): one
+        /// `device_state_observed` record under the pause's links (else the instance's fresh system
+        /// links), the cause a hold's request still running its stages answers, and a start's daemon
+        /// line for a persisted pause whose deadline had come, which it does not restore. A pause
+        /// lifted in stage `released` is reconnected as a resume reconnects it.
+        SchedulingPauseExpired => "scheduling_pause_expired": info / none,
+        /// Info (since 0.12.169). A person's pause displaced the tool's instance hold that had a
+        /// deadline (keys `pause_reason` the displaced hold's reason, `due_at_unix_ms` its
+        /// deadline, `pause_stage` the stage it had reached): one `device_state_observed` record
+        /// under the displaced hold's links, and the cause the displaced hold's request answers
+        /// when it still ran its stages. Fix round 1: never the displacing request's cause, which
+        /// answers as a person's pause on a free instance does.
+        SchedulingPauseDisplaced => "scheduling_pause_displaced": info / none,
+        /// Error (since 0.12.169, fix round 2). A tool's instance hold whose stages found their
+        /// pause no longer held at its revision, with no note of how it ended (key `pause_stage`
+        /// the stage they had reached): another path ended it. That request alone fails (receipt
+        /// `Failed`, `runtime_unavailable`) and lifts nothing; the Runtime goes on.
+        SchedulingPauseEndedUnnoted => "scheduling_pause_ended_unnoted": error / none,
+        // ---- PAUSE-EXPIRY: end
         // ---- Workflow #501 S4 (`contracts/linear-steps.md`, "External steps"): begin
         /// Error. The process tree of an external step could not be confirmed empty once the
         /// Runtime ended it (keys `pack_operation_id`, `external_runner`; fix round 1: `count`
@@ -2699,6 +2740,9 @@ actingcommand_contract::outcome_locations! {
         ReadFactSource => "read_fact_source",
         ReadFactTombstone => "read_fact_tombstone",
         ReadFailureIdentityRows => "read_failure_identity_rows",
+        // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's device
+        // now.
+        ReadForegroundView => "read_foreground_view",
         ReadGatedPolicyInstance => "read_gated_policy_instance",
         ReadGovernanceConnection => "read_governance_connection",
         ReadHostKey => "read_host_key",
@@ -3204,6 +3248,12 @@ actingcommand_contract::outcome_locations! {
         QueueDeferredResumeReconnect => "queue_deferred_resume_reconnect",
         RunDeferredResumeReconnect => "run_deferred_resume_reconnect",
         ReadDeferredResumeReconnect => "read_deferred_resume_reconnect",
+        // PAUSE-EXPIRY: the lease sweep's step that lifts the instance pauses whose deadline has
+        // come (the read of the due ones, a lift without a reconnect, the queueing of a claim of
+        // the Runtime's own, a failure's rest), and that claim's run on the device's worker (the
+        // lift under the persist gate and the reconnect on its key).
+        ExpireSchedulingPauses => "expire_scheduling_pauses",
+        RunSchedulingPauseExpiry => "run_scheduling_pause_expiry",
     }
 }
 
@@ -3282,6 +3332,9 @@ pub(crate) mod test_spellings {
             // #480 PG-2c fix round 1: a check of a pause's hand-back made to fail as a failure of
             // the Runtime that is not fatal and concerns only the operation does.
             PauseCheckFailedForTest => "pause_check_failed_for_test": error / none,
+            // PAUSE-EXPIRY: a lift of a pause at its deadline made to fail as a failure of the
+            // Runtime that is not fatal does.
+            PauseExpiryFailedForTest => "pause_expiry_failed_for_test": error / none,
             PolicyOutcomeProjectionInjectedFailure => "policy_outcome_projection_injected_failure": error / none,
             PolicyOutcomeTransitionTestHookAlreadyInstalled => "policy_outcome_transition_test_hook_already_installed": error / none,
             QueueOperationTestHookAlreadyInstalled => "queue_operation_test_hook_already_installed": error / none,
@@ -3732,9 +3785,10 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_codes! {
     /// The host's codes of a handset's device state (Workflow #398 RD-5b, model-398 v1.1 §7,
     /// §10.1): the holds its sampling or its start gate finds, their lifting, the wake key, and
-    /// the sampling itself. The three screen-check codes (`device_wake_failed`,
-    /// `device_keyguard_dismiss_failed`, `device_locked`) and `device_state_unreadable` are the
-    /// device layer's (`actingcommand_device::DeviceStateCode`, RD-5a).
+    /// the sampling itself. The screen-check codes (`device_wake_failed`,
+    /// `device_keyguard_dismiss_failed`, `device_locked`, and since Workflow #515 NO-WAKE
+    /// `device_asleep`) and `device_state_unreadable` are the device layer's
+    /// (`actingcommand_device::DeviceStateCode`, RD-5a).
     pub(crate) enum DeviceStateHostCode {
         /// Warning. The handset's thermal status reached `device_state.thermal_hold_at`: it is
         /// unavailable (`device_state:thermal`) until the status falls below
@@ -3775,6 +3829,9 @@ actingcommand_contract::outcome_vocabulary! {
         BatteryLow => "battery_low",
         /// Another application was in the foreground at a run's start (`device_in_use`).
         InUse => "in_use",
+        /// Workflow #515 NO-WAKE: the screen was not awake under `device_state.screen_asleep`
+        /// `wait` (`device_asleep`).
+        Asleep => "asleep",
     }
 }
 
@@ -3989,6 +4046,26 @@ actingcommand_contract::outcome_locations! {
     }
 }
 // ---- STORE-FG-2: end ----
+
+// ---- Workflow #515 NAMED-TAP (contracts/application-lifecycle.md, "The foreground gate"): begin
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of a client's plain tap that names the package of the window it is for
+    /// (Workflow #515 NAMED-TAP). No existing code says either cause; a named window that does not
+    /// hold the focus is the existing `application_not_foreground`, a focus read that fails the
+    /// existing `application_foreground_unknown`.
+    pub(crate) enum NamedTapCode {
+        /// Error. The instance is no Android handset (any other instance: an emulator, an iOS
+        /// handset, a fixture): the tap is refused at its admission, before anything of the
+        /// device is read and nothing sent (`operation` `require_foreground_application`). Keys
+        /// `alias`, `application_id` (the named package).
+        NotAndroidHandset => "application_named_tap_not_android_handset": error / none,
+        /// Error. `named_tap.allowed_application_ids` does not list the named package: the tap is
+        /// refused before the foreground is read, nothing sent (`operation`
+        /// `require_foreground_application`). Keys `alias`, `application_id` (the named package).
+        NotAllowed => "application_named_tap_not_allowed": error / none,
+    }
+}
+// ---- Workflow #515 NAMED-TAP: end ----
 
 // ---- ACT-1, ACT-2 (Workflow #407, register §1.250): begin ----
 actingcommand_contract::outcome_codes! {

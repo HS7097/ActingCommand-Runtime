@@ -37,7 +37,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "No candidate projection: a feature's target could not be evaluated or measured; the recognition error travels as the cause.",
+      "description": "No candidate projection: a feature's target could not be evaluated or measured; the recognition error travels as the cause. SCAN-MEASURED (since 0.12.169): a target whose evaluation its sample deadline refused before it started is no feature failure of a select step's run, which reports it as candidate_sample_deadline_exceeded or candidate_sample_budget_insufficient.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

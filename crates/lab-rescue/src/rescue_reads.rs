@@ -59,6 +59,9 @@ pub static READ_HERE: [Reads; 24] = [
             "device_group",
             "device_key",
             "key_salt_env",
+            // Workflow #515 T3: an Android handset's two optional members.
+            "android_user_id",
+            "launch_component",
         ],
     ),
     // Workflow #479 INST-H: what device drives an instance: a handset's form or an emulator's.

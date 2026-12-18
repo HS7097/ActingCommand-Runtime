@@ -151,14 +151,17 @@ pub(crate) const READ_LIST_ROWS: [&str; 32] = [
 ];
 
 /// The table-driven rows: the row's declared words are what reaches the code. The CLI module
-/// serves `run start`, `run stop`, `reset` and `drill` itself (`core_ops`); `user-config` and
-/// `user-config set` reach actinglab's own `user-config get|set` as the row's declared positionals
-/// only (`engine::Line::Declared`). Slice B1 ties the names their code reads to their rows.
-pub(crate) const TABLE_DRIVEN_ROWS: [&str; 6] = [
+/// serves `run start`, `run stop`, `reset`, `drill` and (#517 TAKEOVER) `takeover` and `handback`
+/// itself (`core_ops`); `user-config` and `user-config set` reach actinglab's own `user-config
+/// get|set` as the row's declared positionals only (`engine::Line::Declared`). Slice B1 ties the
+/// names their code reads to their rows.
+pub(crate) const TABLE_DRIVEN_ROWS: [&str; 8] = [
     "run start",
     "run stop",
     "reset",
     "drill",
+    "takeover",
+    "handback",
     "user-config",
     "user-config set",
 ];
@@ -288,9 +291,10 @@ fn from_lists(
 pub(crate) fn accepted(row: &str) -> Option<Accepted> {
     let none = Positionals::exactly(0);
     Some(match row {
-        // #463 S1-1: `--record` a switch, `--after-ms` an option.
+        // #463 S1-1: `--record` a switch, `--after-ms` an option. Workflow #515 NAMED-TAP:
+        // `--named-application-id` an option of `tap` alone.
         "tap" => from_lists(
-            device_commands::DIRECT_TOUCH_FLAGS,
+            device_commands::TAP_FLAGS,
             &device_commands::DIRECT_TOUCH_SWITCHES,
             Positionals::exactly(2),
         ),

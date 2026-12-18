@@ -404,6 +404,23 @@ equal to the limit is admitted. In a pack with target consensus a list reading's
 with its scan's `max_ms` too, since every capture of its scan samples its page. Before 0.12.57
 only the sum was compared, so a layout without consensus passed admission whatever its need
 and its step failed at every run with `candidate_sample_budget_insufficient`.
+SCAN-MEASURED (since 0.12.169): admission keeps the declared need, and so does every
+run check of a single-frame select, its confirmation and a list reading. A select over a scan
+checks the first viewport it reads against the declared need too; each later viewport it reads
+(coverage, rewind, return and the confirmation frame alike) is checked against the smaller of
+the declared need and the longest projection the scan has measured on the budget clock (from
+before its first check to after its recognition) times `execution.scan.measured_margin_milli`
+thousandths ([runtime-config.md](runtime-config.md), "A scan's need from what it measured"), both
+before a layout with consensus takes its frames and before the recognition; a refusal by the
+measured need carries `required_measured`. A runtime that hands no margin checks every viewport
+against the declared need. The step's deadline does not move. Each recognition of a projection
+still checks its own limit against the sample deadline before it starts (in the recognition
+pack); its refusal is `candidate_sample_deadline_exceeded` when the deadline had passed and
+otherwise `candidate_sample_budget_insufficient`, `required_ms` that recognition's limit (or, for
+a recognition over several frames, the sum of the limits of the frames it still had to read) and
+`remaining_ms` what is left, never `candidate_feature_failed`. So a layout whose names one shared
+text read serves (Workflow #396 REC-8) gains nothing from the measured need: its declared need is
+then that read's own limit, which the read still checks against what is left (a known limit).
 Page references include all predicate roles and composite members; sampled target cache reuse
 is counted once per context, while ordinary provider references retain their actual call count.
 Capture, local computation and ledger costs use the same absolute deadline without a separate

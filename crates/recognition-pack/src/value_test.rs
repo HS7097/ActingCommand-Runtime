@@ -29,7 +29,7 @@ use actingcommand_contract::{
     ValueTestProblem,
 };
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The largest constant and `add` magnitude: 2^53 - 1, exact in every JSON consumer.
 const VALUE_TEST_MAX_EXACT: u64 = (1 << 53) - 1;
@@ -407,13 +407,16 @@ impl RecognitionEvaluator {
         for (index, scene) in scenes.iter().enumerate() {
             let remaining_provider_ms =
                 frame_provider_ms.saturating_mul(u64::try_from(frames - index).unwrap_or(u64::MAX));
-            if context.sample_deadline.is_some_and(|deadline| {
-                Instant::now() >= deadline
-                    || Duration::from_millis(remaining_provider_ms)
-                        > deadline.saturating_duration_since(Instant::now())
+            if let Some(refusal) = context.sample_deadline.and_then(|deadline| {
+                SampleTimeRefusal::passed_or_short_of(
+                    deadline,
+                    Instant::now(),
+                    remaining_provider_ms,
+                )
             }) {
-                return Err(RecognitionPackError::fatal(
+                return Err(RecognitionPackError::refused_in_time(
                     "recognition sample budget insufficient before backend evaluation",
+                    refusal,
                 ));
             }
             let started = Instant::now();
@@ -638,22 +641,26 @@ impl RecognitionEvaluator {
 
     /// Whether a page recognition evaluates `target_id` lazily (Workflow #396 REC-6): a locate
     /// OCR target, a value test, or a check with one of them as member. Every other target is
-    /// evaluated first.
+    /// evaluated first. Workflow #522 S4b: judged by the targets as declared, so a target a placed
+    /// copy leaves unread (its declared anchor's box does not fit the scene) keeps its place in a
+    /// page recognition's order.
     pub fn evaluates_lazily(&self, target_id: &str) -> bool {
         let lazy = |id: &str| {
             matches!(
-                self.target(id),
-                Ok(RecognitionTarget::ValueTest(_)
-                    | RecognitionTarget::Ocr(OcrTarget {
-                        locate: Some(_),
-                        ..
-                    }))
+                self.declared_target(id),
+                Some(
+                    RecognitionTarget::ValueTest(_)
+                        | RecognitionTarget::Ocr(OcrTarget {
+                            locate: Some(_),
+                            ..
+                        })
+                )
             )
         };
         lazy(target_id)
             || matches!(
-                self.target(target_id),
-                Ok(RecognitionTarget::Composite(composite))
+                self.declared_target(target_id),
+                Some(RecognitionTarget::Composite(composite))
                     if composite.members.iter().any(|member| lazy(member))
             )
     }

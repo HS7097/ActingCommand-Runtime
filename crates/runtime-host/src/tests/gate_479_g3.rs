@@ -432,6 +432,7 @@ fn g3_h2_a_member_behind_stops_the_others_then_starts_and_only_then_takes_input(
             token: token.clone(),
             action: InputAction::Tap { x: 1, y: 0 },
             frame: Some(frame),
+            named_application_id: None,
         },
         4921,
     );

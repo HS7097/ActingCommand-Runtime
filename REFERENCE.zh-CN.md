@@ -197,7 +197,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 
 模拟器集成面向 MuMu：Nemu IPC 截图与输入，MuMuManager 实例发现与启停（Lab 的 `status`、`emu start`、`emu stop`、`emu restart` 与 `discover`）；显式配置的实例也可以按 ADB 主机与端口寻址。启动时实例发现不可用会有限次重试（`startup_discovery`）；实例配置了 `start_emulator`（默认关）时，Runtime 启动时会自己开启它的模拟器，暂停中的实例除外。采集后端按名称存在：`fixture_simulation`、`adb_screencap`、`adb_screencap_encode`、`adb_screencap_raw_gzip`、`droidcast_raw`、`nemu_ipc`、`scrcpy`，可选值为 `auto`、`auto-fastest`、`adb`、`droidcast_raw`、`nemu_ipc`、`scrcpy`。输入后端为 `nemu_ipc`、`maatouch`、`minitouch`、`adb_shell_input`，可选值为 `auto`、`auto-fastest`、`nemu_ipc`、`maatouch`、`minitouch`、`adb_shell_input`。Nemu IPC 采集与输入后端都在 crate 内实现，采集后端带独立工作线程。厂商 stdio 以有界、显式关闭的会话捕获，并报告资源静默状态。在安装根里，除非实例写了别的 `adb_path`，ADB 用自带的 adb 37.0.1。
 
-实例也可以是一台 USB 连接的安卓真机（`"device": {"kind": "handset"}`）。它按 adb 序列号用 Lab 的 `devices`、`devices bind` 与 `devices unbind` 绑定（MCP `ac_devices`、`ac_devices_bind`、`ac_devices_unbind`）；序列号只存在状态根的私有绑定文件里，记录、日志与账本里只出现指纹和标签。真机的截图只能选 `adb` 或 `scrcpy`，输入只能选 `adb_shell_input`、`maatouch` 或 `minitouch`；`scrcpy` 从不自动选用，模拟器上选它会被拒（`contracts/device-binding.md`）。
+实例也可以是一台 USB 连接的安卓真机（`"device": {"kind": "handset"}`）。它按 adb 序列号用 Lab 的 `devices`、`devices bind` 与 `devices unbind` 绑定（MCP `ac_devices`、`ac_devices_bind`、`ac_devices_unbind`）；序列号只存在状态根的私有绑定文件里，记录、日志与账本里只出现指纹和标签。真机的截图只能选 `adb` 或 `scrcpy`，输入只能选 `adb_shell_input`、`maatouch` 或 `minitouch`；`scrcpy` 从不自动选用；自 v0.12.170 起模拟器也可以显式选它，触控后端用 `nemu_ipc` 以外的那几种（`contracts/device-binding.md`）。
 
 在框里点击时，落点按以框中心为均值的正态分布抽取（σ 是框宽、高的 25%），并从四个候选点里取这台实例在这个框上还没用过的一个，都用过就取最久以前用的那个（`touch` 节）。包可以在框内声明多拐弯的路径拖动（`single_touch_path_drag_v1`）：一次按下、按顺序经过各拐点、一次抬起，由 `nemu_ipc`、`maatouch`、`minitouch` 执行，`adb_shell_input` 从 Android SDK 23 起也能执行；做不到的后端直接拒绝，绝不退成直线滑动。
 

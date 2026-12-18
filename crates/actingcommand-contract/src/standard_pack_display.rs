@@ -93,6 +93,71 @@ pub struct DisplayLayoutCorrection {
     pub radius_px: u32,
 }
 
+/// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor";
+/// `contracts/display-adapter.md` section 3): the member a package writes beside a box of its own
+/// to name the anchor the game moves that box with on a display of another shape than the base.
+pub const DISPLAY_ANCHOR_MEMBER: &str = "display_anchor";
+
+/// Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): the member a
+/// recognition target writes beside its `click`, a bare rectangle, to name the anchor that click
+/// moves with when it is not the anchor of the target's own box (`display_anchor`, beside its
+/// `region`); without it the click takes the target's anchor.
+pub const CLICK_DISPLAY_ANCHOR_MEMBER: &str = "click_display_anchor";
+
+/// Workflow #522 S4b: the nine words of `display_anchor`, each a pair of zones. Across, `top_left`,
+/// `left` and `bottom_left` keep to the start, `top`, `center` and `bottom` to the middle,
+/// `top_right`, `right` and `bottom_right` to the end; down, the `top` words keep to the start,
+/// `left`, `center` and `right` to the middle, the `bottom` words to the end. The display
+/// adapter's `Anchor` names the same nine pairs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayAnchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl DisplayAnchor {
+    /// The nine anchors, row by row.
+    pub const ALL: [Self; 9] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+    ];
+
+    /// The word a package writes for the anchor.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top_left",
+            Self::Top => "top",
+            Self::TopRight => "top_right",
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+            Self::BottomLeft => "bottom_left",
+            Self::Bottom => "bottom",
+            Self::BottomRight => "bottom_right",
+        }
+    }
+
+    /// The anchor `word` names; `None` for any other text.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|anchor| anchor.word() == word)
+    }
+}
+
 /// `display-layout.json`'s bytes, decoded and checked on their own (model 392 §4.1): JSON of the
 /// file's shape and version with every member and no other (`malformed` at the first member that
 /// is unknown, missing or not of its type, empty for the whole document), `game` the game

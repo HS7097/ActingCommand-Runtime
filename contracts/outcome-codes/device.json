@@ -732,6 +732,7 @@
       "layer": "device",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -741,7 +742,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "#398 R1 RD-3i: a stream capture backend received no frame encoded after the capture floor (the completion of the last input, or the frame delivered last) within its fresh wait; the step makes no input.",
+      "description": "#398 R1 RD-3i: a stream capture backend received no frame encoded after the capture floor (the completion of the last input, or the frame delivered last) within its fresh wait; the step makes no input. Workflow #515 ACIPB-WIRE: also an input of a handset whose touch is ACIPB whose bound screen's width, height or rotation is not the frame's the input rests on, or whose binding no longer held at the press (its layout, its touch device or its generation changed; acipb_problem frame_stale, layout_changed): the frame is no longer the screen, nothing was pressed, and the run ends there (a scheduled rerun starts over on a new frame).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -828,6 +829,28 @@
       "description": "A keyguard waits for a person on the handset: it asks for a credential (PIN, pattern, password or biometric), or it asks for none and device_state.keyguard_insecure is wait. The code covers \"locked, and a person is needed\", whether because of a secure lock or the wait policy. Nothing is sent; the Runtime never enters a credential. Its ladder class is planned_stop (#469 D4a, since 0.12.62), as device_thermal_hold, device_battery_low and device_in_use are: the run stops on purpose, so the errors view's run-recovery grouping counts its record as no failure. A ladder rung whose entry it holds is skipped device_not_ready as theirs is (under recovery_ladder.rules.entry_unavailable skip, the default), and no default trigger item matches it.",
       "common_causes": "The phone locked itself after its screen timeout.",
       "handling": "Unlock the phone."
+    },
+    "device_asleep": {
+      "category": "warning",
+      "ladder_class": "planned_stop",
+      "owner": "device",
+      "layer": "device",
+      "uncertain": false,
+      "values": {
+        "device_label": "required",
+        "acipb_problem": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.170",
+      "description": "Workflow #515 NO-WAKE: the handset's screen was not awake (asleep, dozing or dreaming) and device_state.screen_asleep is wait, its default. Nothing is sent: no wake key, and the Runtime never presses the power key. At a run's start the run does not start; before an input of a run, when the latest reading of the screen (the start gate's, or a later sample's, at most device_state.fact_ttl_ms old) found it not awake, the run ends there and sends nothing more, no command reaching the handset. The handset is unavailable under device_state:asleep until a sample reads its screen awake. Its ladder class is planned_stop, as device_locked's: the run stops on purpose, a ladder rung whose entry it holds is skipped device_not_ready, and no default trigger item matches it. Workflow #515 ACIPB-WIRE: also the open or the input of a handset whose touch is ACIPB when the session's hello says input is not available (acipb_problem input_unavailable): nothing is sent, nothing wakes the phone, a person wakes it.",
+      "common_causes": "The phone went to sleep: its own screen timeout, or a person pressed its power key.",
+      "handling": "Wake the phone by hand; the next sample that reads it awake makes it available again. To have the Runtime wake it instead, set device_state.screen_asleep to wake."
     },
     "vendor_stdio_redirect_busy": {
       "category": "error",
@@ -1068,6 +1091,22 @@
       "since": "0.12.0",
       "description": "Device stage: the adb shell input backend resolving the display rotation at connect."
     },
+    "adb_launch_activity_resolve": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.170",
+      "description": "Device stage: an Android handset's launch read no launcher activity of the instance's package under its Android user (cmd package resolve-activity answered none of the package: not installed for that user, no launcher activity, or a chooser between several); nothing was started (Workflow #515 T3)."
+    },
+    "adb_launch_activity_start": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.170",
+      "description": "Device stage: an Android handset's am start of the launcher activity under the instance's Android user printed an Error: line, whatever its exit status (Workflow #515 T3)."
+    },
     "capture_frame_layout": {
       "owner": "device",
       "layer": "device",
@@ -1178,7 +1217,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: configuring or reading a scrcpy socket."
+      "description": "Device stage: configuring, reading or writing a scrcpy socket."
     },
     "capture_scrcpy_stream_decode": {
       "owner": "device",
@@ -1226,7 +1265,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: starting the scrcpy stream reader."
+      "description": "Device stage: starting the scrcpy stream reader or the reader of its control channel."
     },
     "capture_scrcpy_stream_state": {
       "owner": "device",

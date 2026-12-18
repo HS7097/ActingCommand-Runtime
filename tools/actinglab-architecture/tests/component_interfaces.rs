@@ -133,7 +133,20 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `display_layout.scale.by`; revisions 5 to 48 are still read, so [5, 49]. The frame cleaner's
 ///   reclamation of the diagnostic JSON objects of ended runs (the release after 0.12.167) raises
 ///   it to 50: the top-level member `frame_retention_diagnostic_max_age_days`; revisions 5 to 49
-///   are still read, so [5, 50].
+///   are still read, so [5, 50]. SCAN-MEASURED and Workflow #501 P2 raise it to 51, sharing the
+///   revision: the member `scan` (`measured_margin_milli`) of the `execution` section, and an
+///   external runner's `device_access` `proxy` and its member `capture_interval_ms`; revisions 5
+///   to 50 are still read, so [5, 51]. #402 SCRCPY-EMU (0.12.170) raises it to 52: an emulator
+///   entry's `capture_backend` `scrcpy`, which an earlier Runtime refuses; revisions 5 to 51 are
+///   still read, so [5, 52]. Workflow #515 NO-WAKE raises it to 53: the member `screen_asleep` of
+///   the `device_state` section; revisions 5 to 52 are still read, so [5, 53]. Workflow #515 T3
+///   raises it to 54: an Android handset's entry members `android_user_id` and
+///   `launch_component`; revisions 5 to 53 are still read, so [5, 54]. Workflow #515 ACIPB-WIRE
+///   raises it to 55: the value `acipb` of an Android handset's `touch_backend` and
+///   `capture_backend`, which an earlier Runtime refuses; revisions 5 to 54 are still read, so
+///   [5, 55]. Workflow #515 NAMED-TAP raises it to 56: the section `named_tap`
+///   (`allowed_application_ids`), which an earlier Runtime refuses; revisions 5 to 55 are still
+///   read, so [5, 56].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -180,7 +193,17 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   then names no `scale_area`; revision-3 to revision-13 ledgers are still read, so [3, 14], one
 ///   way. An OCR region between two templates raises `max` to 15: the optional member `between` of
 ///   an OCR region's evidence and the word `region_too_narrow` of its `unresolved`; revision-3 to
-///   revision-14 ledgers are still read, so [3, 15], one way.
+///   revision-14 ledgers are still read, so [3, 15], one way. Workflow #515 ACIPB-WIRE raises
+///   `max` to 16: a backend open record of the input or the capture `acipb`, a run's geometry
+///   record naming the capture backend `acipb`, the source `acipb_frame_header` and the rotation
+///   source `frame_header`; revision-3 to revision-15 ledgers are still read, so [3, 16], one way.
+///   Workflow #522 S4c raises `max` to 17: the optional member `display_anchor` of an effect
+///   intent's sampling region, written only for an input that follows a recognition target that
+///   declares its anchor, on a translated display; revision-3 to revision-16 ledgers are still
+///   read, so [3, 17], one way. Workflow #515 NAMED-TAP raises `max` to 18: the optional member
+///   `named_application` of an input intent's provenance, written only for a plain tap that names
+///   the package of the window it is for; revision-3 to revision-17 ledgers are still read, so
+///   [3, 18], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -320,7 +343,16 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   without it keeps its revision, so [3, 47]. An OCR region between two templates raises it to
 ///   48: the `mode` `between_templates` of an OCR target's region, which every Runtime before it
 ///   refuses at its declaration gate (`InvalidValue` at `/ocr_targets/<i>/region/mode`); a pack
-///   without it keeps its revision, so [3, 48].
+///   without it keeps its revision, so [3, 48]. Workflow #522 S4b raises it to 49: a box's
+///   `display_anchor` on a recognition target or its colour check, which every Runtime before it
+///   refuses at its declaration gate (`UnknownField` at the member); a pack without it keeps its
+///   revision, so [3, 49]. Workflow #463 SELECT-STAY raises it to 50: a `linear_steps` select step
+///   whose destination is its own page, which every Runtime before it refuses at admission
+///   (`contained_task_linear_invalid`, `reason=to_equals_from`); a pack without it keeps its
+///   revision, so [3, 50]. Workflow #522 S4d raises it to 51: an input's own `display_anchor` on a
+///   click and a recognition target's `click_display_anchor`, which every Runtime before it refuses
+///   at its declaration gate (`UnknownField` at the member); a pack without them keeps its
+///   revision, so [3, 51].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -405,20 +437,34 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   page without it is byte for byte that of 25, its answer too), so [18, 26]. FACT-PREFIX raises
 ///   `max` to 27: the request member `RuntimeFactSnapshot.key_prefixes` with the answer member
 ///   `records_total`, which only a read by key prefixes sends and gets (a read without it is byte
-///   for byte that of 26, its answer too), so [18, 27].
+///   for byte that of 26, its answer too), so [18, 27]. PAUSE-EXPIRY raises `max` to 28: the
+///   request member `PauseScheduling.expires_at_unix_ms`, which only a tool's instance hold with a
+///   deadline sends (a request without it is byte for byte that of 27), and the status member
+///   `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui`, so [18, 28].
+///   Workflow #515 INSTANCE-FACTS raises `max` to 29: each instance's parameter rows are a runtime
+///   fact of their own, `config.parameters.instance.<instance id>`, in place of the one
+///   `config.parameters.instance` (recorded empty at the first start), the rows themselves as they
+///   were; no request or answer shape changes, so `min` stays: [18, 29]. Workflow #515 ACIPB-WIRE
+///   raises `max` to 30: the value `acipb` of `RuntimeCaptureBackend`, which only an observation of
+///   an instance whose capture is `acipb` carries and a reader of 29 or lower refuses; no request
+///   changes, so `min` stays: [18, 30]. Workflow #515 FOCUS-READ raises `max` to 31: the request
+///   kind `ForegroundView` with its result `ForegroundViewed`, which no client of 30 sends; every
+///   earlier request is answered as before, so `min` stays: [18, 31]. Workflow #515 NAMED-TAP
+///   shares revision 31: the optional request member `Input.named_application_id`, which only a
+///   plain tap that names a package sends.
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 50]),
+    ("actingd-config", [5, 56]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 15]),
-    ("package", [3, 48]),
-    ("runtime-client", [18, 27]),
+    ("ledger", [3, 18]),
+    ("package", [3, 51]),
+    ("runtime-client", [18, 31]),
     ("runtime-outcomes", [1, 1]),
 ];
 

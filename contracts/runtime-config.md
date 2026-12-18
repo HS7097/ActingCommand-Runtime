@@ -32,7 +32,7 @@ configuration facts recorded. Workflow #513 B1-3a (since 0.12.137): so does the 
 emulator or fixture instance in no device group removed from the file, once the instance is paused
 at `released` and quiet: its instruction values are dropped as a start of the file drops them
 (`config_override_dropped`), `host.config_overrides` recorded again without them, and the
-instance's rows leave `config.parameters.instance`. Any other change of the file still takes effect
+instance's own `config.parameters.instance.<instance id>` is recorded empty. Any other change of the file still takes effect
 at the next start.
 
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
@@ -98,7 +98,10 @@ at assembly; [device-binding.md](device-binding.md)), present only for an instan
 `device_system` (string `android` or `ios`, from the entry's `device.system`, a handset's member
 only, default `none`, not settable, read once at assembly; [device-binding.md](device-binding.md),
 "An iOS handset"), present only for an entry that names it, so a configuration without it renders
-the rows it rendered before. Workflow #384 D2-S2's row: the per-instance `recognition_package` (string, the location
+the rows it rendered before. Workflow #515 T3 (`actingd-config` revision 54) adds no row: an
+Android handset's entry members `android_user_id` and `launch_component` are read once at assembly
+and reported nowhere ([device-binding.md](device-binding.md), "The application commands of an
+Android handset"). Workflow #384 D2-S2's row: the per-instance `recognition_package` (string, the location
 of the instance's recognition maintenance package, from the entry's `recognition_package.package`
 resolved against the configuration file's directory; a location only, never a digest; default
 `none`, not settable, read once at assembly; [resource-readings.md](resource-readings.md),
@@ -125,6 +128,8 @@ the `execution` section below (default `file`, settable). Workflow #407 PF-1's r
 rows: the `host` section below (string `normal` | `low`, default `file`, not settable: applied
 before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground` section below
 (list, default `file` `[]`, not settable: only the configuration file widens it; since 0.12.29).
+Workflow #515 NAMED-TAP's row: the `named_tap` section below (list, default `file` `[]`, not
+settable; since 0.12.175, `actingd-config` revision 56).
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
 Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
@@ -138,8 +143,9 @@ The diagnostic JSON reclamation's row (`actingd-config` revision 50): the top-le
 each pass start of the frame cleaner; "The `ledger_observer` section" below), reported in
 `config.parameters.top_level` only while a file names it or an instruction sets it.
 #402 HS-1's rows ([v012-register.md](v012-register.md) §1.267; since 0.12.39): the per-instance
-`touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`) and
-`capture_backend` (string `adb`, `droidcast_raw`, `nemu_ipc` or `scrcpy`), the `instances[]`
+`touch_backend` (string `adb_shell_input`, `maatouch`, `minitouch` or `nemu_ipc`; Workflow #515
+ACIPB-WIRE, `actingd-config` 55: also `acipb`) and `capture_backend` (string `adb`,
+`droidcast_raw`, `nemu_ipc` or `scrcpy`; Workflow #515 ACIPB-WIRE: also `acipb`), the `instances[]`
 entry's existing members by the device layer's own names (actingd reports an alias the device
 layer reads, such as touch `adb`, as `adb_shell_input`; `auto` and `auto-fastest` are no value of
 either, and a file that names one is refused as before, `touch_backend_must_be_explicit`,
@@ -846,7 +852,7 @@ later row (a row twice; a `none` with an `allow` of the same need; two `paramete
 capability and parameter with different values); a row whose names the bound packages do not
 declare is not refused here but is a check-config note `policy_remedy_declaration_unusable` and, at use, a stop for a person
 (slices R4 and R7). The section rows are recorded in `config.parameters.scheduling`, the
-per-instance rows in `config.parameters.instance`. The four keys raise `actingd-config` to
+per-instance rows in `config.parameters.instance.<instance id>`. The four keys raise `actingd-config` to
 revision 6 in the release that carries them (once per release, whichever slice of the release
 needs it first): v0.12.3 declares [5, 6]. The chain depth (3) is no key.
 
@@ -1040,6 +1046,7 @@ model-398 §16 item 2).
 | `device_state.wake_settle_ms` | milliseconds `100..=10000` | `1000` | yes |
 | `device_state.keepalive_margin_ms` | milliseconds | `60000` | yes |
 | `device_state.keyguard_insecure` | `dismiss` or `wait` | `dismiss` | yes |
+| `device_state.screen_asleep` | `wait` or `wake` | `wait` | yes |
 | `device_state.battery_min_percent` | integer `0..=100` | `15` | yes |
 | `device_state.thermal_hold_at` | a thermal status (`none`, `light`, `moderate`, `severe`, `critical`, `emergency`, `shutdown`) | `severe` | yes |
 | `device_state.thermal_resume_below` | a thermal status below `thermal_hold_at` | `moderate` | yes |
@@ -1052,6 +1059,15 @@ model-398 §16 item 2).
   screen-off timeout read on the handset less `keepalive_margin_ms`, a dark screen gets one wake
   key and waits `wake_settle_ms`; a keyguard without a credential gets one dismissal under
   `dismiss`, or waits for a person under `wait`.
+- Workflow #515 NO-WAKE (`actingd-config` 53): the wake key above is sent only under
+  `screen_asleep` `wake`. Under `wait`, the default, a screen that is not awake gets nothing: at
+  a run's start the run does not start (`device_asleep`), and the handset holds
+  (`device_state:asleep`) until a sample reads its screen awake; no sample and no start gate reads
+  the two screen-timeout settings. Before an input of a run nothing is sent to the handset: the
+  latest reading the Runtime keeps of the screen (the start gate's, or a later sample's, at most
+  `fact_ttl_ms` old; none or an older one counts as awake) decides, and one that found it not
+  awake ends the run `device_asleep` before the input. Changing the default moved no running
+  instance: no production instance was a bound handset when it changed.
 - On no power source below `battery_min_percent`, at or above `thermal_hold_at`, and (with
   `in_use_gate`) another application in front at a run's start, the handset holds; a thermal hold
   lifts only below `thermal_resume_below`, an in-use hold only at a sample after
@@ -1302,6 +1318,7 @@ keeps its revision.
 | `execution.capture.idle_ceiling_ms` | milliseconds `50..=60000`, the longest pause the back-off reaches unless the declared interval is longer | `5000` | yes |
 | `execution.capture.still_limit_ms` (STILL-1, since 0.12.37) | milliseconds, `0` or `30000..=1800000`: how long a wait may see unchanged frames it does not accept before it ends; `0` is off | `0` | yes |
 | `execution.smoothed_retry.enabled` (Workflow #392 RM-1, since 0.12.141) | boolean, whether a template of a `ccoeff_normed` package that did not reach its bar on a frame the frame gate resampled is compared once more, both sides smoothed ("A second comparison on a resampled frame" below) | `false` | yes |
+| `execution.scan.measured_margin_milli` (SCAN-MEASURED, since 0.12.169) | integer `1000..=5000`, the margin in thousandths by which a select step's scan multiplies the longest projection it has measured to take the need of its later viewports ("A scan's need from what it measured" below) | `1500` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value of another type is
@@ -1457,7 +1474,7 @@ effect: each wake lead is shorter than `idle.min_gap_ms` (`section_check` on the
 an instance whose action in effect is `stop_emulator` is one whose emulator the Runtime starts
 (`instance.<id>.start_emulator` true; `section_check` on `instance.<id>.idle.action`), since its
 wake starts the emulator through that configured start. The rows are those of
-`config.parameters.idle` and, per instance, `config.parameters.instance`. IDLE-2 (since 0.12.54):
+`config.parameters.idle` and, per instance, `config.parameters.instance.<instance id>`. IDLE-2 (since 0.12.54):
 while the action in effect is `auto` (the section's, or an instance's), the whole-section check also
 holds `idle.return_home_min_gap_ms` ≤ `idle.min_gap_ms` ≤ `idle.stop_emulator_min_gap_ms`
 (`section_check` on `return_home_min_gap_ms` when it is above the gap, on
@@ -1466,7 +1483,7 @@ holds `idle.return_home_min_gap_ms` ≤ `idle.min_gap_ms` ≤ `idle.stop_emulato
 which is no error. Both thresholds' defaults are starting values, to be measured on an
 experimental instance; the wake leads' defaults and `idle.action`'s default (`close_app`) do not
 change. `actingd check-config` lists both keys with the others, and `config.parameters.idle` and
-`config.parameters.instance` carry their rows. `actingd-config` revision 28
+`config.parameters.instance.<instance id>` carry their rows. `actingd-config` revision 28
 ([component-interfaces.md](component-interfaces.md)) adds the value and the two keys: a build
 before IDLE-2 refuses a file that names any of them.
 
@@ -2053,7 +2070,7 @@ file that names neither keeps its revision.
 A value of another type is `config_value_invalid` (`wrong_type`); an empty directory or an interval
 outside its range is `out_of_range`, at start, in `check-config` and in `ConfigureSettings`. The
 rows are those of `config.parameters.display_safe_area` and, per instance,
-`config.parameters.instance`. What the declarations hold, which insets a frame takes and how a
+`config.parameters.instance.<instance id>`. What the declarations hold, which insets a frame takes and how a
 broken declaration is refused (`display_map_unresolved` with its `display_problem`) is
 [display-adapter.md](display-adapter.md) section 9.
 
@@ -2151,6 +2168,27 @@ its run starts, and each of its store taps is sent, only while this list names t
   or an entry equal to a configured instance's `application_id` (a game is never its own store),
   `section_check`.
 
+## The `named_tap` section (Workflow #515 NAMED-TAP)
+
+The packages a client's plain tap may name as the one whose window it is for, on an Android handset
+([application-lifecycle.md](application-lifecycle.md), "The foreground gate", "A named tap"). A tap
+that names a package the list does not name is refused `application_named_tap_not_allowed` before
+the foreground is read.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `named_tap.allowed_application_ids` | list of 0 to 16 unique Android package names (the grammar of `store_foreground.allowed_application_ids`) | `[]` (no package) | no (only a person widens it, in the configuration file) |
+
+- **Read at start only**, as `store_foreground.allowed_application_ids`: no instruction changes it
+  (`config_key_not_settable`); `actingd-config` revision 56 adds the section, a file that does not
+  name it keeps its revision. The host reads the list in effect at each named tap; the row is
+  reported in `config.parameters.named_tap`.
+- **Refusal**, each `config_value_invalid` naming the key, at start and in `check-config`: a value
+  that is no list, or an entry that is no string, `wrong_type`; more than 16 entries or an entry
+  that is no Android package name, `out_of_range`; an entry listed twice, or an entry equal to a
+  configured instance's `application_id` (a tap would name its way into that instance's
+  application), `section_check`.
+
 ## The `agent_wake` section (Workflow #432 AGT-1a)
 
 [agent-wake.md](agent-wake.md) is the section's contract: its 19 keys, its ranges and its refusals.
@@ -2176,7 +2214,7 @@ over the file layer and after every instruction over the values in effect:
 
 | Rule | Refusal (`config_value_invalid`, `config_value_problem`) | Key named |
 |---|---|---|
-| each backend is one the instance's kind of device has: an emulator (an entry without `device`, or `device.kind` `emulator`) has every touch backend and every capture backend but `scrcpy` (#402 step 2 decides it); a handset (`instance.<instance id>.device_kind` `handset`) has no `nemu_ipc` and no `droidcast_raw`; a fixture, the instance whose file layer names neither backend, has none | `backend_kind_unsupported` | the backend's key |
+| each backend is one the instance's kind of device has: an emulator (an entry without `device`, or `device.kind` `emulator`) has every touch backend and every capture backend but `acipb`, `scrcpy` included since 0.12.170 (#402 SCRCPY-EMU, `actingd-config` 52; an explicit choice only, as on a handset); a handset (`instance.<instance id>.device_kind` `handset`) has no `nemu_ipc` and no `droidcast_raw`, and `acipb` touch and capture (Workflow #515 ACIPB-WIRE, `actingd-config` 55; an explicit choice only, with no pairing rule; [device-binding.md](device-binding.md), "The ACIPB backends"); a fixture, the instance whose file layer names neither backend, has none | `backend_kind_unsupported` | the backend's key |
 | touch `nemu_ipc` is only beside capture `nemu_ipc` (the other way round is free: Nemu capture beside any touch backend is today's production) | `backend_pair_required` | the touch key |
 
 The kinds' backends are the device layer's (`TouchBackendChoice::allowed_on`,
@@ -2187,6 +2225,15 @@ refuses a file that breaks either rule earlier, with its own codes (`device_conf
 line, and the first one an instruction meets (#402 HS-2, since 0.12.39: both keys are settable).
 Through an instruction a `backend_pair_required` refusal carries the registry's own code,
 `nemu_input_requires_paired_capture`, as its `caused_by`.
+
+The `scrcpy` capture backend's server (Workflow #402 SCRCPY-STILL, since 0.12.170) has its
+control channel open for one message only, the video reset of a capture on a still screen
+([backend-open-observation.md](backend-open-observation.md), "Stream backends and frame
+freshness"): it never sends a touch, key, text, clipboard, rotation or power message, so touch
+stays on the instance's `touch_backend`, and what the device sends on the channel is read and
+dropped. The server is started with `cleanup=true`: once it runs, it deletes the file pushed to
+the device, so no file stays there; every option its clean-up would restore stays off, so the
+clean-up changes nothing else on the device.
 
 ## Switching an instance's backends (#402 HS-2)
 
@@ -2223,7 +2270,7 @@ switch's key opens and self-checks them, reading the emulator status first, as a
 but its failure starts no recovery ladder. (4) Passed: under the settings' gate the changes apply
 again over the configuration in effect (no version is compared: the instance's backend keys change
 only under the switch's claim, and every other key keeps its value), then `host.config_overrides`,
-`config.parameters.instance`, `device.backend_switched`
+`config.parameters.instance.<instance id>`, `device.backend_switched`
 ([backend-open-observation.md](backend-open-observation.md)) and `command.validated` are recorded,
 the values take effect and the receipt is Completed with the new `config_version`. The kept session
 follows the multi-Nemu gate as after every preparation. (5) Failed, or the ledger refused
@@ -2332,7 +2379,7 @@ without a receipt is reported as every Runtime-backed Lab command reports it (`r
 `device_error`). `--dry-run` refuses it (`dry_run_unsupported`) before any connection. No MCP tool
 forwards it. The Lab's instance listing, `session instance list` and
 `session instance registry`, gains the column `runtime_backends`, read from the Runtime (`Status` and
-`RuntimeFactSnapshot`'s `config.parameters.instance`), never from the Lab's file: per listed
+`RuntimeFactSnapshot`'s `config.parameters.instance.<instance id>`), never from the Lab's file: per listed
 instance whose id is a registered alias `{registered: true, instance_id, touch_backend,
 capture_backend}`, each `{value, source}` or null when the Runtime reports no row of the key;
 `{registered: false}` otherwise; and beside the list `runtime_backends_read`, `{read: true,
@@ -2553,7 +2600,7 @@ frame's size, and no package changes.
   (planned or pressed), `wait --capture` and `recover --capture`, and their MCP tools, judge under
   the instance's allowance in effect, the value its runs are prepared with: read from the Runtime
   (`Status` for the instance's id, `RuntimeFactSnapshot` for its row of this key in
-  `config.parameters.instance`, an instruction's value included) by the configuration's own
+  `config.parameters.instance.<instance id>`, an instruction's value included) by the configuration's own
   reading, and taken by the evaluator's own rule. An answer judged under an
   allowance above 0 carries `template_allowance_milli`, and its template evaluations `allowance`;
   with none every answer is as before. An allowance that cannot be read refuses the form before
@@ -2674,12 +2721,12 @@ side names them; the Runtime derives none from a device.
   it is prepared for such an instance, each template by the same choice (the layout probe searches
   with the image so chosen), and an answer given the option carries `template_variants`, the names
   given; without it every answer is as before.
-- **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance` and the
+- **Records.** Nothing new is recorded: the instance's row in `config.parameters.instance.<instance id>` and the
   run's admitted content hash say which image each template was read from.
 - **Live.** Workflow #392 (0.12.139; the coordinator's rulings of 12-06, item 9): the Lab's forms of
   "Template allowance", "Live" (`do --capture --dry-run`, `ensure --capture`, `wait --capture`,
   `recover --capture`, and their MCP tools) read the instance's variants in effect from the same
-  reads as its allowance (its row of this key in `config.parameters.instance`, by the
+  reads as its allowance (its row of this key in `config.parameters.instance.<instance id>`, by the
   configuration's own reading) and read each template for them as the host does (a loose pack of
   `recover` below its `--pack-root`). Without the row (an instance that names none, or a Runtime
   before 0.12.138, which renders none) every answer is as before; a row that does not read back
@@ -2739,6 +2786,37 @@ the coordinator's rulings of 12-06).
 - **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
   member before going back below 0.12.141.
 
+## A scan's need from what it measured (SCAN-MEASURED, since 0.12.169)
+
+`execution.scan.measured_margin_milli`, in the file the `execution` section's member
+`scan.measured_margin_milli` (`actingd-config` revision 51,
+[component-interfaces.md](component-interfaces.md)): the margin, in thousandths, by which a select
+step's scan multiplies the longest candidate projection it has measured to take the need it
+checks each later viewport against, where that is less than the layout's declared need
+([business-identity-consensus.md](business-identity-consensus.md), the select step's budget).
+
+```json
+{"execution": {"scan": {"measured_margin_milli": 2000}}}
+```
+
+- **The key** is a row of the key table (`execution::ROWS`, `SCAN_MEASURED_MARGIN_MILLI`):
+  integer `1000..=5000`, default `1500` from the defaults file, settable, host-wide only (no
+  per-instance form), console tier `hidden`. A value outside the range is `config_value_invalid`
+  (`out_of_range`, with `range_min` and `range_max`), another type `wrong_type`, at a start, in
+  check-config and in an instruction. `config.parameters.execution` records its row.
+- **When it takes effect.** The host hands it to the kernel with each step's pacing, so an
+  instruction takes effect at the next step. The first viewport a scan reads, a single-frame
+  select, its confirmation and a list reading are checked against the declared need whatever it
+  says; admission is unchanged. The Lab takes it as a run does: an operation the Runtime runs for
+  the Lab (`do --operation`) is paced at each step from the Runtime's own configuration in effect,
+  by the same reading as a run's step, the margin with it (a select step is not yet such an
+  operation, so nothing it runs scans today). A Runtime before 0.12.169 hands no margin, and every
+  viewport is checked against the declared need. Nothing the Lab runs over saved frames (a scan's
+  dry run or replay, a recording's trial) reads a Runtime: those check every viewport against the
+  declared need.
+- **Older Runtimes** refuse a file that names it (the section denies unknown members): remove the
+  member before going back below 0.12.169.
+
 ## External runners (Workflow #501 S2, since 0.12.165)
 
 `external_runners`, a top-level member of the configuration file (`actingd-config` revision 49,
@@ -2753,14 +2831,16 @@ first step; a step's limit is the lesser of the runner's `max_ms` and the step's
 run's time left); its program's handshake waits at most the runner's `handshake_ms`; a `probe`
 `level` `frames` is greeted `events` in this build (no image is kept yet), with one warning
 `external_probe_level_lowered` a step, and `probe.max_events` and `probe.max_bytes` bound what one
-step keeps (`external_probe_cap_reached` past either).
+step keeps (`external_probe_cap_reached` past either). Workflow #501 P2 (Runtime 0.12.169,
+`actingd-config` 51): a runner's `device_access` may be `proxy`, whose program reaches no device
+and is served by the run itself, a capture at most every `capture_interval_ms`.
 
 ```json
 {"external_runners": {"<runner id>": {
   "program": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>",
   "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
   "args": ["<fixed leading argument>"], "max_ms": 600000, "handshake_ms": 30000,
-  "device_access": "lent",
+  "device_access": "lent", "capture_interval_ms": 1000,
   "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824}}}}
 ```
 
@@ -2786,9 +2866,16 @@ step keeps (`external_probe_cap_reached` past either).
   round 1, optional), the longest the host waits for the program's reply to its greeting from its
   start, is 1000 to 600000, by default 30000 (the time an adapter takes to start and load its
   engine, with room; a step's limit, when shorter, bounds it); `device_access` is required and takes
-  `lent` only (the Runtime lends the instance's device for the run and the program connects to
-  it); a later revision adds another word. No member names a working directory: the Runtime fixes
-  it below the state root, one per runner.
+  `lent` (the Runtime lends the instance's device for the run and the program connects to it) or
+  (Workflow #501 P2, since 0.12.169, `actingd-config` 51) `proxy` (the program reaches no device:
+  the run takes every frame and sends every input it asks for, through its own capture and input,
+  [external-proxy.md](external-proxy.md); served on an emulator, refused on an instance whose
+  entry declares a handset before any layer of a run runs, [linear-steps.md](linear-steps.md),
+  "External steps", "The runner" and "The host"); `capture_interval_ms` (Workflow #501 P2, since
+  0.12.169, optional), the shortest time between two frames a `proxy` program's run takes for it,
+  is 200 to 10000, by default 1000 (a capture asked sooner is answered once it has passed; a
+  `lent` program takes no frame through the Runtime, so its value decides nothing there). No
+  member names a working directory: the Runtime fixes it below the state root, one per runner.
 - **The probe.** `probe`, optional, says what the host keeps of what the program reports during
   one external step and the most one step keeps; each of its three members is optional and takes
   its default when left out, and a runner without `probe` takes all three: `level` `off`
@@ -2801,9 +2888,10 @@ step keeps (`external_probe_cap_reached` past either).
   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
   `required_missing`; a member a runner, a file or a `probe` does not take (`work_dir` among them)
   `member_unknown`; a relative path `path_not_absolute`; a digest written in another form
-  `sha256_invalid`; `max_ms`, `handshake_ms`, `probe.max_events` or `probe.max_bytes` out of its range
-  `out_of_range` (with `range_min`, `range_max`); a `device_access` other than `lent`
-  `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
+  `sha256_invalid`; `max_ms`, `handshake_ms`, `capture_interval_ms`, `probe.max_events` or
+  `probe.max_bytes` out of its range `out_of_range` (with `range_min`, `range_max`); a
+  `device_access` other than `lent` and `proxy` `device_access_unknown`; a `probe.level` other than
+  `off`, `events` and `frames`
   `probe_level_unknown`. Each also names the runner (`external_runner`) and, for a mistake of its
   `program` or of an entry of `files`, the file by its place (`external_runner_file`: 0 the
   program, n the n-th entry of `files`), never its path; `runner_id_invalid`, whose identifier is
@@ -2828,7 +2916,8 @@ step keeps (`external_probe_cap_reached` past either).
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,
-  `args`, `max_ms`, `handshake_ms` (written or at its default), `device_access`, the `probe` in
+  `args`, `max_ms`, `handshake_ms` (written or at its default), `device_access`,
+  `capture_interval_ms` (Workflow #501 P2, written or at its default), the `probe` in
   effect (each of its three members, written or
   at its default) and whether the program's digest was compared this time
   (`program_sha256_checked`, `false` when the section leaves it out; the host records it with the
@@ -2841,7 +2930,9 @@ step keeps (`external_probe_cap_reached` past either).
   its start is recorded, before any layer of it runs, and again at each step, whose files it lets
   go once its program started.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
-  it before going back below 0.12.165.
+  it before going back below 0.12.165. A Runtime before 0.12.169 (Workflow #501 P2,
+  `actingd-config` 51) refuses a runner whose `device_access` is `proxy` or that names
+  `capture_interval_ms`: take both out before going back below it.
 
 ## Facts
 
@@ -2852,11 +2943,12 @@ step keeps (`external_probe_cap_reached` past either).
 | `config.catalog` (Workflow #389 MCP-9a, register A5) | one, the active policy catalog generation: `catalog_id`, `catalog_version` (decimal text), `catalog_hash`, `activated_event_id` (the event id of the `catalog.activated` or `catalog.rolled_back` record that made it active), and when known `approval_id` and `approval_disposition` (the latest approval decision whose target is that generation), `previous_catalog_id` and `previous_catalog_version` (decimal text; the generation that record replaced); no fact while no generation is active | at start, after each committed catalog transition and after each approval decision, each time only when it changed |
 | `config.catalog_warnings` (#428 CW-1, register §1.290, since 0.12.47) | the compile warnings of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "The scheduler workbench"): one count row `{warning, game?, count}` per warning code and game (`count` an integer), then one place row `{warning, game?, pointer}` per warning, `pointer` its JSON pointer in that game's `schedule.json`; at most 256 rows, never cut silently (fix 1): past them the place rows are cut first, then the count rows, and the last row `{counts_omitted, places_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a warning | by the scheduler workbench after each composition the active generation holds, only when it changed; recorded empty once the active generation has none |
 | `config.catalog_provenance` (#428 SCHED-C1b, register §1.299, since 0.12.53) | who wrote the values of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): one count row `{game, kind, origin, count}` per game, kind (`fixed_value`: a judged rule's fixed value; `valuation`: a pool's declared valuation block) and origin (`pack`: no origin member; `model`: the origin member `"model"`) that has at least one value (`count` an integer), in the order game, kind, origin; then one id row `{game, kind, origin, id}` per rule or pool, `id` its id in that game's `schedule.json`, in the same order and each list in file order; at most 256 rows, never cut silently, as `config.catalog_warnings`: the id rows are cut first, then the count rows, and the last row `{counts_omitted, ids_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a fixed value or a declared valuation; no record of its own | by the scheduler workbench where and when it records `config.catalog_warnings` (also after a composition whose rules digest is the active one's, so when only an origin changed), only when it changed; recorded empty once the active generation has none |
-| `config.parameters.<section>` | one per key of the section, in manifest order: `key`, `value`, `source` (`explicit`, `default`, `discovered`, `instruction`), `settable`; the section is the key's first segment, `top_level` for a key without a dot; at most 256 rows each | at start, each section; again when an instruction changes a key of it; a section an earlier start recorded and this one has not is recorded empty |
+| `config.parameters.<section>` | one per key of the section, in manifest order: `key`, `value`, `source` (`explicit`, `default`, `discovered`, `instruction`), `settable`; the section is the key's first segment, `top_level` for a key without a dot; at most 256 rows each. Workflow #515 INSTANCE-FACTS (`runtime-client` 29): the per-instance keys `instance.<instance id>.<member>` are one fact per instance, `config.parameters.instance.<instance id>`, holding that instance's rows alone (the row's `key` is still the whole key, its members as before), so the number of instances adds no rows to one fact; there is no `config.parameters.instance` of every instance any more | at start, each section and each instance's fact; again when an instruction changes a key of it: a key of one instance records that instance's fact alone, a section key that is the default of every instance's key (a `section:` default) the section's fact and every instance's; a section or an instance's fact an earlier start recorded and this one has not is recorded empty (so the one `config.parameters.instance` of a build before 29 is recorded empty at the first start of a build of 29 or later, and a start of an older build records each instance's fact empty). Workflow #515 CONFIG-PREFLIGHT: such an older build records every instance's rows together again, so its start passes its configuration stage only while those rows, with the ones its restore of the instructions in effect adds, are at most 256; past that it does not start, and the installer's rollback gate refuses the way back where it can count those rows: with a Runtime answering it counts the rows the instructions in effect add with the file's, and with none answering it counts the file's rows alone, so it does not see a configuration that passes the bound only once the instructions are restored ([install-cli.md](install-cli.md), "The rollback gate", part 4) |
 | `host.config_overrides` | one per instruction value: `config_key`, `value_json`, `base_json`, `base_source` (`explicit` or `default`), `set_unix_ms`, `set_in_owner_epoch`, `request_id`; `channel` from U-2 on | at every `ConfigureSettings`, and at start when it held rows (tagged, `tag.workbench_patterns`) |
 
 The Lab's `config` returns `config.subsystems`, `config.selection` when recorded and
-every `config.parameters.<section>` in key order, and (Workflow #429 R-4, since 0.12.36) the
+every `config.parameters.<section>` in key order (each instance's own fact among them), and
+(Workflow #429 R-4, since 0.12.36) the
 settings' version `config_version` read with them. `check-config` reads only the files: its
 report carries `config_selection` and names `instruction_values` in `not_checked`.
 
@@ -2876,6 +2968,7 @@ All changes or none:
 | the key is in the key table (a per-instance key of a configured instance); a key whose default is `none` counts whether or not the file writes it, once its instance (a per-instance key) or its section (an exact key) is in the configuration (Workflow #429 R-1, since 0.12.31) | `config_key_unknown` |
 | the key is settable | `config_key_not_settable` |
 | the value has the key's type and range, and is one an instruction may set (not `performance.pacing.mode` `full`, Workflow #429 R-2, since 0.12.31: `out_of_range`); no key is named twice; the changed sections pass their whole-section check (#402 HS-1: an instance's backends, "Backends" above; Workflow #429 R-3, since 0.12.39: an instance's `start_emulator`, "Starting an instance's emulator" above; #428 SCHED-C1e, since 0.12.54: an instance's `scheduling.pool_lines`, and the pools a value of it names are pools the active generation gives the instance with a declared valuation, "Pool lines for one instance" above) | `config_value_invalid` (`config_value_problem`: `wrong_type`, `out_of_range`, `repeated_key`, `section_check`, `backend_kind_unsupported`, `backend_pair_required`, `discovery_binding_required`; `range_min`, `range_max` for a bounded key) |
+| (Workflow #515 CONFIG-PREFLIGHT; last, before anything is recorded or switched) each record the change writes is one the ledger takes: the whole new `host.config_overrides` (one row per instruction value, at most 256), then each `config.parameters.<fact section>` it records again | the record's refusal: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key` (the record), `count` and `limit_count` (its rows against 256, or the fields of its widest row against 64) |
 
 #402 HS-2 (since 0.12.39): a request that passes these checks and changes an instance's backends
 in effect switches the device first and commits only once the new backends opened, with
@@ -2895,8 +2988,14 @@ The receipt of a refusal in the table above, or of that failure, carries the out
 `persist_config_overrides`), `runtime_code` (`invalid_request`, `ledger_failure`) and
 `host_halted` added as values; `invalid_configure_settings` tops its Denied receipt with
 `runtime_code` `invalid_request`.
-Once it is recorded, a refused section record stops the Runtime; the next start restores the
-recorded values, so the ledger and the values in effect never part.
+Workflow #515 CONFIG-PREFLIGHT: the order is check, then record. Every record above is checked
+as the ledger takes it (the last row of the table) before `host.config_overrides` is written, so a
+change whose records the ledger would refuse is Denied with nothing recorded, no instruction row
+left behind and the Runtime running; before that slice the new `host.config_overrides` was
+recorded first and a section record refused after it stopped the Runtime, whose next start
+restored the same values and met the same refusal. Once it is recorded, a section record the
+ledger still refuses (its own failure, not the record's shape) stops the Runtime; the next start
+restores the recorded values, so the ledger and the values in effect never part.
 
 **The settings' version and compare-and-swap** (Workflow #429 R-4, design `429-A-runtime.md` A.6
 rules 2, 3 and 7; [v012-register.md](v012-register.md) §1.239; since 0.12.36).
@@ -3072,7 +3171,7 @@ later key of that tier needs the limit raised first.
 ### The console's device backends group (#402 HS-2)
 
 #402 HS-2 (design HS-M §6, handed to the console's settings page, Workflow #429; since 0.12.39). No
-wire shape is new: the group reads `config.parameters.instance` and `config_version` and writes
+wire shape is new: the group reads every `config.parameters.instance.<instance id>` and `config_version` and writes
 `ConfigureSettings` with `expected_version`; the receipts and refusals are the existing shapes with
 the one new code and the words above.
 
@@ -3083,8 +3182,8 @@ the one new code and the words above.
 
   | Key | Row | Values and their names | Tier | Settable | Takes effect |
   |---|---|---|---|---|---|
-  | `instance.<instance id>.touch_backend` | 触控后端 | `adb_shell_input` 「ADB 输入」, `maatouch` 「MaaTouch」, `minitouch` 「minitouch」, `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only) | advanced | yes | at once on a free instance, after a wait of at most 3 s; the instance reconnects and self-checks once (the receipt within `BACKEND_SWITCH_WAIT_MS`, 133 s, plus the IO margin; #402 HS-2b), shown as 切换中 (switching) |
-  | `instance.<instance id>.capture_backend` | 截图后端 | `adb` 「ADB 截图」, `droidcast_raw` 「DroidCast」 (an emulator only), `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only), `scrcpy` 「scrcpy」 (a handset only; an emulator's waits for #402 step 2) | advanced | yes | as above |
+  | `instance.<instance id>.touch_backend` | 触控后端 | `adb_shell_input` 「ADB 输入」, `maatouch` 「MaaTouch」, `minitouch` 「minitouch」, `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only), `acipb` 「ACIPB」 (an Android handset only; Workflow #515 ACIPB-WIRE) | advanced | yes | at once on a free instance, after a wait of at most 3 s; the instance reconnects and self-checks once (the receipt within `BACKEND_SWITCH_WAIT_MS`, 133 s, plus the IO margin; #402 HS-2b), shown as 切换中 (switching) |
+  | `instance.<instance id>.capture_backend` | 截图后端 | `adb` 「ADB 截图」, `droidcast_raw` 「DroidCast」 (an emulator only), `nemu_ipc` 「MuMu 原生（Nemu IPC）」 (an emulator only), `scrcpy` 「scrcpy」 (both kinds; an emulator since 0.12.170, #402 SCRCPY-EMU), `acipb` 「ACIPB」 (an Android handset only; Workflow #515 ACIPB-WIRE) | advanced | yes | as above |
 
 - **The pair.** Touch `nemu_ipc` offers capture `nemu_ipc` only; choosing it with another capture
   sends both keys in one request. Changing the capture of a Nemu-touch instance first asks which

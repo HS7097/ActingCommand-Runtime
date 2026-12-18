@@ -2158,6 +2158,36 @@ impl RuntimeClient {
         }
     }
 
+    /// Reads what is in front of the device of `instance_alias` now (`ForegroundView`, Workflow
+    /// #515 FOCUS-READ, `runtime-client` 31): the activity Android reports as resumed, as the
+    /// foreground gate reads it, and the window that holds the focus of each display. Read-only;
+    /// the Runtime records nothing and writes no fact. An answer for another instance, or one that
+    /// does not hold together, is unexpected. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 31 or later: one that does not know the request drops the connection,
+    /// which this call reports as `runtime_operation_unsupported`.
+    pub fn foreground_view(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeClientResult<actingcommand_contract::ForegroundView> {
+        const OPERATION: Location = ClientLocation::RuntimeForegroundView.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::ForegroundView {
+                instance_alias: instance_alias.to_owned(),
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::ForegroundViewed { view }
+                    if view.instance_alias == instance_alias && view.is_well_formed() =>
+                {
+                    Ok(view)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the
@@ -2278,6 +2308,7 @@ impl RuntimeClient {
                 pause_reason,
                 drain_timeout_ms,
                 pause_mode,
+                expires_at_unix_ms: None,
             },
             Some(response_timeout),
         )?;
@@ -2291,6 +2322,57 @@ impl RuntimeClient {
                 })
             }
             _ => Err(self.unexpected_result(ContractLocation::PauseScheduling.location())),
+        }
+    }
+
+    /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Persistence and
+    /// expiry"): [`Self::pause_scheduling_as`] of a tool's hold of the instance `instance_alias`
+    /// (`quiet_or_lift`, the only mode a deadline is taken with) that the Runtime lifts by itself at
+    /// `expires_at_unix_ms`, a moment of the Runtime's clock one minute to one day ahead; only this
+    /// call writes the member, with the same receipt wait. A Runtime of revision 27 or lower cannot
+    /// decode the request and ends the connection without a receipt, pausing nothing: only when
+    /// this call wrote its own frame and that connection then ended before the receipt header does
+    /// the client reconnect and, in the same owner epoch, report `runtime_operation_unsupported`, as
+    /// `status_with_pending_move` reports it. Every other failure is returned unchanged.
+    pub fn pause_scheduling_expiring_as(
+        &self,
+        instance_alias: &str,
+        pause_reason: SchedulingPauseReason,
+        drain_timeout_ms: u64,
+        expires_at_unix_ms: u64,
+    ) -> RuntimeClientResult<SchedulingPauseAnswer> {
+        const OPERATION: Location = ContractLocation::PauseScheduling.location();
+        let io_timeout = self.connection(OPERATION)?.io_timeout;
+        let response_timeout = pause_scheduling_response_timeout(drain_timeout_ms, io_timeout)?;
+        let scope = SchedulingPauseScope::Instance {
+            instance_alias: instance_alias.to_owned(),
+        };
+        let receipt = match self.send_or_dropped_receipt_within(
+            OPERATION,
+            RuntimeOperation::PauseScheduling {
+                scope: scope.clone(),
+                pause_reason,
+                drain_timeout_ms,
+                pause_mode: SchedulingPauseMode::QuietOrLift,
+                expires_at_unix_ms: Some(expires_at_unix_ms),
+            },
+            Some(response_timeout),
+        )? {
+            SentReceipt::Answered(receipt) => receipt,
+            SentReceipt::Dropped(error) => {
+                return Err(self.unsupported_after_drop(OPERATION, error));
+            }
+        };
+        match receipt.result() {
+            Some(result @ RuntimeResult::SchedulingPaused { scope: paused, .. })
+                if *paused == scope =>
+            {
+                Ok(SchedulingPauseAnswer {
+                    result: result.clone(),
+                    outcome: receipt.outcome().clone(),
+                })
+            }
+            _ => Err(self.unexpected_result(OPERATION)),
         }
     }
 
@@ -2541,6 +2623,17 @@ impl RuntimeClient {
         operation_name: Location,
         operation: RuntimeOperation,
     ) -> RuntimeClientResult<SentReceipt> {
+        self.send_or_dropped_receipt_within(operation_name, operation, None)
+    }
+
+    /// [`Self::send_or_dropped_receipt`] whose receipt wait is `response_timeout` when given (the
+    /// operation's own otherwise). PAUSE-EXPIRY: a pause with a deadline waits its drain and grace.
+    fn send_or_dropped_receipt_within(
+        &self,
+        operation_name: Location,
+        operation: RuntimeOperation,
+        response_timeout: Option<Duration>,
+    ) -> RuntimeClientResult<SentReceipt> {
         let mut connection = self.connection(operation_name)?;
         let request = connection.request(operation_name, operation.clone(), self.correlation)?;
         let request_id = request.request_id();
@@ -2549,7 +2642,7 @@ impl RuntimeClient {
             operation_name,
             operation,
             request,
-            None,
+            response_timeout,
         ) {
             Ok(receipt) => receipt,
             Err(error) if dropped_before_receipt(&error, request_id) => {
@@ -3310,6 +3403,20 @@ impl RuntimeClient {
         action: InputAction,
         frame: Option<InputFrameReference>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
+        self.input_named(token, action, frame, None)
+    }
+
+    /// Workflow #515 NAMED-TAP (`runtime-client` 31; `contracts/application-lifecycle.md`, "The
+    /// foreground gate"): [`Self::input_with_frame`], a plain tap naming `named_application_id`,
+    /// the package of the window it is for (`None`: the request is byte for byte as before). A
+    /// Runtime of 30 or lower cannot decode a request that names one: it ends the connection.
+    pub fn input_named(
+        &self,
+        token: &LeaseToken,
+        action: InputAction,
+        frame: Option<InputFrameReference>,
+        named_application_id: Option<String>,
+    ) -> RuntimeClientResult<RuntimeReceipt> {
         #[cfg(feature = "test-observation")]
         record_active(
             ObservationStage::ClientInputStart,
@@ -3326,6 +3433,7 @@ impl RuntimeClient {
                 frame,
                 token: token.clone(),
                 action,
+                named_application_id,
             },
             None,
         ) {
@@ -6529,12 +6637,25 @@ impl RuntimeDebugSession {
         action: InputAction,
         frame: Option<InputFrameReference>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
+        self.input_named(token, action, frame, None)
+    }
+
+    /// Workflow #515 NAMED-TAP: [`Self::input_with_frame`], a plain tap naming
+    /// `named_application_id`, as [`RuntimeClient::input_named`].
+    pub fn input_named(
+        &self,
+        token: &LeaseToken,
+        action: InputAction,
+        frame: Option<InputFrameReference>,
+        named_application_id: Option<String>,
+    ) -> RuntimeClientResult<RuntimeReceipt> {
         let receipt = self.client.execute_receipt_with_correlation(
             ClientLocation::DebugRuntimeInput.location(),
             RuntimeOperation::Input {
                 frame,
                 token: token.clone(),
                 action,
+                named_application_id,
             },
             self.correlation,
             None,

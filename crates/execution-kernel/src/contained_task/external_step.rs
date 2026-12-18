@@ -44,6 +44,14 @@
 //! refuse the run before any layer of it runs (`PreparedContainedTask::refuse_unready_runners`).
 //! The runtime's answer may also be an argument it refused once filled, a stream that broke the
 //! line protocol after the handshake, or a wait for the process that failed.
+//!
+//! Workflow #501 P2 (the host of the `proxy` form): the answer may also be a `proxy` runner on an
+//! instance whose backend that form does not serve, or a `proxy` process's input that named
+//! another frame than the last one handed to it; a gate of the run that refused one of its
+//! requests ends the call with the runtime's error, as a stop does. Fix round 1: the runner's
+//! support may answer the first of these already
+//! ([`ExternalRunnerSupport::ProxyBackendUnsupported`]), so such a run is refused before any of
+//! its layers runs, with the same code.
 
 use super::{ContainedTaskError, TaskControl, TaskOperation};
 use crate::codes::{ExecutionKernelCode, ExternalHandshakeFailure, ExternalRunStage};
@@ -90,6 +98,9 @@ const RUN_EXIT_NONZERO: Code = ExecutionKernelCode::ExternalRunExitNonzero.code(
 const RUN_ARGUMENT_REFUSED: Code = ExecutionKernelCode::ExternalRunArgumentRefused.code();
 const RUN_WAIT_FAILED: Code = ExecutionKernelCode::ExternalRunWaitFailed.code();
 const PROTOCOL_INVALID: Code = ExternalProxyCode::ExternalProxyProtocolInvalid.code();
+// Workflow #501 P2.
+const PROXY_BACKEND_UNSUPPORTED: Code = ExternalProxyCode::ExternalProxyBackendUnsupported.code();
+const PROXY_INPUT_FRAME_STALE: Code = ExternalProxyCode::ExternalProxyInputFrameStale.code();
 
 /// The `external` effect of a `linear_steps` operation as the package writes it. The declaration
 /// gate holds its shape; admission its values ([`Self::admit`]).
@@ -144,6 +155,10 @@ pub enum ExternalRunnerSupport {
     /// configuration's recheck): `file` its place (0 the program, n the n-th entry of its files)
     /// and `state` how, as [`ExternalStepAnswer::HashMismatch`] carries them.
     HashMismatch { file: usize, state: FileState },
+    /// Workflow #501 P2 fix round 1: it names the runner, its `device_access` is `proxy`, and the
+    /// run's instance is one that form is not served on (a handset), as
+    /// [`ExternalStepAnswer::ProxyBackendUnsupported`] says at the step.
+    ProxyBackendUnsupported,
 }
 
 /// Workflow #501 S3: how the runtime's run of an external step ended. A stop of the run (its
@@ -199,6 +214,13 @@ pub enum ExternalStepAnswer {
         os_error: Option<u32>,
         io_kind: Option<IoKind>,
     },
+    /// Workflow #501 P2: the runner reaches the device through the run (`proxy`), and the
+    /// instance's backend is one that form does not serve (a handset); nothing was started.
+    ProxyBackendUnsupported,
+    /// Workflow #501 P2: a `proxy` process asked for an input that names another frame than the
+    /// last one the runtime handed it (or names one before any was handed); the runtime answered
+    /// it `refused`, sent nothing, and ended it and every process it started.
+    InputFrameStale,
 }
 
 /// An admitted external step: its runner, its arguments and its limit.
@@ -362,6 +384,12 @@ impl LinearExternal {
         self.ended(RUNNER_UNKNOWN, operation_label)
     }
 
+    /// Workflow #501 P2 fix round 1: this step's runner is a `proxy` one and the run's instance a
+    /// handset (`external_proxy_backend_unsupported`), as the step's own answer ends it.
+    pub(super) fn proxy_backend_unsupported(&self, operation_label: &str) -> ContainedTaskError {
+        self.ended(PROXY_BACKEND_UNSUPPORTED, operation_label)
+    }
+
     /// Workflow #501 S4: the file at `file` of this step's runner does not pass its check
     /// (`external_runner_hash_mismatch`, naming the file's place and its state).
     pub(super) fn hash_mismatch(
@@ -490,6 +518,9 @@ impl LinearExternal {
             ExternalStepAnswer::Unsupported => LINEAR_EXTERNAL_UNSUPPORTED,
             ExternalStepAnswer::RunnerUnknown => RUNNER_UNKNOWN,
             ExternalStepAnswer::BackendUnsupported => RUN_UNSUPPORTED_BACKEND,
+            // Workflow #501 P2: each its own code, the step's detail and values.
+            ExternalStepAnswer::ProxyBackendUnsupported => PROXY_BACKEND_UNSUPPORTED,
+            ExternalStepAnswer::InputFrameStale => PROXY_INPUT_FRAME_STALE,
         };
         Some(self.ended(code, operation_label))
     }

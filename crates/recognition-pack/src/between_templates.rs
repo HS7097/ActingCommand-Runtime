@@ -84,6 +84,7 @@ fn unresolved(
         ppocr_diagnostics: Vec::new(),
         sample: None,
         outcome: None,
+        sample_time: None,
     }
 }
 

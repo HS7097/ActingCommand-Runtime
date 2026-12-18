@@ -647,7 +647,8 @@ actingcommand_contract::outcome_vocabulary! {
     /// Workflow #501 S4 fix round 1 (vocabulary `external_run_stage`; `contracts/linear-steps.md`,
     /// "External steps", "The host"): where the run of an external step's program failed, the
     /// value of `external_run_spawn_failed` (the steps before and of its start) and of
-    /// `external_run_wait_failed` (`wait`, `read`); `os_error` beside it when the system gave one.
+    /// `external_run_wait_failed` (`wait`, `read`; Workflow #501 P2: `write`); `os_error` beside it
+    /// when the system gave one.
     pub enum ExternalRunStage: "external_run_stage" {
         /// The runner's working directory could not be made.
         WorkDir => "work_dir",
@@ -681,6 +682,9 @@ actingcommand_contract::outcome_vocabulary! {
         Wait => "wait",
         /// The read of what the process wrote to its standard output failed.
         Read => "read",
+        /// Workflow #501 P2: the write of the Runtime's answer to a proxy program's request on
+        /// the process's standard input failed.
+        Write => "write",
     }
 }
 

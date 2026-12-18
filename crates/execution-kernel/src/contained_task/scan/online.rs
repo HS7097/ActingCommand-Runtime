@@ -29,7 +29,9 @@ use super::{
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use crate::contained_task::RunTables;
 use crate::contained_task::list_reading::{ListReadingDryRun, not_a_list_reading};
-use crate::contained_task::selection::{check_policy_override, on_empty_mode_refusal};
+use crate::contained_task::selection::{
+    ProjectionNeed, check_policy_override, on_empty_mode_refusal,
+};
 use crate::contained_task::{
     ClickRect, ContainedTaskBoundaryTiming, ContainedTaskError, ContainedTaskGuardOutcome,
     ContainedTaskRunError, ContainedTaskRuntime, ContainedTaskTimingContext, ContainedTaskTrace,
@@ -204,6 +206,10 @@ pub(in crate::contained_task) struct RuntimeScanSource<'s, R: ContainedTaskRunti
     /// REDRAG-FAR: the press of the latest forward drag (`Advance`) whose input was sent, which the
     /// forward drag after a forward viewport that repeated the one before it presses away from.
     forward_press: Option<(i32, i32)>,
+    /// SCAN-MEASURED: the longest projection of a viewport this source has read, on the budget
+    /// clock, which the need of every later viewport of a select's scan is taken from
+    /// ([`ProjectionNeed::Measured`]); measured only while the step's pacing hands a margin.
+    longest_projection: Option<Duration>,
 }
 
 impl<'s, R: ContainedTaskRuntime> RuntimeScanSource<'s, R> {
@@ -271,6 +277,7 @@ impl<'s, R: ContainedTaskRuntime> RuntimeScanSource<'s, R> {
             pass_over: false,
             keep_names: false,
             forward_press: None,
+            longest_projection: None,
         }
     }
 
@@ -492,17 +499,43 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
     fn viewport(&mut self) -> Result<ScanReading, ContainedTaskRunError<R::Error>> {
         self.judge_guard()?;
         let observation = self.latest.as_ref().unwrap_or(self.first);
+        // SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget):
+        // a select's scan whose step's pacing hands a margin checks its first read viewport
+        // against the layout's declared worst need, and every later one against the longest
+        // projection it has measured times that margin, where that is less. A list reading, and a
+        // step without a margin, check every viewport against the declared worst need and
+        // measure nothing.
+        let margin = self
+            .timing
+            .scan_margin_milli()
+            .filter(|_| !self.list_reading);
+        let need = match (margin, self.longest_projection) {
+            (Some(margin_milli), Some(longest)) => ProjectionNeed::Measured {
+                longest,
+                margin_milli,
+            },
+            _ => ProjectionNeed::Declared,
+        };
+        let pace = self.timing.pace();
+        let started = margin.map(|_| budget_observation_now(&mut *self.runtime, pace));
         // Workflow #503 LIST-B: with what the identity mapping judged of a layout's picture pool
         // beside the projection, which the mark below takes and which nothing keeps past this
         // viewport but a dry run's reads.
-        let taken = self.task.project_transaction_judged(
+        let taken = self.task.project_transaction_needing(
             &mut *self.runtime,
             self.operation,
             observation,
             self.layout,
-            self.timing,
-            self.deadline,
+            (self.timing, self.deadline, need),
         )?;
+        if let Some(started) = started {
+            let spent =
+                budget_observation_now(&mut *self.runtime, pace).saturating_duration_since(started);
+            self.longest_projection = Some(
+                self.longest_projection
+                    .map_or(spent, |longest| longest.max(spent)),
+            );
+        }
         let (projection, judged) = (taken.projection, taken.judged);
         let start_check = self.check(&observation.scene, &self.scan.start.check)?;
         // Workflow #463 K-c: a scan that declares no end never passes an end check.

@@ -496,6 +496,27 @@ fn finish(
     })
 }
 
+/// Workflow #515 CATALOG-PREFLIGHT: of the instance `alias` a change of `kind` adds, the game and
+/// server the file's policy facts bind it to, as a start of the file hands them the host (`host`):
+/// the host's dry run composes the scheduler workbench's rules with it bound. `None` for any other
+/// change, and for an instance without a row in `policy.facts.instances`.
+fn added_binding(
+    kind: &InstanceChangeKind,
+    alias: Option<&str>,
+    host: &actingcommand_runtime_host::RuntimeHostConfig,
+) -> Option<(String, String)> {
+    if *kind != InstanceChangeKind::Add {
+        return None;
+    }
+    let alias = alias?;
+    host.policy_inputs()?
+        .facts()
+        .instances
+        .iter()
+        .find(|row| row.instance_id == alias)
+        .map(|row| (row.game_id.clone(), row.server_id.clone()))
+}
+
 impl InstanceReassembler for ConfigReassembler {
     fn reassemble_candidate(
         &self,
@@ -513,6 +534,7 @@ impl InstanceReassembler for ConfigReassembler {
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         let finished = finish(candidate.assembly, change.alias.as_deref())?;
+        let added_binding = added_binding(&change.kind, change.alias.as_deref(), &finished.host);
         Ok(ReassembledCandidate {
             config_sha256: config_sha256.to_owned(),
             kind: change.kind,
@@ -520,6 +542,7 @@ impl InstanceReassembler for ConfigReassembler {
             changed_members: change.changed_members,
             manifest: finished.manifest,
             discovery_bound: finished.discovery_bound,
+            added_binding,
         })
     }
 
@@ -542,6 +565,7 @@ impl InstanceReassembler for ConfigReassembler {
             handsets: candidate.handsets,
         };
         let finished = finish(candidate.assembly, change.alias.as_deref())?;
+        let added_binding = added_binding(&change.kind, change.alias.as_deref(), &finished.host);
         let added = match (&change.kind, &change.alias) {
             (InstanceChangeKind::Add, Some(alias)) => {
                 match finished.provider.into_added(alias, discovered) {
@@ -565,6 +589,7 @@ impl InstanceReassembler for ConfigReassembler {
                 changed_members: change.changed_members,
                 manifest: finished.manifest,
                 discovery_bound: finished.discovery_bound,
+                added_binding,
             },
             host: finished.host,
             added,

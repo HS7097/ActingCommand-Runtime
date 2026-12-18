@@ -2932,9 +2932,17 @@ impl HostShared {
                     )?;
                 }
                 open_failure = Some(failure.outcome());
+                // Workflow #515 ACIPB-WIRE: an ACIPB open whose cause lands on another code
+                // (another writer's seat `device_in_use`, a sleeping phone `device_asleep`) fails
+                // the self-check with that code, which no default trigger item matches.
+                let code = error
+                    .failure_context()
+                    .acipb_failure()
+                    .and_then(crate::error::acipb_landing_code)
+                    .unwrap_or_else(|| error.code());
                 (
                     error.failure_context().backend_open_observations().to_vec(),
-                    Some(error.code().as_str()),
+                    Some(code.as_str()),
                 )
             }
         };

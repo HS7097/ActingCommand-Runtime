@@ -83,7 +83,9 @@ fn instance_rows(id: InstanceId) -> Vec<ConfigParameter> {
     ]
 }
 
-/// A manifest of `ids`' rows and `bind_port` (`settable` from the key table).
+/// A manifest of `ids`' rows and `bind_port` (`settable` from the key table). Workflow #515
+/// NO-WAKE: the file writes `device_state.screen_asleep` `wake`, under which the handset rows'
+/// start gate wakes a dark screen, the behaviour they were written for.
 fn manifest(ids: &[InstanceId]) -> RuntimeConfigManifest {
     let mut parameters = ids
         .iter()
@@ -93,6 +95,12 @@ fn manifest(ids: &[InstanceId]) -> RuntimeConfigManifest {
         key: "bind_port".to_owned(),
         value: FactScalar::Integer(0),
         source: ConfigParameterSource::Default,
+        settable: false,
+    });
+    parameters.push(ConfigParameter {
+        key: "device_state.screen_asleep".to_owned(),
+        value: FactScalar::String("wake".to_owned()),
+        source: ConfigParameterSource::Explicit,
         settable: false,
     });
     actingcommand_runtime_config::annotate_settable(&mut parameters)
@@ -224,6 +232,7 @@ fn adds_c_on(state_root: &Path, ids: [InstanceId; 3], game_c: &str) -> AppliedCo
             changed_members: Vec::new(),
             manifest: manifest(&ids),
             discovery_bound: BTreeSet::new(),
+            added_binding: None,
         },
         host: applied_host(state_root, ids, game_c),
         added: Some(AddedInstance::Registered(spec_of(C, ids[2]))),
@@ -1534,6 +1543,7 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
                     changed_members: Vec::new(),
                     manifest: composer_manifest(),
                     discovery_bound: BTreeSet::new(),
+                    added_binding: None,
                 },
                 host: composer_settings(
                     RuntimeHostConfig::new(&state_root, SALT),
@@ -1650,3 +1660,9 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
 mod handset;
 // Workflow #513 B1-3a (0.12.137): one instance removed, on this module's bench.
 mod remove;
+// Workflow #515 CATALOG-LOUD fix round 1: the scheduler workbench's refusal of a composition as a
+// whole while instances are added and removed, on this module's composer bench.
+mod catalog_loud;
+// Workflow #515 CATALOG-PREFLIGHT: the dry run of an instance added refuses a composition the
+// workbench would refuse as a whole, on this module's composer fixtures.
+mod catalog_preflight;

@@ -375,6 +375,7 @@ fn l5_an_input_between_the_sample_frames_fails_the_observation() {
             frame: None,
             token: token.clone(),
             action: InputAction::Tap { x: 0, y: 0 },
+            named_application_id: None,
         });
         let tapped = client.send(&tap).state();
         let release = client.request(RuntimeOperation::ReleaseLease { token });

@@ -1037,6 +1037,7 @@ fn pause_operation(scope: SchedulingPauseScope, reason: &str) -> RuntimeOperatio
         pause_reason: SchedulingPauseReason::new(reason).expect("pause reason"),
         drain_timeout_ms: 5_000,
         pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+        expires_at_unix_ms: None,
     }
 }
 

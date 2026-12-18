@@ -35,10 +35,12 @@ use super::programs::{self, Deadline};
 use super::state::{KindLocation, OperationKind, Paths};
 use super::update::SwapIntent;
 use crate::codes::{InstallLocation, InstallRefusal};
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, FileState, IoOp, Outcome, Record};
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_config::ConfigCode;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The configuration file of a single-location root.
@@ -52,6 +54,119 @@ pub(crate) struct Candidate {
     pub(crate) sha256: String,
     /// The live configuration's SHA-256.
     pub(crate) live_sha256: String,
+    /// Workflow #515 CATALOG-PREFLIGHT: the composition of the scheduler workbench's rules
+    /// check-config found refused as a whole for the file ([`refused_as_a_whole`]), which the
+    /// commit refuses before its hold when a Runtime runs and the file makes the composition worse
+    /// ([`whole_refusal`], `crate::rescue`); `None` when it found none.
+    pub(crate) refused_whole: Option<Outcome>,
+}
+
+/// Workflow #515 CATALOG-PREFLIGHT (`contracts/install-cli.md`, the composites;
+/// `contracts/standard-pack-schedule.md`, "A composition refused as a whole"): what check-config's
+/// report (`report`, whole: no bound of the outcome cuts it) says of
+/// the composition the scheduler workbench of a Runtime started from the checked file makes: in
+/// composer mode (`standard_pack_schedule.composer_mode`), the first of its problems that is
+/// `policy_catalog_compile_failed` naming no game, the composition refused as a whole (caused by
+/// the compiler's diagnostic with what the composition holds and the bound), as check-config gives
+/// it (fix round 1: that code by name, so no other problem naming no game is read as one; a problem
+/// that cannot be read as an outcome is check-config's whole answer `received`, so a refusal is
+/// never lost). `None` otherwise: a problem of a game's own file names its game and refuses nothing
+/// here, and catalog mode composes nothing.
+fn refused_as_a_whole(report: &Value, received: &Outcome) -> Option<Outcome> {
+    let schedule = report.get("standard_pack_schedule")?;
+    if schedule.get("composer_mode").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let problem = schedule
+        .get("problems")?
+        .as_array()?
+        .iter()
+        .find(|problem| {
+            problem.get("code").and_then(Value::as_str)
+                == Some(SharedCode::PolicyCatalogCompileFailed.as_str())
+                && problem.pointer("/values/game").is_none()
+        })?;
+    Some(serde_json::from_value::<Outcome>(problem.clone()).unwrap_or_else(|_| received.clone()))
+}
+
+/// Workflow #515 CATALOG-PREFLIGHT fix round 1 (the coordinator's ruling on the review of the
+/// first round; `contracts/install-cli.md`, the composites): the refusal of a commit that puts
+/// `candidate` in place with a Runtime running, when check-config found its composition refused as
+/// a whole ([`Candidate::refused_whole`]) and the change makes the composition worse: the live
+/// configuration's composition is not refused as a whole, or `candidate` binds to the composition
+/// an instance the live configuration does not ([`binds_more`]). Only then is the live file
+/// judged, by the live build's check-config (`--install-root <root>`) read by
+/// [`refused_as_a_whole`]; a check-config that does not answer for it, or refuses it, counts as a
+/// live composition not refused, its failure a `note` of the refusal (`check_config_unanswered`,
+/// or `config_refused_by_target` caused by check-config's refusal, each naming the live file).
+/// The refusal: `config_refused_by_target` of `command` naming the candidate, caused by its
+/// refusal as a whole. `None`: no refusal as a whole, or one the live composition has too while
+/// the candidate binds no instance more (an instance removed or moved to another device, a
+/// parameter changed, the same file put back: none makes the composition worse, and some mend it).
+pub(crate) fn whole_refusal(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    candidate: &Candidate,
+    command: InstallLocation,
+) -> Option<Outcome> {
+    let refused = candidate.refused_whole.as_ref()?;
+    let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+        .path(&candidate.path)
+        .joined(CauseRelation::CausedBy, refused.clone());
+    let live = paths.config();
+    let checked = match programs::check_config(
+        host,
+        &paths.root.join(Half::Runtime.dir()),
+        &live,
+        Some(&paths.root),
+        Deadline::check_config(&loaded.settings),
+    ) {
+        Ok(checked) if checked.passed() => checked,
+        Ok(checked) => {
+            let unread = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                .path(&live)
+                .joined(CauseRelation::CausedBy, checked.received);
+            return Some(refusal.joined(CauseRelation::Note, unread));
+        }
+        Err(failure) => {
+            let unanswered = failure
+                .onto(super::refusal(command, InstallRefusal::CheckConfigUnanswered).path(&live));
+            return Some(refusal.joined(CauseRelation::Note, unanswered));
+        }
+    };
+    if refused_as_a_whole(&checked.report, &checked.received).is_none() {
+        return Some(refusal);
+    }
+    match binds_more(&candidate.path, &loaded.config) {
+        Ok(false) => None,
+        Ok(true) => Some(refusal),
+        Err(unread) => Some(refusal.joined(CauseRelation::Note, unread)),
+    }
+}
+
+/// Workflow #515 CATALOG-PREFLIGHT fix round 1: whether the configuration file at `path` binds to
+/// the composition an instance `live` (the live configuration's document) does not: an alias of
+/// its `policy.facts.instances` rows (each row's `instance_id`) that no row of `live` names. A file
+/// that cannot be read again is the read's failure.
+fn binds_more(path: &Path, live: &Value) -> Result<bool, Outcome> {
+    let document = files::read_json::<Value>(path)?;
+    let live = bound_aliases(live);
+    Ok(bound_aliases(&document)
+        .iter()
+        .any(|alias| !live.contains(alias)))
+}
+
+/// The instance aliases `config` binds to the composition: the `instance_id` of each row of its
+/// `policy.facts.instances`.
+fn bound_aliases(config: &Value) -> BTreeSet<&str> {
+    config
+        .pointer("/policy/facts/instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("instance_id").and_then(Value::as_str))
+        .collect()
 }
 
 /// Reads and checks `file` for the command `command`: `--sha`, when given, its SHA-256; the live
@@ -113,10 +228,12 @@ pub(crate) fn candidate(
                 .joined(CauseRelation::CausedBy, checked.received),
         );
     }
+    let refused_whole = refused_as_a_whole(&checked.report, &checked.received);
     Ok(Candidate {
         path,
         sha256,
         live_sha256,
+        refused_whole,
     })
 }
 
@@ -275,27 +392,34 @@ const NOT_RESTORED: [ConfigCode; 2] = [
 /// `count`), one `caused_by` link per instruction with its `config_key` and that code, never its
 /// value. `Ok(None)` for any other operation, with no instruction, or with each one restored; a
 /// check-config that does not answer is `check_config_unanswered`, one that refuses (or answers
-/// without the report's `instructions`) `config_refused_by_target`.
+/// without the report's `instructions`) `config_refused_by_target`. Workflow #515 CONFIG-PREFLIGHT
+/// (`contracts/install-cli.md`, "The run-time instructions"): `config replace` and `config restore`
+/// too, whose hold's pause step hands the rows over with the file they put in place; check-config
+/// refuses a file whose configuration in effect over them a start could not record (a record list
+/// past its bound: `runtime_fact_record_list_too_large` with `fact_key`, `count` and
+/// `limit_count`), which is `config_refused_by_target` with that refusal as its cause, before the
+/// close; an instruction it would not restore as it was refuses neither of them. Fix round 1: their
+/// configuration's part is copied only by the stage step after the close, so until it is there
+/// check-config is handed the file the stage step copies (its `source`, the file the command
+/// checked before the operation opened), once that file still holds the stage step's `sha256`;
+/// another hand's change since is `build_invalid` naming it, as the stage step refuses its copy.
 pub(crate) fn instructions_refusal(
     operation: &Operation<'_>,
     loaded: &Loaded,
 ) -> Result<Option<Outcome>, Outcome> {
     let journal = operation.journal();
-    if journal.kind != OperationKind::ConfigReplace {
+    // Workflow #513 B1-3b: `instance remove`'s operation is applied by the running Runtime, which
+    // judges the file itself.
+    if journal.kind != OperationKind::ConfigReplace || journal.inputs.get(REMOVED_INPUT).is_some() {
         return Ok(None);
     }
-    let Some(record) = [ADDED_INPUT, DEVICE_INPUT]
+    // The instance `instance add` added or `instance device` changed; Workflow #515
+    // CONFIG-PREFLIGHT: none for `config replace` and `config restore`, whose files are checked
+    // over the instructions too.
+    let changed = [ADDED_INPUT, DEVICE_INPUT]
         .iter()
-        .find_map(|input| journal.inputs.get(*input))
-    else {
-        return Ok(None);
-    };
+        .find_map(|input| journal.inputs.get(*input));
     let command = journal.kind.location();
-    let alias = record
-        .get("alias")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
     let host = operation.host();
     let rows = host
         .runtime()
@@ -325,7 +449,7 @@ pub(crate) fn instructions_refusal(
             .find(|(dst, _)| (*dst == CONFIG_FILE) == configuration)
             .map(|(_, part)| paths.step(part))
     };
-    let Some(config) = staged(true) else {
+    let Some(part) = staged(true) else {
         return Err(journal::state_invalid(
             command,
             paths.journal(operation.id()),
@@ -333,6 +457,37 @@ pub(crate) fn instructions_refusal(
         ));
     };
     let bindings = staged(false);
+    // Workflow #515 CONFIG-PREFLIGHT fix round 1: `instance add` and `instance device` staged
+    // their part before the operation opened; `config replace` and `config restore` copy theirs
+    // from the stage step's `source` after the close, so until then the file handed over is that
+    // source, held to the stage step's `sha256`.
+    let config = if part.exists() {
+        part
+    } else {
+        let intent = journal
+            .steps
+            .iter()
+            .filter(|step| step.kind == StepKind::StageFile)
+            .map(|step| &step.intent)
+            .find(|intent| intent.get("dst").and_then(Value::as_str) == Some(CONFIG_FILE));
+        let source = intent
+            .and_then(|intent| intent.get("source")?.as_str())
+            .map(|source| paths.step(source));
+        let sha256 = intent.and_then(|intent| intent.get("sha256")?.as_str());
+        let (Some(source), Some(sha256)) = (source, sha256) else {
+            return Err(journal::state_invalid(
+                command,
+                paths.journal(operation.id()),
+                None,
+            ));
+        };
+        if !file_is(&source, Some(sha256)) {
+            return Ok(Some(
+                super::refusal(command, InstallRefusal::BuildInvalid).path(&source),
+            ));
+        }
+        source
+    };
     // The rows whole, values included, in the private folder alone.
     let private = actingcommand_lab_ops::devices::private_folder(&loaded.state_root);
     files::create_dir_all(&private)?;
@@ -377,9 +532,21 @@ pub(crate) fn instructions_refusal(
     else {
         return Ok(Some(refused_by_target(checked.received)));
     };
+    // Workflow #515 CONFIG-PREFLIGHT: a file `config replace` or `config restore` puts in place is
+    // the person's: an instruction it supersedes or that no longer fits is the start's to drop (the
+    // post-start check's `instructions` row names it), so only check-config's refusal above refuses
+    // it.
+    let Some(record) = changed else {
+        return Ok(None);
+    };
     if count == 0 {
         return Ok(None);
     }
+    let alias = record
+        .get("alias")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     let mut refusal = super::refusal(command, InstallRefusal::InstanceInstructionConflict)
         .alias(alias)
         .count(count);
@@ -789,6 +956,31 @@ pub(crate) fn put_back(operation: &Operation<'_>, n: usize) -> Result<(), Outcom
             .files(file_records(paths, &intent))
             .joined(CauseRelation::CausedBy, failure)
     })
+}
+
+/// Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
+/// configuration"; the coordinator's ruling of 12-16 on fix round 1): the swap steps of a
+/// `config_replace` operation's `steps` that its automatic return puts back ([`put_back`]), in the
+/// order it puts them back: the reverse of the order they were swapped in, the last one swapped
+/// first, as `install undo` and [`swap_failed`] put them back. A handset added or made one (the
+/// configuration swapped, then the binding file): the binding file's first, then the
+/// configuration's; a binding taken away (`instance device` back to an emulator: the binding file
+/// swapped, then the configuration): the configuration's first, then the binding file's. The
+/// forward order is chosen ([`BindingsSwap`]) "so that an operation that stops between the two
+/// swaps leaves a handset the file does not bind, never a row of an alias the configuration has no
+/// handset of"; put back in reverse, a return stopped between the two leaves the same state the
+/// forward order passes through. Each only while it is started or done (one already put back is
+/// undone).
+pub(crate) fn put_back_order(steps: &[journal::Step]) -> Vec<usize> {
+    steps
+        .iter()
+        .rev()
+        .filter(|step| {
+            step.kind == StepKind::SwapFile
+                && matches!(step.state, StepState::Started | StepState::Done)
+        })
+        .map(|step| step.n)
+        .collect()
 }
 
 /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 37): the configuration's swap step `n`

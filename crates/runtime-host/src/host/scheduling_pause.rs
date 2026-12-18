@@ -38,11 +38,13 @@ impl PauseOrigin {
 
 /// One persisted row: `scope` (`global` or `instance`), `instance_alias` (instance rows),
 /// `pause_reason`, `since_unix_ms`, `set_in_owner_epoch` and, on a restored row,
-/// `restored_from_owner_epoch`.
+/// `restored_from_owner_epoch`. PAUSE-EXPIRY: and `expires_at_unix_ms` (`timestamp_ms`) on the row
+/// of an instance pause that has a deadline, on no other row, so every other row is as before.
 pub(super) fn pause_row(
     instance_alias: Option<&str>,
     pause_reason: &actingcommand_contract::SchedulingPauseReason,
     since_unix_ms: u64,
+    expires_at_unix_ms: Option<u64>,
     origin: &PauseOrigin,
 ) -> BTreeMap<String, FactScalar> {
     let scope = if instance_alias.is_some() {
@@ -77,8 +79,17 @@ pub(super) fn pause_row(
             FactScalar::String(previous.clone()),
         );
     }
+    if let Some(expires_at_unix_ms) = expires_at_unix_ms {
+        row.insert(
+            PAUSE_ROW_EXPIRES_AT.to_owned(),
+            FactScalar::TimestampMs(expires_at_unix_ms),
+        );
+    }
     row
 }
+
+/// PAUSE-EXPIRY: the member of a pause's row that holds its deadline.
+const PAUSE_ROW_EXPIRES_AT: &str = "expires_at_unix_ms";
 
 fn epoch_text(owner_epoch: OwnerEpoch) -> RuntimeHostResult<String> {
     match serde_json::to_value(owner_epoch) {
@@ -230,17 +241,31 @@ impl HostShared {
     }
 
     /// A failed instance pause stage: the persisted pauses without the instance, then the gate
-    /// lifted; both are attempted and the first failure is returned.
-    pub(super) fn lift_failed_instance_pause(&self, instance_alias: &str) -> RuntimeHostResult<()> {
+    /// lifted; both are attempted and the first failure is returned. PAUSE-EXPIRY: only while the
+    /// pause the failed request set is still held at its `revision`, read under the persist gate
+    /// (`true`); one a person's pause displaced or its deadline lifted meanwhile is no longer that
+    /// request's, and nothing is lifted or recorded (`false`). Fix round 1 (the review's F1): the
+    /// note of how that pause ended is dropped then, its request answering its own failure.
+    pub(super) fn lift_failed_instance_pause(
+        &self,
+        instance_alias: &str,
+        revision: u64,
+    ) -> RuntimeHostResult<bool> {
         let _persist = lock(
             &self.scheduling_pause_persist_gate,
             HostLocation::PersistFailedInstancePause,
         )?;
-        let mut prospective = lock(
-            &self.scheduling_pause,
-            HostLocation::LiftFailedInstancePause,
-        )?
-        .clone();
+        let mut prospective = {
+            let mut table = lock(
+                &self.scheduling_pause,
+                HostLocation::LiftFailedInstancePause,
+            )?;
+            if !table.holds_instance_at(instance_alias, revision) {
+                table.take_end(instance_alias, revision);
+                return Ok(false);
+            }
+            table.clone()
+        };
         prospective.lift_instance(instance_alias)?;
         let recorded = self.record_scheduling_pauses(&prospective);
         lock(
@@ -249,6 +274,7 @@ impl HostShared {
         )
         .and_then(|mut table| table.lift_instance(instance_alias))
         .and(recorded)
+        .map(|()| true)
     }
 
     /// Restores the persisted pauses at start, before any instance is prepared, and returns
@@ -259,7 +285,11 @@ impl HostShared {
     /// recorded again with `restored_from_owner_epoch`, which is the ledger record of the restore
     /// and of every dropped row. A ledger without the fact restores nothing. Workflow #434
     /// LAB-6S4a (0.12.63): the installer-held start, which kept the pauses its transition
-    /// restored, is gone; every start reads the fact.
+    /// restored, is gone; every start reads the fact. PAUSE-EXPIRY (`contracts/scheduling-pause.md`,
+    /// "Persistence and expiry"): an instance pause whose row carries a deadline that the Runtime's
+    /// clock has reached is not restored (`scheduling_pause_expired`, its line and one record under
+    /// the instance's fresh system links); one whose deadline is still ahead comes back with it, and
+    /// the lease sweep lifts it then. A global row that carries a deadline is a malformed fact.
     pub(super) fn restore_scheduling_pauses(
         &self,
         previous_owner_epoch: Option<OwnerEpoch>,
@@ -284,13 +314,22 @@ impl HostShared {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
+        // PAUSE-EXPIRY: the Runtime's clock, read only when a row carries a deadline.
+        let now_unix_ms = if rows
+            .iter()
+            .any(|row| row.contains_key(PAUSE_ROW_EXPIRES_AT))
+        {
+            Some(self.clock.sample()?.unix_ms)
+        } else {
+            None
+        };
         let registered = lock(
             &self.registered_instances,
             HostLocation::ReadSchedulingPauseScopes,
         )?
         .values()
-        .map(|instance| instance.instance_alias.clone())
-        .collect::<BTreeSet<_>>();
+        .map(|instance| (instance.instance_alias.clone(), instance.instance_id()))
+        .collect::<BTreeMap<_, _>>();
         let mut table = lock(
             &self.scheduling_pause,
             HostLocation::ReadSchedulingPauseTable,
@@ -298,6 +337,9 @@ impl HostShared {
         .clone();
         // Workflow #378 A6a: one outcome per pause, which actingd writes as a daemon line.
         let mut lines = Vec::with_capacity(rows.len());
+        // PAUSE-EXPIRY: the pauses not restored because their deadline has come, with their
+        // instance, whose records follow the restore's own fact record.
+        let mut expired = Vec::new();
         for row in rows {
             let pause_reason = SchedulingPauseReason::new(row_text(row, "pause_reason")?)
                 .map_err(|_| restore_invalid(HostCode::SchedulingPauseFactInvalid))?;
@@ -307,13 +349,20 @@ impl HostShared {
                     return Err(restore_invalid(HostCode::SchedulingPauseFactInvalid));
                 }
             };
+            let expires_at_unix_ms = match row.get(PAUSE_ROW_EXPIRES_AT) {
+                None => None,
+                Some(FactScalar::TimestampMs(value)) => Some(*value),
+                Some(_) => {
+                    return Err(restore_invalid(HostCode::SchedulingPauseFactInvalid));
+                }
+            };
             let origin = PauseOrigin {
                 set_in_owner_epoch: row_text(row, "set_in_owner_epoch")?.to_owned(),
                 restored_from_owner_epoch: previous.clone(),
             };
             match row_text(row, "scope")? {
                 "global" => {
-                    if table.holds_global() {
+                    if table.holds_global() || expires_at_unix_ms.is_some() {
                         return Err(restore_invalid(HostCode::SchedulingPauseFactInvalid));
                     }
                     let state = SchedulingPauseState {
@@ -331,12 +380,24 @@ impl HostShared {
                 }
                 "instance" => {
                     let alias = row_text(row, "instance_alias")?;
-                    if !registered.contains(alias) {
+                    let Some(instance_id) = registered.get(alias).copied() else {
                         lines.push(Outcome::new(HostCode::SchedulingPauseDropped).alias(alias));
                         continue;
-                    }
+                    };
                     if table.holds_instance(alias) {
                         return Err(restore_invalid(HostCode::SchedulingPauseFactInvalid));
+                    }
+                    if let Some(deadline) = expires_at_unix_ms
+                        && now_unix_ms.is_some_and(|now| deadline <= now)
+                    {
+                        let outcome = Outcome::new(HostCode::SchedulingPauseExpired)
+                            .alias(alias)
+                            .pause_reason(pause_reason.as_str())
+                            .due_at_unix_ms(deadline)
+                            .pause_stage(InstancePauseStage::Released);
+                        lines.push(outcome.clone());
+                        expired.push((instance_id, outcome));
+                        continue;
                     }
                     let state = InstancePauseState {
                         revision: 1,
@@ -345,11 +406,15 @@ impl HostShared {
                         stage: InstancePauseStage::Released,
                         pause_mode: None,
                         in_the_way: Vec::new(),
+                        expires_at_unix_ms: None,
                     };
                     state
                         .validate()
                         .map_err(|_| restore_invalid(HostCode::SchedulingPauseFactInvalid))?;
                     table.set_instance(alias, state, origin);
+                    if let Some(deadline) = expires_at_unix_ms {
+                        table.set_expiry(alias, deadline);
+                    }
                     lines.push(
                         Outcome::new(HostCode::SchedulingPauseRestored)
                             .alias(alias)
@@ -366,6 +431,10 @@ impl HostShared {
             &self.scheduling_pause,
             HostLocation::RestoreSchedulingPauses,
         )? = table;
+        // PAUSE-EXPIRY: no request's links are kept for a pause a start did not restore.
+        for (instance_id, outcome) in expired {
+            self.record_pause_moment(self.pause_record_links(None, instance_id), outcome);
+        }
         Ok(lines)
     }
 }

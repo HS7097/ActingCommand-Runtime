@@ -186,14 +186,21 @@ names do not establish the Runtime's actual backend or provider readiness.
 Backend availability is unverified and `availability_checked` is false.
 Workflow #411 Lab L4: the backend listing names what the Runtime can use.
 `capture_backends` lists the capture choices an actingd instance may name
-(`capture_backend`): `adb`, `droidcast_raw`, `nemu_ipc` and `scrcpy`, the last
-with `device_kinds: ["handset"]` since only a handset selects it
-(`device-binding.md`); each has `declared_support: true` and status
+(`capture_backend`): `adb`, `droidcast_raw`, `nemu_ipc`, `scrcpy` and (Workflow
+#515 ACIPB-WIRE) `acipb`, `scrcpy`
+with `device_kinds: ["emulator", "handset"]` (`["handset"]` before 0.12.170,
+#402 SCRCPY-EMU) since both kinds select it (`device-binding.md`), `acipb` with
+`device_kinds: ["handset"]`, an Android handset's alone; each has
+`declared_support: true` and status
 `unverified`. The automatic choices `auto` and `auto-fastest` stay listed with
 `declared_support: false`, status `unavailable` and `reason_code`
 `capture_backend_must_be_explicit`, because actingd refuses an instance that
-names one. `touch_backends` lists the four input backends an instance may name
-(`touch_backend`), each with `gestures`, the Runtime input actions it performs,
+names one. `touch_backends` lists the input backends an instance may name
+(`touch_backend`; Workflow #515 ACIPB-WIRE: `acipb` the fifth, with `device_kinds:
+["handset"]`, its `gestures` the coordinate gestures and the three segmented drags, on a
+frame the Runtime captured, its back key alone in the capability table's `input.key`
+row as `adb_shell_input`'s, not yet verified on such a phone), each with `gestures`,
+the Runtime input actions it performs,
 as declared support with status `unverified`: `nemu_ipc` performs `tap`, (HS-4,
 #402, since 0.12.39) `long_tap` and `swipe`, and the three segmented drags
 (`single_touch_drag_with_vertical_brake_v1`,

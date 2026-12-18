@@ -9,6 +9,267 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.174
+
+预发布。`ledger` 升到修订 17（单向），别的接口不变。两件：声明了显示锚的识别目标，从它带出来的点按跟着同一个锚走；加应用、换配置以前先看排程目录合不合得出来。
+
+### 装之前要知道的
+
+- **先把监控台升到 UI v0.12.81（或更新）。** 这一版的 `ledger` 是 17，要监控台认得这个修订才搭得上。安装器不检查监控台的版本，监控台自己也不比对，所以这个先后要自己排：先换监控台，再装这一版。只认到 `ledger` 16 的监控台读带采样的事件页时一次解一整页，页里只要有一条带新成员的采样区，整页就解不出来（账本窗口的那几页、那一台的实时画面和输入点）。
+- **新形状的记录只在一种情况下才写**：平移的显示上，跟着一个声明了 `display_anchor` 的识别目标点出去的输入。没有这样的应用和包时，旧监控台照常可用。
+- **`ledger` 17 是单向的。** 这一版成为现役以后退不回 v0.12.173 和更早的版本（回退的闸门会拒），不论有没有写过新形状的记录。
+- **声明了锚的目标，点的位置会变**（只在平移的显示上）。以前从它带出来的点按按「框的中心落在哪个三分之一」摆位，现在跟目标声明的锚摆位。已经给目标写了 `display_anchor` 的包，装上这一版以后在这种显示上点到的是找到的位置；基准尺寸和纯缩放的显示上不变。
+
+### 改动
+
+- **声明了锚的目标，带出来的点按跟锚走**（`ledger` 17；`package` 不变，仍是 v0.12.170 起的 `display_anchor`）。只在平移的显示上：
+  - 跟着找到的框点（点框、点它的中心、相对它的偏移）：找到的框只在这个锚的区里换回基准，不再有 `between_zones`；发出去时按同一个锚放回，点落在找到的位置上。
+  - 按锚放回去以后不整框落在尺度帧里的：`display_map_unresolved`（`outside_frame`，阶段 `display_input_map`），带 `target_id`；什么都不画、不记、不发，后面的步不跑。
+  - 效果意图的每个采样区记下这个锚（可选成员 `display_anchor`）。宿主发送、任务证据的配对、Lab 的声明操作都读它。点中心的那一种记成基准框中心的一个像素的框，好让采样区带上锚。
+  - Lab 的投影里，声明了锚的目标自己的 `click` 按锚严格摆；摆不下的只有这一个元素不可按（`blocked_reason` 是 `invalid_frame_geometry`，没有 `input`），页和别的元素照常。Lab 按元素时，锚取自包里那个目标的声明。
+  - 没声明锚的目标带出来的点按、别的一切输入，以及恒等和纯缩放的显示上，和以前逐字节一样。
+- **加应用、换配置以前先看排程目录合不合得出来**（接着 v0.12.173 的「合成被整体拒绝时看得见」）。
+  - 不重启的加应用：试跑时按「现在绑着的应用加上新的这一个」合成一遍，合成被整体拒绝就拒（`candidate_invalid`，原因 `policy_catalog_compile_failed`）。
+  - 走重启路径的 `config replace`、`config restore`、`instance add`、`instance device`：在拿暂停以前（什么都还没暂停、关、换、记日志），候选配置的合成被整体拒绝，而且现行配置的合成没有被拒、或者候选绑了现行配置没有的应用时，以 `config_refused_by_target` 拒绝；没有暂停，Runtime 没关、文件没动。现行配置自己的 check-config 不过时也拒，带一条 `note`。
+  - 装后检查的 `pauses` 一项不再把「已经不在配置里、也不在跑」的应用的暂停算进应当还在的。
+
+### 已知的，这一版没改
+
+- 没有所属目标的固定框和点（操作自己的 `rect`、`point`、长按框、滑动和拖动的两端）仍按推法摆位，包还不能给它们声明锚。目标的 `click` 也没有自己的锚，跟目标的。
+- 候选布局和扫描不读锚。
+- 放置的计划在动手以前还不做合成的预检。
+
+### 接口
+
+`actingd-config` [5, 55]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 17]、`runtime-client` [18, 30]、`package` [3, 50]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。只有 `ledger` 变了，其余和 v0.12.173 一样。
+
+- `ledger` 17：效果意图的采样区多一个可选成员 `display_anchor`（九个锚词之一），只有跟着声明了锚的目标的输入才写。带采样的事件页和 Lab 操作记录里的采样区原样带出它。
+
+### 新的结果码
+
+这一版没有新的结果码。
+
+## v0.12.173
+
+预发布。`package` 接口从 [3, 49] 变成 [3, 50]，其余接口不变。两件：排程目录的合成被整体拒绝时看得见了；步骤计划里的选择步点完以后可以留在本页。
+
+### 装之前要知道的
+
+- **用了「选择步留在本页」的包要这一版或更新的 Runtime**（`package` 50）。更早的版本在准入时拒绝这样的包（`contained_task_linear_invalid`，`reason=to_equals_from`）。不用这种写法的包不受影响。
+- 回到更早的版本以前，先把用了这种写法的包撤下来。
+- `ledger` 没有变。
+
+### 改动
+
+- **合成被整体拒绝时看得见**（接着 v0.12.172 抬高的上限）。排程目录超过大小或条数的上限、合成被整体拒绝时，Runtime 照旧沿用上一代目录，同时：
+  - 账本里记一条 `standard_pack_read` 记录：`policy_catalog_compile_failed`，不带游戏，`count` 是参加合成的应用数，原因挂在它下面——`catalog_too_large`、`document_too_large` 带 `actual_bytes` 和 `limit_bytes`，`limit_exceeded` 带 `count` 和 `limit_count`。这条记录是 error 级。
+  - 守护日志打一行 `ERROR actingd: policy_catalog_compile_failed count=<n> operation=standard_pack_read [caused_by: <code> <values>]`，和它的 `OUTCOME actingd:` 一行。
+  - 同一组文件、同一组应用被拒过，就不再每个周期重读重算；文件或应用一变再算，再被拒就再记一条、再打一行。
+  - 之后第一次合成成功，或者输入回到上一次合成成功的那一组，守护日志打一行 `actingd standard_packs composed_again catalog_hash=<hash> activated=<true|false> count=<n>`。
+  - `check-config` 的预览、Lab 的 `packs` 和 `actingd suspended` 都照这一种报法：一条、不带游戏、原因码和两个数；放置的装后检查把它读成合成被整体拒绝（`composition_refused`）。以前是每个游戏各报一条 `standard_pack_root_invalid`（`schedule_invalid`），看不出是大小。`check-config` 仍然答通过。
+- **步骤计划里的选择步可以留在本页**（`package` 50）。选择步的 `to` 可以写成它的 `from`，这样能在一页上连着做几个选择步、每步选一项，最后由另一步确认。
+  - 这样的步必须声明自己的 `expect_identity`，否则准入拒绝（`reason=select_stay_identity`）；不能放在循环体里（`loop_member`），也不能放在 `again` 的块里（`again_member`）。
+  - 点完以后先等这一步声明的点后等待，再在本页读身份；读到的不是这一步选中的那一项，就以 `selection_identity_mismatch` 结束，后面的步不发任何输入。包要声明够长的 `post_delay_ms`：页面没刷新完就读会失配。
+  - 身份读数只证明页面显示的是选中的那一项，不证明这一下是选上还是取消；包自己要用守卫保证，比如只取还没选上的项。
+  - 在入口页上，这种步和按键次数步一样，不单独切成一个读数分段。
+  - Lab 的版本表认得这种写法，会报出它需要 `package` 50。
+
+### 已知的，这一版没改
+
+- 不重启的加应用、换配置、放置在动手以前还不做合成的预检：会让合成被整体拒绝的改动仍然做得进去，只是之后看得见了。
+- Lab 的录制不会生成留在本页的选择步，要手改步骤。
+
+### 接口
+
+`actingd-config` [5, 55]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 16]、`runtime-client` [18, 30]、`package` [3, 50]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。只有 `package` 变了，其余和 v0.12.172 一样。
+
+### 新的结果码
+
+这一版没有新的结果码。`select_stay_identity` 是 `contained_task_linear_invalid` 的一个 `reason` 值，不是新码。
+
+## v0.12.172
+
+预发布。接口都不变。排程规则文件和合成出来的排程目录，字节上限抬高。
+
+### 装之前要知道的
+
+- **超过旧上限的规则文件，等这一版成为现役以后再放置。** 更早的版本读到超过 1 MiB 的 `schedule.json` 照旧拒绝（`schedule_invalid`，指针为空）。
+- **回到更早的版本以前，先让规则文件和现役的排程目录回到旧上限以内**（每个 `schedule.json` 不超过 1 MiB，合成出来的四份文档合计和每一份都不超过 4 MiB）。更早的 Runtime 读不回超过它自己上限的那一代目录，启动时就是致命错误；回退的闸门不检查这一项。`ledger` 没有变。
+
+### 改动
+
+- **单份排程文档的上限从 1 MiB 抬到 4 MiB**：每个游戏根的 `schedule.json`，以及由配置给出的排程目录的每一份文档。超过时的回答照旧：`schedule.json` 是 `schedule_invalid`（指针为空），目录文档是 `document_too_large`。
+- **排程目录的上限从 4 MiB 抬到 16 MiB**：一份目录的各份文档合计；由标准包合成出来的目录，每一份文档也只受这一条管。超过时照旧是 `catalog_too_large`。合成时每个绑定的应用各得一份自己那个游戏的规则，所以应用一多，先碰到的是这一条。
+- 没有动的：条数上限（任务 4096、资源池 1024、活动档 1024、时间线事件 4096）、`pack-catalog.json` 的 1 MiB、Lab 排程检查输出的 16 MiB。
+
+### 已知的，这一版没改
+
+- 合成出来的目录超过上限时，`check-config` 和放置的装后检查对每个游戏各报一条 `standard_pack_root_invalid`（`schedule_invalid`，指针为空），看不出是大小，`check-config` 仍答通过。要看真正的原因和两个数，用 `actinglab standard-pack compose`。放置的计划阶段不做合成。
+- Runtime 合成不过时沿用上一代目录，只在账本里记一条信息级的事件，守护日志里没有这件事。不重启的加应用不做合成，照常答成功；新应用的规则要到下一次合成成功才进目录。
+
+### 接口
+
+`actingd-config` [5, 55]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 16]、`runtime-client` [18, 30]、`package` [3, 49]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。和 v0.12.171 一样。
+
+### 新的结果码
+
+这一版没有新的结果码。
+
+## v0.12.171
+
+预发布。`actingd-config` 升到修订 55，`ledger` 升到修订 16（单向），`runtime-client` 升到修订 30，别的接口不变。
+
+### 装之前要知道的
+
+- **先把监控台升到 UI v0.12.80（或更新）。** 这一版的 `ledger` 是 16、`runtime-client` 是 30，要监控台认得这两个修订才搭得上。安装器不检查监控台的版本，监控台自己也不比对，所以这个先后要自己排：先换监控台，再装这一版。只认到 `ledger` 15 的监控台读在线事件页时一次解一整页，页里只要有一条带新词的 `task.geometry_observed`，整页都读不出。
+- **监控台没换以前，不要把任何应用的触控或取帧设成 `acipb`。** 新形状的记录只有用这个后端的应用才写；没有这样的应用时，旧监控台照常可用。
+- **`ledger` 16 是单向的。** 这一版成为现役以后退不回 v0.12.170 和更早的版本（回退的闸门会拒），不论有没有写过新形状的记录。
+- **回到更早的版本以前，先把用了 `acipb` 的应用换回别的后端**：更早的 Runtime 不认这个取值，配置文件里写了就拒绝启动（`touch_backend_invalid`、`capture_backend_invalid`）。
+- **运行中改设置写满时的回答变了。** 以前先落新的 `host.config_overrides`，之后哪一条配置记录被账本拒绝，Runtime 就随之停下，下次启动还原同样的值又碰到同样的拒绝；现在先校验、后落：新的 `host.config_overrides`（一条指令一行，最多 256 行）或要重记的 `config.parameters.<分节>` 过不了账本的，当场拒绝（回执 Denied，码 `runtime_fact_record_list_too_large`，值里有 `operation` `configure_settings`、`fact_key`、`count`、`limit_count`），什么都不记，没有留下指令行，Runtime 照常运行。
+- **重启路径上的操作进行中，不要在别处改设置。** 加应用、换设备、换配置、还原配置和回退，在暂停那一步做完预检以后、关 Runtime 以前再落的指令，预检看不到。
+
+### 新增
+
+- **安卓手机的触控和取帧后端 `acipb`**（`actingd-config` 55，显示名「ACIPB」）。经手机上的 InputBridge 模块按、取帧，这一版是最简单的形态：一个手势一次会话，一帧一条命令。能不能用只看握手，不读机型、内核、系统属性，也不维护机型名单。
+  - **怎么选**：已绑定的安卓手机条目的 `touch_backend`、`capture_backend` 可以各自写 `acipb`，只能显式选，两个不要求配对。模拟器写了会被拒（`device_config_invalid`，`backend_kind_unsupported`），iOS 手机不写后端。Lab 的 `instance add --handset android` 接受这个值。
+  - **打开就是握手**：先自检，只有模块明说隔离（`policy_quarantined`、`kernel_quarantined`、`broker_quarantined`）才拦，其余记进打开报告；再开一次会话：hello（必须列出协议第 2 版）、`ping`、`capabilities`、关闭。手机唯一的写入席被别的程序占着时答 `device_in_use`（`acipb_problem` 是 `writer_busy`）：不等、不抢、不重试，也不触发恢复阶梯。hello 说输入不可用时答 `device_asleep`（`input_unavailable`）：什么都不发，也不唤醒手机。别的握手失败答 `input_backend_open_failed`，各带一个封闭的原因词。
+  - **手势**（点、长按、滑、三种分段拖）：一次会话，绑定这个应用的包；按下以前核包和 Android 用户（不对答 `application_not_foreground`）、屏幕宽高和这一帧一致、帧带转角时转角也一致（不一致答 `capture_frame_stale`）。结果不明的不重发。
+  - **按之前就拒的输入**：没有落在一张 Runtime 提交过的帧上的坐标输入答 `input_acipb_frame_required`；点在帧外、按住的时间不短于会话的空闲时限减 1 秒（通常是 9 秒）、返回键以外的键、文字，答 `input_acipb_unsupported`，值 `acipb_problem` 说明是哪一种。这两个码都在写输入意图以前拒，什么都不发，也不写输入记录；两个码都不属于任何恢复阶梯类别，没有触发项计它们，也不起恢复阶梯。
+  - **按键**：只支持返回键，走系统的按键命令；别的键和文字不发。
+  - **取帧**：一条单帧命令，几何取帧头的宽、高、转角，不读 `wm size` 和 `dumpsys display`；图片尺寸和帧头不一致答 `capture_frame_invalid`（带两边的尺寸）。
+  - **设备状态**：触控是 `acipb` 的手机按约定算亮着、没锁：启动闸和运行中的屏幕检查不读电源和锁屏、不唤醒、不解锁，`device.screen`、`device.keyguard` 记成 `by_convention`。温度、电量、占用的检查照旧。
+- **换配置以前先核「这份配置启动时记不记得下去」。** `config replace`、`config restore`、走重启路径的 `instance add` 和 `instance device`，在暂停那一步、关 Runtime 以前，把运行中的指令交给 check-config，对还原以后的生效配置跑和启动一样的校验；记不下去就以 `config_refused_by_target` 拒绝（原因是 `runtime_fact_record_list_too_large`，带 `fact_key`、`count`、`limit_count`），暂停交还，Runtime 没关、文件没动。不重启的加应用在试跑时就做同样的校验。带 `--instructions` 的 check-config 自己也做。
+
+### 改动
+
+- **运行中改设置先校验、后落**（见「装之前要知道的」）。换后端的请求在换设备以前就被拒。
+- **回退的闸门多数一格。** 目标版本把每个应用的配置行合记成一条（它声明的 `runtime-client` 上限低于 29）时，闸门把配置文件里的行和运行中的指令会还原出来的行合起来数，超过 256 就拒（`rollback_gate_failed`，原因 `runtime_fact_record_list_too_large`，闸门行里带 `instance_rows`）。没有 Runtime 在答时只数文件里的行。目标版本的 check-config 报告里读不到清单时也拒，原因是 `check_config_failed`。
+
+### 接口
+
+`actingd-config` [5, 55]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 16]、`runtime-client` [18, 30]、`package` [3, 49]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+- `ledger` 16：后端打开记录的后端名多一个值 `acipb`（带 `input_geometry`，没有握手、压力、帧尺寸）；一趟运行的几何记录的取帧后端 `acipb`、来源 `acipb_frame_header`、转角来源 `frame_header`。只有用这个后端的应用才写。
+- `runtime-client` 30：只读观察的回执里，取帧后端多一个值 `acipb`。
+
+### 新的结果码
+
+- **ACIPB 按之前就拒的输入：** `input_acipb_frame_required`（错误；没有落在一张 Runtime 提交过的帧上的坐标输入被拒的回答，值 `acipb_problem` 是 `frame_missing`）；`input_acipb_unsupported`（错误；这个后端不做的输入被拒的回答，值 `acipb_problem` 是 `point_outside`、`plan_unusable`、`key_unsupported` 或 `text_unsupported`）。两个都不属于任何恢复阶梯类别。
+- **新词表 `acipb_problem`**（经 ACIPB 打开、输入、取帧失败或被拒的原因，挂在落到的那个码旁边的值）：`policy_quarantined`、`kernel_quarantined`、`broker_quarantined`、`self_check_unconfirmed`、`adb_not_started`、`no_hello`、`not_hello`、`version_unsupported`、`ended_before_hello`、`input_unavailable`、`writer_busy`、`handshake_refused`、`capabilities_unanswered`、`not_in_front`、`bind_refused`、`bound_other_package`、`bound_other_user`、`frame_stale`、`layout_changed`、`frame_missing`、`point_outside`、`plan_unusable`、`key_unsupported`、`text_unsupported`、`touch_rejected`、`gesture_cancelled`、`outcome_unknown`、`still_pressed`、`answer_unreadable`、`no_answer`、`session_ended`、`not_ended`、`frame_unreadable`、`picture_size_mismatch`。
+- **已有的码多带的值：** `acipb_problem`（可选，`input_backend_open_failed`、`capture_backend_open_failed`、`input_backend_operation_failed`、`capture_backend_operation_failed`、`capture_frame_invalid`、`capture_frame_stale`、`device_asleep`、`application_not_foreground`、`device_in_use` 里）；`capture_frame_invalid` 多了 `frame_width`、`frame_height`、`picture_width`、`picture_height`（图片尺寸和帧头不一致时两边的尺寸；`picture_width`、`picture_height` 是新的值名）。
+
+## v0.12.170
+
+预发布。`actingd-config` 升到修订 54，`runtime-client` 升到修订 29，`package` 升到修订 49，别的接口不变。从 v0.12.168 直接升到这一版时，v0.12.169 的改动也在里面，先读那一版的「装之前要知道的」。
+
+### 装之前要知道的
+
+- **应用多了以后 Runtime 起不来的问题修了。** 以前所有应用的配置行合记在一条运行态事实里，这一条最多 256 行；应用加到十个上下，这一条超了行数，Runtime 在启动的配置阶段被拒（`runtime_fact_record_list_too_large`），起不来。这一版改成每个应用各记一条（见「改动」）。运行中给某个应用设一个以前没写过的配置键，也不会再把那一条撑破。
+- **应用加到旧版装不下的数目以后，不能直接回退到这一版以前。** 更早的 Runtime 仍把所有应用的配置行合记成一条：配置文件里的行加上启动时还原的指令合计超过 256 行，它就起不来。回退以前先把应用减回去，或者清掉落在没有缺省值的键上的指令。配置文件本身就超线时回退的闸门会拒；只因为还原的指令才超线时，闸门现在看不出来。
+- **读配置事实的工具要跟上 `runtime-client` 29。** 只认到 28 的读者按整键读 `config.parameters.instance` 会读到空表（键还在、没有行）；按 `config.parameters.` 前缀读、从每一行的 `key` 认应用的读者，读到的行和以前一样，只多一条空记录。装完以后把还开着的旧版 Lab 进程换成这一版的，再用它们读应用的模板宽限、后端和设备分组。
+- **换配置起不来，Runtime 现在会自己退回原来的配置**（见「新增」第一条）。命令照旧以拒绝结束，码是新的 `config_rolled_back`；脚本里把它和成功、和 `runtime_start_failed` 分开处理。
+- **手机屏幕没亮时默认不再唤醒。** 新键 `device_state.screen_asleep` 缺省是 `wait`：绑定的手机屏幕没亮时这一趟不开始（`device_asleep`），等人把屏幕点亮；要回到以前「发一次唤醒键」的做法，把它设成 `wake`。
+- **回到 0.12.170 以前的版本之前先改配置和包。** 更早的 Runtime 不认这一版的新写法，配置文件里写了就拒绝启动：要先删掉 `device_state.screen_asleep`，删掉安卓手机条目的 `android_user_id` 和 `launch_component`，把模拟器条目里写成 `scrcpy` 的 `capture_backend` 改成别的取帧后端。写了 `display_anchor` 的包（`package` 49）更早的版本装不进去。
+
+### 新增
+
+- **换配置起不来时自己退回原来的配置。** 范围是救援模块带着暂停做的几种：`config replace`、`config restore`，和走重启那条路的 `instance add`、`instance device`。新配置下 Runtime 没到就绪就结束了（启动超时、进程还留着的不算）时，操作自己退一次：还有 Runtime 在答就先关，把换进去的文件照换进去的先后倒着放回，用原来的配置起，做启动后的检查（`config` 一项对原来那份文件判），检查过了就交还暂停。
+  - **每一步都跑完：** 以 `config_rolled_back` 拒绝，原因是新配置那次启动的 `runtime_start_failed`（`path` 是它的日志）。结果里的 `rollback` 写明退回到哪份文件（`to`）、新配置那次启动（`candidate`）、`config_restored`、`runtime_running`、退回那次的 `start` 和 `post_check`、`released`。退回以后的检查没过时暂停留着，`next` 给 `release_hold`。
+  - **退回那次启动也失败：** 答那次启动的 `runtime_start_failed`；原来的文件在位，没有 Runtime，暂停留着。只退一次，不会再退。
+  - **有文件放不回，或者退回的关那一步被拒**（还有 Runtime 进程、读不到进程表、所有者锁被占）：`install_operation_interrupted`，操作留着没做完，什么都不起，暂停留着。结果带 `rollback`（含停在哪一步的 `stopped_at`）和 `next`；`next` 只给 `op resume`——排除原因以后续跑，不要 `undo`。
+- **接管一个应用所在的设备，到期自己交还**（Lab 的 `takeover` 和 `handback`，只在 `lab` 入口）。`takeover <应用> --minutes <2 到 240，缺省 30>` 把这台设备上的每个应用都从调度里拿出来，挂到同一个期限，期限到了 Runtime 自己结束这些暂停；回答里的接管号（`lab-takeover-<期限>`）交给 `handback <应用> --takeover <接管号>` 可以提前交还，只放这一次接管自己挂的暂停。不能续期：要更久，就交还以后再接管一次。给智能体手动操作一台设备以前用。
+- **安卓手机的应用按 Android 用户拉起**（`actingd-config` 54）。安卓手机的配置条目多了两个可选成员：`android_user_id`（整数，应用装在哪个用户下，不写是 `0`）和 `launch_component`（`<包名>/<活动名>`）。这样的条目，应用的拉起、停止和前台判断都落在那个用户下。模拟器和 iOS 手机的条目不写这两个成员，它们的拉起和停止和以前一样。
+- **手机屏幕没亮时等人**（`actingd-config` 53）。键 `device_state.screen_asleep`（`wait` 或 `wake`，缺省 `wait`，运行中可设）。`wait` 下屏幕没亮的手机什么都不收：一趟开始以前读到没亮，这一趟不开始（`device_asleep`），这台手机挂起（`device_state:asleep`）到下一次采样读到屏幕亮了为止；一趟中途发输入以前，按 Runtime 留着的最近一次屏幕读数判，读到没亮就在输入以前以 `device_asleep` 结束。`wake` 是以前的做法：屏幕暗着时发一次唤醒键。
+- **模拟器可以显式选 scrcpy 取帧**（`actingd-config` 52）。模拟器条目的 `capture_backend` 可以写 `scrcpy`（只能显式选），以前写了会被拒（`device_config_invalid`，`backend_kind_unsupported`）；不写的模拟器照旧用原来的取帧。
+- **宽屏：包可以给识别用的框声明锚**（`package` 49）。识别目标自己的框和它的矩形取色可以写 `display_anchor`（九个词之一）；不写的和以前逐字节一样。声明了锚的框整框跟着锚摆放；在这块屏幕上放不下时只是这个目标读不出，认页只在这一页的判定取决于它时才定不了这一页（以 `display_map_unresolved` 结束）。只有写了 `display_anchor` 的包才要求 `package` 49。
+
+### 改动
+
+- **每个应用的配置行各记一条运行态事实**（`runtime-client` 29）。每应用的键 `instance.<实例号>.<成员>` 的行，记在 `config.parameters.instance.<实例号>` 里，一个应用一条；每一行仍是 `{key, value, source, settable}`，`key` 是整键；别的 `config.parameters.<分区>` 不变。改一个应用的键只重记这个应用的那一条；改一个落到每个应用头上的分区缺省值，重记这个分区和每个应用的那一条。这一版第一次启动时把旧的 `config.parameters.instance` 记成空表。`runtime_fact_record_list_too_large` 的拒绝里多了三个值：`fact_key`、`count`、`limit_count`。Lab 的几处读者（总览里应用的模板宽限、接管时的设备成员、实例设置和后端）都改读每个应用自己的那一条；接管时被点名的应用缺自己那一条，或者它写了设备分组而别的应用缺自己那一条，都会以 `config_facts_missing` 被拒。`ledger` 不变。
+- **撤销以后暂停交得还。** `undo` 现在保住操作暂停那一步的记录，所以撤销以后 `release-hold <原因>` 能把这次操作挂的全局暂停和各应用的暂停交还（以前答 `hold_not_owned`，只能逐个手动恢复）。`undo` 多了一道拒绝：某一步换下来的那份文件已经不在、而现有文件还是这次换进去的那份时，以 `swap_not_reversed` 拒绝，什么都不动（以前会把现有文件挪走，原位置变空）。`op resume` 把停住的退回接着跑、又停住时，回答同样带 `rollback` 和 `next`。
+- **声明了机型的应用，Lab 的请求也按安全区取边距。** 规则写了安全区、应用又声明了机型时，Runtime 为 Lab 的请求取的每一帧都照机型的声明取边距，和一趟运行的帧一样（以前这类请求答 `safe_area_unavailable`）。画面不带转角的来源，机型的声明里只有一种形态对得上这个尺寸时取那一种。
+
+### 修正
+
+- **scrcpy 取帧在静止画面上拿不到新帧。** 画面不动时现在会重置取帧会话、取到一张新帧（以前第二次取帧等满时限后以 `capture_frame_stale` 失败）；会话结束时不在设备上留下服务端文件。
+- **插着线的手机被认成网络设备。** 设备列表里没有 `usb:` 字样的行，现在按序列号的形状判断是走线还是走网，插线的手机可以绑定。
+- **手机触控模块的会话和自检**（还没有接成后端，现有的应用不受影响）：会话改说模块的 JSONL 协议第 2 版；自检只在模块明说隔离时拦住手机；单帧取图的命令丢掉手机一侧的错误输出。
+
+### 接口
+
+`actingd-config` [5, 54]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 29]、`package` [3, 49]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+- **换配置起不来自己退回：** `config_rolled_back`（安装类操作拒绝原因 `install_refusal` 里的新词，只有救援模块答：`config replace`、`config restore` 和走重启那条路的 `instance add`、`instance device` 被拒的回答）。
+- **手机屏幕没亮时等人：** `device_asleep`（警告；一趟没开始、或在输入以前结束的码）；挂起的词表 `device_hold` 多了 `asleep`（可用性记录和 `device_hold_lifted` 里）。
+- **安卓手机的用户号：** 配置被拒的原因 `device_config_problem` 多了 `android_handset_member`（`device_config_invalid` 的值）；设备阶段多了 `adb_launch_activity_resolve`、`adb_launch_activity_start`（拉起失败的 `application_backend_operation_failed` 里的阶段）。
+
+## v0.12.169
+
+预发布。`actingd-config` 升到修订 51，`runtime-client` 升到修订 28，别的接口不变。
+
+### 装之前要知道的
+
+- **扫描的时间门默认就按实测走。** 缺省文件里新键 `execution.scan.measured_margin_milli` 是 `1500`，所以装上以后不用改配置，select 步扫描读到的第二屏起就按实测的耗时判，不再一律按布局声明的最坏耗时判（见「新增」第二条）。准入照旧按声明的耗时判。
+- **回到 0.12.169 以前的版本之前先改配置。** 更早的 Runtime 不认这一版的新写法，配置文件里写了就拒绝启动：要先删掉 `execution.scan.measured_margin_milli`，删掉 `device_access` 是 `proxy` 的外部程序，删掉所有外部程序的 `capture_interval_ms`。
+- **带期限的暂停这一版只是 Runtime 能接。** 这一版里还没有任何调用方会挂出带期限的暂停，挂它的 Lab 操作在后面的版本里。只要没有带期限的暂停立着，暂停和状态的请求、回答都和上一版一样。
+- **旧工具和带期限的暂停。** 只认到 `runtime-client` 27 的读者（留在旁边的旧版 Lab、旧版救援模块或安装程序）读到带期限的状态会整个解不开；有带期限的暂停立着时，先别拿旧工具连这一版的 Runtime。控制台的连接收不到期限这个成员，所以控制台照旧能读状态。这一版的安装程序在有带期限的暂停立着时，拒绝装 Runtime 声明 `runtime-client` 低于 28 的版本；更早的 Runtime 自己读到这种暂停，会把期限丢掉、当成一直暂停到有人恢复。
+
+### 新增
+
+- **工具的暂停可以带期限，到点自己结束**（`runtime-client` 28）。
+  - **请求和状态。** `PauseScheduling` 多了可选的 `expires_at_unix_ms`（Runtime 时钟上的时刻）。只有工具对一个应用的暂停（`pause_mode` `quiet_or_lift`）能带：全局暂停带它被拒（`invalid_scheduling_pause_expiry_scope`），人的暂停（`stand`，不写模式也算）带它被拒（`invalid_scheduling_pause_expiry_mode`），期限离 Runtime 收到请求那一刻不足一分钟或超过一天被拒（`invalid_scheduling_pause_expiry`，带 `due_at_unix_ms`、`window_start_unix_ms`、`window_end_unix_ms`）。下限从 Runtime 收到请求算起，客户端要给路上留余量。期限只设一次，不能续。状态里应用的 `pause` 多了 `expires_at_unix_ms`，只在有期限的暂停上出现；Lab 的 `status` 行照样带它，从控制台起的 Lab 进程（`--via ui`）打印的不带。
+  - **到期怎么结束。** 租约巡检每 50 毫秒看一次，期限到了就解除；屏蔽时段盖着这个应用时等屏蔽过去。还没交还设备的暂停直接解除、不重连，挂它的请求答 **Completed**，原因 `scheduling_pause_expired`；已经交还（`released`）的暂停，等这台设备上没有别人在用或在等时，由 Runtime 自己排一个认领解除并重连应用，重连失败不再试，应用照旧不可用到自检通过。每次解除写一条 `scheduling_pause_expired`（`pause_reason`、`due_at_unix_ms`、`pause_stage`）。重启时期限已过的暂停不恢复，写同一条记录，标准输出也有一行；期限还没到的连期限一起恢复。解除失败（不致命的）在日志里说一次，这个暂停隔 10 秒再试，别的暂停不受影响。
+  - **谁能顶替、谁被拒。** 只有人的暂停能顶替带期限的暂停：人的暂停照常成立、不带期限，记一条 `scheduling_pause_displaced`，被顶替的那个请求答 **Completed**、原因同名，什么都不解除。工具的暂停（带不带期限都算）碰上带期限的暂停被拒：`scheduling_pause_held_until_deadline`，带着那个暂停的 `pause_reason` 和 `due_at_unix_ms`。被顶替或到期以后，暂停的各阶段找不到交代时，那个请求以 `scheduling_pause_ended_unnoted` 失败，Runtime 照常运行。
+  - **Lab 的操作碰上别人的带期限暂停。** 借用（不解除、期限不变）：正式关闭 `down`；装新版或回退到 Runtime 声明 `runtime-client` 28 及以上的版本；会重启 Runtime 的配置提交（`instance add`、改应用的设备）。被拒：装新版或回退到声明低于 28 的版本、热放置（只看绑到这个包的游戏的应用）、`instance remove`（只看要删的那个应用）、录制开始 `record start`。被拒的操作在暂停或记录任何东西以前就结束：救援模块里是 `runtime_stop_failed`，逐个应用列出原因 `scheduling_pause_held_until_deadline`；录制开始直接以这个码失败。期限过了，或者有人先暂停了那个应用以后，再做一次就行。
+- **扫描翻页的时间门按实测**（`actingd-config` 51）。新键 `execution.scan.measured_margin_milli`（整数 1000 到 5000，缺省 1500；运行中可设，下一步生效；只有全机一份，没有按应用的写法）。select 步扫描时，第一屏照旧按布局声明的最坏耗时判；之后读的每一屏（覆盖、回卷、返回和确认的那一帧都算）改按「声明的耗时」和「这一趟已经实测到的最长一次候选投影乘这个系数（千分之几）」两者中较小的判。这样，后面的屏因为按声明的最坏耗时算、剩下的时间不够而被拒的 `candidate_sample_budget_insufficient` 从此少了；按实测耗时被拒时，结果里多一个成员 `required_measured`。步的截止时间不动；准入、单帧 select 和它的确认、列表读数照旧按声明的耗时判。一个布局的名字全靠一次共用的读字服务时，这一条没有收益：那次读字照旧拿自己的上限和剩下的时间比。Lab 对着保存的帧做的事（扫描的试跑和回放、录制的试跑）照旧按声明的耗时判。
+- **外部程序可以用代理形态运行**（`actingd-config` 51）。没有登记外部程序的机器上，这一版在这方面什么都不变。
+  - **登记。** `external_runners` 里一个程序的 `device_access` 多了 `proxy` 这个词，还多了可选的 `capture_interval_ms`：代理形态下两帧之间最短隔多久，200 到 10000 毫秒，缺省 1000（`lent` 形态不经 Runtime 取帧，这个值不起作用）。写别的词照旧是 `device_access_unknown`，超出范围是 `out_of_range`。
+  - **怎么跑。** 代理形态下外部程序不碰设备：握手只有前两步，不关设备的会话、不借出设备；程序要的每一帧、每一次输入都由这一趟运行用自己的取帧和输入替它做，一次一个，先过运行的停手、截止、暂停、应用的隔离和钥匙这几道门。取帧比 `capture_interval_ms` 早就等到间隔够了再答，不拒绝；答的是设备原样的帧，算这一趟运行的证据。输入必须点名上一次交给程序的那一帧、落在帧内，按设备像素原样发；点名别的帧就结束这一步（`external_proxy_input_frame_stale`）。只在模拟器上服务：在声明为手机的应用上，运行的任何一层开始以前就被拒（`external_proxy_backend_unsupported`）；步参数 `{adb_path}`、`{device_address}` 被拒（`external_run_argument_refused`）。
+  - **停手、超时。** 等程序的时候至少每 25 毫秒看一次运行的停手和这一步的上限；一到，就不再读也不再服务，结束整个进程树（关掉它的标准输入），之后不会再发任何输入。程序不收 Runtime 的回答（`refused` 以外的）时也不再服务：2 秒内程序自己退出就按它的退出码结束这一步，还在跑就以 `external_run_wait_failed`（`external_run_stage` `write`）结束。
+  - **账本里多了什么。** 这一步的 `StepStarted` 标记 `device_access` `proxy`；结果 `external_result` 多了 `proxy` `{captures, inputs}`（交给程序的帧数和替它发的输入数，应用动作不算输入）；程序的请求留下的每条 `capture.requested`、`application.intent` 都带 `source_step_action_id` 点名这一步。答 `unsupported` 的请求在这一步末尾记一条警告 `external_proxy_request_unsupported` 计数。替程序发过输入或做过应用动作的一步，结束时丢掉应用的页面事实；只取过帧的一步保留。
+
+### 接口
+
+`actingd-config` [5, 51]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 28]、`package` [3, 48]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+- **带期限的暂停：** `invalid_scheduling_pause_expiry_scope`、`invalid_scheduling_pause_expiry_mode`、`invalid_scheduling_pause_expiry`（被拒的暂停请求的回答）；`scheduling_pause_held_until_deadline`（被拒的暂停请求的回答；救援模块 `runtime_stop_failed` 里逐个应用的原因；录制开始失败的码）；`scheduling_pause_expired`（账本记录；到期结束的暂停请求的回答原因；启动时标准输出的一行）；`scheduling_pause_displaced`（账本记录；被顶替的暂停请求的回答原因）；`scheduling_pause_ended_unnoted`（暂停请求失败的回答）。
+- **扫描的时间门：** 没有新码；按实测被拒的照旧是 `candidate_sample_budget_insufficient`，结果里多一个成员 `required_measured`。
+- **外部程序的代理形态：** `external_proxy_backend_unsupported`（运行在任何一层开始以前就结束的原因）；`external_proxy_input_frame_stale`（这一步结束、运行失败的原因）。
+
+## v0.12.168
+
+预发布。`actingd-config` 升到修订 50，别的接口不变。**这一版起发布包里没有 `actingctl.exe` 和第一代 MCP 入口**：还在用它们的脚本和客户端要先换，见下面第一条。
+
+### 装之前要知道的
+
+- **`actingctl` 和第一代 MCP 入口删掉了。** Runtime 半包里不再有 `actingctl.exe`，工具半包里不再有 `actingcommand-mcp-entry.exe`。它们做的事由 `actinglab.exe` 的操作和第二代入口 `actingcommand-mcp-entry-g2.exe` 做：看状态用 `actinglab status`，正式关闭用 `actinglab shutdown --wait <时长>`，看门狗用 `actinglab watchdog install`、`watchdog uninstall` 和 `alive`，部署用 `release stage`、`deploy`、`op status`、`release-hold`。还登记着第一代入口的 MCP 客户端，装完这一版以后就连不上了，要改登记成第二代入口（`actinglab mcp config --client <名字>` 打印登记用的那一段）。`actingd` 启动时的 `--install-held` 和 `actingd unlock-owner` 的 `--confirm-resources-released` 也没有了：带 `--install-held` 启动被拒（`usage_invalid`），`unlock-owner` 带 `--confirm-resources-released` 当作不认识的选项被拒（`unlock_owner_option_invalid`）。
+- **升级不删旧文件。** 上一版留在安装目录里的 `runtime\actingctl.exe` 和 `tools\actingcommand-mcp-entry.exe` 不在这一版的清单里；部署计划把它们列在 `extra` 下、原样留着，删不删由人决定。它们是旧版的程序，不要再用。
+- 诊断文件的回收默认关着：不设下面「新增」第一条的那个键，这一版和上一版一样，一件都不回收。
+
+### 新增
+
+- **已结束运行的诊断文件可以按天数回收**（`actingd-config` 50）。新键 `frame_retention_diagnostic_max_age_days`（1 到 3650；运行中可设，下一趟清理生效）：帧清理器每一趟顺带回收已结束运行留下的诊断 JSON，超过这个天数的删掉；回收诊断时出错不打断帧的那一趟。不设这个键就不回收。请求或关联里有 Lab 记录的运行留下的诊断、被发布物或摘要钉住点名的诊断、还没结束的运行的诊断都不回收。
+- **一步观察可以只要摘要。** `observe --capture --brief`（MCP：`ac_lab_observe` 带 `brief: true`）答一行不超过 2048 字节的摘要：认到的页面、可以点的目标和它们的矩形、读到的字。矩形是设备像素。这一步照旧不写任何东西；为取帧固定住的帧在答完以后放掉。
+- **连拍拼图。** `look --frames <n> --every-ms <ms>` 隔固定的时间拍几帧，拼成一张带时间标记的图：帧数 2 到 9（缺省 6），间隔 100 到 2000 毫秒（缺省 500），总跨度不超过 10 秒。看转场和动画时一张图就够，不用逐帧取。
+- **录制可以声明「没生效就再来一轮」的一段。** 在停下的录制上，`record mark --again-first <a> --again-last <b> --again-at-most <n> --again-settle-ms <ms>`（可再带 `--again-frame <png>`）声明路径上的一段：运行时这一段做完却回到了它开始的那一页（这一轮没生效），就等 `settle_ms` 以后再做一轮，最多 `at_most` 轮（2 到 10）。`record stop` 据此生成入口任务的 `again`，缺省的任务超时相应放大；每一轮都没生效时，运行以 `contained_task_again_rounds_exhausted` 失败。`record mark --remove-again` 撤掉这一项。写法和被拒的原因见合同 `lab-recording.md` 的「Going again after stop」。带这一项的录制，更早的版本读不了（`lab_recording_unreadable`）。
+- **规则和包对不上时多一条警告。** 一条规则除了 `feedback_stop` 以外没有别的东西会让它停下，而它的包里有「什么都没做成就正常结束」的结局键没写进这条规则的 `feedback_stop`：包校验（`standard-pack check`）、带排程的打包（`package bundle --schedule`）和工作台各报一条警告 `standard_pack_rule_end_not_stopped`，点出规则、包和键。只是警告，不拦放置；这样的规则在没东西可做的时候会一直被重新派出去。
+
+### 退役的结果码
+
+随 `actingctl` 和第一代 MCP 入口退役 11 个：`tier_not_enabled`、`runtime_status_reported`、`monitor_status_reported`、`instance_status_reported`、`runtime_performance_reported`、`runtime_fact_refresh_reported`、`mcp_config_program_unresolved`、`mcp_config_program_unsupported`、`mcp_entry_outcome_unknown`、`mcp_entry_child_unavailable`、`mcp_entry_usage_invalid`。
+
+### 接口
+
+`actingd-config` [5, 50]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 15]、`runtime-client` [18, 27]、`package` [3, 48]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。
+
+### 新的结果码
+
+`standard_pack_rule_end_not_stopped`（包校验、带排程的打包和工作台的警告）。
+
 ## v0.12.167
 
 预发布。`ledger` 升到修订 15（单向），`runtime-client` 升到修订 27，`package` 升到修订 48。**运行态事实整份超过一帧的安装，要在 Runtime 停着的时候装这一版**，见下面第二条。
@@ -17,7 +278,7 @@ and artifact names bind the complete source SHA.
 
 - **账本修订 15，单向。** 这一版成为现役以后，退回 v0.12.166 会被拒。新形状的记录只在一种情况下写出来：包里用了「两个模板之间的认字框」。控制台换上声明 `ledger` 15 的版本以前，先不要放这种包。
 - **运行态事实整份超过一帧（1 MiB）的安装，从 v0.12.166 或更早的版本升级时要先停 Runtime。** 这些版本的安装器在停 Runtime 以前整份读一次运行态事实；整份超过一帧时 Runtime 拒掉这次读（`runtime_fact_snapshot_too_large_for_frame`），于是 Runtime 在跑时的放置、更新、回退、`down`、换配置文件、加减实例都被拒（`runtime_stop_failed`，什么都不动）。这样的安装请按这个顺序升级：`shutdown`（正式关闭）→ `deploy`（Runtime 停着时它直接装，不会自己把 Runtime 起起来）→ `up`。运行态事实没超过一帧的安装照常升级。
-- 升级以后，升级以前就在跑的 Lab 服务进程（比如 MCP 服务）还是旧代码，它做的放置、更新这类操作照旧整份读：重启那个进程，或者改用命令行。
+- 升级以后，经 MCP 入口程序连着的会话不用重启：入口发现服务程序换了，会在没有进行中的调用时起新版的服务进程、切过去。绕过入口直接起的 Lab 服务进程留在旧代码上（安装状态里的 `mcp_servers_on_old_images` 会数出来），它做的放置、更新这类操作照旧整份读：重启那个进程，或者改用命令行。
 
 ### 新增
 

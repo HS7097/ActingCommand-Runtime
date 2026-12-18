@@ -400,8 +400,9 @@ pub struct ObservationPayload {
     /// Ledger revision 14 (Workflow #501 L-1, LD5): the `action_id` of the step a frame request
     /// (`capture.requested`) or an application intent (`application.intent`) was made for, the
     /// shape of an input intent's `provenance.source_step_action_id`; only those two records may
-    /// carry it, and no Runtime of this revision writes it, so every record keeps its revision-13
-    /// bytes.
+    /// carry it. Workflow #501 P2: only the frame requests and the application intents an
+    /// external step's proxy program asks its run for write it; every other record keeps its
+    /// revision-13 bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_step_action_id: Option<crate::ActionId>,
     audit: SanitizedAudit,
@@ -599,6 +600,23 @@ pub struct InputIntentProvenance {
     pub source_step_action_id: Option<crate::ActionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_frame_id: Option<crate::FrameId>,
+    /// Ledger revision 18 (Workflow #515 NAMED-TAP): the package a plain tap named as the one whose
+    /// window it is for, with the Android user of the window the foreground gate read holding the
+    /// focus; written only for such a tap, so every other intent keeps its revision-17 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_application: Option<InputNamedApplication>,
+}
+
+/// Ledger revision 18 (Workflow #515 NAMED-TAP): what an input intent records of a plain tap that
+/// named the package of the window it is for: that package (`application_id`), which the foreground
+/// gate found listed and holding the focus of the handset's default display, and the Android user
+/// of that window's record (`focus_user`), recorded and not compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputNamedApplication {
+    pub application_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_user: Option<u32>,
 }
 
 impl InputIntentPayload {
@@ -627,6 +645,16 @@ impl InputIntentPayload {
                 return Err(SanitizationError::new(
                     SanitizationCode::InvalidInputProvenance,
                     "action",
+                ));
+            }
+            // Workflow #515 NAMED-TAP: only a plain tap names a package, an Android package name.
+            if let Some(named) = &provenance.named_application
+                && (!matches!(provenance.input_action, InputAction::Tap { .. })
+                    || !crate::android_package_id_valid(&named.application_id))
+            {
+                return Err(SanitizationError::new(
+                    SanitizationCode::InvalidInputProvenance,
+                    "named_application",
                 ));
             }
         }
@@ -4343,6 +4371,10 @@ impl TaskGeometryObservation {
                 // Workflow #479 IOS-RUN (`ledger` 12): an iOS handset's picture is its display.
                 crate::CaptureGeometrySource::AcibScreenshot { .. },
                 CaptureBackendName::AcibScreenCapture
+            ) | (
+                // Workflow #515 ACIPB-WIRE (`ledger` 16): an ACIPB frame's header is its display.
+                crate::CaptureGeometrySource::AcipbFrameHeader,
+                CaptureBackendName::Acipb
             )
         );
         if geometry.backend != frame.backend
@@ -4471,6 +4503,12 @@ fn same_geometry_source_binding(
             crate::CaptureGeometrySource::AcibScreenshot { .. },
             crate::CaptureGeometrySource::AcibScreenshot { .. },
         ) => true,
+        // Workflow #515 ACIPB-WIRE: an Android handset's ACIPB frames, of one handset whatever
+        // their rotation.
+        (
+            crate::CaptureGeometrySource::AcipbFrameHeader,
+            crate::CaptureGeometrySource::AcipbFrameHeader,
+        ) => true,
         _ => false,
     }
 }
@@ -4492,7 +4530,25 @@ fn validate_geometry_source(
                 ..
             }
         );
+        // Workflow #515 ACIPB-WIRE (`ledger` 16): an ACIPB frame's header is its display, whole
+        // and untransformed, its rotation the header's; and only it records a rotation so.
+        let frame_header = matches!(
+            geometry.rotation,
+            crate::CaptureRotationObservation::Observed {
+                source: crate::CaptureRotationSource::FrameHeader,
+                ..
+            }
+        );
         let consistent = match geometry.source {
+            crate::CaptureGeometrySource::AcipbFrameHeader => {
+                geometry.backend == crate::CaptureBackendName::Acipb
+                    && frame_header
+                    && matches!(
+                        geometry.frame_transform,
+                        None | Some(crate::CaptureFrameTransform::Identity)
+                    )
+            }
+            _ if frame_header => false,
             crate::CaptureGeometrySource::AcibScreenshot { shape } => {
                 geometry.backend == crate::CaptureBackendName::AcibScreenCapture
                     && shape == crate::CaptureFrameShape::of(geometry.logical_display_extent)
@@ -4941,6 +4997,12 @@ pub struct InputSamplingRegion {
     y: i32,
     width: i32,
     height: i32,
+    /// Ledger revision 17 (Workflow #522 S4c; `contracts/display-adapter.md` section 10): the
+    /// anchor the box and the point drawn in it move with on a translated display, the
+    /// `display_anchor` of the recognition target whose box the input follows. Absent, the box is
+    /// placed by the zones of its centre and the region keeps its revision-16 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_anchor: Option<crate::DisplayAnchor>,
 }
 
 impl InputSamplingRegion {
@@ -4950,9 +5012,25 @@ impl InputSamplingRegion {
             y,
             width,
             height,
+            display_anchor: None,
         };
         value.validate()?;
         Ok(value)
+    }
+
+    /// Workflow #522 S4c: the region with `display_anchor`, the anchor its box moves with (`None`:
+    /// the zones of its centre, as before).
+    #[must_use]
+    pub const fn with_display_anchor(self, display_anchor: Option<crate::DisplayAnchor>) -> Self {
+        Self {
+            display_anchor,
+            ..self
+        }
+    }
+
+    /// Workflow #522 S4c: the anchor the region's box moves with, when one was recorded.
+    pub const fn display_anchor(&self) -> Option<crate::DisplayAnchor> {
+        self.display_anchor
     }
 
     pub const fn x(&self) -> i32 {
@@ -5089,6 +5167,19 @@ impl InputSamplingEvidence {
 
     pub fn source_regions(&self) -> &[InputSamplingRegion] {
         &self.source_regions
+    }
+
+    /// Workflow #522 S4c (ledger revision 17): the evidence with every source region given
+    /// `display_anchor`, the anchor of the recognition target the input follows; `None` leaves
+    /// each region as it is.
+    #[must_use]
+    pub fn with_display_anchor(mut self, display_anchor: Option<crate::DisplayAnchor>) -> Self {
+        if display_anchor.is_some() {
+            for region in &mut self.source_regions {
+                *region = region.with_display_anchor(display_anchor);
+            }
+        }
+        self
     }
 
     /// Reserved (register X12): the values a centre-hotspot draw used.
@@ -5248,6 +5339,23 @@ impl SchedulingOutcomeMapping {
     pub const fn uncertain(&self) -> bool {
         self.uncertain
     }
+
+    /// STOP-LINT: whether a run that ends on this key ended normally, by the one reading of its
+    /// marks ([`scheduling_outcome_normal_end`]).
+    pub const fn normal_end(&self) -> bool {
+        scheduling_outcome_normal_end(self.busy, self.remedy.is_some(), self.uncertain)
+    }
+}
+
+/// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
+/// done"): the one reading of a normal end of a `scheduling_outcome` mapping, by its three marks:
+/// an end that is not still busy (`"busy": true`, #411 B37), not one whose business result was not
+/// the expected one (a `remedy`, Workflow #411 B15) and not uncertain (`"uncertain": true`,
+/// Workflow #482 K1-S2). `standard-pack adopt` derives a new rule's `feedback_stop` from the keys
+/// of the normal ends of its package, and the Runtime's metadata reader reads among them the ends
+/// on which a run did nothing.
+pub const fn scheduling_outcome_normal_end(busy: bool, remedy: bool, uncertain: bool) -> bool {
+    !busy && !remedy && !uncertain
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -6710,7 +6818,8 @@ command_channel_accessors!(ObservationPayload);
 
 impl ObservationPayload {
     /// Ledger revision 14 (Workflow #501 L-1): the step a frame request or an application intent
-    /// was made for; `None` on every other record and on every record of this revision.
+    /// was made for; `None` on every other record (Workflow #501 P2: only a proxy step's two kinds
+    /// of records name it).
     pub const fn source_step_action_id(&self) -> Option<crate::ActionId> {
         self.source_step_action_id
     }
@@ -7760,6 +7869,10 @@ struct ObservationDraft {
     device_diagnostics: Option<DeviceDiagnosticConfig>,
     /// Workflow #389 U-2 (register U1): the channel of a `command.received` record.
     channel: Option<crate::ChannelBinding>,
+    /// Ledger revision 14 (Workflow #501 P2): the step a frame request or an application intent
+    /// was made for; only [`CapturePayloadDraft::requested_for_step`] and
+    /// [`ApplicationPayloadDraft::intent_for_step`] set it.
+    source_step_action_id: Option<crate::ActionId>,
     audit: AuditInput,
 }
 
@@ -9467,6 +9580,7 @@ impl ObservationDraft {
             action,
             device_diagnostics: None,
             channel: None,
+            source_step_action_id: None,
             audit,
         }
     }
@@ -9480,8 +9594,10 @@ impl ObservationDraft {
             device_diagnostics: self.device_diagnostics,
             channel: self.channel.map(|binding| binding.channel),
             via: self.channel.and_then(|binding| binding.via),
-            // Ledger revision 14 (Workflow #501 L-1, LD5): no writer of this revision names it.
-            source_step_action_id: None,
+            // Ledger revision 14 (Workflow #501 L-1, LD5): only a proxy step's frame request and
+            // application intent name their step (Workflow #501 P2); every other record of the
+            // two kinds keeps its revision-13 bytes.
+            source_step_action_id: self.source_step_action_id,
             audit: self.audit.sanitize(fingerprinter)?,
         })
     }
@@ -10874,9 +10990,32 @@ impl InputPayloadDraft {
                 input_action,
                 source_step_action_id,
                 before_frame_id,
+                named_application: None,
             }),
             audit,
         }))
+    }
+
+    /// Ledger revision 18 (Workflow #515 NAMED-TAP): the same intent, its provenance naming the
+    /// package a plain tap named and the Android user of the window the foreground gate read
+    /// holding the focus ([`InputNamedApplication`]). Any other draft is returned as it is; the
+    /// sanitization refuses a named package on another action than a plain tap.
+    pub fn with_named_application(
+        mut self,
+        application_id: impl Into<String>,
+        focus_user: Option<u32>,
+    ) -> Self {
+        if let InputDraftKind::Intent(InputIntentDraft {
+            provenance: Some(provenance),
+            ..
+        }) = &mut self.0
+        {
+            provenance.named_application = Some(InputNamedApplication {
+                application_id: application_id.into(),
+                focus_user,
+            });
+        }
+        self
     }
 
     pub fn intent(action: EventAction, audit: AuditInput) -> Self {
@@ -10995,6 +11134,18 @@ impl ApplicationPayloadDraft {
         )))
     }
 
+    /// Ledger revision 14 (Workflow #501 P2): the intent of an application action an external
+    /// step's proxy program asked its run for, naming that step (`source_step_action_id`).
+    pub fn intent_for_step(
+        action: EventAction,
+        audit: AuditInput,
+        source_step_action_id: crate::ActionId,
+    ) -> Self {
+        let mut draft = ObservationDraft::new(action, audit);
+        draft.source_step_action_id = Some(source_step_action_id);
+        Self(ApplicationDraftKind::Intent(draft))
+    }
+
     pub fn completed(action: EventAction, effect: EffectDisposition, audit: AuditInput) -> Self {
         Self(ApplicationDraftKind::Completed(OutcomeDraft::new(
             action, effect, audit,
@@ -11033,6 +11184,18 @@ impl CapturePayloadDraft {
         Self(CaptureDraftKind::Requested(ObservationDraft::new(
             action, audit,
         )))
+    }
+
+    /// Ledger revision 14 (Workflow #501 P2): the request of a frame an external step's proxy
+    /// program asked its run for, naming that step (`source_step_action_id`).
+    pub fn requested_for_step(
+        action: EventAction,
+        audit: AuditInput,
+        source_step_action_id: crate::ActionId,
+    ) -> Self {
+        let mut draft = ObservationDraft::new(action, audit);
+        draft.source_step_action_id = Some(source_step_action_id);
+        Self(CaptureDraftKind::Requested(draft))
     }
 
     pub fn completed(

@@ -79,11 +79,12 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CandidateRect, CaptureExtent, CaptureGeometryObservation, CaptureGeometryUnknownReason,
-    CaptureInsets, DisplayMapKind, RecognizedTarget, StandardPackDisplayLayout,
+    CaptureInsets, DisplayAnchor, DisplayMapKind, DisplayScaleBy, RecognizedTarget,
+    StandardPackDisplayLayout,
 };
 use actingcommand_device::{Frame, PixelFormat};
 use actingcommand_display_adapter::{
-    DisplayCode, DisplayLocation, DisplayMap, DisplayMapError, DisplayMapUnresolved,
+    Anchor, DisplayCode, DisplayLocation, DisplayMap, DisplayMapError, DisplayMapUnresolved,
     DisplayObservation, DisplayProblem, DisplayRule, Rect, RegionClass,
 };
 use actingcommand_recognition::resample::resample_pixels;
@@ -258,6 +259,16 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
         let base = self.0.base();
         let anchors = self.0.anchor_area();
         let frame = self.0.frame_area();
+        // Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): and
+        // the rule's kind, since a search hint without an anchor is placed otherwise under a rule
+        // by `factor` (S3a) than under one by `height` or `width` that gives the same map, so two
+        // such scenes never share a placed copy.
+        let rule = match self.0.rule().map(|rule| rule.scale_by) {
+            None => 0,
+            Some(DisplayScaleBy::Height) => 1,
+            Some(DisplayScaleBy::Width) => 2,
+            Some(DisplayScaleBy::Factor) => 3,
+        };
         [
             i64::from(base.width()),
             i64::from(base.height()),
@@ -269,6 +280,7 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
             frame.y,
             frame.width,
             frame.height,
+            rule,
         ]
     }
 
@@ -276,11 +288,15 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
         &self,
         region: actingcommand_recognition::Rect,
         class: SceneRegionClass,
+        anchor: Option<DisplayAnchor>,
     ) -> Result<actingcommand_recognition::Rect, Outcome> {
         let class = match class {
             SceneRegionClass::SearchHint => RegionClass::SearchHint,
             SceneRegionClass::Positional => RegionClass::Positional,
         };
+        // Workflow #522 S4b: a region whose package declares its anchor is placed with it (the
+        // adapter's S4a placements: a search hint moved whole and never grown, a positional box
+        // wholly inside the scale frame or `outside_frame`); every other region as before.
         let placed = self
             .0
             .map_region(
@@ -290,7 +306,7 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
                     i64::from(region.width),
                     i64::from(region.height),
                 ),
-                None,
+                anchor.map(adapter_anchor),
                 class,
             )
             .map_err(|refused| refused.outcome())?;
@@ -311,6 +327,22 @@ impl actingcommand_recognition::SceneLayout for TranslatedScene {
             width: narrow(placed.width)?,
             height: narrow(placed.height)?,
         })
+    }
+}
+
+/// Workflow #522 S4b: the display adapter's anchor of the word a package declares
+/// (`display_anchor`), the same pair of zones.
+fn adapter_anchor(anchor: DisplayAnchor) -> Anchor {
+    match anchor {
+        DisplayAnchor::TopLeft => Anchor::TopLeft,
+        DisplayAnchor::Top => Anchor::Top,
+        DisplayAnchor::TopRight => Anchor::TopRight,
+        DisplayAnchor::Left => Anchor::Left,
+        DisplayAnchor::Center => Anchor::Center,
+        DisplayAnchor::Right => Anchor::Right,
+        DisplayAnchor::BottomLeft => Anchor::BottomLeft,
+        DisplayAnchor::Bottom => Anchor::Bottom,
+        DisplayAnchor::BottomRight => Anchor::BottomRight,
     }
 }
 
@@ -341,7 +373,7 @@ pub(super) fn positional_scene_region(
     match scene.layout() {
         None => Ok(region),
         Some(layout) => layout
-            .place(region, SceneRegionClass::Positional)
+            .place(region, SceneRegionClass::Positional, None)
             .map_err(|refused| {
                 ContainedTaskError::new(DisplayCode::MapUnresolved.code()).with_values(refused)
             }),
@@ -565,6 +597,81 @@ pub(super) fn base_centre_tap(
     Ok((narrow(tap.x)?, narrow(tap.y)?))
 }
 
+/// Workflow #522 S4c (`contracts/display-adapter.md` section 10, "Found boxes"): [`base_click_box`]
+/// for a box found of a recognition target that declares its anchor (`display_anchor`), or for the
+/// target's own declared box placed with it. Under a translation the box goes back to the base box
+/// of its size the anchor's zones move onto it (`DisplayMap::base_input_box_anchored`): one zone per
+/// axis, so never `between_zones` and never cut. That base box must lie wholly inside the scale
+/// frame where the anchor places it again (`DisplayMap::map_input_box` with the anchor, the host's
+/// strict placement), else `display_map_unresolved` (`outside_frame`) at stage
+/// `display_input_map`, before anything is drawn or recorded. Without an anchor, and under every
+/// map but a translation, [`base_click_box`] byte for byte.
+pub(super) fn base_click_box_anchored(
+    map: &DisplayMap,
+    found: ClickRect,
+    anchor: Option<DisplayAnchor>,
+) -> Result<ClickRect, ContainedTaskError> {
+    let Some(anchor) = translated_anchor(map, anchor) else {
+        return base_click_box(map, found);
+    };
+    let base = map
+        .base_input_box_anchored(
+            Rect::new(
+                i64::from(found.x),
+                i64::from(found.y),
+                i64::from(found.width),
+                i64::from(found.height),
+            ),
+            Some(anchor),
+        )
+        .map_err(refused)?;
+    map.map_input_box(base, Some(anchor)).map_err(refused)?;
+    let narrow = |value: i64| i32::try_from(value).map_err(|_| outside_frame(map));
+    Ok(ClickRect {
+        x: narrow(base.x)?,
+        y: narrow(base.y)?,
+        width: narrow(base.width)?,
+        height: narrow(base.height)?,
+    })
+}
+
+/// Workflow #522 S4d (`contracts/display-adapter.md` section 10, "An operation's own anchor"): a box
+/// of a click's own (`rect`, a long press's box, a drag's end, a vertical-brake drag's press or
+/// corner, a point as the one-pixel box there), a base box, on a frame under `map`, its click
+/// declaring `anchor` (`display_anchor`). Under a translation it must lie wholly inside the scale
+/// frame where the anchor places it (`DisplayMap::map_input_box` with the anchor, the host's strict
+/// placement), else `display_map_unresolved` (`outside_frame`) at stage `display_input_map`, before
+/// anything is drawn or recorded. Without an anchor, and under every other map, nothing is checked.
+pub(super) fn own_box_fits(
+    map: &DisplayMap,
+    rect: ClickRect,
+    anchor: Option<DisplayAnchor>,
+) -> Result<(), ContainedTaskError> {
+    let Some(anchor) = translated_anchor(map, anchor) else {
+        return Ok(());
+    };
+    map.map_input_box(
+        Rect::new(
+            i64::from(rect.x),
+            i64::from(rect.y),
+            i64::from(rect.width),
+            i64::from(rect.height),
+        ),
+        Some(anchor),
+    )
+    .map_err(refused)?;
+    Ok(())
+}
+
+/// Workflow #522 S4c: the display adapter's anchor of `anchor` when `map` is a translation, the one
+/// map an anchor moves anything on; `None` under every other map and without one, so that there the
+/// input and its record are as before, byte for byte.
+pub(super) fn translated_anchor(map: &DisplayMap, anchor: Option<DisplayAnchor>) -> Option<Anchor> {
+    anchor
+        .filter(|_| map.kind() == DisplayMapKind::Translate)
+        .map(Anchor::from)
+}
+
 /// `display_map_unresolved` (`outside_frame`) at stage `display_input_map` for a coordinate of
 /// `map`'s frame that no input coordinate holds.
 fn outside_frame(map: &DisplayMap) -> ContainedTaskError {
@@ -712,8 +819,23 @@ pub fn lab_found_box_on_base(
     map: &DisplayMap,
     found: Rect,
 ) -> Result<(Rect, (i32, i32)), ContainedTaskError> {
+    lab_found_box_on_base_anchored(map, found, None)
+}
+
+/// Workflow #522 S4c (`contracts/display-adapter.md` sections 10 and 11): [`lab_found_box_on_base`]
+/// for an element of a recognition target that declares its anchor (`display_anchor`): under a
+/// translation the box goes back in the anchor's zones alone, as a run brings it back
+/// ([`base_click_box_anchored`]: never `between_zones`, `outside_frame` at `display_input_map`
+/// unless the base box lies wholly inside the scale frame where the anchor places it), and the tap
+/// is the base box's centre, which the anchor's zones place at the centre of the box as found.
+/// Without an anchor, and under every map but a translation, [`lab_found_box_on_base`] as before.
+pub fn lab_found_box_on_base_anchored(
+    map: &DisplayMap,
+    found: Rect,
+    anchor: Option<DisplayAnchor>,
+) -> Result<(Rect, (i32, i32)), ContainedTaskError> {
     let narrow = |value: i64| i32::try_from(value).map_err(|_| outside_frame(map));
-    let base = base_click_box(
+    let base = base_click_box_anchored(
         map,
         ClickRect {
             x: narrow(found.x)?,
@@ -721,8 +843,13 @@ pub fn lab_found_box_on_base(
             width: narrow(found.width)?,
             height: narrow(found.height)?,
         },
+        anchor,
     )?;
-    let tap = base_centre_tap(map, base)?;
+    let tap = if translated_anchor(map, anchor).is_some() {
+        (base.x + base.width / 2, base.y + base.height / 2)
+    } else {
+        base_centre_tap(map, base)?
+    };
     Ok((
         Rect::new(
             i64::from(base.x),

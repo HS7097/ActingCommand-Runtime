@@ -13,7 +13,10 @@ Runtime slice #316-B3. Three things, all free of game knowledge:
 The pointer is always the instance configuration's `application_id`: one instance runs one
 application, assigned by a person or an agent, and packages never carry a package name. ADB is
 the baseline for all three (`am force-stop`, `monkey ... LAUNCHER`, `dumpsys activity
-activities`): a Nemu paired session, when one is open, neither starts applications nor
+activities`; Workflow #515 T3: on an Android handset `am force-stop --user`, `am start --user` of
+the launcher activity and the resumed activity's Android user too,
+[device-binding.md](device-binding.md), "The application commands of an Android handset"): a Nemu
+paired session, when one is open, neither starts applications nor
 answers the foreground question, and `device.connected` stays the only health anchor. A
 paired session does not need the application running (#402 HS-5a, since 0.12.40;
 [device-binding.md](device-binding.md), "Backends"): while the application's package has no
@@ -86,7 +89,8 @@ An operation carries exactly one effect: the existing `click` object, or
   entrance with the original structured path/reason, before parsing or packaging.
 - Execution resolves the instance's `application_id` and drives the existing
   `ApplicationLifecycle` path (`control_application`: adb `force-stop` for `stop`, `monkey`
-  launch for `launch`, both for `restart`) under the run's lease, with the task and run ids on
+  launch for `launch`, both for `restart`; on an Android handset under its Android user, Workflow
+  #515 T3) under the run's lease, with the task and run ids on
   every event. The step records no `task.effect_intent` (there is no input to sample); its
   chain is `task.step_started` -> `application.intent` -> `application.completed` ->
   `task.effect_completed`, then the ordinary post-step observation and `task.step_finished`.
@@ -227,6 +231,49 @@ periodic ADB probe is added by this slice. A handset's baseline (Workflow #398 R
 [device-binding.md](device-binding.md)) is its USB transport, addressed by its bound serial:
 no path runs `adb connect` against it, the ADB baseline probe included.
 
+**The read of what is in front** (Workflow #515 FOCUS-READ, `runtime-client` 31): the request
+`ForegroundView` (the Lab's `foreground`) answers, through the same endpoint, the resumed activity
+the gate reads and the window that holds the focus of each display that names one, `dumpsys window
+displays` filtered on the device as the gate's query is (the `mCurrentFocus` line of each block
+whose header is `Display: mDisplayId=<n>`: an application's `<package>/<activity>` with its user, a
+system window's word as written, or `null`): every display whose focus line it reports, at least
+one, none picked; an answer that names no display's focus is a failed read. The resumed activity
+and the focus are two queries, one after the other, not one moment. It is a read only: it records
+nothing, writes and invalidates no fact and changes nothing the gate compares; a query that fails
+ends that request alone (`application_foreground_unknown`, operation `read_foreground_view`), but
+an adb child or pipe it leaves unconfirmed fences the instance as the gate's query does
+(`instance_resources_fenced`); an iOS handset is refused as every operation it has no backend for.
+
+**A named tap** (Workflow #515 NAMED-TAP, `runtime-client` 31): a client `Input`'s plain `tap` may
+name the Android package of the window it is for (`named_application_id`; the Lab's `tap
+--named-application-id`), such as a system dialog over the game; any other action that names one
+is refused by the request's validation (`invalid_input_named_action`). Such a tap passes, in order,
+each step stopping it with nothing sent (`command.rejected` and `runtime.failed` as every refused
+input, receipt `denied`, the lease kept):
+
+- (a) the instance is an Android handset, else `application_named_tap_not_android_handset` at the
+  input's admission, before anything of the device is read (an emulator, an iOS handset);
+- (b) `named_tap.allowed_application_ids` lists the package ([runtime-config.md](runtime-config.md),
+  "The `named_tap` section"; default `[]`), else `application_named_tap_not_allowed` before the
+  foreground is read;
+- (c) the resumed activity, read and recorded (`application.foreground`) as for every input, is the
+  instance's own application (its package and user, as above) or the named package (an activity's
+  dialog; its package alone), else `application_not_foreground`;
+- (d) the window holding the focus of the handset's default display (display 0), read as
+  `ForegroundView` reads it, is an application's window of the named package, else
+  `application_not_foreground` (another package, a system window, no focus, or no block of that
+  display); a focus read that fails is `application_foreground_unknown`, as a failed read of the
+  gate's own query is (nothing invalidated; an adb child left unconfirmed fences the instance as
+  above). Every refusal of (c) and (d) names `expected=` the named package in its detail. For now
+  the window's Android user is recorded, not compared: the input's intent names the package and that
+  user (`named_application`, `ledger` 18), until samples of a clone's dialog settle which user it runs
+  under.
+
+A handset whose touch is ACIPB then binds the named package for that one tap
+([device-binding.md](device-binding.md), "The ACIPB backends"); a handset's other touch backends
+have only the host's gate above. A tap that names no package, every other input and the store taps
+above pass the gate byte for byte as before.
+
 ## The handset start gate (Workflow #398 RD-5b)
 
 Before the first step of every package run on a bound handset (a direct run, a routine run, a
@@ -254,10 +301,20 @@ device-state command. In order:
 4. `settings get system screen_off_timeout`, for the keepalive below; a failed read records
    `device_state_unreadable` and the run starts without the keepalive.
 
+Workflow #515 NO-WAKE: steps 2 and 4 are as written under `device_state.screen_asleep = wake`.
+Under `wait`, the default, a screen that is not awake gets nothing in step 2: the run does not
+start (`device_asleep`, warning, `planned_stop`), the handset holds (`device_state:asleep`) and the
+next sample that reads its screen awake lifts the hold; step 4 is not done. The keepalive below
+then sends nothing to the handset: before each input it reads the latest reading the Runtime keeps
+of the screen (the start gate's, or a later sample's power read, at most
+`device_state.fact_ttl_ms` old; none or an older one counts as awake), and one that found the
+screen not awake ends the run `device_asleep` before the input.
+
 A read that fails or answers an unknown shape is `device_state_unreadable`. A refusal ends the
 run before its first step with its own code (not fatal), and no input reaches the device;
 `device_locked`, `device_thermal_hold`, `device_battery_low` and `device_in_use` also hold the
-handset ([instance-fact-store.md](instance-fact-store.md), `device_state:<hold>`). The four are
+handset ([instance-fact-store.md](instance-fact-store.md), `device_state:<hold>`), as
+`device_asleep` does (Workflow #515 NO-WAKE, of the same class). The four are
 warnings of the ladder class `planned_stop` (`device_locked` since 0.12.62, Workflow #469 D4a):
 the run stops on purpose, so the errors view's run-recovery grouping counts their records as no
 failure of the run ([global-ledger-query.md](global-ledger-query.md)); a ladder rung whose run

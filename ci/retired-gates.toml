@@ -3863,3 +3863,217 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "FACT-PREFIX (the coordinator's work order of 12-15; contracts/component-interfaces.md, the runtime-client row of revision 27: the request member key_prefixes of RuntimeFactSnapshot and the answer member records_total, declared [18, 27])"
 reason = "Renamed: the name gave the range [18, 26] and the row of revision 26, while the test asserts the declaration [18, 27] and the rows of revision 25 (its floor 18) and 27 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_27_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 27], the row of revision 25 says min is 18 and the row of revision 27 declares [18, 27]."
+
+# apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (PAUSE-EXPIRY, runtime-client [18, 28]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_27"
+ruling = "PAUSE-EXPIRY (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 28: the request member expires_at_unix_ms of PauseScheduling and the status member expires_at_unix_ms of an instance's pause, declared [18, 28])"
+reason = "Renamed: the name gave the range [18, 27] the build declared at FACT-PREFIX, while the test asserts [18, 28] since PAUSE-EXPIRY (runtime-client max 28), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_28, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 28]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_27_and_its_rows_say_so"
+ruling = "PAUSE-EXPIRY (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 28: the request member expires_at_unix_ms of PauseScheduling and the status member expires_at_unix_ms of an instance's pause, declared [18, 28])"
+reason = "Renamed: the name gave the range [18, 27] and the row of revision 27, while the test asserts the declaration [18, 28] and the rows of revision 25 (its floor 18) and 28 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_28_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 28], the row of revision 25 says min is 18 and the row of revision 28 declares [18, 28]."
+
+# Workflow #522 S5: host.toml, the row of Workflow #392 DA-2b-C1 (work order test 8).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_392_da2b_c1::da2b_c1_a_rule_on_the_safe_area_ends_a_lab_request_safe_area_unavailable"
+ruling = "Workflow #522 S5 (the coordinator's work order: on an instance that declares a device model, under a rule on the safe area, the Lab's requests the Runtime serves take the insets a run's frame takes, the frame the Runtime captures for them giving the display and the rotation the model's declaration is read by; contracts/display-adapter.md sections 9.3, 9.4 and 11)"
+reason = "Renamed: the name said such a request ends safe_area_unavailable, a refusal it no longer gives; the test now asserts that, no file declaring the model, the observation and the element operation end as a run's frame does, safe_area_model_undeclared."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_392_da2b_c1::s5_a_model_no_file_declares_ends_a_lab_request_as_it_ends_a_run, in the same host.toml row (Workflow #392 DA-2b-C1, test 8): both requests end display_map_unresolved (safe_area_model_undeclared) at display_map_build with the frame's size, the instance's model setting and the declaration directory, nothing sent; and the host.toml row of Workflow #522 S5, where a model that is declared gives the Lab the run's insets."
+
+# apps.toml, the row of Workflow #501 S2 (Workflow #501 P2, actingd-config 51).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_device_access_other_than_lent_is_device_access_unknown"
+ruling = "Workflow #501 P2 (the coordinator's work order of 12-16, item 1; contracts/component-interfaces.md, the actingd-config row of revision 51: a runner's device_access takes lent and proxy)"
+reason = "Renamed: the name said every word but lent is refused, while since actingd-config 51 proxy is taken; the test now refuses words neither revision takes (shared, LENT, PROXY)."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::s2_a_device_access_outside_its_words_is_device_access_unknown, in the apps.toml row of Workflow #501 S2, and the taking of proxy by actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::p2_a_proxy_runner_and_its_capture_interval_take_their_default_their_bounds_and_nothing_outside."
+
+# Workflow #515 ACIPB-T1A: exec.toml, the rows of Workflow #437 InputBridge S0 and S1a. The
+# Android handset's touch session moved to the module's protocol version 2 (a handshake ping after
+# the hello, a failing answer read by its disposition, the session's exits 0, 2, 3 and 4); the
+# session's tests whose requirement changed with it were renamed.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_6_a_session_reads_its_hello_first_then_one_answer_per_request_and_its_exit"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 1 and 2: the module's hello of version 2 first, no hello sent, then a ping)"
+reason = "Renamed: the name said the session's requests follow its hello, while since version 2 the handshake's ping comes between them; the test now pins the hello, the ping and the samples' tap of version 2."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_request_and_its_exit, in the exec.toml row of Workflow #437 InputBridge S0: the hello read first and no hello sent, the ping under r1, the bind, down and up of the samples read as they answer, the close's exit; a hello of another protocol, input not available, without version 2 or none end the child with nothing asked."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_9_the_guides_examples_are_encoded_and_read_as_they_stand"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, item 2: each request with the keys the module takes, every frame its expected_binding_generation and gesture_id)"
+reason = "Renamed: the name said the usage guide's examples are encoded as they stand, while version 2's frames carry the binding generation and the gesture id the guide's do not; the test now encodes the samples' requests of version 2."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone, in the exec.toml row of Workflow #437 InputBridge S0: the samples' ping, bind, down, move, up and unbind line for line, a second contact, a cancel and the capabilities, the hello and the answers read, the members' ranges."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_11_an_unknown_word_a_missing_member_or_a_failing_answer_is_unreadable"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 3 and 4: a failing answer read by its code, its disposition and its connection)"
+reason = "Renamed: the name said a failing answer is unreadable, while since version 2 it is read by its words; the test keeps the unknown words, the missing members and the hello that is not one."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_11_an_unknown_word_or_a_missing_member_is_unreadable, in the exec.toml row of Workflow #437 InputBridge S0; the failing answers read by actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connection, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_3_an_ask_that_failed_before_its_down_pressed_nothing"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 1, 4 and 5: another writer's seat is the handshake's BUSY, a refusal's session ends with the exit its connection calls for, no failure's exit is 1)"
+reason = "Renamed: the test pinned a child that ended with exit 1 before its hello as another party holding the session and a refused bind as the module's end with exit 1; since version 2 the first is a session ended (BUSY is the handshake's own cause) and a refusal kept alive is closed and read with exit 2."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause, in the exec.toml row of Workflow #437 InputBridge S1a; the busy seat by actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_t1a::t1a_2_a_busy_seat_at_the_handshake_is_its_own_cause_and_nothing_follows, in the exec.toml row of Workflow #515 ACIPB-T1A."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_4_the_down_is_classed_by_its_answer"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, item 4: the class by request_disposition, never a prefix of the text)"
+reason = "Renamed: the test classed the down by the words REQUEST_FAILED, REJECTED_L3 and CANCELLED; since version 2 it is classed by its answer's disposition, a word that is none of the fifteen an outcome not known."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_4_the_down_is_classed_by_its_answers_disposition, in the exec.toml row of Workflow #437 InputBridge S1a: REJECTED_NOT_EXECUTED pressed nothing, CANCELLED_CLEANED lifted, UNKNOWN and a word not known not known, as before another id, no answer and a session ended."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_5_after_the_down_only_a_cancellation_is_known_to_have_lifted"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, item 4: a cancellation is CANCELLED_CLEANED with its code)"
+reason = "Renamed: the name said a cancellation, read by the word CANCELLED; since version 2 only a frame cancelled and cleaned is known to have lifted, whatever its code."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_an_ask_that_pressed_nothing_after_a_hello_is_asked_again_up_to_three"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's ruling of 12-16 on the hello whose input is not available: its cause kept, never asked again, the layer above holds it and no phone is woken; and the coordinator's work order of 12-16 on its review: without a new frame nothing is pressed again, only the session's transport before the binding asked again)"
+reason = "Renamed: the test asked again two refused binds and a gesture whose hello said input is not available; since this slice neither is ever repeated: a bind refused, a binding lost at the down and any other answer of the module end as they are, and only a bind not answered, a session ended in its answer's place or an answer unreadable is asked again."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_three, in the exec.toml row of Workflow #437 InputBridge S1a: a bind not answered and a session ended in its place then done, three answered under another id and no fourth; a bind refused, a down refused for each of the four words of a binding lost (its one down sent once) and a sleeping phone not asked again."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_10_a_failing_answer_is_read_by_its_known_words_alone"
+ruling = "Workflow #515 ACIPB-T1A (the coordinator's work order of 12-16, items 3 and 4: the fifteen words of version 2, the disposition and the connection; the cancellation's prefix no longer read)"
+reason = "Renamed: the test read a failing answer by REQUEST_FAILED, REJECTED_L3 and CANCELLED and a cancellation's word after L1_CANCELLED in its text; since version 2 it is read by its code, its disposition, its connection and its binding generation, its text never."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connection, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+# host.toml, the row of #402 HS-1, whose emulator test #402 SCRCPY-EMU (actingd-config 52) adapts and renames into its own row.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_refused_kind"
+ruling = "#402 SCRCPY-EMU (Runtime 0.12.170; the coordinator's work order of 12-16 under the owner's direction that scrcpy is tried on an emulator first; contracts/component-interfaces.md, the actingd-config row of revision 52; contracts/device-binding.md, Backends)"
+reason = "Its requirement changed on purpose: it pinned that an emulator has no scrcpy capture (backend_kind_unsupported for the capture key). An emulator now has every capture backend, so the refusal it pinned no longer exists; the name said the opposite of what is now asserted."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_hs1::hs1_emulator_scrcpy_admitted_kind, in the host.toml row of #402 SCRCPY-EMU: the host's emulator rules have every touch and capture backend; scrcpy capture on an emulator, with no device or kind emulator, passes the whole-instance check beside adb_shell_input, maatouch and minitouch and is refused beside nemu_ipc touch as backend_pair_required for the touch key; Nemu capture beside every touch backend and adb or DroidCast capture beside maatouch still pass. A handset's kind refusals stay in hs1_handset_nemu_refused_kind, in the HS-1 row."
+
+# Workflow #515 INSTANCE-FACTS: host.toml, the row of #402 HS-1, whose assembly test the slice adapts and renames into its own row.
+[[retired]]
+fragment = "host"
+test = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_hs1::hs1_backend_rows_in_manifest"
+ruling = "Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; contracts/runtime-config.md, Records; contracts/component-interfaces.md, the runtime-client row of revision 29: each instance's parameter rows are a runtime fact of its own, config.parameters.instance.<instance id>)"
+reason = "Its requirement changed on purpose: beside the backend rows it pinned that they are the one instance section's (parameter_sections holding instance), whose one fact passed its row bound when a tenth instance was added; each instance's rows are now a fact section of their own and no fact section is the instance section whole."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_hs1::hs1_backend_rows_in_manifest_in_each_instance_own_fact, in the host.toml row of Workflow #515 INSTANCE-FACTS: the same backend rows by the device layer's names, explicit and settable, a fixture without them, each device instance's rows its own fact section instance.<instance id> and none the instance section."
+
+# Workflow #515 INSTANCE-FACTS: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client [18, 29]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_28"
+ruling = "Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 29: each instance's parameter rows a runtime fact of its own, declared [18, 29])"
+reason = "Renamed: the name gave the range [18, 28] the build declared at PAUSE-EXPIRY, while the test asserts [18, 29] since INSTANCE-FACTS (runtime-client max 29), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_29, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 29]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_28_and_its_rows_say_so"
+ruling = "Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 29: each instance's parameter rows a runtime fact of its own, declared [18, 29])"
+reason = "Renamed: the name gave the range [18, 28] and the row of revision 28, while the test asserts the declaration [18, 29] and the rows of revision 25 (its floor 18) and 29 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_29_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 29], the row of revision 25 says min is 18 and the row of revision 29 declares [18, 29]."
+
+# Workflow #515 ACIPB-T4: exec.toml, the rows of Workflow #437 IB-S0 and IB-S1a.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_1_each_command_is_its_one_adb_command_line"
+ruling = "Workflow #515 ACIPB-T4 (the coordinator's work order of 12-16, item 5: the frame's command is one exec-out string that ends with 2>/dev/null, so that the phone's shell drops its standard error)"
+reason = "Renamed: the test pinned the frame's adb arguments as exec-out followed by the command's words one by one, which the Runtime no longer sends; it now pins the one string with the redirection."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s0::ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on_the_phone, in the same exec.toml row (Workflow #437 IB-S0, test 1), and acipb_t4_5_the_one_frame_is_one_exec_out_string_whose_errors_the_phone_drops in the exec.toml row of Workflow #515 ACIPB-T4."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_13_each_check_that_does_not_pass_has_its_own_cause"
+ruling = "Workflow #515 ACIPB-T4 (the owner's ruling: whether this backend is used is its handshake's alone; the coordinator's work order of 12-16 as he amended it: the self-check holds a phone back only for a quarantine said in so many words and notes everything else)"
+reason = "Renamed: the test asserted that the policy OFF, the root not at its baseline, the display not calibrated, another or no schema, another touch status word, exit 1 and a child that never ends each fail the self-check and stop it; each now lets the phone pass with a note, and only the two touch quarantines still fail it."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_13_a_quarantine_has_its_own_cause_and_every_other_check_is_noted, in the same exec.toml row (Workflow #437 IB-S1a, test 13), and acipb_t4_1 and acipb_t4_2 in the exec.toml row of Workflow #515 ACIPB-T4."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_14_the_policys_schema_is_pinned_by_its_ending_alone"
+ruling = "Workflow #515 ACIPB-T4 (the owner's ruling: whether this backend is used is its handshake's alone; the coordinator's work order of 12-16, item 2: another schema version no longer makes an answer unreadable)"
+reason = "Renamed: the test asserted that a schema other than the pinned one makes the answer unreadable; the policy's is still known by its ending alone and the others whole, but another is now said to be another and the answer read all the same."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_14_a_schema_is_known_by_the_policys_ending_or_whole_and_another_is_read_all_the_same, in the same exec.toml row (Workflow #437 IB-S1a, test 14), and the SchemaOther notes of acipb_t4_1 in the exec.toml row of Workflow #515 ACIPB-T4."
+
+# Workflow #515 ACIPB-WIRE: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client
+# [18, 30]); host.toml, the row of #503 FACT-R (ledger [3, 16]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_29"
+ruling = "Workflow #515 ACIPB-WIRE (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 30: the value acipb of RuntimeCaptureBackend, declared [18, 30])"
+reason = "Renamed: the name gave the range [18, 29] the build declared at INSTANCE-FACTS, while the test asserts [18, 30] since ACIPB-WIRE (runtime-client max 30), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_30, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 30]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_29_and_its_rows_say_so"
+ruling = "Workflow #515 ACIPB-WIRE (the coordinator's work order of 12-16; contracts/component-interfaces.md, the runtime-client row of revision 30: the value acipb of RuntimeCaptureBackend, declared [18, 30])"
+reason = "Renamed: the name gave the range [18, 29] and the row of revision 29, while the test asserts the declaration [18, 30] and the rows of revision 25 (its floor 18) and 30 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_30_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 30], the row of revision 25 says min is 18 and the row of revision 30 declares [18, 30]."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_15"
+ruling = "Workflow #515 ACIPB-WIRE (the coordinator's work order of 12-16; contracts/component-interfaces.md, the ledger row of revision 16: a backend open record of acipb and a geometry record of an ACIPB frame, declared [3, 16])"
+reason = "Renamed: the name gave the range [3, 15] the build declared since an OCR region between two templates, while the test asserts the declaration [3, 16] (ledger max 16), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_16, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 16], the rows of revisions 11 to 15 still say theirs and the row of revision 16 [3, 16]."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_rl1b::gr2s_r4_check_configs_preview_names_each_game_of_a_composition_refused_as_a_whole"
+ruling = "Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17: a composition refused as a whole is its own kind, one result naming no game, no longer one schedule_invalid of each game)"
+reason = "Renamed: the name said the preview names each composed game in a refusal as a whole, while since CATALOG-LOUD it gives one problem naming no game (policy_catalog_compile_failed caused by the compiler's diagnostic with its numbers), which the test now asserts."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_rl1b::gr2s_r4_check_configs_preview_gives_one_problem_naming_no_game_for_a_refusal_as_a_whole, in the host.toml row of Workflow #515 CATALOG-LOUD: the same fixture, the preview leaves no game out and gives exactly that one problem, and compose_configured_standard_packs the same."
+
+# Workflow #522 S4c: host.toml, the row of #503 FACT-R (ledger [3, 17]).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_16"
+ruling = "Workflow #522 S4c (the coordinator's work order of 12-17; contracts/component-interfaces.md, the ledger row of revision 17: the anchor of an effect intent's sampling region, declared [3, 17])"
+reason = "Renamed: the name gave the range [3, 16] the build declared since ACIPB-WIRE, while the test asserts the declaration [3, 17] (ledger max 17), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_17, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 17], the rows of revisions 11 to 16 still say theirs and the row of revision 17 [3, 17]."
+
+# Workflow #522 S4c fix round 1: exec.toml, the row of #522 S4c.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-execution-kernel::lib::contained_task::gate_522_s4c::s4c_an_anchored_box_that_does_not_fit_the_scale_frame_is_outside_frame_and_sends_nothing"
+ruling = "Workflow #522 S4c fix round 1 (the coordinator's work order of 12-17 on the independent review's item 2: the test that does not fit took no real entry, and its second half built an error and asserted it was itself)"
+reason = "Renamed and narrowed: the kernel test only shows the draw's refusal, never that nothing was sent or that a later step did not run, and its second half asserted an error it built itself; it now asserts the draw's refusal and the target it names, and its name says so."
+covered_by = "actingcommand-execution-kernel::lib::contained_task::gate_522_s4c::s4c_an_anchored_offset_box_past_the_scale_frame_is_refused_outside_frame_naming_its_target in the same exec.toml row; the run that ends there with nothing sent and no later step run, and the target's own click that does not fit in the Lab's projection, by actingcommand-runtime-host::lib::tests::gate_522_s4c::s4c_fix1_a_run_whose_anchored_click_does_not_fit_ends_naming_its_target_and_sends_nothing and s4c_fix1_the_labs_projection_and_element_presses_take_each_targets_anchor in host.toml's row of #522 S4c fix round 1."
+
+# Workflow #515 FOCUS-READ: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client
+# [18, 31]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_30"
+ruling = "Workflow #515 FOCUS-READ (the coordinator's work order of 12-17; contracts/component-interfaces.md, the runtime-client row of revision 31: the request kind ForegroundView with its result ForegroundViewed, declared [18, 31])"
+reason = "Renamed: the name gave the range [18, 30] the build declared at ACIPB-WIRE, while the test asserts [18, 31] since FOCUS-READ (runtime-client max 31), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_31, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 31]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_30_and_its_rows_say_so"
+ruling = "Workflow #515 FOCUS-READ (the coordinator's work order of 12-17; contracts/component-interfaces.md, the runtime-client row of revision 31: the request kind ForegroundView with its result ForegroundViewed, declared [18, 31])"
+reason = "Renamed: the name gave the range [18, 30] and the row of revision 30, while the test asserts the declaration [18, 31] and the rows of revision 25 (its floor 18) and 31 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_31_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 31], the row of revision 25 says min is 18 and the row of revision 31 declares [18, 31]."
+
+# Workflow #515 NAMED-TAP: host.toml, the row of #503 FACT-R (ledger [3, 18]).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_17"
+ruling = "Workflow #515 NAMED-TAP (the coordinator's work order of 12-17; contracts/component-interfaces.md, the ledger row of revision 18: the named package of an input intent's provenance, declared [3, 18])"
+reason = "Renamed: the name gave the range [3, 17] the build declared since Workflow #522 S4c, while the test asserts the declaration [3, 18] (ledger max 18), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_18, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 18], the rows of revisions 11 to 17 still say theirs and the row of revision 18 [3, 18]."

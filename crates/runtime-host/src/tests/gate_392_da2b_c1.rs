@@ -54,7 +54,7 @@ pub(super) const GAME: &str = "neutral";
 const HOME: [u8; 3] = [255, 0, 0];
 const TERMINAL: [u8; 3] = [0, 255, 0];
 /// The icon's side and its quadrants, dark at the top left and the bottom right.
-const ICON: usize = 48;
+pub(super) const ICON: usize = 48;
 const DARK: [u8; 3] = [30, 30, 30];
 const BRIGHT: [u8; 3] = [230, 230, 230];
 pub(super) const BASE: (u32, u32) = (1280, 720);
@@ -158,7 +158,7 @@ fn checker(across: usize, down: usize) -> [u8; 3] {
 }
 
 /// The icon of the other tests: four flat quadrants, dark at the top left and the bottom right.
-fn quadrants(across: usize, down: usize) -> [u8; 3] {
+pub(super) fn quadrants(across: usize, down: usize) -> [u8; 3] {
     if (across < ICON / 2) == (down < ICON / 2) {
         DARK
     } else {
@@ -206,7 +206,7 @@ fn run_host(
 }
 
 /// `op_a` as a `target_center` click on the icon its guard found.
-fn centre_on_icon() -> Value {
+pub(super) fn centre_on_icon() -> Value {
     json!({
         "id": lab::OPERATION, "from": "home", "to": "terminal",
         "click": {"kind": "target_center", "target_id": "icon"},
@@ -374,7 +374,7 @@ pub(super) fn observe(
 }
 
 /// One Lab operation of `package` with `selection`, verified by the Lab client.
-fn press(
+pub(super) fn press(
     client: &RuntimeClient,
     package: &Path,
     selection: LabOperationSelection,
@@ -396,14 +396,14 @@ fn press(
 }
 
 /// The element `edge`'s selection.
-fn element(edge: &str) -> LabOperationSelection {
+pub(super) fn element(edge: &str) -> LabOperationSelection {
     LabOperationSelection::Element {
         id: element_id(edge),
     }
 }
 
 /// A tap's geometry: its rectangle and its point.
-fn tap((x, y, width, height): Area, point: (u32, u32)) -> Geometry {
+pub(super) fn tap((x, y, width, height): Area, point: (u32, u32)) -> Geometry {
     Geometry::Tap {
         rect: ProjectionRect {
             x,
@@ -419,7 +419,7 @@ fn tap((x, y, width, height): Area, point: (u32, u32)) -> Geometry {
 }
 
 /// The input of the element `edge` of `projection`.
-fn element_input(projection: &PageProjection, edge: &str) -> Geometry {
+pub(super) fn element_input(projection: &PageProjection, edge: &str) -> Geometry {
     let id = element_id(edge);
     let element = projection
         .elements
@@ -446,7 +446,7 @@ fn icon_score_milli(projection: &PageProjection) -> u32 {
 
 /// The first recognition of a run's records `events` that found the icon: the best score of the
 /// page it matched, in milli, and the icon's region, in device pixels.
-fn run_icon(events: &[PersistedEvent]) -> (u32, Area) {
+pub(super) fn run_icon(events: &[PersistedEvent]) -> (u32, Area) {
     events
         .iter()
         .find_map(|event| match event.payload() {
@@ -916,14 +916,18 @@ pub(super) fn by_height_on_the_safe_area() -> Value {
 }
 
 /// Work order test 8: under an instance's rule that measures on the safe area (by height on the
-/// safe area), which the Lab cannot read insets for, on 1560x720 the observation is refused and the
-/// element operation fails at its before projection, each with `display_map_unresolved`
-/// (`safe_area_unavailable`), and nothing is sent. Fix round 1 (review item 2): the instance
-/// declares a device model, so a run's frames would take the insets its declaration gives the
-/// display's size and rotation, and a frame read back from its picture records no rotation; an
-/// emulator that declares none takes 0 in the Lab as in a run (test 11).
+/// safe area) on 1560x720, the instance declaring a device model. Until Workflow #522 S5 the Lab
+/// read no insets for it (a frame read back from its picture records no rotation) and refused both
+/// requests `safe_area_unavailable`. Workflow #522 S5 (renamed, its retirement in
+/// `ci/retired-gates.toml`): the frame the Runtime captures for the request takes the insets the
+/// model's declaration gives its display and rotation, as a run's frame does, and so the refusal a
+/// run's frame gets when no file declares the model: the observation is refused and the element
+/// operation fails at its before projection, each with `display_map_unresolved`
+/// (`safe_area_model_undeclared`) at `display_map_build` with the frame's size, the setting the
+/// model was read from and the directory, as Workflow #392 DA-4b-D's test 3 has a run end; nothing
+/// is sent. An emulator that declares none takes 0 in the Lab as in a run (test 11).
 #[test]
-fn da2b_c1_a_rule_on_the_safe_area_ends_a_lab_request_safe_area_unavailable() {
+fn s5_a_model_no_file_declares_ends_a_lab_request_as_it_ends_a_run() {
     let temp = TempDir::new().expect("tempdir");
     let (host, state) = lab_host_declaring(
         &temp,
@@ -944,13 +948,19 @@ fn da2b_c1_a_rule_on_the_safe_area_ends_a_lab_request_safe_area_unavailable() {
     let pressed = press(&client, &path, element("to_badge"));
     drop(client);
     host.close().expect("close host");
-    let unavailable = |outcome: &actingcommand_contract::outcome::Outcome| {
+    let undeclared = |outcome: &actingcommand_contract::outcome::Outcome| {
+        let text = |key: &str| outcome.value(key).and_then(Value::as_str);
+        let number = |key: &str| outcome.value(key).and_then(Value::as_u64);
         outcome.code().as_str() == "display_map_unresolved"
-            && outcome.value("display_problem").and_then(Value::as_str)
-                == Some("safe_area_unavailable")
+            && text("display_problem") == Some("safe_area_model_undeclared")
+            && text("stage") == Some("display_map_build")
+            && number("frame_width") == Some(1560)
+            && number("frame_height") == Some(720)
+            && text("config_key").is_some_and(|key| key.ends_with(".display_safe_area.model"))
+            && text("path").is_some_and(|path| path.ends_with("display-safe-area"))
     };
     assert!(
-        refused.receipt_outcome().is_some_and(unavailable),
+        refused.receipt_outcome().is_some_and(undeclared),
         "the observation: {refused:?}"
     );
     let failure = pressed
@@ -961,7 +971,7 @@ fn da2b_c1_a_rule_on_the_safe_area_ends_a_lab_request_safe_area_unavailable() {
         .expect("the operation fails");
     assert_eq!(failure.stage, LabOperationStage::BeforeProjection);
     assert!(
-        unavailable(pressed.receipt().outcome()),
+        undeclared(pressed.receipt().outcome()),
         "the operation: {:?}",
         pressed.receipt()
     );

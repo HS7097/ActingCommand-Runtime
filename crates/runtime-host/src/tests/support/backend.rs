@@ -20,6 +20,11 @@ pub(super) struct FakeState {
     // Workflow #392 (`runtime-client` 22, item 19): the display's rotation the capture geometry of
     // `physical_task_geometry` records, `r0` when not set.
     physical_task_rotation: std::sync::Mutex<Option<actingcommand_contract::CaptureRotation>>,
+    // Workflow #522 S5b: while set, the frames of `physical_task_geometry` come from an emulator's
+    // screenshot source, whose capture geometry records no rotation (`not_provided_by_source`):
+    // the frames and the geometry name that source's backend and display; unset, `adb_screencap`
+    // at `physical_task_rotation` as before.
+    physical_task_rotation_unrecorded: AtomicBool,
     // REC-CONTENT (the coordinator's ruling of 12-10, test 4): the safe insets the capture geometry
     // of `physical_task_geometry` reports, none when not set.
     physical_task_safe_insets: std::sync::Mutex<Option<actingcommand_contract::CaptureInsets>>,
@@ -82,6 +87,16 @@ pub(super) struct FakeState {
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
+    // Workflow #515 FOCUS-READ: what every window focus query of the instance answers while it is
+    // set (each display's focus, or the query's error); unset, the query fails as on a device that
+    // names no display's focus (fix round 1: never an empty read).
+    window_focus:
+        std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
+    // Workflow #515 NAMED-TAP: the package each input the instance's input backend took named (the
+    // kernel's `name_application` just before it), `None` for an input that named none, in order;
+    // and how many window focus queries of the instance were asked.
+    named_applications: std::sync::Mutex<Vec<Option<String>>>,
+    window_focus_reads: AtomicUsize,
     // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
     // foreground query and every ADB baseline probe of the instance returns this error, until
     // the instance's next emulator Stop clears it (the restart brings the guest back).
@@ -116,6 +131,9 @@ pub(super) struct FakeState {
     // Workflow #369 (verify-666 L6): opens report a passed native open, so a preparation's
     // self-check passes (`fake_opened_backend`).
     observed_open: AtomicBool,
+    // Workflow #515 ACIPB-WIRE fix round 1: the idle time, in milliseconds, the hello of the
+    // instance's last ACIPB touch open gave, as the provider keeps it; none while 0.
+    acipb_idle_ms: AtomicU64,
     // #411 A48: with `refuse_pending_opens`, an emulator-controlled fake whose binding is pending
     // (its emulator stopped as far as the Runtime knows) refuses every input and capture open
     // before any attempt, as the device registry does (`require_bound`: no adb runs against a
@@ -417,6 +435,16 @@ impl InputBackend for FakeBackend {
             .clone()
     }
 
+    // Workflow #515 NAMED-TAP: records the package the next input names, as the handset's touch
+    // would bind it.
+    fn name_application(&mut self, package: Option<&str>) {
+        self.state
+            .named_applications
+            .lock()
+            .expect("named applications")
+            .push(package.map(str::to_owned));
+    }
+
     fn tap(&mut self, _witness: &actingcommand_contract::FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
         self.input(InputAction::Tap { x, y })
     }
@@ -682,6 +710,16 @@ impl CaptureBackend for FakeCapture {
             pixels,
             PixelFormat::Rgb8,
             match self.provenance {
+                // Workflow #522 S5b: an emulator's screenshot source names its own backend.
+                ExecutionBackendProvenance::PhysicalDevice
+                    if physical_task_geometry
+                        && self
+                            .state
+                            .physical_task_rotation_unrecorded
+                            .load(Ordering::Acquire) =>
+                {
+                    CaptureBackendName::NemuIpc
+                }
                 ExecutionBackendProvenance::PhysicalDevice => CaptureBackendName::AdbScreencap,
                 ExecutionBackendProvenance::FixtureSimulation => {
                     CaptureBackendName::FixtureSimulation
@@ -742,7 +780,7 @@ impl CaptureBackend for FakeCapture {
         _deadline: std::time::Instant,
     ) -> DeviceResult<actingcommand_contract::CaptureGeometryObservation> {
         use actingcommand_contract::{
-            CaptureExtent, CaptureGeometry, CaptureGeometryNotApplicable,
+            CaptureAdbDisplayMapping, CaptureExtent, CaptureGeometry, CaptureGeometryNotApplicable,
             CaptureGeometryObservation, CaptureGeometrySource, CaptureGeometryUnknownReason,
             CaptureRotation, CaptureRotationObservation, CaptureRotationSource, CaptureWmSizeKind,
         };
@@ -770,6 +808,31 @@ impl CaptureBackend for FakeCapture {
         // The existing fake supplies these dimensions and binding; no device is queried.
         let (width, height) = self.state.physical_task_extent();
         let extent = CaptureExtent::new(width, height).expect("positive fake Task extent");
+        let safe_insets = *self
+            .state
+            .physical_task_safe_insets
+            .lock()
+            .expect("fake physical task safe insets");
+        // Workflow #522 S5b: an emulator's screenshot source records its display and no rotation.
+        if self
+            .state
+            .physical_task_rotation_unrecorded
+            .load(Ordering::Acquire)
+        {
+            return Ok(CaptureGeometryObservation::Observed(CaptureGeometry {
+                backend: CaptureBackendName::NemuIpc,
+                source: CaptureGeometrySource::NemuSdkDisplay {
+                    sdk_instance_id: 0,
+                    sdk_display_id: 0,
+                    adb_display_mapping: CaptureAdbDisplayMapping::Unproven,
+                },
+                logical_display_extent: extent,
+                rotation: CaptureRotationObservation::NotProvidedBySource,
+                sampled_at: std::time::SystemTime::now(),
+                frame_transform: None,
+                safe_insets,
+            }));
+        }
         Ok(CaptureGeometryObservation::Observed(CaptureGeometry {
             backend: CaptureBackendName::AdbScreencap,
             source: CaptureGeometrySource::AdbDefaultDisplay {
@@ -789,11 +852,7 @@ impl CaptureBackend for FakeCapture {
             },
             sampled_at: std::time::SystemTime::now(),
             frame_transform: None,
-            safe_insets: *self
-                .state
-                .physical_task_safe_insets
-                .lock()
-                .expect("fake physical task safe insets"),
+            safe_insets,
         }))
     }
 
@@ -1176,6 +1235,9 @@ pub(super) struct FakeHandsetState {
     // Workflow #398 RD-4: the next this many keyguard reads find a keyguard that waits for a
     // person (shown and secure), whatever the state says; each read takes one.
     pub(super) locked_keyguard_reads: u32,
+    // Workflow #515 NO-WAKE: the next this many power reads find the screen awake, whatever the
+    // state says; each read takes one.
+    pub(super) awake_power_reads: u32,
 }
 
 impl Default for FakeHandsetState {
@@ -1195,6 +1257,7 @@ impl Default for FakeHandsetState {
             wake_fails: false,
             dismiss_fails: false,
             locked_keyguard_reads: 0,
+            awake_power_reads: 0,
         }
     }
 }
@@ -1236,6 +1299,11 @@ impl FakeHandset {
                 locked.keyguard_showing = true;
                 locked.keyguard_secure = true;
                 locked
+            } else if command == Read::Power && state.awake_power_reads > 0 {
+                state.awake_power_reads -= 1;
+                let mut awake = state.clone();
+                awake.screen = "Awake";
+                awake
             } else {
                 state.clone()
             }
@@ -1796,6 +1864,17 @@ impl ExecutionBackendProvider for FakeProvider {
         paired_device(&entry.state)?.resolved_index(instance_alias)
     }
 
+    // Workflow #515 ACIPB-WIRE fix round 1: the idle time set for the instance's ACIPB touch.
+    fn acipb_idle_timeout(&self, instance_alias: &str) -> Option<std::time::Duration> {
+        let millis = self
+            .entries
+            .get(instance_alias)?
+            .state
+            .acipb_idle_ms
+            .load(Ordering::Acquire);
+        (millis > 0).then_some(std::time::Duration::from_millis(millis))
+    }
+
     fn vision_provider(&self) -> Option<Arc<dyn VisionProvider>> {
         self.vision_provider.as_ref().map(Arc::clone)
     }
@@ -2145,10 +2224,43 @@ impl ExecutionBackendProvider for FakeProvider {
             Some(foreground) => foreground,
             None => (!android_down).then(|| assigned.clone()),
         };
+        // Workflow #515 T3: the fake reaches no Android handset, so neither side carries a user.
         Ok(crate::ForegroundApplicationObservation {
             foreground,
+            foreground_user: None,
             assigned,
+            assigned_user: None,
         })
+    }
+
+    // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer
+    // while it is set; unset, the failed read of a device that names no display's focus. Workflow
+    // #515 NAMED-TAP: each query is counted (`window_focus_reads`).
+    fn observe_window_focus(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        if let Some(entry) = self.entries.get(instance_alias) {
+            entry
+                .state
+                .window_focus_reads
+                .fetch_add(1, Ordering::AcqRel);
+        }
+        self.entries
+            .get(instance_alias)
+            .and_then(|entry| {
+                entry
+                    .state
+                    .window_focus
+                    .lock()
+                    .expect("scripted window focus")
+                    .clone()
+            })
+            .unwrap_or_else(|| {
+                Err(DeviceError::fatal(
+                    "synthetic window focus query: no display named its focus",
+                ))
+            })
     }
 
     // Workflow #437 MAPP-2a: the instance's assigned application, from memory.

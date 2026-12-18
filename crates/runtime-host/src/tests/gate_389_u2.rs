@@ -375,6 +375,7 @@ fn u2_the_lab_channel_takes_option_requests_before_u6_without_any_lab_option() {
             frame: None,
             token: token.clone(),
             action: InputAction::Tap { x: 10, y: 20 },
+            named_application_id: None,
         },
     );
     let tapped = client.send(&tap);
@@ -614,6 +615,7 @@ fn lab_requests_frame_retention(
             frame: Some(frame),
             token: token.clone(),
             action: InputAction::Tap { x: 10, y: 20 },
+            named_application_id: None,
         },
     );
     assert_eq!(lab.send(&tap).state(), RuntimeReceiptState::Completed);

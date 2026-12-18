@@ -149,6 +149,7 @@ pub(super) fn pause(
                 .expect("pause reason"),
             drain_timeout_ms: 5_000,
             pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
         },
         connection,
     )

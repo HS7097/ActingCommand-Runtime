@@ -2129,6 +2129,18 @@
       "type": "token",
       "description": "Beside input_ios_failed of a failed acib hid-probe whose line names no problem, the first of its three parts (media_support, stream_status, hid_surfaces, in that order) that was not answered, in acib's own words: <part>:<outcome>, or <part>:<outcome>:<error_kind> when acib gave the kind (outcome service_not_listed, service_unreachable, handshake_failed, failed, no_answer or not_asked; error_kind device_refused, answer_unreadable, connection_failed, xpc_failed or other), for example stream_status:no_answer or media_support:failed:device_refused. Absent when every part was answered or the part's words are not acib's; a diagnosis only, the cause beside it unchanged (Workflow #437 GROUP-PROBE)."
     },
+    "acipb_problem": {
+      "type": "vocab:acipb_problem",
+      "description": "Why an Android handset's touch open, input or frame through ACIPB failed or was refused, the one cause beside the code it landed on: device_in_use, device_asleep, application_not_foreground, capture_frame_stale, or the operation's own code (Workflow #515 ACIPB-WIRE, contracts/device-binding.md \"The ACIPB backends\")."
+    },
+    "picture_width": {
+      "type": "integer",
+      "description": "Beside capture_frame_invalid of an ACIPB frame whose PNG picture is not of the size its header names, the picture's width in pixels; frame_width is the header's (Workflow #515 ACIPB-WIRE)."
+    },
+    "picture_height": {
+      "type": "integer",
+      "description": "Beside capture_frame_invalid of an ACIPB frame whose PNG picture is not of the size its header names, the picture's height in pixels; frame_height is the header's (Workflow #515 ACIPB-WIRE)."
+    },
     "device_row_problem": {
       "type": "vocab:device_row_problem",
       "description": "Why a device row adb lists cannot be bound to a handset instance (#398 DB-2)."
@@ -3203,7 +3215,11 @@
     },
     "external_run_stage": {
       "type": "vocab:external_run_stage",
-      "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait or the read on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+      "description": "Where the run of an external step's program stopped: the step of its start on external_run_spawn_failed, the wait, the read or (Workflow #501 P2) the write of an answer to a proxy program on external_run_wait_failed, with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+    },
+    "required_measured": {
+      "type": "boolean",
+      "description": "Present (true) only when required_ms is the need a select step's scan took from what it measured: the longest candidate projection of its earlier viewports times execution.scan.measured_margin_milli, less than the layout's declared worst need; absent when required_ms is the declared need (SCAN-MEASURED, contracts/business-identity-consensus.md, the select step's budget, since 0.12.169)."
     }
   },
   "vocabularies": {
@@ -7838,6 +7854,9 @@
         },
         "adb_member_with_ios": {
           "description": "An iOS handset names a member only a device reached through adb has: adb_path, command_timeout_ms or a touch tool's member (maatouch_local_path, minitouch_local_path, push_touch_tool, handshake_timeout_ms, shutdown_timeout_ms, tap_hold_ms); refused, never ignored (Workflow #479 F-2 fix round 1)."
+        },
+        "android_handset_member": {
+          "description": "An entry that is no Android handset (an emulator, an iOS handset) names android_user_id or launch_component, members only an Android handset has; refused, never ignored (Workflow #515 T3)."
         }
       }
     },
@@ -8406,6 +8425,113 @@
         }
       }
     },
+    "acipb_problem": {
+      "description": "Why an Android handset's touch open, input or frame through ACIPB failed or was refused, the one cause beside the code it lands on (Workflow #515 ACIPB-WIRE, contracts/device-binding.md, The ACIPB backends): writer_busy on device_in_use (never a code that climbs the ladder), input_unavailable on device_asleep, not_in_front, bound_other_package and bound_other_user on application_not_foreground, frame_stale and layout_changed on capture_frame_stale, frame_missing on input_acipb_frame_required and point_outside, plan_unusable, key_unsupported and text_unsupported on input_acipb_unsupported (fix round 1: both of no ladder class, refused before anything is sent), every other on the operation's own code (input_backend_open_failed, input_backend_operation_failed, a capture's own, capture_frame_invalid for a frame). Each is a word of the Runtime's own; no text the phone answered is kept.",
+      "tokens": {
+        "policy_quarantined": {
+          "description": "The open's self-check read the policy quarantined (FAILED_QUARANTINED)."
+        },
+        "kernel_quarantined": {
+          "description": "The open's self-check read the kernel's injector quarantined (l4_quarantined)."
+        },
+        "broker_quarantined": {
+          "description": "The open's self-check read the broker quarantined (broker_quarantined)."
+        },
+        "self_check_unconfirmed": {
+          "description": "A child of the open's self-check could not be confirmed ended; the instance's resources are unconfirmed."
+        },
+        "adb_not_started": {
+          "description": "adb could not be started as the session or the frame needs it; nothing was sent."
+        },
+        "no_hello": {
+          "description": "No hello came within its wait; the child was ended."
+        },
+        "not_hello": {
+          "description": "The session's first line is not a hello the Runtime reads."
+        },
+        "version_unsupported": {
+          "description": "The hello does not list protocol version 2; nothing was sent."
+        },
+        "ended_before_hello": {
+          "description": "The session ended before its hello."
+        },
+        "input_unavailable": {
+          "description": "The hello says input is not available: the phone sleeps, nothing is sent to wake it, and a person wakes it."
+        },
+        "writer_busy": {
+          "description": "Another writer holds the phone's one writer seat: refused, not waited for, not taken and not asked again."
+        },
+        "handshake_refused": {
+          "description": "The handshake was not done otherwise: refused with another word, or ended before its answer with another exit than 2."
+        },
+        "capabilities_unanswered": {
+          "description": "The open's capabilities gave no screen the Runtime reads."
+        },
+        "not_in_front": {
+          "description": "The instance's application does not own the focused window, or lost it, before anything was pressed."
+        },
+        "bind_refused": {
+          "description": "The bind was refused with another word than the focus's; nothing was pressed."
+        },
+        "bound_other_package": {
+          "description": "The bind answered another package than the instance's application_id; nothing was pressed."
+        },
+        "bound_other_user": {
+          "description": "The bind answered the package under another Android user than the instance's android_user_id; nothing was pressed."
+        },
+        "frame_stale": {
+          "description": "The bound screen's width, height or rotation is not the frame's the input rests on; nothing was pressed."
+        },
+        "layout_changed": {
+          "description": "The binding no longer holds at the press: its layout, its touch device or its generation changed; nothing was pressed."
+        },
+        "frame_missing": {
+          "description": "The input names no frame the Runtime committed, so nothing is pressed."
+        },
+        "point_outside": {
+          "description": "A point of the gesture lies outside its frame; no session was started."
+        },
+        "plan_unusable": {
+          "description": "The gesture's plan is no plan the session takes: not one press, its moves and holds and one lift, or a gap between two of its frames not under the session's idle time less one second; nothing was pressed."
+        },
+        "key_unsupported": {
+          "description": "A key other than the back key, which this touch does not send; nothing was sent."
+        },
+        "text_unsupported": {
+          "description": "A text, which this touch does not send; nothing was sent."
+        },
+        "touch_rejected": {
+          "description": "A frame of the gesture was refused, not executed."
+        },
+        "gesture_cancelled": {
+          "description": "The gesture was cancelled and the phone lifted its contact."
+        },
+        "outcome_unknown": {
+          "description": "Whether the gesture pressed is not known; it is never asked again."
+        },
+        "still_pressed": {
+          "description": "The lift was answered with a contact still down."
+        },
+        "answer_unreadable": {
+          "description": "An answer the Runtime cannot read."
+        },
+        "no_answer": {
+          "description": "An answer did not come within its wait; the child was ended."
+        },
+        "session_ended": {
+          "description": "The session ended before its answer."
+        },
+        "not_ended": {
+          "description": "A child was ended and its end could not be confirmed; the instance's resources are unconfirmed."
+        },
+        "frame_unreadable": {
+          "description": "The single-frame command's bytes are no frame of the module's header and PNG picture."
+        },
+        "picture_size_mismatch": {
+          "description": "The PNG picture's size is not the one its header names (frame_width and frame_height the header's, picture_width and picture_height the picture's)."
+        }
+      }
+    },
     "device_row_problem": {
       "description": "Why a device row adb lists cannot be bound to a handset instance (#398 DB-2, contracts/device-binding.md, Choosing a device).",
       "tokens": {
@@ -8555,6 +8681,9 @@
         },
         "in_use": {
           "description": "Another application was in the foreground at a run's start (device_in_use)."
+        },
+        "asleep": {
+          "description": "The screen was not awake under device_state.screen_asleep wait (device_asleep; Workflow #515 NO-WAKE)."
         }
       }
     },
@@ -9130,7 +9259,7 @@
           "description": "An agent_wake daily_summary rule that names another kind or codes, leaves out at_minute_of_day or utc_offset_minutes or names one out of range, or whose daily_cap is not 1; or a rule of another kind that names either (Workflow #432 AGT-2b)."
         },
         "backend_kind_unsupported": {
-          "description": "A per-instance touch_backend or capture_backend the instance's kind of device does not have (an emulator has no scrcpy, a handset no nemu_ipc or droidcast_raw), or any backend of a fixture, which has none (#402 HS-1)."
+          "description": "A per-instance touch_backend or capture_backend the instance's kind of device does not have (a handset has no nemu_ipc or droidcast_raw; an emulator has every backend, scrcpy too since 0.12.170, #402 SCRCPY-EMU), or any backend of a fixture, which has none (#402 HS-1)."
         },
         "backend_pair_required": {
           "description": "A per-instance touch_backend nemu_ipc beside a capture_backend other than nemu_ipc; Nemu touch works only paired with Nemu capture (#402 HS-1)."
@@ -9160,7 +9289,7 @@
           "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
         },
         "device_access_unknown": {
-          "description": "An external runner's device_access that is not a word the section takes: lent, the only one so far (Workflow #501 S2)."
+          "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2, since 0.12.169)."
         },
         "member_unknown": {
           "description": "A member an external runner, an entry of its files or its probe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
@@ -10112,7 +10241,7 @@
           "description": "The Lab's rescue module's instance device, or instance add with a Runtime running: the running Runtime holds run-time instructions its next start would not restore as they are over the new configuration (contracts/install-cli.md, \"What device drives an instance\"). Two forms. A start_emulator instruction of an instance made an iOS handset, which check-config cannot judge offline (which instances a start binds by discovery only a start knows): config_key names it and alias the instance; refused before anything is written, paused or held. Every other instruction (fix round 1): in the hold, after the pause and before the close, the live build's check-config --instructions restored the running Runtime's rows over the candidate as a start does and listed those it would not restore as they were, the new instance's or another instance's: alias names the instance changed or added, count the instructions, and each is a caused_by link of config_override_dropped or config_override_superseded with its config_key, never its value; the operation ends refused with the hold handed back, nothing closed and no live file changed. Left in place, such an instruction does not refuse the next start: the start drops it, and a value that breaks the instance section's whole check drops every instruction of that section restored at that start, every instance's. Operation: clear each instruction named (the Lab's config clear of the key) and run the command again. (Workflow #479 INST-H, since 0.12.117)"
         },
         "swap_not_reversed": {
-          "description": "The Lab's rescue module's instance add with a handset, or instance device, swaps the configuration and the private binding file one after the other in one operation; the second swap failed and a file could not be put back as it was before the operation (contracts/install-cli.md, \"A handset\"). files names, for each of the two swaps, the file as it is now against its version from before the operation (expected_sha256; state ok when it holds it, sha256_mismatch with actual_sha256 when it holds another, missing when it is not there, without expected_sha256 where there was none before), then the copy of that version kept as .prev-<ms> and the part holding the operation's version, each against the version it should hold. Workflow #479 INST-H fix round 1: a put-back never leaves a live path without a file (the kept file is renamed over the operation's version in one replacing rename, a copy of that version kept as its part first). Its causes are the second swap's failure and what kept each file from being put back. Result: the cause of install_operation_interrupted; the operation stays unfinished, the two files may disagree. Operation: install undo of the operation (it reverses each swap from the kept files), or op resume once the cause is gone; put a kept copy back by hand only if neither can. (Workflow #479 INST-H, since 0.12.117)"
+          "description": "The Lab's rescue module's instance add with a handset, or instance device, swaps the configuration and the private binding file one after the other in one operation; the second swap failed and a file could not be put back as it was before the operation (contracts/install-cli.md, \"A handset\"). files names, for each of the two swaps, the file as it is now against its version from before the operation (expected_sha256; state ok when it holds it, sha256_mismatch with actual_sha256 when it holds another, missing when it is not there, without expected_sha256 where there was none before), then the copy of that version kept as .prev-<ms> and the part holding the operation's version, each against the version it should hold. Workflow #479 INST-H fix round 1: a put-back never leaves a live path without a file (the kept file is renamed over the operation's version in one replacing rename, a copy of that version kept as its part first). Its causes are the second swap's failure and what kept each file from being put back. Result: the cause of install_operation_interrupted; the operation stays unfinished, the two files may disagree. Operation: install undo of the operation (it reverses each swap from the kept files), or op resume once the cause is gone; put a kept copy back by hand only if neither can. (Workflow #479 INST-H, since 0.12.117) Workflow #515 START-ROLLBACK fix round 2: install undo (the rescue module's undo) answers it too, before it moves or writes anything, when a swap it would reverse replaced a file whose kept copy is gone while the swapped path still holds the operation's version (files as above; caused by build_invalid naming the copy): reversed, that path would be left without a file. Result: nothing moved, the operation as it was. Operation: put the copy back, then undo again."
         },
         "bindings_changed": {
           "description": "The Lab's rescue module's instance add with a handset, or instance device: the private binding file is no longer the version the command's part of it was staged against (another hand changed it since, a devices bind or a person); path names the file (contracts/install-cli.md, \"A handset\"). Result: before the operation opens, refused with nothing written, paused or held; at the binding file's swap, the cause of install_operation_interrupted, nothing of the file replaced and the configuration's swap, when it came first, put back. Operation: run the command again, which stages its part against the file as it is now; an interrupted operation is undone first (install undo). (Workflow #479 INST-H fix round 1, since 0.12.117)"
@@ -10134,6 +10263,9 @@
         },
         "hold_release_refused": {
           "description": "A release of an installer's hold (release-hold, a composite's release, the hand-back after a refusal; the Lab's rescue module's alike) asked every instance paused with the hold's reason, and an answering Runtime refused a resume otherwise than lease_queue_expired (its expected pause no longer the one it shows, the pause releasing, or another refusal of its own): alias names the instance (none for the hold's global pause), the Runtime's refusal is the caused_by link (contracts/install-cli.md, \"Formal stop, start and the hold\"). A resume no Runtime answered is runtime_not_running, a busy device instances_not_idle; another instance not handed back is a related link. Result: the instance stays paused with the hold's reason; every other instance was still asked, and the hold's release names what was handed back (resumed) and what was not (unreleased). Operation: read the cause; release-hold again once it is gone. (INSTALL-BUSY)"
+        },
+        "config_rolled_back": {
+          "description": "A config_replace operation with a hold (the Lab's rescue module's config replace and config restore, and instance add and instance device on their restart path) returned by itself to the configuration it replaced (contracts/install-cli.md, \"The return to the replaced configuration\"): the new file's start ended without readiness (not start_timeout, whose process is left running), the swapped files were put back in the reverse of the order they were swapped in and the Runtime started on the replaced file; the build is the same, so no rollback gate was judged. install_operation_id names the operation; the caused_by link is the new start's runtime_start_failed (path its log, the start path's own code its cause). Result: the replaced files in place and a Runtime started on them; when the return's checks passed its hold was released and scheduling resumed, otherwise the hold stays (post_check_mismatch noted, next names release-hold); the result's rollback says where it stands; the command still reports this refusal. Operation: read the new start's log and fix the configuration, then run the command again. A return whose own start ends too answers that start's runtime_start_failed, and one with a file that cannot be put back install_operation_interrupted caused by swap_not_reversed. (Workflow #515 START-ROLLBACK fix round 1)"
         }
       }
     },
@@ -10934,7 +11066,7 @@
           "description": "A member of a group of several is a fixture entry. config_key is fixture_backend."
         },
         "application_shared": {
-          "description": "Two members of a group of several have one application_id; the members are told apart by package name. config_key is application_id."
+          "description": "Two members of a group of several have one application_id under one Android user (android_user_id, 0 when an entry names none); the members are told apart by package name and, on an Android handset, by its Android user (Workflow #515 T3). config_key is application_id."
         },
         "startup_package_missing": {
           "description": "A member of a group of several declares no startup_package, the one way the Runtime reaches a member's home. config_key is startup_package."
@@ -12378,7 +12510,7 @@
       }
     },
     "external_run_stage": {
-      "description": "Where the run of an external step's program stopped, the value external_run_stage of external_run_spawn_failed (the steps before and of its start) and of external_run_wait_failed (wait, read), with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165).",
+      "description": "Where the run of an external step's program stopped, the value external_run_stage of external_run_spawn_failed (the steps before and of its start) and of external_run_wait_failed (wait, read; Workflow #501 P2: write, an answer to a proxy program), with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165).",
       "review": "pending",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
@@ -12432,6 +12564,9 @@
         },
         "read": {
           "description": "The read of what the started process wrote to its standard output failed while it ran."
+        },
+        "write": {
+          "description": "The write of the Runtime's answer to a proxy program's request on the started process's standard input failed while it ran, and the program still ran 2 s later (Workflow #501 P2, since 0.12.169)."
         }
       }
     }
@@ -14699,6 +14834,7 @@
     ],
     "scheduling_": [
       "actingctl",
+      "contract",
       "execution-kernel",
       "lab",
       "runtime-host"

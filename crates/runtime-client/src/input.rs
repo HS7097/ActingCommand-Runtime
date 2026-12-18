@@ -2,7 +2,10 @@
 
 use crate::codes::{ClientCode, ClientLocation};
 use crate::{RuntimeClient, RuntimeClientError, RuntimeClientResult, RuntimeDebugSession};
-use actingcommand_contract::{InputAction, InputFrameReference, LeaseToken, RuntimeReceipt};
+use actingcommand_contract::{
+    InputAction, InputFrameReference, LeaseToken, RuntimeErrorCode, RuntimeReceipt,
+    RuntimeReceiptState,
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -125,12 +128,20 @@ impl RuntimeInputAuthority {
         token: &LeaseToken,
         action: InputAction,
         frame: Option<InputFrameReference>,
+        named_application_id: Option<String>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
         match self {
-            Self::Client(client) => client.input_with_frame(token, action, frame),
-            Self::Debug(session) => session.input_with_frame(token, action, frame),
+            Self::Client(client) => client.input_named(token, action, frame, named_application_id),
+            Self::Debug(session) => session.input_named(token, action, frame, named_application_id),
+            // The scripted authority answers no named input: a test that sent one fails here.
             #[cfg(test)]
-            Self::Fake(fake) => fake.input(token, action, frame),
+            Self::Fake(fake) => {
+                assert!(
+                    named_application_id.is_none(),
+                    "the scripted input authority answers no named input"
+                );
+                fake.input(token, action, frame)
+            }
         }
     }
 
@@ -167,6 +178,11 @@ pub struct RuntimeInputProxy {
     stop: Option<SyncSender<HeartbeatSignal>>,
     heartbeat: Option<JoinHandle<()>>,
     closed: bool,
+    /// Workflow #515 FOCUS-READ (the lease a backend failure ended): an input of this proxy ended
+    /// with a backend failure the Runtime answered (`ended_by_backend_failure`), after which the
+    /// Runtime releases the lease itself (`LeaseReleaseReason::BackendFailure`), so the close's
+    /// own release finds it gone.
+    lease_reclaimed: bool,
 }
 
 impl RuntimeInputProxy {
@@ -326,6 +342,7 @@ impl RuntimeInputProxy {
             stop: Some(stop),
             heartbeat: Some(heartbeat),
             closed: false,
+            lease_reclaimed: false,
         })
     }
 
@@ -337,6 +354,18 @@ impl RuntimeInputProxy {
         &mut self,
         action: InputAction,
         frame: Option<InputFrameReference>,
+    ) -> RuntimeClientResult<RuntimeReceipt> {
+        self.input_named(action, frame, None)
+    }
+
+    /// Workflow #515 NAMED-TAP (`runtime-client` 31): [`Self::input_with_frame`], a plain tap
+    /// naming `named_application_id`, the package of the window it is for, under this proxy's
+    /// lease (`RuntimeClient::input_named`); `None` sends the input as before.
+    pub fn input_named(
+        &mut self,
+        action: InputAction,
+        frame: Option<InputFrameReference>,
+        named_application_id: Option<String>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
         if self.closed {
             return Err(RuntimeClientError::fatal(
@@ -365,7 +394,9 @@ impl RuntimeInputProxy {
             None,
             Some(&state.token),
         );
-        let result = self.authority.input(&state.token, action, frame);
+        let result = self
+            .authority
+            .input(&state.token, action, frame, named_application_id);
         #[cfg(feature = "test-observation")]
         record_active(
             ObservationStage::ProxyInputResult,
@@ -380,6 +411,9 @@ impl RuntimeInputProxy {
             None,
             Some(&state.token),
         );
+        if result.as_ref().is_err_and(ended_by_backend_failure) {
+            self.lease_reclaimed = true;
+        }
         result
     }
 
@@ -409,7 +443,10 @@ impl RuntimeInputProxy {
                 None,
                 None,
             );
-            if result.is_err() {
+            // Workflow #515 FOCUS-READ fix round 1: a heartbeat that ended on a renewal the Runtime
+            // refused because it released the lease itself takes no stop; that is its end, not a
+            // failure to stop it.
+            if result.is_err() && !self.heartbeat_ended_on_reclaimed_lease() {
                 merge_failure(
                     &mut failure,
                     RuntimeClientError::fatal(
@@ -457,7 +494,13 @@ impl RuntimeInputProxy {
         }
         match lock_proxy(&self.state) {
             Ok(state) => {
-                if let Some(error) = &state.heartbeat_failure {
+                // Workflow #515 FOCUS-READ fix round 1: once an input ended with a backend
+                // failure, the heartbeat's next renewal finds the lease the Runtime released
+                // (`lease_mismatch`, `lease_missing`), as the release below does; that renewal is
+                // not the close's failure either. Every other heartbeat failure is, as before.
+                if let Some(error) = &state.heartbeat_failure
+                    && !self.reclaimed_by_runtime(error)
+                {
                     merge_failure(&mut failure, error.clone());
                 }
                 #[cfg(feature = "test-observation")]
@@ -485,14 +528,69 @@ impl RuntimeInputProxy {
                     None,
                     Some(&state.token),
                 );
-                if let Err(error) = release {
-                    merge_failure(&mut failure, error);
+                match release {
+                    Ok(()) => {}
+                    // Workflow #515 FOCUS-READ: after an input of this proxy ended with a backend
+                    // failure, the Runtime released the lease itself; the release then finds it
+                    // gone (`lease_mismatch`, `lease_missing`), which is that release, not a
+                    // failure to close. Any other refusal, and every refusal after no such
+                    // input, is the close's failure as before.
+                    Err(error) if self.reclaimed_by_runtime(&error) => {}
+                    Err(error) => merge_failure(&mut failure, error),
                 }
             }
             Err(error) => merge_failure(&mut failure, error),
         }
         failure.map_or(Ok(()), Err)
     }
+
+    /// Workflow #515 FOCUS-READ: whether `error`, a refusal of this proxy's release or of its
+    /// heartbeat's renewal, says the lease is gone after an input of this proxy ended with a
+    /// backend failure, the Runtime having released it itself.
+    fn reclaimed_by_runtime(&self, error: &RuntimeClientError) -> bool {
+        self.lease_reclaimed && released_by_runtime(error)
+    }
+
+    /// Workflow #515 FOCUS-READ fix round 1: whether the heartbeat ended on a renewal refused so
+    /// ([`Self::reclaimed_by_runtime`]). Read only once its stop found no heartbeat to take it,
+    /// when the heartbeat has stored its failure and let its state go; a poisoned state is not.
+    fn heartbeat_ended_on_reclaimed_lease(&self) -> bool {
+        lock_proxy(&self.state).is_ok_and(|state| {
+            state
+                .heartbeat_failure
+                .as_ref()
+                .is_some_and(|error| self.reclaimed_by_runtime(error))
+        })
+    }
+}
+
+/// Workflow #515 FOCUS-READ: whether `error` is an input the Runtime answered `failed` with a
+/// backend failure (its error projection `backend_open_failed` or `backend_operation_failed`),
+/// after which the Runtime releases the lease of a client input itself. A refusal (`denied`)
+/// leaves the lease held.
+fn ended_by_backend_failure(error: &RuntimeClientError) -> bool {
+    error
+        .received_receipt()
+        .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Failed)
+        && error.projection().is_some_and(|projection| {
+            matches!(
+                projection.code,
+                RuntimeErrorCode::BackendOpenFailed | RuntimeErrorCode::BackendOperationFailed
+            )
+        })
+}
+
+/// Workflow #515 FOCUS-READ: whether a release's refusal `error` says the lease is gone already
+/// (`lease_mismatch`: the Runtime holds no such lease; `lease_missing`), as it is once the Runtime
+/// released it itself.
+fn released_by_runtime(error: &RuntimeClientError) -> bool {
+    error.projection().is_some_and(|projection| {
+        !projection.fatal
+            && matches!(
+                projection.code,
+                RuntimeErrorCode::LeaseMismatch | RuntimeErrorCode::LeaseMissing
+            )
+    })
 }
 
 impl Drop for RuntimeInputProxy {

@@ -971,8 +971,8 @@ impl OperationParser {
                         ),
                     ),
                 );
-                // Workflow #411 B13.
-                let target = with_luma_floor(&source, target);
+                // Workflow #411 B13. Workflow #522 S4b: its display anchor.
+                let target = with_display_anchor(&source, with_luma_floor(&source, target));
                 add_first_target(&mut targets, &mut order, target_id, target);
             }
             for color_probe in array_field(&bundle.data, "color_probes") {
@@ -994,6 +994,8 @@ impl OperationParser {
                 if let Some(alternatives) = color_probe.get("alternatives") {
                     target["alternatives"] = alternatives.clone();
                 }
+                // Workflow #522 S4b.
+                let target = with_display_anchor(color_probe, target);
                 add_first_target(&mut targets, &mut order, target_id, target);
             }
             for verify_template in array_field(&bundle.data, "verify_templates") {
@@ -1023,8 +1025,8 @@ impl OperationParser {
                         ),
                     ),
                 );
-                // Workflow #411 B13.
-                let target = with_luma_floor(&source, target);
+                // Workflow #411 B13. Workflow #522 S4b: its display anchor.
+                let target = with_display_anchor(&source, with_luma_floor(&source, target));
                 add_first_target(&mut targets, &mut order, target_id, target);
             }
             for operation in array_field(&bundle.data, "operations") {
@@ -1831,6 +1833,19 @@ impl OperationParser {
             }
             return Ok(click.clone());
         };
+        // Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): the
+        // click becomes an offset from the box its template finds, which follows that box, so an
+        // anchor of the click's own would be dropped; it is refused instead.
+        if click
+            .get(actingcommand_contract::DISPLAY_ANCHOR_MEMBER)
+            .is_some()
+        {
+            return Err(CliError::package_invalid(format!(
+                "operation '{}' has rect_move, so its click follows the box its template finds and \
+                 names no display_anchor of its own",
+                required_string(operation, "id").unwrap_or_else(|_| "<unknown>".to_string())
+            )));
+        }
         let target_id = guard
             .get("target_id")
             .and_then(Value::as_str)
@@ -2705,6 +2720,22 @@ fn with_luma_floor(source: &Value, mut target: Value) -> Value {
     target
 }
 
+/// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor"): a target's
+/// `display_anchor` passes to the pack as declared, on the target; a colour check keeps its own as
+/// it is carried. A target without it derives the same bytes as before.
+fn with_display_anchor(source: &Value, mut target: Value) -> Value {
+    if let (Some(anchor), Some(object)) = (
+        source.get(actingcommand_contract::DISPLAY_ANCHOR_MEMBER),
+        target.as_object_mut(),
+    ) {
+        object.insert(
+            actingcommand_contract::DISPLAY_ANCHOR_MEMBER.to_string(),
+            anchor.clone(),
+        );
+    }
+    target
+}
+
 /// Workflow #396 REC-2: `unique` passes to the pack as declared (pack schema `0.7`).
 fn with_unique(source: &Value, mut target: Value) -> Value {
     if let (Some(unique), Some(object)) = (source.get("unique"), target.as_object_mut()) {
@@ -2810,7 +2841,8 @@ fn color_digest_target(color_probe: &Value, coordinate_space: &Value) -> CliOutc
     if let Some(max_cell) = digest.get("max_cell") {
         target.insert("max_cell".to_string(), max_cell.clone());
     }
-    Ok(Value::Object(target))
+    // Workflow #522 S4b.
+    Ok(with_display_anchor(color_probe, Value::Object(target)))
 }
 
 /// The `composite` target of one `checks` entry and the field that holds its members, or
@@ -3332,6 +3364,10 @@ fn ocr_target_to_pack(source: &Value) -> CliOutcome<Value> {
             "locate",
             "unique",
             "preprocess",
+            // Workflow #522 S4b.
+            actingcommand_contract::DISPLAY_ANCHOR_MEMBER,
+            // Workflow #522 S4d.
+            actingcommand_contract::CLICK_DISPLAY_ANCHOR_MEMBER,
         ],
         "ocr_targets entry",
     )?;
@@ -3394,6 +3430,21 @@ fn ocr_target_to_pack(source: &Value) -> CliOutcome<Value> {
     // target without it derives the same bytes as before.
     if let Some(preprocess) = source.get("preprocess") {
         target.insert("preprocess".to_string(), preprocess.clone());
+    }
+    // Workflow #522 S4b: `display_anchor` passes to the pack as declared.
+    if let Some(anchor) = source.get(actingcommand_contract::DISPLAY_ANCHOR_MEMBER) {
+        target.insert(
+            actingcommand_contract::DISPLAY_ANCHOR_MEMBER.to_string(),
+            anchor.clone(),
+        );
+    }
+    // Workflow #522 S4d: and so does `click_display_anchor`; a target without it derives the same
+    // bytes as before.
+    if let Some(anchor) = source.get(actingcommand_contract::CLICK_DISPLAY_ANCHOR_MEMBER) {
+        target.insert(
+            actingcommand_contract::CLICK_DISPLAY_ANCHOR_MEMBER.to_string(),
+            anchor.clone(),
+        );
     }
     Ok(Value::Object(target))
 }
@@ -5054,40 +5105,55 @@ fn color_check_to_pack(color_check: Option<&Value>, target_id: &str) -> CliOutco
 }
 
 fn click_to_navigation(click: &Value) -> CliOutcome<Value> {
+    // Workflow #522 S4d: a click with a box or a point of its own keeps its `display_anchor`.
     match click.get("kind").and_then(Value::as_str) {
-        Some("point") => Ok(ordered_object([
-            ("kind", Value::String("point".to_string())),
-            (
-                "point",
-                Value::String(format!(
-                    "{},{}",
-                    required_field(click, "x")?,
-                    required_field(click, "y")?
-                )),
-            ),
-        ])),
+        Some("point") => Ok(with_click_anchor(
+            click,
+            ordered_object([
+                ("kind", Value::String("point".to_string())),
+                (
+                    "point",
+                    Value::String(format!(
+                        "{},{}",
+                        required_field(click, "x")?,
+                        required_field(click, "y")?
+                    )),
+                ),
+            ]),
+        )),
         // Workflow #390 lpbox: a long press keeps its click box.
-        Some("long_press") | Some("long_tap") if long_press_has_box(click) => Ok(ordered_object([
-            ("kind", Value::String("long_press".to_string())),
-            ("x", required_field(click, "x")?.clone()),
-            ("y", required_field(click, "y")?.clone()),
-            ("width", required_field(click, "width")?.clone()),
-            ("height", required_field(click, "height")?.clone()),
-            ("duration_ms", required_field(click, "duration_ms")?.clone()),
-        ])),
-        Some("long_press") | Some("long_tap") => Ok(ordered_object([
-            ("kind", Value::String("long_press".to_string())),
-            ("x", required_field(click, "x")?.clone()),
-            ("y", required_field(click, "y")?.clone()),
-            ("duration_ms", required_field(click, "duration_ms")?.clone()),
-        ])),
-        Some("rect") | Some("specific_rect") => Ok(ordered_object([
-            ("kind", Value::String("rect".to_string())),
-            ("x", required_field(click, "x")?.clone()),
-            ("y", required_field(click, "y")?.clone()),
-            ("width", required_field(click, "width")?.clone()),
-            ("height", required_field(click, "height")?.clone()),
-        ])),
+        Some("long_press") | Some("long_tap") if long_press_has_box(click) => {
+            Ok(with_click_anchor(
+                click,
+                ordered_object([
+                    ("kind", Value::String("long_press".to_string())),
+                    ("x", required_field(click, "x")?.clone()),
+                    ("y", required_field(click, "y")?.clone()),
+                    ("width", required_field(click, "width")?.clone()),
+                    ("height", required_field(click, "height")?.clone()),
+                    ("duration_ms", required_field(click, "duration_ms")?.clone()),
+                ]),
+            ))
+        }
+        Some("long_press") | Some("long_tap") => Ok(with_click_anchor(
+            click,
+            ordered_object([
+                ("kind", Value::String("long_press".to_string())),
+                ("x", required_field(click, "x")?.clone()),
+                ("y", required_field(click, "y")?.clone()),
+                ("duration_ms", required_field(click, "duration_ms")?.clone()),
+            ]),
+        )),
+        Some("rect") | Some("specific_rect") => Ok(with_click_anchor(
+            click,
+            ordered_object([
+                ("kind", Value::String("rect".to_string())),
+                ("x", required_field(click, "x")?.clone()),
+                ("y", required_field(click, "y")?.clone()),
+                ("width", required_field(click, "width")?.clone()),
+                ("height", required_field(click, "height")?.clone()),
+            ]),
+        )),
         Some("offset") => Ok(ordered_object([
             ("kind", Value::String("offset".to_string())),
             (
@@ -5112,12 +5178,15 @@ fn click_to_navigation(click: &Value) -> CliOutcome<Value> {
                 click.get("target_id").cloned().unwrap_or(Value::Null),
             ),
         ])),
-        Some("drag") => Ok(ordered_object([
-            ("kind", Value::String("drag".to_string())),
-            ("from", required_field(click, "from")?.clone()),
-            ("to", required_field(click, "to")?.clone()),
-            ("duration_ms", required_field(click, "duration_ms")?.clone()),
-        ])),
+        Some("drag") => Ok(with_click_anchor(
+            click,
+            ordered_object([
+                ("kind", Value::String("drag".to_string())),
+                ("from", required_field(click, "from")?.clone()),
+                ("to", required_field(click, "to")?.clone()),
+                ("duration_ms", required_field(click, "duration_ms")?.clone()),
+            ]),
+        )),
         Some("single_touch_drag_with_vertical_brake_v1") => Ok(ordered_object([
             (
                 "kind",
@@ -5165,6 +5234,23 @@ fn click_to_navigation(click: &Value) -> CliOutcome<Value> {
 
 /// Workflow #406 T3 (plan Q17): the click kind of the path drag the kernel generates in a box.
 const PATH_DRAG_KIND: &str = "single_touch_path_drag_v1";
+
+/// Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): `navigation`,
+/// the navigation click made of the operation's `click`, with that click's `display_anchor` when it
+/// names one, so the Lab places and presses it with the anchor a run takes; the same bytes as
+/// before otherwise. A segmented drag's navigation click keeps none: the Lab never presses it.
+fn with_click_anchor(click: &Value, mut navigation: Value) -> Value {
+    if let (Some(anchor), Some(members)) = (
+        click.get(actingcommand_contract::DISPLAY_ANCHOR_MEMBER),
+        navigation.as_object_mut(),
+    ) {
+        members.insert(
+            actingcommand_contract::DISPLAY_ANCHOR_MEMBER.to_string(),
+            anchor.clone(),
+        );
+    }
+    navigation
+}
 
 /// Workflow #390 lpbox: a long press click that declares a click box (`width` or `height`).
 fn long_press_has_box(click: &Value) -> bool {
@@ -5818,3 +5904,12 @@ mod gate_392_da_v;
 // An OCR region between two templates: the declaration gate, the pack and the donor anchors.
 #[cfg(test)]
 mod gate_ocr_between;
+
+// Workflow #522 S4b: a box's display anchor at the declaration gate and in the derived pack.
+#[cfg(test)]
+mod gate_522_s4b;
+
+// Workflow #522 S4d: an input's own display anchor at the declaration gate and in what derives from
+// it.
+#[cfg(test)]
+mod gate_522_s4d;

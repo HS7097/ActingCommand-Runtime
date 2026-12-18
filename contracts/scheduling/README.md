@@ -42,15 +42,17 @@ remain unknown for availability, including V1 reset events; their production
 invalidation purpose is unchanged. Applicable closed/expired events are false,
 and inapplicable scopes are unknown. Arithmetic failures retain policy errors.
 
-Each source is limited to 1 MiB, and the compiler enforces the 4 MiB catalog bound.
+Each source is limited to 4 MiB, and the compiler enforces the 16 MiB catalog bound (1 MiB and
+4 MiB before Workflow #515 CATALOG-BOUND).
 The reader uses at most one additional sentinel byte per document to preserve the
 compiler's size diagnostic. Paths use the existing 1024-byte source-text bound;
 server/game context and event IDs use 128 bytes; the instance context uses the
 registered 256-byte alias rule. Selection is limited to 4096 events. CLI query
 arguments are bounded to 8212 tokens and 1 MiB, enough for all events and ten
-single-value flags. Output payloads are limited to 16 MiB (four catalog budgets)
-to allow structured source locations and diagnostics. Exceeding a bound fails
-visibly without silently truncating a decision.
+single-value flags. Output payloads are limited to 16 MiB (four catalog budgets of
+before Workflow #515 CATALOG-BOUND, which kept it: a payload holds the summary's ids and the
+diagnostics, not the documents) to allow structured source locations and diagnostics.
+Exceeding a bound fails visibly without silently truncating a decision.
 
 These commands verify compilation and event availability at a supplied time.
 Production catalog activation, PolicyHost binding, admission and execution remain
@@ -741,7 +743,7 @@ A catalog comes from one of two sources:
   catalog_version, approval_refs: []}`: one copy of each rule and item per bound instance, the
   file's ids with one instance per (game, server) and `<id>@<alias>` ids, with references
   rewritten and `continues_from` the file's id, with two or more. The composed documents are
-  bounded by the 4 MiB catalog bound, not 1 MiB each (`compile_composed_catalog`); every other
+  bounded by the 16 MiB catalog bound, not 4 MiB each (`compile_composed_catalog`); every other
   compiler rule applies. A composition without rules is a valid empty catalog. The scheduler
   workbench that loads, composes and activates it is RL-1b's
   ([standard-pack-schedule.md](../standard-pack-schedule.md), "The scheduler workbench

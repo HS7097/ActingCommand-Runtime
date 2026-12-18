@@ -349,12 +349,15 @@ impl HostShared {
     /// device self-checked instance, the open's `device.self_check` status hint follows the four
     /// facts (Workflow #317 sc3, under the open's `links`). The instance's policy availability
     /// then follows the recorded self-check (sc2, strict since sc3), all under one
-    /// `backend_selfcheck_availability_gate` hold.
+    /// `backend_selfcheck_availability_gate` hold. Workflow #515 ACIPB-WIRE fix round 1: a failed
+    /// input open whose ACIPB cause landed on another code (`landed`: `device_in_use`,
+    /// `device_asleep`) makes the instance unavailable with that code.
     pub(super) fn record_backend_selfcheck_facts(
         &self,
         instance_id: InstanceId,
         links: &EventLinksDraft,
         report: &BackendOpenReport,
+        landed: Option<Code>,
     ) -> RuntimeHostResult<()> {
         lock(
             &self.recovery_ladders,
@@ -440,9 +443,12 @@ impl HostShared {
             // provider has no device connection to hint at).
             if self_checked {
                 let check = device_self_check(instance_alias, report, status);
-                failed = check
-                    .failure_code
-                    .map(|failure| CodeStr::from(failure.code()));
+                failed = check.failure_code.map(|failure| {
+                    match landed.filter(|_| report.entry == BackendOpenEntry::Input) {
+                        Some(code) => CodeStr::from(code),
+                        None => CodeStr::from(failure.code()),
+                    }
+                });
                 unknown = check.status == DeviceSelfCheckStatus::Unknown;
                 self.append_event_under_fact_gate(
                     if check.status == DeviceSelfCheckStatus::Failed {
@@ -969,7 +975,7 @@ impl HostShared {
     /// an identical record appends nothing. The host is the only writer; the
     /// producers are emulator instance control (`device.connected`) and the
     /// configuration facts (`config.subsystems`, `config.selection`,
-    /// `config.parameters.<section>`, `host.config_overrides`; Workflow #387 D1b).
+    /// `config.parameters.<fact section>`, `host.config_overrides`; Workflow #387 D1b).
     pub(super) fn record_runtime_fact(
         &self,
         record: RuntimeFactRecord,
@@ -1900,16 +1906,26 @@ fn append_takeover_invalidations(
 
 /// Applies the store's acceptance rules without mutating it. `Some` carries
 /// the idempotent outcome for an identical record; `None` means the record
-/// would be inserted or would replace an older observation.
+/// would be inserted or would replace an older observation. Workflow #515
+/// INSTANCE-FACTS (Fail Loud): a record list over its bound is refused naming
+/// the record's key and the bound it passes (`RuntimeFactRecord::with_refusal_values`).
 fn precheck_runtime_fact(
     store: &RuntimeFactStore,
     record: &RuntimeFactRecord,
 ) -> RuntimeHostResult<Option<RuntimeFactChange>> {
     record.validate().map_err(|error| {
-        runtime_fact_rejection(
+        let rejection = runtime_fact_rejection(
             &RuntimeFactError::Invalid { code: error.code() },
             HostLocation::RecordRuntimeFact,
-        )
+        );
+        if error.code()
+            == actingcommand_contract::codes::SanitizationCode::RuntimeFactRecordListTooLarge.code()
+            && record.record_list_excess().is_some()
+        {
+            rejection.with_outcome_values(|outcome| record.with_refusal_values(outcome))
+        } else {
+            rejection
+        }
     })?;
     match store.get(&record.scope, &record.key) {
         Some(existing) if existing == record => Ok(Some(RuntimeFactChange::Unchanged)),

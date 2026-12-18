@@ -540,6 +540,8 @@ pub(super) const fn device_backend_name(backend: RuntimeCaptureBackend) -> Captu
         RuntimeCaptureBackend::Scrcpy => CaptureBackendName::Scrcpy,
         // Workflow #479 F-3a: an iOS handset's frame.
         RuntimeCaptureBackend::AcibScreenCapture => CaptureBackendName::AcibScreenCapture,
+        // Workflow #515 ACIPB-WIRE: an Android handset's frame through ACIPB.
+        RuntimeCaptureBackend::Acipb => CaptureBackendName::Acipb,
     }
 }
 
@@ -649,7 +651,9 @@ mod tests {
             Ok(
                 actingcommand_runtime_host::ForegroundApplicationObservation {
                     foreground: Some("neutral.application".to_owned()),
+                    foreground_user: None,
                     assigned: "neutral.application".to_owned(),
+                    assigned_user: None,
                 },
             )
         }
@@ -691,6 +695,7 @@ mod tests {
                 RuntimeCaptureBackend::AcibScreenCapture,
                 CaptureBackendName::AcibScreenCapture,
             ),
+            (RuntimeCaptureBackend::Acipb, CaptureBackendName::Acipb),
         ];
         for (runtime, device) in mappings {
             assert_eq!(device_backend_name(runtime), device);

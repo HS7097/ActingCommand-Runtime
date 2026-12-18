@@ -223,6 +223,7 @@ impl Group {
             pause_reason: SchedulingPauseReason::new("resume_defer_hold").expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode: SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
         }));
         assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
         wait_until("the pause reaches released", || {
@@ -238,6 +239,7 @@ impl Group {
             pause_reason: SchedulingPauseReason::new("resume_defer_hold").expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode,
+            expires_at_unix_ms: None,
         }))
     }
 

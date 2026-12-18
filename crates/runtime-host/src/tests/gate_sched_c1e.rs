@@ -5,7 +5,8 @@
 //! order `rd-1111/brief-sched-c1e.md`): one instance's pool lines are set and cleared while the
 //! Runtime runs through `ConfigureSettings`, on `instance.<instance id>.scheduling.pool_lines`.
 //! - H1: on a connection bound to `cli`, the instruction completes with its records: the instance's
-//!   `config.parameters.instance` row (`instruction`) and the `host.config_overrides` row with its
+//!   row of its own `config.parameters.instance.<instance id>` (`instruction`; Workflow #515
+//!   INSTANCE-FACTS) and the `host.config_overrides` row with its
 //!   `channel`. A pool the active generation does not give the instance, or gives without a
 //!   declared valuation, is refused `config_value_invalid` (`section_check`, the instance's key)
 //!   and nothing changes. A later generation that no longer values the pool leaves the value in
@@ -17,7 +18,7 @@
 use super::*;
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, ConfigParameterSource, ConfigSettingChange, FactScalar,
-    RuntimeChannel, RuntimeFactScope, config_parameters_fact_key,
+    RuntimeChannel, RuntimeFactScope, config_parameter_fact_section, config_parameters_fact_key,
 };
 use actingcommand_policy::SCHEDULING_SCHEMA_VERSION_V2;
 use actingcommand_runtime_config::scheduling::INSTANCE_POOL_LINES;
@@ -226,10 +227,12 @@ fn fact_rows(host: &RuntimeHost, key: &str) -> Option<Vec<BTreeMap<String, FactS
         })
 }
 
-/// The `config.parameters.instance` row of `key`: its value and source.
+/// The row of `key` in its instance's `config.parameters.instance.<instance id>` (Workflow #515
+/// INSTANCE-FACTS): its value and source.
 fn instance_row(host: &RuntimeHost, key: &str) -> Option<(FactScalar, FactScalar)> {
-    fact_rows(host, &config_parameters_fact_key("instance"))
-        .expect("config.parameters.instance")
+    let fact_key = config_parameters_fact_key(config_parameter_fact_section(key));
+    fact_rows(host, &fact_key)
+        .unwrap_or_else(|| panic!("{fact_key}"))
         .into_iter()
         .find(|row| row.get("key") == Some(&FactScalar::String(key.to_owned())))
         .map(|row| {

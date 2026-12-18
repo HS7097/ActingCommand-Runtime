@@ -2092,7 +2092,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one.",
+      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one. Workflow #515 FOCUS-READ: also the end of a ForegroundView read (operation read_foreground_view) whose adb query failed or named no display's focus, that request alone, nothing recorded or invalidated (but for an adb child left unconfirmed, which fences the instance as the gate's query does, instance_resources_fenced); of an iOS handset, refused before anything is asked, caused by device_system_backend_missing. Workflow #515 NAMED-TAP: also the gate's refusal of a client's plain tap that names a package when the read of the window focus of the handset's default display fails (native detail focus_failed= and expected= the named package), nothing invalidated and nothing sent; an adb child left unconfirmed fences the instance first (instance_resources_fenced).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2204,6 +2204,7 @@
       "uncertain": false,
       "values": {
         "ios_front_mismatch": "optional",
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2213,7 +2214,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch.",
+      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch. Workflow #515 ACIPB-WIRE: of a handset whose touch is ACIPB, the bind found the instance's application (its package under its Android user) not owning the focused window, or the focus lost before the press, or another package or user bound (acipb_problem not_in_front, bound_other_package, bound_other_user): nothing was pressed. Workflow #515 NAMED-TAP: of a client's plain tap that names a package, the resumed activity is neither the instance's application nor that package, or the window holding the focus of the handset's default display is not that package's (another package, a system window, none, or no such display); the native detail names expected= the named package and nothing was sent.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2238,6 +2239,50 @@
       "description": "STORE-FG-2 (design-store-fg §2.2, §3; contracts/application-lifecycle.md, Store foreground allowance): a store update package (control.json store_update) names the store application application_id, which store_foreground.allowed_application_ids does not list. Its own run on the instance alias is refused before any capture or input (operation admit_store_foreground), and the run's terminal records it; a store tap that meets the same is refused before it is sent (operation require_foreground_application, command.rejected and runtime.failed). Nothing reaches the device.",
       "common_causes": "The allowlist is empty (its default) or names another store; or the package names the store by another package id than the operator listed.",
       "handling": "When the store is the official one the operator approved, add its package id to store_foreground.allowed_application_ids in the configuration file and restart the Runtime (the key is not settable while it runs); otherwise correct the package's store_application_id."
+    },
+    "application_named_tap_not_android_handset": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "application_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "Workflow #515 NAMED-TAP (contracts/application-lifecycle.md, The foreground gate): a client Input's plain tap names the package application_id as the one whose window it is for, on the instance alias, which is no Android handset (any other instance: an emulator, an iOS handset, a fixture instance): only an Android handset takes a named tap. The tap is refused at its admission (operation require_foreground_application, command.rejected and runtime.failed, receipt denied) before anything of the device is read; nothing reaches the device and the lease is kept.",
+      "common_causes": "A named tap sent to an instance that is not an Android handset: an emulator instance, an iOS handset or a fixture instance.",
+      "handling": "Send the tap without named_application_id on such an instance, or send the named tap to the Android handset whose dialog it is for."
+    },
+    "application_named_tap_not_allowed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "application_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "Workflow #515 NAMED-TAP (contracts/application-lifecycle.md, The foreground gate; contracts/runtime-config.md, The named_tap section): a client Input's plain tap on the Android handset alias names the package application_id as the one whose window it is for, and named_tap.allowed_application_ids does not list it. The tap is refused before the foreground is read (operation require_foreground_application, command.rejected and runtime.failed, receipt denied); nothing reaches the device and the lease is kept.",
+      "common_causes": "The list is empty (its default) or names other packages; or the tap names the package by another id than the operator listed.",
+      "handling": "When the operator approves taps into that package's windows, add its package id to named_tap.allowed_application_ids in the configuration file and restart the Runtime (the key is not settable while it runs); otherwise name the package the list holds, or send the tap without naming one."
     },
     "approval_projection_capacity_exceeded": {
       "category": "error",
@@ -19469,8 +19514,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A pause request (PauseScheduling: actinglab pause, ac_pause, the console, or a tool's hold such as a recording's or a rescue row's) names a scope that is already paused: the global pause while it holds, or an instance whose own pause holds, in any stage; the global pause does not count as an instance's own (contracts/scheduling-pause.md \"Revisions and refusals\"). The host denies it before anything is recorded (operation pause_scheduling, receipt Denied, runtime_code invalid_request): the standing pause, its revision, reason, mode and stage stay as they are, and no second pause is made. Not fatal.",
-      "common_causes": "A second pause of a scope that a person, an agent or a tool's hold already paused; a pause restored at a start (a pause has no expiry and survives a restart) or held at a first start (pause_reason instance.added); the same caller asking again after its own wait for the first pause's receipt ended while that pause stood and went on.",
+      "description": "A pause request (PauseScheduling: actinglab pause, ac_pause, the console, or a tool's hold such as a recording's or a rescue row's) names a scope that is already paused: the global pause while it holds, or an instance whose own pause holds, in any stage; the global pause does not count as an instance's own (contracts/scheduling-pause.md \"Revisions and refusals\"). The host denies it before anything is recorded (operation pause_scheduling, receipt Denied, runtime_code invalid_request): the standing pause, its revision, reason, mode and stage stay as they are, and no second pause is made. Not fatal. PAUSE-EXPIRY: an instance whose pause has a deadline (a tool's hold) answers otherwise: a person's pause takes its place (scheduling_pause_displaced) and a tool's pause is denied scheduling_pause_held_until_deadline.",
+      "common_causes": "A second pause of a scope that a person, an agent or a tool's hold already paused; a pause restored at a start (a pause without a deadline has no expiry and survives a restart) or held at a first start (pause_reason instance.added); the same caller asking again after its own wait for the first pause's receipt ended while that pause stood and went on.",
       "handling": "Nothing to repair: the scope is paused. actinglab status (ac_status) shows the standing pause: its pause_reason and since_unix_ms and, for an instance, its stage and pause_mode. Work that only needs the scope quiet can run under that pause, as a recording does; to replace the pause with another, resume the scope (actinglab resume, ac_resume) and pause it again."
     },
     "scheduling_not_paused": {
@@ -19850,9 +19895,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause state lost.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime host lost an instance pause's state, which stops the Runtime (runtime_code runtime_halted): an instance pause's stage move found the pause held at its request's revision in another stage than its own move left it in, or a release that held an application again with instance.added could not read the pause it had just set.",
+      "common_causes": "A defect of the Runtime's pause table.",
+      "handling": "The Runtime stopped: report its daemon log and the record with its request. A start restores the persisted pauses."
     },
     "startup_package_adb_not_ready": {
       "category": "error",
@@ -23147,6 +23192,7 @@
       "uncertain": false,
       "values": {
         "device_label": "required",
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -23156,7 +23202,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "At a run's start another application than the instance's and the home screen's was in the handset's foreground, under device_state.in_use_gate (#398 R1 RD-5b, model-398 section 7.5): the run does not start and the handset is unavailable under device_state:in_use until a sample after device_state.in_use_backoff_ms finds no other application in front.",
+      "description": "At a run's start another application than the instance's and the home screen's was in the handset's foreground, under device_state.in_use_gate (#398 R1 RD-5b, model-398 section 7.5): the run does not start and the handset is unavailable under device_state:in_use until a sample after device_state.in_use_backoff_ms finds no other application in front. Workflow #515 ACIPB-WIRE: also the open or the input of a handset whose touch is ACIPB while another writer holds the phone's one writer seat (acipb_problem writer_busy): refused, not waited for, not taken and not asked again, and never a code that climbs the ladder; nothing was pressed.",
       "common_causes": "A person is using the handset.",
       "handling": "Leave the handset on the home screen or the instance's application."
     },
@@ -23177,7 +23223,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The start gate of a run on a handset, or the check before an input, lit the screen with the wake key (#398 R1 RD-5b, model-398 section 7.3); the run goes on.",
+      "description": "The start gate of a run on a handset, or the check before an input, lit the screen with the wake key (#398 R1 RD-5b, model-398 section 7.3); the run goes on. Only under device_state.screen_asleep wake (Workflow #515 NO-WAKE); under wait, the default, nothing wakes the screen (device_asleep).",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -23199,7 +23245,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A hold of a handset lifted (#398 R1 RD-5b, model-398 section 7.4): a sample found it cooled, plugged in, unlocked or no longer in use, or a run's start gate found it ready. With no hold left it is available again as its self-check and its link allow.",
+      "description": "A hold of a handset lifted (#398 R1 RD-5b, model-398 section 7.4): a sample found it cooled, plugged in, unlocked, awake (Workflow #515 NO-WAKE) or no longer in use, or a run's start gate found it ready. With no hold left it is available again as its self-check and its link allow.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -25740,6 +25786,48 @@
       "common_causes": "acib was killed or crashed during a gesture, or answered release_failed; the Runtime ended a child past its wait.",
       "handling": "Restart the handset's application (actinglab app restart, or a run whose application effect is a restart), then press again."
     },
+    "input_acipb_frame_required": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "acipb_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.171",
+      "description": "A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch is ACIPB names no frame the Runtime committed (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"): its touch presses only on the screen such a frame shows. Denied at the input's admission, before its foreground gate and its intent; nothing is sent, and no input record is written. The session's own check, when the input got past the admission, refuses it the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Its value acipb_problem is frame_missing. Of no ladder class: no trigger item counts it and no ladder starts for it.",
+      "common_causes": "A client sent a press without the frame it was decided on (actinglab and a run send one).",
+      "handling": "Capture a frame of the handset and send the press with that frame's reference."
+    },
+    "input_acipb_unsupported": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "acipb_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.171",
+      "description": "An input a handset whose touch is ACIPB does not perform (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"), its one cause the value acipb_problem: point_outside, a point of the gesture outside the frame it rests on; plan_unusable, a gesture whose longest gap between two of its frames is not under the idle time the hello of the touch's last open gave less one second (a press held 9 s or longer against the usual 10 s); key_unsupported, a key other than the back key; text_unsupported, a text. Denied at the input's admission, before its intent; nothing is sent, and no input record is written. One the session meets after the admission (the touch not opened yet when it was admitted) is refused the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Of no ladder class: no trigger item counts it, so a package that holds such a press ends each run with this code and no ladder starts for it.",
+      "common_causes": "A package's long press or drag that holds longer than the phone's session stays idle; a key other than back or a text sent to such a handset; a point taken from another frame.",
+      "handling": "Nothing was sent. Hold a press for less than the session's idle time less a second, press the back key as back, press the screen's own control instead of a key or a text, and press within the frame the input was decided on."
+    },
     "run_variable_undeclared": {
       "category": "error",
       "ladder_class": "none",
@@ -26121,6 +26209,64 @@
       "description": "RESUME-DEFER (contracts/scheduling-pause.md, \"Resume\"): the result: a resume (a person's or a tool's) of a member of a device group of several, its pause in stage released (or, with person_dealt_with, a member that waits for a person), whose reconnect claim was not granted within its wait (timeout_ms) while another member's lease held the device (holder_kind that lease's kind), lifted the pause, and with person_dealt_with ended the wait, without the reconnect; the operation: the resume (request_id its request). The reconnect is queued on a claim of the Runtime's own of the resume's kind (resume_reconnect), which keeps the member's routine gate closed until it is granted: it runs once the device is free, before the member's startup package and dispatch, under that claim's own request. An instance pause of the member asked meanwhile cancels that claim (lease.queue_cancelled) and the member's next resume reconnects it. The cause of the resume's success code and one device_state_observed record under the pause's links; the resume's own records keep its claim wait's scheduler.denied lease.queue_expired. The answer's self-check has both sides ok false, no values and no failure_code. Still refused as before: a fenced member, a member alone on its device and a device the member holds itself (lease_queue_expired), and a device held for another member's unconfirmed close (device_held_for_member_close when that hold stands as the claim is asked, lease_queue_expired caused by it when it came while the claim waited). Nothing failed.",
       "common_causes": "Another application of the same device held it when the resume came: its scheduled run, its own resume's reconnect (a console resuming several applications of one device at once), or a tool's release of its holds one application after another.",
       "handling": "None. The reconnect follows on its own once the device is free; a failed one is recorded as every reconnect's (instance_preparation_finished with its failure) and leaves the application unavailable until a self-check passes. A restart before it ran prepares every application anyway. While the reconnect waits, the application's status shows nothing of it (its lease and queue counts are the device's): this record, found by the resume's request_id, and the resume's answer say it."
+    },
+    "scheduling_pause_expired": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "pause_stage": "required",
+        "alias": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason) by itself, because the Runtime's clock reached the deadline its request gave it (due_at_unix_ms), in the stage it had reached (pause_stage); the operation: the lease sweep's lift at the deadline. A pause in stage released was lifted on a claim of the Runtime's own and the application reconnected as a resume reconnects it (the reconnect's own records follow); one still draining or handing its device back was lifted without a reconnect, and its request answered this as its cause. One device_state_observed record under the pause request's links (else the application's fresh system links). Also the daemon line, with alias, of a start that did not restore a persisted pause whose deadline had come, and that start's record of it. Nothing failed.",
+      "common_causes": "A tool or an agent held the application with a deadline and did not hand it back before it: it ended, hung, lost its connection, or took longer than it said.",
+      "handling": "None for the application: it is back with the scheduler. A tool that still needs the application holds it again; the pause request's links name the hold this record ends."
+    },
+    "scheduling_pause_displaced": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "pause_stage": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "PAUSE-EXPIRY (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: a person's pause (pause_mode stand, which carries no deadline) took the place of the tool's hold of the application that had a deadline (pause_reason that hold's reason, due_at_unix_ms its deadline, pause_stage the stage it had reached): the new pause holds the application with its own reason, no deadline and the next revision, runs its own stages from draining as a person's pause does, and nothing lifts it by itself; the operation: that pause request. One device_state_observed record under the displaced hold's links, and the cause the displaced hold's request answers when its stages still ran (Completed, nothing lifted by it). Fix round 1: never the displacing request's cause, which answers as a person's pause on a free instance answers, on every connection; a tool's pause never displaces (scheduling_pause_held_until_deadline). Nothing failed.",
+      "common_causes": "A person paused an application an agent or a tool held with a deadline.",
+      "handling": "None. The application stays paused until a resume; the tool whose hold was displaced reads the status and finds another party's pause. A tool that lifts its own hold later names the pause it was answered (expected: its revision and owner epoch) or checks the reason first, so it never lifts the person's pause."
+    },
+    "scheduling_pause_ended_unnoted": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_stage": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "PAUSE-EXPIRY fix round 2 (contracts/scheduling-pause.md, \"Persistence and expiry\"): the result: a tool's hold of an application (pause_mode quiet_or_lift) whose stages found their pause no longer held at its revision, with no note of how it ended (pause_stage the stage they had reached), was ended by another path; that request alone fails (receipt Failed, runtime_code runtime_unavailable), lifts nothing and writes nothing, and the Runtime goes on. The operation: the pause request's stages. A person's displacement and a lift at a deadline each note the end their request answers instead (scheduling_pause_displaced, scheduling_pause_expired).",
+      "common_causes": "The application was removed while the hold's stages still ran after a person's pause had displaced the hold, or a defect of the Runtime's pause table.",
+      "handling": "Read the status: the application's pause, if any, is another party's, and this request holds nothing. Hold the application again if it is still needed."
     },
     "external_run_tree_unconfirmed": {
       "category": "error",
@@ -29732,6 +29878,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A Runtime host operation or stage: read failure identity rows."
+    },
+    "read_foreground_view": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "A Runtime host operation or stage: read foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and the window focus of each display that names one; a failed adb query of it is application_foreground_unknown of that request alone, but for an adb child left unconfirmed, which fences the instance as the foreground gate's query does (instance_resources_fenced)."
     },
     "read_gated_policy_instance": {
       "owner": "runtime-host",
@@ -33625,6 +33779,22 @@
       "status": "active",
       "since": "0.12.164",
       "description": "A Runtime host operation (RESUME-DEFER): the routine gate's read of whether a deferred reconnect of the member's resume still waits for its claim's grant, while which the member's routine entries stay held, and an instance pause's read of the member's waiting deferred reconnects, which it cancels."
+    },
+    "expire_scheduling_pauses": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "A Runtime host operation (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"): the lease sweep's step that lifts the instance pauses whose deadline the Runtime's clock has reached: the read of the due ones and of their attempts, the lift under the persist gate of one not yet released (without a reconnect), the queueing of a claim of the Runtime's own for a released one, the rest of a lift that failed, and an instance pause's cancellation of such a claim that still waits."
+    },
+    "run_scheduling_pause_expiry": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "A Runtime host operation (PAUSE-EXPIRY): the claim of a released pause's lift at its deadline on the device's worker: the lift under the persist gate, and the reconnect of the instance on the claim's key, as a resume's reconnect."
     }
   }
 }

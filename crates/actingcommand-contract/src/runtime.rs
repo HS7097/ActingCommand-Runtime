@@ -96,6 +96,10 @@ pub use display_rule::*;
 // POOL-VIEW (`runtime-client` 23): one application's pools read now, the answer of `PoolView`.
 mod pool_view;
 pub use pool_view::*;
+// Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of one instance's device now,
+// the answer of `ForegroundView`.
+mod foreground_view;
+pub use foreground_view::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -170,7 +174,24 @@ pub use pool_view::*;
 // byte for byte that of 25, its answer too); `min` stays 18, declared [18, 26]. Revision 27
 // (FACT-PREFIX): the request member `RuntimeFactSnapshot.key_prefixes` and the answer member
 // `records_total`, which only a read by key prefixes sends and gets (a read without it is byte for
-// byte that of 26, its answer too); `min` stays 18, declared [18, 27].
+// byte that of 26, its answer too); `min` stays 18, declared [18, 27]. Revision 28 (PAUSE-EXPIRY):
+// the request member `PauseScheduling.expires_at_unix_ms`, which only a tool's instance hold with
+// a deadline sends (a request without it is byte for byte that of 27), and the status member
+// `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui` (nor one that
+// came `via` the UI), so the console gets every answer as before; `min` stays 18, declared
+// [18, 28]. Revision 29 (Workflow #515 INSTANCE-FACTS): each instance's parameter rows are the
+// runtime fact `config.parameters.instance.<instance id>` of their own (`runtime_fact.rs`), in
+// place of the one `config.parameters.instance`, which a reader of 28 or lower reads and finds
+// empty; the rows and every request and answer shape are as before; `min` stays 18, declared
+// [18, 29]. Revision 30 (Workflow #515 ACIPB-WIRE): the value `acipb` of `RuntimeCaptureBackend`,
+// which only an observation of an instance whose capture is `acipb` carries and a reader of 29 or
+// lower refuses; no request changes; `min` stays 18, declared [18, 30]. Revision 31 (Workflow #515
+// FOCUS-READ): the request kind `ForegroundView` with its result `ForegroundViewed`
+// (`foreground_view.rs`), which no client of 30 sends; every earlier request is answered as
+// before; `min` stays 18, declared [18, 31]. Workflow #515 NAMED-TAP shares revision 31 (no
+// release between them): the optional request member `Input.named_application_id`, which only a
+// plain tap that names the package of the window it is for sends (an `Input` without it is byte
+// for byte that of 30).
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -208,6 +229,12 @@ pub const MAX_GOVERNANCE_CLIENT_VERSION_BYTES: usize = 32;
 /// configured with is one the Runtime takes.
 pub const MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 1_000;
 pub const MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS: u64 = 3_600_000;
+/// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Persistence and expiry"):
+/// the closed bounds of how far ahead of the Runtime's clock, when the request is taken, an
+/// instance pause's deadline `PauseScheduling.expires_at_unix_ms` may lie: at least a minute, at
+/// most a day. A declaration, as the drain's bounds are; no configuration key moves them.
+pub const MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS: u64 = 60_000;
+pub const MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS: u64 = 86_400_000;
 /// Bound of a scheduling pause reason `pause_reason` (`[a-z0-9_.-]`).
 pub const MAX_SCHEDULING_PAUSE_REASON_BYTES: usize = 64;
 /// How long an instance pause's request waits past its drain timeout: a person's pause for the
@@ -1389,12 +1416,18 @@ pub enum RuntimeCaptureBackend {
     AdbScreencapRawGzip,
     DroidcastRaw,
     NemuIpc,
-    /// #402 RD-3: the scrcpy continuous stream (real devices only).
+    /// #402 RD-3: the scrcpy continuous stream (a handset's or, since #402 SCRCPY-EMU, an
+    /// emulator's explicit choice).
     Scrcpy,
     /// Workflow #479 F-3a (`runtime-client` 13): an iOS handset's frame, one `acib screenshot`
     /// child per frame. Only a configured iOS handset's observation carries it; a reader whose
     /// `runtime-client` revision is below 13 refuses a receipt or a status that carries it.
     AcibScreenCapture,
+    /// Workflow #515 ACIPB-WIRE (`runtime-client` 30): an Android handset's frame through ACIPB,
+    /// one single-frame command per frame. Only the observation of an instance whose capture is
+    /// `acipb` carries it; a reader whose `runtime-client` revision is below 30 refuses a receipt
+    /// or a status that carries it.
+    Acipb,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2574,6 +2607,12 @@ pub struct InstancePauseState {
     /// always in stage `released`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub in_the_way: Vec<PauseObstacle>,
+    /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): when the
+    /// Runtime lifts the pause by itself, the deadline its request set; absent for a pause without
+    /// one. Answered on no connection bound to `ui` (nor one that came `via` the UI), whose reader
+    /// of revision 27 or lower refuses a status that carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_unix_ms: Option<u64>,
 }
 
 impl InstancePauseState {
@@ -4470,12 +4509,22 @@ pub enum RuntimeOperation {
     /// does when something is still in the way at the end of its caller's time
     /// ([`SchedulingPauseMode`]); absent, it is `stand`. A Runtime of revision 11 or lower cannot
     /// decode a request that carries it (the operation denies unknown members).
+    /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Persistence and
+    /// expiry"): `expires_at_unix_ms`, the moment (the Runtime's clock) at which the Runtime lifts
+    /// the pause by itself; only an instance pause of a tool's hold (`quiet_or_lift`) may carry it
+    /// (`invalid_scheduling_pause_expiry_scope`, `invalid_scheduling_pause_expiry_mode`), within
+    /// [`MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS`] and [`MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS`] of
+    /// the Runtime's clock (`invalid_scheduling_pause_expiry`, judged by the Runtime). Absent, the
+    /// request serializes byte for byte as revision 27's; a Runtime of revision 27 or lower cannot
+    /// decode a request that carries it.
     PauseScheduling {
         scope: SchedulingPauseScope,
         pause_reason: SchedulingPauseReason,
         drain_timeout_ms: u64,
         #[serde(default)]
         pause_mode: SchedulingPauseMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_at_unix_ms: Option<u64>,
     },
     /// Lifts the matching scheduling pause; any client envelope may send it, as
     /// `PauseScheduling` (Workflow #434 LAB-6S1b deleted their origin gate). With
@@ -4537,6 +4586,13 @@ pub enum RuntimeOperation {
         action: InputAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<InputFrameReference>,
+        /// Workflow #515 NAMED-TAP (`runtime-client` 31; `contracts/application-lifecycle.md`, "The
+        /// foreground gate"): the Android package of the window this plain tap is for, which the
+        /// foreground gate checks against `named_tap.allowed_application_ids` and the window focus
+        /// of the handset's default display. Only a `Tap` may name one; absent, the request is byte
+        /// for byte as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        named_application_id: Option<String>,
     },
     PublishFact {
         record: FactRecord,
@@ -4826,6 +4882,15 @@ pub enum RuntimeOperation {
     PoolView {
         instance_alias: String,
     },
+    // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): what is in front of
+    // one instance's device now, a read no client of revision 30 sends.
+    /// Reads what is in front of the device of `instance_alias` now (`ForegroundView`): the
+    /// activity Android reports as resumed, as the foreground gate reads it, and the window that
+    /// holds the focus of each display. A general read through the instance's ADB endpoint that
+    /// records nothing, writes and invalidates no fact and changes no gate.
+    ForegroundView {
+        instance_alias: String,
+    },
 }
 
 impl RuntimeOperation {
@@ -5050,7 +5115,9 @@ impl RuntimeOperation {
             | Self::GoalView { instance_alias }
             | Self::EditGoal { instance_alias, .. }
             // POOL-VIEW: the alias alone.
-            | Self::PoolView { instance_alias } => validate_instance_alias(instance_alias),
+            | Self::PoolView { instance_alias }
+            // Workflow #515 FOCUS-READ: the alias alone.
+            | Self::ForegroundView { instance_alias } => validate_instance_alias(instance_alias),
             // Workflow #455 RR4b-1: the alias, then the part's names, the limit and the cursor's
             // form and part; what only the Runtime knows (a moved source, a name the root does
             // not have) is the host's.
@@ -5118,7 +5185,8 @@ impl RuntimeOperation {
                 scope,
                 pause_reason,
                 drain_timeout_ms,
-                ..
+                pause_mode,
+                expires_at_unix_ms,
             } => {
                 scope.validate()?;
                 validate_scheduling_pause_reason(pause_reason.as_str())?;
@@ -5128,6 +5196,20 @@ impl RuntimeOperation {
                     return Err(RuntimeContractError::new(
                         RuntimeContractCode::InvalidSchedulingPauseDrainTimeout,
                     ));
+                }
+                // PAUSE-EXPIRY: a deadline only on an instance pause of a tool's hold; its bounds
+                // are the Runtime's clock's, judged by the Runtime.
+                if expires_at_unix_ms.is_some() {
+                    if scope.instance_alias().is_none() {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidSchedulingPauseExpiryScope,
+                        ));
+                    }
+                    if *pause_mode != SchedulingPauseMode::QuietOrLift {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidSchedulingPauseExpiryMode,
+                        ));
+                    }
                 }
                 Ok(())
             }
@@ -5163,12 +5245,28 @@ impl RuntimeOperation {
                 token,
                 action,
                 frame,
+                named_application_id,
             } => {
                 if let Some(frame) = frame {
                     frame.validate()?;
                 }
                 token.validate()?;
-                action.validate()
+                action.validate()?;
+                // Workflow #515 NAMED-TAP: only a plain tap names a package, and that an Android
+                // package name; the host checks it against its list.
+                if let Some(named) = named_application_id {
+                    if !matches!(action, InputAction::Tap { .. }) {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidInputNamedAction,
+                        ));
+                    }
+                    if !crate::android_package_id_valid(named) {
+                        return Err(RuntimeContractError::new(
+                            RuntimeContractCode::InvalidInputNamedApplication,
+                        ));
+                    }
+                }
+                Ok(())
             }
             Self::RunContainedTask {
                 instance_alias,
@@ -5272,7 +5370,10 @@ impl RuntimeOperation {
             | Self::EditGoal { instance_alias, .. }
             // Workflow #429 R-7a: the player hold's two kinds, bound to one instance as R-0's.
             | Self::AcquirePlayerHold { instance_alias, .. }
-            | Self::ReleasePlayerHold { instance_alias, .. } => Some(instance_alias),
+            | Self::ReleasePlayerHold { instance_alias, .. }
+            // Workflow #515 FOCUS-READ: the read of one instance's device, whose failure the
+            // request door contains against that instance as a read-only observation's.
+            | Self::ForegroundView { instance_alias } => Some(instance_alias),
             Self::RecordClientAction { action } => action.instance_alias(),
             _ => None,
         }
@@ -5405,6 +5506,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::ApplyInstanceChange { .. } => "RuntimeOperation::ApplyInstanceChange(<redacted>)",
             Self::DisplayRuleView { .. } => "RuntimeOperation::DisplayRuleView(<redacted>)",
             Self::PoolView { .. } => "RuntimeOperation::PoolView(<redacted>)",
+            Self::ForegroundView { .. } => "RuntimeOperation::ForegroundView(<redacted>)",
         })
     }
 }
@@ -6402,6 +6504,11 @@ pub enum RuntimeResult {
     /// POOL-VIEW (`runtime-client` 23): `PoolView`: the application's pools read now.
     PoolViewed {
         view: Box<PoolView>,
+    },
+    /// Workflow #515 FOCUS-READ (`runtime-client` 31): `ForegroundView`: the resumed activity and
+    /// each display's window focus, read now.
+    ForegroundViewed {
+        view: ForegroundView,
     },
 }
 
@@ -7635,3 +7742,18 @@ mod gate_pool_view;
 // `records_total` (`runtime-client` 27).
 #[cfg(test)]
 mod gate_fact_prefix;
+
+// PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
+// `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).
+#[cfg(test)]
+mod gate_pause_expiry;
+
+// Workflow #515 FOCUS-READ: the request `ForegroundView`, its answer's shape, and the status read
+// byte for byte as under revision 30 (`runtime-client` 31).
+#[cfg(test)]
+mod gate_515_focus_read;
+
+// Workflow #515 NAMED-TAP: the request member `Input.named_application_id`, a plain tap's alone, and
+// an `Input` without it byte for byte as under revision 30 (`runtime-client` 31).
+#[cfg(test)]
+mod gate_515_named_tap;

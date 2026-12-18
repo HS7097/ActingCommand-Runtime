@@ -27,6 +27,7 @@ fn one_correlation_queries_the_complete_lease_input_release_sequence() {
             frame: None,
             token: token.clone(),
             action: InputAction::Tap { x: 10, y: 20 },
+            named_application_id: None,
         },
     );
     let input_id = input.request_id();

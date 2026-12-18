@@ -384,12 +384,22 @@ pub(super) struct Programs {
     /// members of their names in the `report` of that build's check-config when it passes, after
     /// `check_config_report`'s (none by default).
     pub(super) check_config_report_of: RefCell<BTreeMap<String, Value>>,
+    /// Workflow #515 CATALOG-PREFLIGHT fix round 1: by the file name of the configuration
+    /// `--config` names (`actingd.config.json`: a root's live file), an object whose members
+    /// replace the members of their names in the `report` of a check-config of that file when it
+    /// passes, after `check_config_report_of`'s (none by default).
+    pub(super) check_config_report_for: RefCell<BTreeMap<String, Value>>,
     /// Workflow #479 INST-H fix round 1: by instruction key, the code a check-config given
     /// `--instructions <file>` answers for that key's row when the file holds one, as the real one
     /// answers an instruction a start would not restore (none by default); and each file it was
     /// given, by path with its content.
     pub(super) instruction_drops: RefCell<BTreeMap<String, String>>,
     pub(super) instruction_files: RefCell<Vec<(String, Value)>>,
+    /// Workflow #515 CONFIG-PREFLIGHT: when set, the outcome every check-config given
+    /// `--instructions <file>` refuses with (exit 1, no report), as the real one refuses a
+    /// configuration in effect over the instructions that a start could not record; the file is
+    /// noted in `instruction_files` as above (none by default).
+    pub(super) instructions_refusal: RefCell<Option<Value>>,
     /// The ledger head the head read and `events` read.
     pub(super) ledger_head: Cell<u64>,
     /// A build whose reader refuses a read that reaches this sequence (every read also reads
@@ -461,8 +471,10 @@ impl FakeHost {
                 check_config_causes_total: Cell::new(None),
                 check_config_report: RefCell::new(BTreeMap::new()),
                 check_config_report_of: RefCell::new(BTreeMap::new()),
+                check_config_report_for: RefCell::new(BTreeMap::new()),
                 instruction_drops: RefCell::new(BTreeMap::new()),
                 instruction_files: RefCell::new(Vec::new()),
+                instructions_refusal: RefCell::new(None),
                 ledger_head: Cell::new(100),
                 unreadable: RefCell::new(None),
                 verify_exit: Cell::new(0),
@@ -669,6 +681,57 @@ impl Host for FakeHost {
                     }),
                 )
             }
+            // Workflow #515 CONFIG-PREFLIGHT fix round 1: a `--config` that names no file is
+            // refused as the real one refuses it where it reads the configuration, before it reads
+            // anything else (`config_unavailable`, stage `config_load`).
+            ("actingcommand-actingd.exe", Some("check-config"))
+                if words
+                    .iter()
+                    .position(|word| word == "--config")
+                    .and_then(|at| words.get(at + 1))
+                    .is_some_and(|file| fs::metadata(file).is_err()) =>
+            {
+                ran(
+                    1,
+                    json!({
+                        "schema_version": "actingcommand.actingd.check-config.v2",
+                        "outcome": {"schema_version": "actingcommand.outcome.v1",
+                            "code": "config_unavailable", "category": "error",
+                            "values": {"stage": "config_load"}},
+                    }),
+                )
+            }
+            // Workflow #515 CONFIG-PREFLIGHT: the refusal the test set for a check-config given
+            // `--instructions <file>`, the file noted as read.
+            ("actingcommand-actingd.exe", Some("check-config"))
+                if words.iter().any(|word| word == "--instructions")
+                    && self.programs.instructions_refusal.borrow().is_some() =>
+            {
+                if let Some(at) = words.iter().position(|word| word == "--instructions") {
+                    let file = words.get(at + 1).cloned().unwrap_or_default();
+                    let read = fs::read(&file)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                        .unwrap_or(Value::Null);
+                    self.programs
+                        .instruction_files
+                        .borrow_mut()
+                        .push((file, read));
+                }
+                let outcome = self
+                    .programs
+                    .instructions_refusal
+                    .borrow()
+                    .clone()
+                    .unwrap_or(Value::Null);
+                ran(
+                    1,
+                    json!({
+                        "schema_version": "actingcommand.actingd.check-config.v2",
+                        "outcome": outcome,
+                    }),
+                )
+            }
             ("actingcommand-actingd.exe", Some("check-config")) => {
                 if self.programs.refuse_check_config.borrow().contains(&build) {
                     ran(
@@ -689,13 +752,35 @@ impl Host for FakeHost {
                     if let Some(total) = self.programs.check_config_causes_total.get() {
                         outcome["causes_total"] = json!(total);
                     }
+                    // Workflow #515 CONFIG-PREFLIGHT: a manifest of no row, as a configuration
+                    // without instances renders, so that the rollback gate counts none.
                     let mut report = json!({"policy_plan": {"plan": null, "approvals": null},
-                        "standard_packs": {"games": []}});
+                        "standard_packs": {"games": []},
+                        "config_manifest": {"subsystems": [], "parameters": []}});
                     for (name, member) in self.programs.check_config_report.borrow().iter() {
                         report[*name] = member.clone();
                     }
                     if let Some(Value::Object(members)) =
                         self.programs.check_config_report_of.borrow().get(&build)
+                    {
+                        for (name, member) in members {
+                            report[name.as_str()] = member.clone();
+                        }
+                    }
+                    // Workflow #515 CATALOG-PREFLIGHT fix round 1: the members the test set for
+                    // the file `--config` names.
+                    let config_name = words
+                        .iter()
+                        .position(|word| word == "--config")
+                        .and_then(|at| words.get(at + 1))
+                        .and_then(|file| Path::new(file).file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if let Some(Value::Object(members)) = self
+                        .programs
+                        .check_config_report_for
+                        .borrow()
+                        .get(&config_name)
                     {
                         for (name, member) in members {
                             report[name.as_str()] = member.clone();
@@ -1182,6 +1267,9 @@ pub(super) struct FakeRuntime {
     /// instances it gained, each `(alias, reason)` (a Runtime with Workflow #453 S2 holds an entry
     /// that declares `start_paused` with `instance.added`); none by default.
     pub(super) pauses_at_start: RefCell<Vec<(String, String)>>,
+    /// PAUSE-EXPIRY fix round 1: the deadline, by alias, of a pause of `pauses_at_start` that has
+    /// one (another tool's or an agent's hold that ends by itself); none by default.
+    pub(super) deadlines_at_start: RefCell<BTreeMap<String, u64>>,
     /// Workflow #453 S3: the aliases whose next resume the Runtime answers by holding the instance
     /// again with `instance.added` at the next revision, as a Runtime with Workflow #453 S2 answers
     /// for an entry its start left unapplied; none by default.
@@ -1355,6 +1443,7 @@ impl FakeRuntime {
             start_fact: RefCell::new(BTreeMap::new()),
             status_reads: RefCell::new(Vec::new()),
             pauses_at_start: RefCell::new(Vec::new()),
+            deadlines_at_start: RefCell::new(BTreeMap::new()),
             holds_at_release: RefCell::new(Vec::new()),
             change_root: RefCell::new(None),
             changes: RefCell::new(VecDeque::new()),
@@ -1404,6 +1493,17 @@ impl FakeRuntime {
 
     /// Sets the pause of `alias` (another party's, say).
     pub(super) fn pause_as(&self, alias: &str, reason: &str) {
+        self.pause_with(alias, reason, None);
+    }
+
+    /// PAUSE-EXPIRY fix round 1: sets the pause of `alias` with the deadline `expires_at_unix_ms`
+    /// (another tool's or an agent's hold that ends by itself), as a Runtime of `runtime-client` 28
+    /// shows it on the module's connection.
+    pub(super) fn pause_until(&self, alias: &str, reason: &str, expires_at_unix_ms: u64) {
+        self.pause_with(alias, reason, Some(expires_at_unix_ms));
+    }
+
+    fn pause_with(&self, alias: &str, reason: &str, expires_at_unix_ms: Option<u64>) {
         let revision = self.revisions.get() + 1;
         self.revisions.set(revision);
         if let Some(instance) = self
@@ -1415,6 +1515,7 @@ impl FakeRuntime {
             instance.pause = Some(PauseSeen {
                 reason: SchedulingPauseReason::new(reason).expect("a pause reason"),
                 revision,
+                expires_at_unix_ms,
             });
         }
     }
@@ -1426,6 +1527,7 @@ impl FakeRuntime {
         *self.global_pause.borrow_mut() = Some(PauseSeen {
             reason: SchedulingPauseReason::new(reason).expect("a pause reason"),
             revision,
+            expires_at_unix_ms: None,
         });
     }
 
@@ -1508,6 +1610,16 @@ impl FakeRuntime {
             .find(|instance| instance.alias == alias)
             .and_then(|instance| instance.pause.as_ref())
             .map(|pause| pause.reason.as_str().to_owned())
+    }
+
+    /// PAUSE-EXPIRY fix round 2: the deadline of the pause of `alias`, if it is paused with one.
+    pub(super) fn deadline_of(&self, alias: &str) -> Option<u64> {
+        self.instances
+            .borrow()
+            .iter()
+            .find(|instance| instance.alias == alias)
+            .and_then(|instance| instance.pause.as_ref())
+            .and_then(|pause| pause.expires_at_unix_ms)
     }
 
     /// Whether `alias` has a queued request now, on the fake clock.
@@ -1923,6 +2035,7 @@ impl RuntimeLink for FakeRuntime {
                 )
                 .expect("a pause reason"),
                 revision,
+                expires_at_unix_ms: None,
             });
             return Ok(Resumed::HeldAgain { revision });
         }
@@ -2037,7 +2150,11 @@ impl RuntimeLink for FakeRuntime {
             }
             let held = std::mem::take(&mut *self.pauses_at_start.borrow_mut());
             for (alias, reason) in held {
-                self.pause_as(&alias, &reason);
+                let deadline = self.deadlines_at_start.borrow_mut().remove(&alias);
+                match deadline {
+                    Some(deadline) => self.pause_until(&alias, &reason, deadline),
+                    None => self.pause_as(&alias, &reason),
+                }
             }
             let lost = std::mem::take(&mut *self.drops_at_start.borrow_mut());
             self.instances

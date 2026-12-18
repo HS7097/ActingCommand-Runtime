@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #437 InputBridge S0 (the coordinator's rulings of 12-06, 2, 3, 4, 7, 10, 11 and 19):
-//! what an Android handset's touch and frames through its InputBridge module will be built from.
-//! No backend uses it yet, no configuration names it and nothing the Runtime does changes; the
-//! touch slice wires it in.
+//! what an Android handset's touch and frames through its InputBridge module are built from
+//! (Workflow #515 ACIPB-WIRE wires it in: [`acipb`]).
 //!
 //! - **The closed command set** ([`command`]): the six commands the Runtime may send, each with
 //!   its adb arguments. No other InputBridge command line can be built.
@@ -33,15 +32,46 @@
 //!
 //! - **The readers** read a failing answer of the samples' shape (its `code` and, for a
 //!   cancellation, its known word; never its text), a bind's rotation, and the three status
-//!   answers of the open's self-check with their `schema` pinned ([`answer`]).
+//!   answers of the open's self-check ([`answer`]; Workflow #515 ACIPB-T4: whatever their
+//!   `schema`).
 //! - **The classes** of a gesture's failure follow how far its requests went, each failure one
 //!   closed cause ([`class`]).
 //! - **One gesture** is one session: hello, bind, the frame's size checked, then its plan's
 //!   down, moves and up at their times on the child's own clock, then the close; an ask known
-//!   to have pressed nothing after a hello is asked again by a new session ([`gesture`]).
+//!   to have pressed nothing after a hello is asked again by a new session ([`gesture`]; since
+//!   Workflow #515 ACIPB-T1A's fix, only when the session's transport failed before the binding).
 //! - **The open's self-check** runs the policy's, the controlled root's and the touch channel's
 //!   status and judges them ([`check`]).
+//!
+//! Workflow #515 ACIPB-T1A: the backend is named ACIPB; its touch session speaks the module's
+//! JSONL protocol version 2, still wired into no backend and changing nothing the Runtime does:
+//!
+//! - **The handshake**: the module's hello is its first line and must list version 2; the Runtime
+//!   sends no hello, then a `ping`, whose own answer is the handshake done; the module's line under
+//!   `__v2_init__` is its handshake refused (`BUSY`: another writer holds the seat) ([`run`]).
+//! - **The requests** carry the keys the module takes and no other; every frame of a gesture the
+//!   binding's generation and the gesture's `gesture_id`; each `id` once in its session
+//!   ([`answer`]).
+//! - **The answers** are read by their disposition, connection, binding generation and the word
+//!   of their `code`, never their text; a word not known is an outcome not known, and a gesture
+//!   whose outcome is not known is never asked again ([`class`]).
+//! - **The session's exit** is one of 0, 2, 3 and 4, the one its answers call for ([`run`]).
+//! - **The steps** of a session (open, bind with its checks of package and user, one gesture,
+//!   close) are each a function of their own; the gesture of S1a chains them ([`gesture`]).
+//! - **Its fix** (the coordinator's work order of 12-16 on its review: without a new frame nothing
+//!   is pressed again): an answer of the module is never asked again, a bind refused or a binding
+//!   lost among them; a session that ended at the handshake is read by its exit (2 another
+//!   writer's seat), never asked again; a frame that failed once something may have been pressed
+//!   closes its session in the step; a session whose connection is closing is written nothing
+//!   more ([`gesture`], [`run`]).
+//!
+//! Workflow #515 ACIPB-WIRE: the module is wired in. An instance selects its touch and its frames
+//! with `touch_backend: "acipb"` and `capture_backend: "acipb"` ([`acipb`]): the touch's open is
+//! the self-check and one session's handshake, each gesture one session of [`gesture`], each frame
+//! one single-frame command of [`frame`]. Nothing of the module is left unused, so the allowance
+//! for unused code is gone.
 
+pub mod acipb;
 pub mod answer;
 pub mod check;
 pub mod class;
@@ -50,6 +80,10 @@ pub mod frame;
 pub mod gesture;
 pub mod run;
 
+// Workflow #515 ACIPB-T4: the device crate's gate of this slice (exec gate map row "#515
+// ACIPB-T4").
+#[cfg(test)]
+mod gate_515_acipb_t4;
 // Workflow #437 InputBridge S0: the device crate's gate of this slice (exec gate map row "#437
 // IB-S0").
 #[cfg(test)]
@@ -88,12 +122,12 @@ pub const INPUTBRIDGE_CLOSE_WAIT_MS: u64 = 3_000;
 pub const INPUTBRIDGE_ASK_WAITS_MS: [u64; 2] = [200, 400];
 /// S1a (rulings of 12-06, 25): a gesture that has used more than this when an ask fails asks no
 /// more: the longest an ask that pressed nothing takes by the session's own waits (its hello, the
-/// bind's answer and its close), so that a first ask that pressed nothing is always asked again.
-/// This is the slice's own bound, as long as nothing calls the gesture (the coordinator's ruling on
-/// PR 2094): the slice that wires it in (S1b) has its caller pass the input's own time limit
-/// instead.
+/// handshake's answer since Workflow #515 ACIPB-T1A, the bind's answer and its close), so that a
+/// first ask that may be asked again always is. This is the slice's own bound, as long as
+/// nothing calls the gesture (the coordinator's ruling on PR 2094): the slice that wires it in
+/// (S1b) has its caller pass the input's own time limit instead.
 pub const INPUTBRIDGE_ASK_AGAIN_WITHIN_MS: u64 =
-    INPUTBRIDGE_HELLO_WAIT_MS + INPUTBRIDGE_ANSWER_WAIT_MS + INPUTBRIDGE_CLOSE_WAIT_MS;
+    INPUTBRIDGE_HELLO_WAIT_MS + 2 * INPUTBRIDGE_ANSWER_WAIT_MS + INPUTBRIDGE_CLOSE_WAIT_MS;
 /// The longest line of a session read, in bytes, its line feed not counted.
 pub const INPUTBRIDGE_LINE_LIMIT_BYTES: usize = 4 * 1024;
 /// The longest output of a status command read, in bytes.

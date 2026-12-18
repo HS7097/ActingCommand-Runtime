@@ -26,6 +26,7 @@ use crate::host::HostProcessConfig;
 use crate::idle::IdleConfig;
 use crate::instance::BackendKindRules;
 use crate::ledger_observer::LedgerObserverConfig;
+use crate::named_tap::NamedTapConfig;
 use crate::recovery_ladder::LadderConfig;
 use crate::scheduling::{
     BlackoutEntry, ExpectedRuntimeConfig, FactRefreshConfig, InstancePoolLineSet,
@@ -40,14 +41,14 @@ use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
     agent_wake, device_link, device_state, display_safe_area, emulator_control, emulator_host,
-    execution, host, host_claims, idle, instance, ledger_observer, performance, recovery_ladder,
-    scheduling, startup_discovery, store_foreground, touch,
+    execution, host, host_claims, idle, instance, ledger_observer, named_tap, performance,
+    recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
     CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
     ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung,
-    RuntimeConfigManifest, config_parameter_section,
+    RuntimeConfigManifest, config_parameter_fact_section, config_parameter_section,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -384,13 +385,23 @@ impl Setting {
 }
 
 /// What one `ConfigureSettings` leads to: the configuration afterwards, each changed key as it
-/// is in effect afterwards (the receipt, §5.6) and the sections whose `config.parameters.<section>`
-/// fact changes.
+/// is in effect afterwards (the receipt, §5.6), the sections it checked whole (§5.3) and (Workflow
+/// #515 INSTANCE-FACTS) the fact sections whose `config.parameters.<fact section>` fact it records
+/// again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedSettings {
     pub config: EffectiveConfig,
     pub settings: Vec<ConfiguredSetting>,
+    /// The sections whose whole-section checks the change passed: each changed key's section
+    /// (`config_parameter_section`, `instance` for every per-instance key) and the section of each
+    /// key whose default is a changed key.
     pub sections: BTreeSet<String>,
+    /// Workflow #515 INSTANCE-FACTS: the fact sections (`config_parameter_fact_section`) whose
+    /// fact the change records again: each changed key's (one instance's own for a per-instance
+    /// key, so a change of one instance's key records that instance's fact alone), and for a
+    /// changed key that is the default of a per-instance key the fact of every instance that has
+    /// that key, an exact key's otherwise.
+    pub fact_sections: BTreeSet<String>,
 }
 
 /// One instruction value a start did not restore as it was (§5.7): `config_override_superseded`,
@@ -666,6 +677,13 @@ impl EffectiveConfig {
         StoreForegroundConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// Workflow #515 NAMED-TAP: the `named_tap` section in effect, the packages a client's plain
+    /// tap may name as the one whose window it is for, checked whole; the host reads it at each
+    /// such tap, before its foreground is read.
+    pub fn named_tap(&self) -> Result<NamedTapConfig, ConfigFailure> {
+        NamedTapConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// Workflow #432 AGT-1a: the `agent_wake` section in effect, checked whole; `None` for a
     /// configuration that does not carry the section.
     pub fn agent_wake(&self) -> Result<Option<AgentWakeConfig>, ConfigFailure> {
@@ -685,6 +703,16 @@ impl EffectiveConfig {
     /// the host rechecks a runner's files from it before each start of its program.
     pub fn external_runners(&self) -> Result<ExternalRunners, ConfigFailure> {
         ExternalRunners::in_effect(self.value_or_shipped(external_runners::EXTERNAL_RUNNERS))
+    }
+
+    /// Workflow #501 P2 fix round 1: whether the entry of the instance whose registry id is
+    /// `instance_id` declares a handset (`device.kind` `handset`), whatever its binding; an entry
+    /// that names no kind declares an emulator, as the ladder's profile reads it.
+    pub fn declares_handset(&self, instance_id: &str) -> bool {
+        matches!(
+            self.value(&instance_key(instance_id, instance::DEVICE_KIND)),
+            Some(FactScalar::String(kind)) if kind == instance::HANDSET
+        )
     }
 
     /// PERF-B1 (Workflow #407 B1): the `execution.capture` keys in effect, the kernel's capture
@@ -713,6 +741,15 @@ impl EffectiveConfig {
     /// allowance.
     pub fn smoothed_retry_enabled(&self) -> Result<bool, ConfigFailure> {
         execution::smoothed_retry_enabled(&|key: &str| self.value_or_shipped(key))
+    }
+
+    /// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured"):
+    /// `execution.scan.measured_margin_milli` in effect, in thousandths: the margin by which a
+    /// select step's scan multiplies the longest projection it has measured to take the need of
+    /// its later viewports (the defaults file's 1500 unless the configuration sets another). The
+    /// host hands it to the kernel with each step's pacing.
+    pub fn scan_measured_margin_milli(&self) -> Result<u32, ConfigFailure> {
+        execution::scan_measured_margin_milli(&|key: &str| self.value_or_shipped(key))
     }
 
     /// STILL-1: `execution.capture.still_limit_ms` in effect for the instance whose registry id is
@@ -1085,6 +1122,7 @@ impl EffectiveConfig {
         let mut next = self.clone();
         let mut seen = BTreeSet::new();
         let mut sections = BTreeSet::new();
+        let mut fact_sections = BTreeSet::new();
         for change in changes {
             if !seen.insert(change.key.as_str()) {
                 return Err(ConfigFailure::invalid_value(
@@ -1124,13 +1162,29 @@ impl EffectiveConfig {
                 }
             };
             sections.insert(config_parameter_section(&change.key).to_owned());
+            fact_sections.insert(config_parameter_fact_section(&change.key).to_owned());
             // A key whose default is the changed one changes with it (§5.5 `section:`).
             for row in rows() {
                 if matches!(row.default, DefaultSource::Section(key) if key == change.key) {
-                    sections.insert(match row.name {
-                        KeyName::PerInstance(_) => INSTANCE_SECTION.to_owned(),
-                        KeyName::Exact(name) => config_parameter_section(name).to_owned(),
-                    });
+                    match row.name {
+                        KeyName::PerInstance(_) => {
+                            sections.insert(INSTANCE_SECTION.to_owned());
+                            // Workflow #515 INSTANCE-FACTS: the key falls to every instance, so
+                            // the fact of every instance that has it is recorded again.
+                            fact_sections.extend(
+                                next.settings
+                                    .iter()
+                                    .filter(|setting| setting.row.name == row.name)
+                                    .map(|setting| {
+                                        config_parameter_fact_section(&setting.key).to_owned()
+                                    }),
+                            );
+                        }
+                        KeyName::Exact(name) => {
+                            sections.insert(config_parameter_section(name).to_owned());
+                            fact_sections.insert(config_parameter_fact_section(name).to_owned());
+                        }
+                    }
                 }
             }
         }
@@ -1175,6 +1229,7 @@ impl EffectiveConfig {
             config: next,
             settings,
             sections,
+            fact_sections,
         })
     }
 
@@ -1236,6 +1291,8 @@ impl EffectiveConfig {
             )?;
             // Workflow #392 RM-1: the second comparison's switch is a boolean.
             self.smoothed_retry_enabled()?;
+            // SCAN-MEASURED: the scan margin is an integer within its range.
+            self.scan_measured_margin_milli()?;
         }
         if sections.contains(crate::artifact_store::SECTION) {
             self.stream_admit_chunk_bytes()?;
@@ -1251,6 +1308,9 @@ impl EffectiveConfig {
         }
         if sections.contains(store_foreground::SECTION) {
             self.store_foreground()?;
+        }
+        if sections.contains(named_tap::SECTION) {
+            self.named_tap()?;
         }
         if sections.contains(agent_wake::SECTION) {
             self.agent_wake()?;

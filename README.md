@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
-  <img src="https://img.shields.io/badge/release-v0.12.167%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.167 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.174%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.174 pre-release">
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -48,25 +48,27 @@ Directory layout (PowerShell): `.\release\` holds both original ZIPs and `SHA256
 ## Release artifacts and interface compatibility
 
 <details>
-<summary><strong>v0.12.167 (pre-release · 2026-12-15) artifacts and interface revision matrix</strong></summary>
+<summary><strong>v0.12.174 (pre-release · 2026-12-17) artifacts and interface revision matrix</strong></summary>
 
 <br/>
 
-- `actingcommand-runtime-<sha>.zip`: background daemon `actingcommand-actingd.exe`, configuration templates and installation guide.
-- `actingcommand-tools-<sha>.zip`: Lab CLI (`actinglab.exe`), MCP server (`actinglab-mcp.exe`), ledger reader, watchdog (`actingwatch.exe`) and device tools. Recognition models and ONNX Runtime are supplied separately.
+- `actingcommand-runtime-<sha>.zip`: background daemon `actingcommand-actingd.exe`, configuration templates, defaults, `INSTALL.md` and `RELEASE-NOTES.md`.
+- `actingcommand-tools-<sha>.zip`: Lab CLI (`actinglab.exe`), MCP server (`actinglab-mcp.exe`), MCP entry (`actingcommand-mcp-entry-g2.exe`), ledger reader (`actingledger.exe`), vision check, watchdog (`actingwatch.exe`), iOS device bridge (`acib.exe` with third-party notices) and Android platform-tools (`37.0.1`). `actingctl` and the first-generation MCP entry are no longer shipped from `v0.12.168` on; vision models and ONNX Runtime are supplied separately.
 
-Components ship independently; compatibility is governed by declared interface revision ranges rather than matching version numbers (the latest UI `v0.12.78` declares `ledger [3, 15]` and `runtime-client [12, 27]` and pairs with this release):
+Components ship independently; compatibility is governed by declared interface revision ranges rather than matching version numbers (the latest UI `v0.12.81` declares `ledger [3, 17]` and `runtime-client [12, 30]` and pairs with this release):
 
-| Interface | Runtime `v0.12.167` revisions | Notes |
+| Interface | Runtime `v0.12.174` revisions | Notes |
 |---|---|---|
-| `actingd-config` | `[5, 49]` | Primary runtime configuration contract |
+| `actingd-config` | `[5, 55]` | Primary runtime configuration contract |
 | `install-selection` | `[1, 1]` | Installation root version selection |
 | `install-control` | `[0, 0]` | Installation control surface |
-| `ledger` | `[3, 15]` | SQLite event ledger (pairs with UI `v0.12.78` `[3, 15]`) |
-| `runtime-client` | `[18, 27]` | Local IPC client protocol (pairs with UI `v0.12.78` `[12, 27]`) |
-| `package` | `[3, 48]` | Standard pack and task package schema |
+| `ledger` | `[3, 17]` | SQLite event ledger (pairs with UI `v0.12.81` `[3, 17]`) |
+| `runtime-client` | `[18, 30]` | Local IPC client protocol (pairs with UI `v0.12.81` `[12, 30]`) |
+| `package` | `[3, 50]` | Standard pack and task package schema |
 | `runtime-outcomes` | `[1, 1]` | Standard outcome code set |
 | `external-proxy` | `[1, 1]` | External backend proxy contract |
+
+> For unreleased interface revisions on `main` ahead of `v0.12.174`, see [component-interfaces.json](distribution/windows/component-interfaces.json).
 
 </details>
 

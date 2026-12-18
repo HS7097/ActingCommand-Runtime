@@ -61,8 +61,8 @@ actingcommand_contract::outcome_codes! {
         TouchBackendMustBeExplicit => "touch_backend_must_be_explicit": error / none,
         CaptureBackendMustBeExplicit => "capture_backend_must_be_explicit": error / none,
         /// #398 R1 §5.1 (RD-3i), §3.1 (RD-1b): an instance's device fields do not fit its device
-        /// kind, for example `capture_backend: scrcpy` on an emulator or `host` on a handset
-        /// (`alias`, `device_config_problem`).
+        /// kind, for example `capture_backend: nemu_ipc` or `host` on a handset (`alias`,
+        /// `device_config_problem`).
         DeviceConfigInvalid => "device_config_invalid": error / none,
         /// #398 R1 §3.6 (RD-1b): the private binding file binds no device to a handset instance
         /// (`alias`). check-config refuses; a start registers the instance unavailable.
@@ -271,6 +271,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// Workflow #479 F-2 fix round 1: an iOS handset names a member only a device reached
         /// through adb has (`adb_path`, `command_timeout_ms` or a touch tool's member).
         AdbMemberWithIos => "adb_member_with_ios",
+        /// Workflow #515 T3: an entry that is no Android handset (an emulator, an iOS handset)
+        /// names `android_user_id` or `launch_component`, an Android handset's members only.
+        AndroidHandsetMember => "android_handset_member",
     }
 }
 
@@ -287,7 +290,8 @@ actingcommand_contract::outcome_vocabulary! {
         DeviceMismatch => "device_mismatch",
         /// A member of a group of several is a fixture entry.
         FixtureMember => "fixture_member",
-        /// Two members of a group of several have one `application_id`.
+        /// Two members of a group of several have one `application_id` under one Android user
+        /// (Workflow #515 T3: `android_user_id`, `0` when an entry names none).
         ApplicationShared => "application_shared",
         /// A member of a group of several declares no `startup_package`.
         StartupPackageMissing => "startup_package_missing",

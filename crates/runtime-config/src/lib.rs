@@ -37,6 +37,8 @@
 //!   [`install::settings`]); `host` (RB-2, Alice's ruling of 2026-10-29: the memory and I/O
 //!   priority actingd gives its own process at start); `store_foreground` (STORE-FG-2: the store
 //!   applications a store update package may tap in, only from the configuration file);
+//!   `named_tap` (Workflow #515 NAMED-TAP: the packages a client's plain tap may name as the one
+//!   whose window it is for, only from the configuration file);
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
 //!   absent, with no default anywhere); `external_runners` (Workflow #501 S2: the programs an
 //!   external step may run, with the digests of their files, only from the configuration file;
@@ -110,6 +112,9 @@ mod standard_packs;
 pub mod startup_discovery;
 // STORE-FG-2: `store_foreground.*`, the store applications a store update package may tap in.
 pub mod store_foreground;
+// Workflow #515 NAMED-TAP: `named_tap.*`, the packages a client's plain tap may name as the one
+// whose window it is for.
+pub mod named_tap;
 mod table;
 pub mod touch;
 // Workflow #429 R-4: the console's three tiers of the keys.
@@ -125,7 +130,9 @@ pub use defaults::{
 };
 pub use device_group::{DEVICE_GROUP, DeviceAction};
 pub use device_link::{DeviceLinkConfig, DeviceLinkFile, OfflineAction};
-pub use device_state::{DeviceStateConfig, DeviceStateFile, KeyguardInsecureAction, ThermalLevel};
+pub use device_state::{
+    AsleepScreenAction, DeviceStateConfig, DeviceStateFile, KeyguardInsecureAction, ThermalLevel,
+};
 pub use display_layout::{
     InstanceDisplayLayoutFile, InstanceDisplayLayoutScaleFile, InstanceDisplayRule,
 };
@@ -147,7 +154,7 @@ pub use emulator_control::{
 pub use emulator_host::{EmulatorHostConfig, EmulatorHostFile};
 pub use execution::{
     CaptureCadenceConfig, ExecutionCaptureFile, ExecutionFile, InstanceExecutionCaptureFile,
-    InstanceExecutionFile, LoadingFile, LoadingModeConfig, SmoothedRetryFile,
+    InstanceExecutionFile, LoadingFile, LoadingModeConfig, ScanFile, SmoothedRetryFile,
 };
 pub use external_runners::{
     DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, ProbeLevel, RunnerFile,
@@ -163,6 +170,7 @@ pub use instance::{
     STUCK_RECOVERY_COOLDOWN_SECS, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS, backend_switch_instance,
 };
 pub use ledger_observer::{CaptureTiers, LedgerObserverConfig, LedgerObserverFile};
+pub use named_tap::{NamedTapConfig, NamedTapFile};
 pub use performance::PerformanceFile;
 pub use recovery_ladder::{
     AlreadyRunning, BurstWindow, BusyConfig, BusyOutcomeConfig, BusyScreenConfig, CodePattern,
@@ -289,9 +297,18 @@ mod gate_392_da_v;
 #[cfg(test)]
 mod gate_392_rm1;
 
+// SCAN-MEASURED: the margin a select's scan takes its later viewports' need at, 1500 by default.
+#[cfg(test)]
+mod gate_scan_measured;
+
 // Workflow #522 S1: an instance's rule that gives its factor, `display_layout.scale.factor_milli`.
 #[cfg(test)]
 mod gate_522_s1;
+
+// Workflow #515 INSTANCE-FACTS: each instance's rows are a fact of their own; an instruction
+// records again only the facts whose rows it changes.
+#[cfg(test)]
+mod gate_515_instance_facts;
 
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the `execution.action_gap` keys.
 #[cfg(test)]
@@ -313,6 +330,10 @@ mod gate_diag_evict;
 // STORE-FG-2 (T10): the `store_foreground` section's key.
 #[cfg(test)]
 mod gate_store_fg2;
+
+// Workflow #515 NAMED-TAP: the `named_tap` section's key.
+#[cfg(test)]
+mod gate_515_named_tap;
 
 // SS-4 (register §1.231, test 5): the no-progress switch, on by default and per instance.
 #[cfg(test)]

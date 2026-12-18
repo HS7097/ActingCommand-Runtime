@@ -9,9 +9,11 @@
 //! - `list` runs the install root's adb once (`adb devices -l`; Workflow #337, the adb of
 //!   `<install root>\tools\platform-tools\`) and answers one row per device: its `handle`
 //!   (`<transport>:<transport_id>`, the adb server's session number, never a device value), its
-//!   `transport` (`usb` when the row has a `usb:` segment, else `tcp`), `state`, `model`, the
-//!   aliases the private file binds it to (`bound_aliases`, Workflow #479 G1) and, for a loopback
-//!   `tcp` row (an emulator), its `endpoint`.
+//!   `transport` (Workflow #515 DEVICE-ROW, [`row_transport`]: `usb` when the row has a `usb:`
+//!   segment; else `tcp` when its serial is a network address, a wireless-debugging service or an
+//!   emulator's console, and `usb` otherwise), `state`, `model`, the aliases the private file binds
+//!   it to (`bound_aliases`, Workflow #479 G1) and, for a loopback `tcp` row (an emulator), its
+//!   `endpoint`.
 //! - `bind <alias> <handle>` checks that the selected configuration has the alias as a handset,
 //!   reads the list again, and writes the device of `handle` for the alias into the private
 //!   file, with the time and the channel (`cli` here, `mcp` for the tool).
@@ -91,7 +93,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -153,6 +155,17 @@ const STATE_DEVICE: &str = "device";
 /// The transports of a row; a handset that declares none is on USB (actingd's reading).
 const USB: &str = "usb";
 const TCP: &str = "tcp";
+/// Workflow #515 DEVICE-ROW: the services adb's wireless debugging names a device by in its serial
+/// (a paired device's connection, its pairing, and the older discovery's service): a row whose
+/// serial holds one is `tcp`.
+const WIRELESS_SERVICES: [&str; 3] = [
+    "._adb-tls-connect._tcp",
+    "._adb-tls-pairing._tcp",
+    "._adb._tcp",
+];
+/// Workflow #515 DEVICE-ROW: the serial adb gives a local emulator it found by its console port,
+/// `emulator-<digits>`, before its digits.
+const EMULATOR_CONSOLE_PREFIX: &str = "emulator-";
 /// Workflow #479 F-2: the environment variables the Lab gives `acib` its salts under, in that one
 /// child's environment alone: the salt of the rows' keys (`acib devices --key-salt-env`) and the
 /// installation's own secret (`--binding-salt-env`), whose keys are the private file's.
@@ -640,14 +653,15 @@ fn ios_rows(
 struct Listed {
     serial: String,
     state: String,
-    usb: bool,
+    /// Workflow #515 DEVICE-ROW: [`USB`] or [`TCP`], as [`row_transport`] reads the row.
+    transport: &'static str,
     transport_id: Option<String>,
     model: Option<String>,
 }
 
 impl Listed {
     fn transport(&self) -> &'static str {
-        if self.usb { USB } else { TCP }
+        self.transport
     }
 
     /// `<transport>:<transport_id>`; none when adb gave no transport id.
@@ -659,7 +673,8 @@ impl Listed {
 }
 
 /// The device rows of `adb devices -l`: after the header, one line per device, its serial, its
-/// state and `key:value` words; the adb server's own `*` lines are not devices.
+/// state and `key:value` words; the adb server's own `*` lines are not devices. Workflow #515
+/// DEVICE-ROW: a row's transport is [`row_transport`]'s reading of its serial and its `usb:` word.
 fn parse_listing(text: &str) -> Vec<Listed> {
     text.lines()
         .map(str::trim)
@@ -670,25 +685,94 @@ fn parse_listing(text: &str) -> Vec<Listed> {
             let mut words = line.split_whitespace();
             let serial = words.next()?.to_owned();
             let state = words.next()?.to_owned();
-            let mut listed = Listed {
-                serial,
-                state,
-                usb: false,
-                transport_id: None,
-                model: None,
-            };
+            let mut usb_word = false;
+            let mut transport_id = None;
+            let mut model = None;
             for word in words {
                 if word.starts_with("usb:") {
-                    listed.usb = true;
+                    usb_word = true;
                 } else if let Some(id) = word.strip_prefix("transport_id:") {
-                    listed.transport_id = Some(id.to_owned());
-                } else if let Some(model) = word.strip_prefix("model:") {
-                    listed.model = Some(model.to_owned());
+                    transport_id = Some(id.to_owned());
+                } else if let Some(name) = word.strip_prefix("model:") {
+                    model = Some(name.to_owned());
                 }
             }
-            Some(listed)
+            Some(Listed {
+                transport: row_transport(&serial, usb_word),
+                serial,
+                state,
+                transport_id,
+                model,
+            })
         })
         .collect()
+}
+
+/// Workflow #515 DEVICE-ROW (`contracts/device-binding.md`, "Choosing a device"): the transport of
+/// the row of `adb devices -l` whose serial is `serial`, `usb_word` telling whether the row has a
+/// `usb:` word. adb writes that word only on a system that names a device's USB path, and Windows
+/// does not: there the row of a device plugged in by USB has none. So a row with the word is
+/// [`USB`], as before; one without it is read by the form of its serial: [`TCP`] for a network
+/// serial ([`network_serial`]) or a local emulator's console serial, `emulator-<digits>`, and
+/// [`USB`] for any other. Reads nothing of the system.
+fn row_transport(serial: &str, usb_word: bool) -> &'static str {
+    if !usb_word && (network_serial(serial) || emulator_console_serial(serial)) {
+        TCP
+    } else {
+        USB
+    }
+}
+
+/// Workflow #515 DEVICE-ROW: whether `serial` names a device on the network: `<host>:<port>`, the
+/// host an IPv4 address, a host name or an IPv6 address in brackets (with its zone or without),
+/// the port a decimal number of a TCP port; or a serial that holds one of adb's
+/// wireless-debugging services ([`WIRELESS_SERVICES`]).
+fn network_serial(serial: &str) -> bool {
+    if WIRELESS_SERVICES
+        .iter()
+        .any(|service| serial.contains(service))
+    {
+        return true;
+    }
+    let Some((host, port)) = serial.rsplit_once(':') else {
+        return false;
+    };
+    if !port.bytes().all(|byte| byte.is_ascii_digit()) || port.parse::<u16>().is_err() {
+        return false;
+    }
+    match host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+    {
+        Some(bracketed) => {
+            let address = bracketed
+                .split_once('%')
+                .map_or(bracketed, |(address, _zone)| address);
+            address.parse::<Ipv6Addr>().is_ok()
+        }
+        None => host.parse::<Ipv4Addr>().is_ok() || host_name(host),
+    }
+}
+
+/// Workflow #515 DEVICE-ROW: whether `host` is a host name: labels of ASCII letters, digits and
+/// hyphens, separated by dots, none empty and none beginning or ending with a hyphen.
+fn host_name(host: &str) -> bool {
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+/// Workflow #515 DEVICE-ROW: whether `serial` is a local emulator's console serial,
+/// `emulator-<digits>` ([`EMULATOR_CONSOLE_PREFIX`]): an emulator, never a device on USB.
+fn emulator_console_serial(serial: &str) -> bool {
+    serial
+        .strip_prefix(EMULATOR_CONSOLE_PREFIX)
+        .is_some_and(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// The parts of `actingd.config.json` a binding checks.
@@ -1213,7 +1297,7 @@ fn rows(
                 .serial
                 .parse::<SocketAddr>()
                 .is_ok_and(|address| address.ip().is_loopback());
-            if !listed.usb && loopback {
+            if listed.transport() == TCP && loopback {
                 row.insert("endpoint".to_owned(), json!(listed.serial));
             }
             Ok(Value::Object(row))
@@ -2726,5 +2810,153 @@ mod tests {
             unbind(state.path(), PHONE).expect("unbind it again"),
             json!({"alias": PHONE, "unbound": false, "restart_required": false})
         );
+    }
+
+    // Workflow #515 DEVICE-ROW: the transport each form of serial is read as, with a `usb:` word
+    // and without one (the rows of a system that prints no USB path).
+    #[test]
+    fn device_row_515_t1_a_row_is_tcp_by_a_network_or_emulator_serial_and_usb_otherwise() {
+        let cases = [
+            // A serial of no address form: usb, with the word and without it.
+            ("NEUTRALSERIAL01", true, USB),
+            ("NEUTRALSERIAL01", false, USB),
+            // <host>:<port>: an IPv4 address, a loopback one, a host name, an IPv6 address in
+            // brackets, a loopback one and one with its zone.
+            ("192.0.2.10:5555", false, TCP),
+            ("127.0.0.1:5555", false, TCP),
+            ("neutral-host.test:5555", false, TCP),
+            ("[2001:db8::10]:5555", false, TCP),
+            ("[::1]:5555", false, TCP),
+            ("[fe80::10%neutral0]:5555", false, TCP),
+            // adb's wireless-debugging services.
+            ("adb-NEUTRAL02-AbCdEf._adb-tls-connect._tcp", false, TCP),
+            ("adb-NEUTRAL02-AbCdEf._adb-tls-pairing._tcp", false, TCP),
+            ("adb-NEUTRALSERIAL01._adb._tcp", false, TCP),
+            // A local emulator's console.
+            ("emulator-5554", false, TCP),
+            // A `usb:` word makes the row usb whatever its serial, as before.
+            ("192.0.2.10:5555", true, USB),
+            ("emulator-5554", true, USB),
+            // Near misses: no port, an empty host, an empty port, a port that is no number, one
+            // past the last TCP port, an IPv6 address without brackets, a host name ending with a
+            // hyphen, an emulator without its number.
+            ("192.0.2.10", false, USB),
+            (":5555", false, USB),
+            ("neutral-host.test:", false, USB),
+            ("neutral-host.test:port", false, USB),
+            ("192.0.2.10:65536", false, USB),
+            ("2001:db8::10", false, USB),
+            ("neutral-:5555", false, USB),
+            ("emulator-", false, USB),
+            ("emulator-neutral", false, USB),
+        ];
+        for (serial, usb_word, transport) in cases {
+            assert_eq!(
+                row_transport(serial, usb_word),
+                transport,
+                "{serial}, usb word {usb_word}"
+            );
+        }
+    }
+
+    // Workflow #515 DEVICE-ROW: adb on a system that prints no USB path. A phone plugged in by USB,
+    // a device at a network address, an emulator by its console, a device by its wireless service
+    // and an emulator's loopback row; no row has a `usb:` word.
+    const UNPATHED_LISTING: &str = "List of devices attached\n\
+        NEUTRALSERIAL01        device product:neutral model:Neutral_Phone device:neutral transport_id:21\n\
+        192.0.2.10:5555        device product:neutral model:Neutral_Phone_Net device:neutral transport_id:22\n\
+        emulator-5554          device product:neutral_emu model:Neutral_Emulator device:neutral transport_id:23\n\
+        adb-NEUTRAL02-AbCdEf._adb-tls-connect._tcp device product:neutral model:Neutral_Phone_Wireless device:neutral transport_id:24\n\
+        127.0.0.1:5555         device product:neutral_emu model:Neutral_Emulator device:neutral transport_id:25\n\n";
+
+    fn unpathed(_: &Path) -> AdbRun {
+        AdbRun::Printed(UNPATHED_LISTING.to_owned())
+    }
+
+    // Workflow #515 DEVICE-ROW: on that listing the phone's row, which has neither a `usb:` word
+    // nor an address, is usb with the handle usb:<id> and binds to the handset that declares usb
+    // and to the one that declares no transport; each other row is tcp and refused
+    // transport_mismatch for both, the loopback row with its endpoint as before; nothing is
+    // written by a refusal and no answer names a serial.
+    #[test]
+    fn device_row_515_t2_a_row_without_a_usb_word_or_an_address_binds_to_a_usb_handset() {
+        let (install, state) = roots();
+        let root = Some(install.path());
+        let answer = list(state.path(), root, &unpathed).expect("the list");
+        assert_eq!(
+            answer,
+            json!({"devices": [
+                {"handle": "usb:21", "transport": "usb", "state": "device", "model": "Neutral_Phone"},
+                {"handle": "tcp:22", "transport": "tcp", "state": "device", "model": "Neutral_Phone_Net"},
+                {"handle": "tcp:23", "transport": "tcp", "state": "device", "model": "Neutral_Emulator"},
+                {"handle": "tcp:24", "transport": "tcp", "state": "device", "model": "Neutral_Phone_Wireless"},
+                {"handle": "tcp:25", "transport": "tcp", "state": "device", "model": "Neutral_Emulator", "endpoint": "127.0.0.1:5555"},
+            ]})
+        );
+        let mut printed = answer.to_string();
+
+        for handle in ["tcp:22", "tcp:23", "tcp:24", "tcp:25"] {
+            for alias in [PHONE, SECOND_PHONE] {
+                let refused = bind(state.path(), root, &request(alias, handle), &unpathed)
+                    .expect_err("a tcp row is no handset's device");
+                assert!(
+                    refused.is(ActingctlCode::DeviceRowUnbindable)
+                        && refused.value("alias") == Some(&json!(alias))
+                        && refused.value("handle") == Some(&json!(handle))
+                        && refused.value("device_row_problem")
+                            == Some(&json!("transport_mismatch")),
+                    "{refused}"
+                );
+                printed.push_str(&format!("\n{refused}"));
+            }
+        }
+        assert!(
+            !device_bindings_path(state.path()).exists(),
+            "no refusal writes the private file"
+        );
+
+        // The handset that declares usb.
+        let bound =
+            bind(state.path(), root, &request(PHONE, "usb:21"), &unpathed).expect("bind the phone");
+        assert_eq!(
+            bound,
+            json!({"alias": PHONE, "handle": "usb:21", "model": "Neutral_Phone", "restart_required": true})
+        );
+        let bindings = read_device_bindings(state.path()).expect("the private file");
+        assert_eq!(
+            bindings.get(PHONE).and_then(DeviceBinding::serial),
+            Some("NEUTRALSERIAL01")
+        );
+        let relisted = list(state.path(), root, &unpathed).expect("the list again");
+        assert_eq!(
+            relisted["devices"][0]["bound_aliases"],
+            json!([PHONE]),
+            "{relisted}"
+        );
+        printed.push_str(&format!("\n{bound}\n{relisted}"));
+
+        // The handset that declares no transport, in another state root.
+        let (other_install, other_state) = roots();
+        let bound = bind(
+            other_state.path(),
+            Some(other_install.path()),
+            &request(SECOND_PHONE, "usb:21"),
+            &unpathed,
+        )
+        .expect("bind the second phone");
+        assert_eq!(
+            bound,
+            json!({"alias": SECOND_PHONE, "handle": "usb:21", "model": "Neutral_Phone", "restart_required": true})
+        );
+        printed.push_str(&format!("\n{bound}"));
+
+        for serial in [
+            "NEUTRALSERIAL01",
+            "192.0.2.10",
+            "emulator-5554",
+            "adb-NEUTRAL02",
+        ] {
+            assert!(!printed.contains(serial), "{serial} in {printed}");
+        }
     }
 }

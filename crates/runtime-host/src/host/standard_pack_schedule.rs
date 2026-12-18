@@ -33,7 +33,15 @@
 //!   rules. The other games are composed as they are. An unclassified package is recorded once
 //!   per (game, package, sha256). A broken game root (`bundle.json` and its siblings) is recorded
 //!   once per fingerprint and keeps the active generation as it is until it is fixed. No rules is
-//!   a valid state.
+//!   a valid state. Workflow #515 CATALOG-LOUD: a composition refused as a whole (its size, a list
+//!   of the catalog past its bound) keeps the active generation and is one `standard_pack_read`
+//!   record naming no game, `policy_catalog_compile_failed` caused by the compiler's diagnostics
+//!   with what the composition holds and the bound (an error record: its severity is its
+//!   outcome's category), and the same in the daemon's log, once per set of files and
+//!   bound instances; until a file or the bound instances change no check composes again, and the
+//!   first composition that succeeds after it says so in the daemon's log, as (fix round 1) a check
+//!   that finds the inputs the active generation was composed from again does (an instance added
+//!   and removed), which forgets the refusal so that it is recorded again when met again.
 //! - **Static pool readings** (RL-1a review, #386 6399836824, item 1). A reading the configuration
 //!   gives for a pool no composed game declares is left out of the evaluation (policy dispatch),
 //!   and the workbench records `policy_pool_reading_unused` once per pool.
@@ -108,8 +116,8 @@ use actingcommand_policy::{
     STANDARD_PACK_OPERATION_ID, STANDARD_PACKS_CATALOG_ID, StandardPackBinding,
     StandardPackCompileWarning, StandardPackComposeInput, StandardPackComposition,
     StandardPackGameFiles, StandardPackRuleIssue, VariableTable, compose_standard_pack_rules,
-    standard_pack_maximum_not_opted_in, standard_pack_schedule_takes_catalog,
-    standard_pack_undeclared_outcomes,
+    standard_pack_ends_not_stopped, standard_pack_maximum_not_opted_in,
+    standard_pack_schedule_takes_catalog, standard_pack_undeclared_outcomes,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -557,6 +565,72 @@ struct WorkbenchState {
     /// cycle reads from memory after the check ([`HostShared::standard_pack_variables`]). Fix
     /// round 2: built at the end of each check, with the games of [`Self::uncomposed`] unjudged.
     variable_table: StandardPackVariables,
+    /// Workflow #515 CATALOG-LOUD: the inputs of the last check whose composition was refused as
+    /// a whole; a check that finds them unchanged reads, composes and records nothing. Cleared by
+    /// every check that reads the roots, and (fix round 1) by a check that finds the inputs the
+    /// active generation was composed from.
+    refused_whole: Option<RefusedWhole>,
+    /// Workflow #515 CATALOG-LOUD: the key of the refusal as a whole last recorded
+    /// ([`whole_refusal_key`]: each composed file's sha256 and the bound instances), so the same
+    /// refusal is recorded once, and again for other files or other bound instances. Cleared by a
+    /// composition that succeeds and (fix round 1) by a check that finds the inputs the active
+    /// generation was composed from, each of which then says so in the daemon's log.
+    whole_recorded: Option<String>,
+    /// Workflow #515 CATALOG-LOUD, tests only: each daemon line that a recorded refusal as a whole
+    /// is over ([`composed_again_line`]), as written.
+    #[cfg(test)]
+    composed_again: Vec<String>,
+}
+
+/// Workflow #515 CATALOG-LOUD: what a check whose composition was refused as a whole composed:
+/// the bound instances, and each game's marks as that check read the roots (a switched root's
+/// `pack-catalog.json` included).
+struct RefusedWhole {
+    bound: BTreeMap<String, StandardPackBinding>,
+    marks: BTreeMap<String, GameMarks>,
+}
+
+/// Workflow #515 CATALOG-LOUD: the key a refusal of the composition as a whole is recorded once
+/// under: each composed game's `schedule.json` and, of a switched root, `pack-catalog.json`, by
+/// sha256, and the bound instances (alias, game and server).
+fn whole_refusal_key(
+    schedules: &BTreeMap<String, Vec<u8>>,
+    catalogs: &BTreeMap<String, Vec<u8>>,
+    bound: &BTreeMap<String, StandardPackBinding>,
+) -> String {
+    let digests = |files: &BTreeMap<String, Vec<u8>>| {
+        files
+            .iter()
+            .map(|(game, bytes)| (game.clone(), sha256(bytes)))
+            .collect::<Vec<_>>()
+    };
+    format!(
+        "composition:{:?} catalogs:{:?} bound:{bound:?}",
+        digests(schedules),
+        digests(catalogs)
+    )
+}
+
+/// Workflow #515 CATALOG-LOUD: the daemon's line of a check whose composition succeeded after a
+/// refusal as a whole it recorded: the scheduler composes again. The active generation's catalog
+/// hash, whether this check activated it (a composition of the rules already active activates
+/// nothing), and the bound instances.
+fn composed_again_line(catalog_hash: Option<&str>, activated: bool, instances: usize) -> String {
+    format!(
+        "actingd standard_packs composed_again catalog_hash={} activated={activated} count={instances}",
+        catalog_hash.unwrap_or("none")
+    )
+}
+
+/// Workflow #515 CATALOG-LOUD: writes [`composed_again_line`] of `state` (its active generation
+/// and bound instances) to the daemon's log: the refusal as a whole it recorded is over, the
+/// generation activated by this check when `activated`. Fix round 1: one writer for a
+/// composition that succeeds and for a check that finds the active generation's inputs again.
+fn log_composed_again(state: &mut WorkbenchState, activated: bool) {
+    let line = composed_again_line(state.active_hash.as_deref(), activated, state.bound.len());
+    println!("{line}");
+    #[cfg(test)]
+    state.composed_again.push(line);
 }
 
 /// Workflow #463 V2 fix round 1: the key under which a game's `goals.json` that could not be read
@@ -573,6 +647,10 @@ const UNDECLARED_OUTCOME_KEY: &str = "outcome-undeclared:";
 /// maximum and that does not opt in to its dispatch's values is recorded once, the rule's id after
 /// it; cleared when the game is composed without it.
 const MAXIMUM_NOT_OPTED_IN_KEY: &str = "maximum-not-opted-in:";
+/// STOP-LINT: the prefix of the key under which an end on which a run did nothing that a rule,
+/// bounded by nothing of its own, does not stop on is recorded once, the rule's id and the end's
+/// key after it; cleared when the game is composed without it.
+const END_NOT_STOPPED_KEY: &str = "end-not-stopped:";
 
 /// Workflow #463 V2 fix round 1: the workbench's variable table as the policy cycle holds it,
 /// shared with the workbench until its next read of a root replaces it.
@@ -752,6 +830,10 @@ struct RootDeclarations {
     /// entry task that presses a dialog's maximum, `None` for one without; a package it could not
     /// read is not here, and its rules are not judged.
     maximum_presses: BTreeMap<String, Option<String>>,
+    /// STOP-LINT: of each package the reader read, the keys of its entry task's normal ends on
+    /// which a run did nothing; a package it could not read is not here, and its rules are not
+    /// judged.
+    no_effect_end_keys: BTreeMap<String, Vec<String>>,
 }
 
 /// G-R2s: one package's directory and the marks of its declaration files.
@@ -796,6 +878,7 @@ fn read_declarations(
     let mut unreadable = BTreeMap::new();
     let mut outcome_keys = BTreeMap::new();
     let mut maximum_presses = BTreeMap::new();
+    let mut no_effect_end_keys = BTreeMap::new();
     for package_id in root.registry.package_ids() {
         let Some(entry) = root.registry.get(package_id) else {
             declared.insert(package_id.to_owned(), None);
@@ -827,6 +910,9 @@ fn read_declarations(
                     );
                     // Workflow #506 S4: and the step that presses a dialog's maximum, if any.
                     maximum_presses.insert(package_id.to_owned(), declarations.maximum_press);
+                    // STOP-LINT: and its ends on which a run did nothing.
+                    no_effect_end_keys
+                        .insert(package_id.to_owned(), declarations.no_effect_end_keys);
                     // Workflow #463 V2 fix round 1: and what it declares of variables.
                     variables.push(RootPackageVariables {
                         package_id: package_id.to_owned(),
@@ -869,6 +955,7 @@ fn read_declarations(
         goal_tables,
         outcome_keys,
         maximum_presses,
+        no_effect_end_keys,
     }
 }
 
@@ -1493,9 +1580,12 @@ impl HostShared {
             for game in &games {
                 let directory = root.join(game);
                 // Workflow #477 CV-2: and `pack-catalog.json` of a root the last composed read
-                // found switched.
+                // found switched. Workflow #515 CATALOG-LOUD: while the inputs of a refusal as a
+                // whole are kept, that refused read's, so unchanged files mark as it marked them.
                 let switched = state
-                    .marks
+                    .refused_whole
+                    .as_ref()
+                    .map_or(&state.marks, |refused| &refused.marks)
                     .get(game)
                     .is_some_and(|marks| marks.catalog.is_some());
                 let read = file_mark(&directory.join(STANDARD_PACK_SCHEDULE_FILE))
@@ -1608,15 +1698,39 @@ impl HostShared {
             self.reread_fact_refresh_bindings(false)?;
         }
         // G-R2s round 2: while a game is noted uncomposed, the check reads and composes again
-        // even when nothing changed, so a root that reads again ends it.
+        // even when nothing changed, so a root that reads again ends it. Workflow #515
+        // CATALOG-LOUD: except while the inputs of a refusal as a whole are found unchanged
+        // (below).
         if failed_roots.is_empty()
             && state.active.is_some()
             && state.bound == bound
             && state.marks == marks
             && state.uncomposed.is_empty()
         {
+            // Workflow #515 CATALOG-LOUD fix round 1: the inputs the active generation was composed
+            // from, found again (an instance added and removed again, a file changed back): a
+            // refusal as a whole kept before is over. What the workbench kept of it is forgotten,
+            // so the same refusal met again is recorded and logged again, and the daemon's log
+            // says that it ended, as a composition that succeeds says it, nothing activated.
+            state.refused_whole = None;
+            if state.whole_recorded.take().is_some() {
+                log_composed_again(state, false);
+            }
             return Ok(());
         }
+        // Workflow #515 CATALOG-LOUD: the inputs the last check refused as a whole, unchanged (the
+        // same bound instances, every file marked as that check read it, no root failing): this
+        // check reads, composes and records nothing, and the games that check noted stay
+        // uncomposed. A file or the bound instances changed: the roots are read again.
+        if failed_roots.is_empty()
+            && state
+                .refused_whole
+                .as_ref()
+                .is_some_and(|refused| refused.bound == bound && refused.marks == marks)
+        {
+            return Ok(());
+        }
+        state.refused_whole = None;
 
         let mut read = BTreeMap::new();
         if let Some(root) = &root {
@@ -1707,40 +1821,36 @@ impl HostShared {
                 Err(failure) => failure,
             };
             let mut failed = BTreeMap::<String, &StandardPackRuleIssue>::new();
-            let mut whole = Vec::new();
             for issue in failure.issues() {
-                match &issue.game_id {
-                    Some(game) => {
-                        failed.entry(game.clone()).or_insert(issue);
-                    }
-                    None => whole.push(issue),
+                if let Some(game) = &issue.game_id {
+                    failed.entry(game.clone()).or_insert(issue);
                 }
             }
             if failed.is_empty() {
-                // A refusal of the composition as a whole (its size) keeps the active
-                // generation; it is recorded once per set of files composed. G-R2s fix round 3:
-                // as check-config gives it, it is each composed game's problem, so every
-                // `standard_pack_root_invalid` names its game and that game's `schedule.json`,
-                // the keys its catalog entry requires (before, it named no game).
-                let key = format!(
-                    "composition:{:?}",
-                    schedules
-                        .values()
-                        .map(|bytes| sha256(bytes.as_slice()))
-                        .collect::<Vec<_>>()
-                );
-                if let Some(root) = &root {
-                    for issue in whole {
-                        for game in schedules.keys() {
-                            let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
-                            let refusal = schedule_refusal(game, &path, issue);
-                            self.report_once(state, game, &key, refusal)?;
-                        }
-                    }
+                // A refusal of the composition as a whole keeps the active generation. Workflow
+                // #515 CATALOG-LOUD: it is its own kind, naming no game (G-R2s fix round 3 gave
+                // it as one `standard_pack_root_invalid` `schedule_invalid` of each composed
+                // game): one `policy_catalog_compile_failed`, `count` the bound instances, caused
+                // by each compiler diagnostic with what the composition holds and the bound
+                // ([`StandardPackComposeFailure::whole_refusal`]). One `standard_pack_read`
+                // record (an error record, its outcome's category) and the daemon's line, once
+                // per set of files composed and bound instances, so an instance added or removed
+                // records it again.
+                let key = whole_refusal_key(&schedules, &catalogs, &bound);
+                if state.whole_recorded.as_deref() != Some(key.as_str())
+                    && let Some(refusal) = failure.whole_refusal(bound.len())
+                {
+                    let refusal = refusal.operation(HostLocation::StandardPackRead);
+                    self.record_standard_pack_read(refusal.clone())?;
+                    self.fatal.report_warning(&refusal);
+                    state.whole_recorded = Some(key);
                 }
                 // G-R2s round 2: every game not found unchanged has no goals in effect until a
                 // composition succeeds; fix round 3: and every game whose own root failed.
                 note_uncomposed(state, &games, &marks, &failed_roots);
+                // Workflow #515 CATALOG-LOUD: and what it composed, read again only once a file or
+                // the bound instances change.
+                state.refused_whole = Some(RefusedWhole { bound, marks });
                 return Ok(());
             }
             // Each round takes out at least one refused game, so the loop ends; a refusal that
@@ -1880,6 +1990,15 @@ impl HostShared {
                 // Workflow #506 S4 (register §1.572): and a rule whose package presses a dialog's
                 // maximum and that does not opt in to its dispatch's values, once per rule.
                 self.report_maximum_not_opted_in(
+                    state,
+                    root,
+                    game,
+                    files,
+                    schedules.get(game).map(Vec::as_slice),
+                )?;
+                // STOP-LINT: and an end on which a run did nothing that a rule, bounded by nothing
+                // of its own, does not stop on, once per rule and end.
+                self.report_ends_not_stopped(
                     state,
                     root,
                     game,
@@ -2080,6 +2199,11 @@ impl HostShared {
         // G-R2s round 2: this composition succeeded, so every game in use is composed as it is
         // now; the goals of a game noted uncomposed are in effect again.
         state.uncomposed.clear();
+        // Workflow #515 CATALOG-LOUD: after a refusal as a whole it recorded, the daemon's log says
+        // that the scheduler composes again; a later refusal is recorded again.
+        if state.whole_recorded.take().is_some() {
+            log_composed_again(state, !unchanged);
+        }
         Ok(())
     }
 
@@ -2517,6 +2641,57 @@ impl HostShared {
         Ok(())
     }
 
+    /// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
+    /// done"): one `standard_pack_rule_end_not_stopped` per rule of `game`'s composed
+    /// `schedule.json` (`schedule`, its bytes; the root `files` as this check read it, below
+    /// `root`), held or not, and per end of its package on which a run did nothing that the rule,
+    /// bounded by nothing of its own, neither stops on nor names in its trigger, by the policy
+    /// crate's one comparison over the ends `files`' declarations read: recorded once while the
+    /// rule does not ([`Self::report_once`]), and again only after a composition of the game in
+    /// which it does. A warning: nothing is refused, the generation is activated as without it, and
+    /// the rule is dispatched as before. A package whose declaration could not be read is recorded
+    /// as such above, and its rules are not judged.
+    fn report_ends_not_stopped(
+        &self,
+        state: &mut WorkbenchState,
+        root: &Path,
+        game: &str,
+        files: &ScheduleGame,
+        schedule: Option<&[u8]>,
+    ) -> RuntimeHostResult<()> {
+        let (Some(declarations), Some(bytes)) = (&files.declarations, schedule) else {
+            return Ok(());
+        };
+        let Ok(schedule) = parse_standard_pack_schedule(bytes) else {
+            return Ok(());
+        };
+        let found = standard_pack_ends_not_stopped(&schedule, |package_id| {
+            Ok::<_, Infallible>(declarations.no_effect_end_keys.get(package_id).cloned())
+        })
+        .unwrap_or_else(|never| match never {});
+        let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut named = BTreeSet::new();
+        for end in &found {
+            let key = format!("{END_NOT_STOPPED_KEY}{}#{}", end.task_id, end.outcome_key);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackRuleEndNotStopped)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(end.file_pointer())
+                .task_id(end.task_id.as_str())
+                .package_id(end.package_id.as_str())
+                .outcome_key(end.outcome_key.as_str());
+            self.report_once(state, game, &key, outcome)?;
+        }
+        state.reported.retain(|(reported, key)| {
+            reported != game || !key.starts_with(END_NOT_STOPPED_KEY) || named.contains(key)
+        });
+        Ok(())
+    }
+
     /// Records `outcome` once per (`game`, `key`).
     fn report_once(
         &self,
@@ -2670,6 +2845,30 @@ impl HostShared {
             None => 0,
         })
     }
+
+    /// Workflow #515 CATALOG-LOUD, tests only: the daemon lines that a recorded refusal as a whole
+    /// is over, as written, in order.
+    #[cfg(test)]
+    pub(super) fn standard_pack_composed_again(&self) -> RuntimeHostResult<Vec<String>> {
+        Ok(match self.standard_packs.schedule.as_ref() {
+            Some(workbench) => lock(&workbench.state, HostLocation::StandardPackRead)?
+                .composed_again
+                .clone(),
+            None => Vec::new(),
+        })
+    }
+
+    /// Workflow #515 CATALOG-LOUD fix round 1, tests only: the monotonic time of the workbench's
+    /// last check (`None` before the first, and in configured mode).
+    #[cfg(test)]
+    pub(super) fn standard_pack_checked_at(&self) -> RuntimeHostResult<Option<u64>> {
+        Ok(match self.standard_packs.schedule.as_ref() {
+            Some(workbench) => {
+                lock(&workbench.state, HostLocation::StandardPackRead)?.checked_at_ms
+            }
+            None => None,
+        })
+    }
 }
 
 /// ROUT-L RL-1b (model §3.4): the procedure bindings of a composition, each `(procedure_ref,
@@ -2738,7 +2937,9 @@ impl ConfiguredStandardPackSchedule {
     /// Each refusal met while composing, in order: a game root that cannot be read
     /// (`standard_pack_root_unreadable`) or is broken, and each refused `schedule.json`
     /// (`standard_pack_root_invalid`). The game is left out and the others are composed, as the
-    /// workbench composes them; offline there is no last good file to keep.
+    /// workbench composes them; offline there is no last good file to keep. Workflow #515
+    /// CATALOG-LOUD: last, a refusal of the composition as a whole, one problem naming no game
+    /// (`policy_catalog_compile_failed`, caused by the compiler's diagnostics).
     pub fn problems(&self) -> &[Outcome] {
         &self.problems
     }
@@ -2817,33 +3018,35 @@ pub fn compose_configured_standard_packs(
         };
         let mut refused = BTreeSet::new();
         for issue in failure.issues() {
-            // A refusal of the composition as a whole is each composed game's problem: every
-            // `standard_pack_root_invalid` names its game and file (CV-2: the file the issue
-            // names, `pack-catalog.json` for a refusal there).
-            let games = match &issue.game_id {
-                Some(game) => vec![game.clone()],
-                None => schedules.keys().cloned().collect(),
+            // A refused file names its game and the file (CV-2: the file the issue names,
+            // `pack-catalog.json` for a refusal there).
+            let Some(game) = &issue.game_id else {
+                continue;
             };
             if let Some(root) = root {
-                for game in &games {
-                    problems.push(
-                        RootFailure::Invalid {
-                            path: root.join(game).join(issue.issue.file),
-                            issue: issue.issue.clone(),
-                        }
-                        .outcome(Some(game.as_str())),
-                    );
-                }
+                problems.push(
+                    RootFailure::Invalid {
+                        path: root.join(game).join(issue.issue.file),
+                        issue: issue.issue.clone(),
+                    }
+                    .outcome(Some(game.as_str())),
+                );
             }
-            if let Some(game) = &issue.game_id {
-                refused.insert(game.clone());
-            }
+            refused.insert(game.clone());
         }
         let before = schedules.len();
         schedules.retain(|game, _| !refused.contains(game));
         if schedules.len() == before {
             // A refusal of the composition as a whole, or one naming no game this round
-            // composed: no composition.
+            // composed: no composition. Workflow #515 CATALOG-LOUD: the refusal as a whole is one
+            // problem naming no game ([`StandardPackComposeFailure::whole_refusal`]; until then one
+            // `standard_pack_root_invalid` of each composed game); a round that takes out a game
+            // gives none, the next round tells whether the composition is still refused.
+            problems.extend(
+                failure
+                    .whole_refusal(bound.len())
+                    .map(|refusal| refusal.operation(HostLocation::StandardPackRead)),
+            );
             break None;
         }
     };
@@ -2881,6 +3084,110 @@ pub fn compose_configured_standard_packs(
     })
 }
 
+/// Workflow #515 CATALOG-PREFLIGHT (`contracts/standard-pack-schedule.md`, "A composition refused
+/// as a whole"): the refusal as a whole of the composition of the game roots below `root`, as they
+/// are now, for the instances `bound` with `subsystems`, composed as the offline readers compose
+/// ([`compose_configured_standard_packs`]): a game whose root cannot be read is left out, and so is
+/// a game whose own file is refused, the others composed again, so only a composition no such
+/// round makes is refused. The one result `StandardPackComposeFailure::whole_refusal` gives,
+/// naming no game (`policy_catalog_compile_failed`, `count` the instances `bound`); `None` when the
+/// composition succeeds, when only games' own files are refused, and without a root. Read only:
+/// nothing is recorded.
+fn standard_pack_whole_refusal(
+    root: Option<&Path>,
+    bound: &BTreeMap<String, StandardPackBinding>,
+    subsystems: Option<&BTreeSet<String>>,
+) -> Option<Outcome> {
+    let root = root?;
+    let games = bound
+        .values()
+        .map(|binding| binding.game_id.clone())
+        .collect::<BTreeSet<_>>();
+    let mut reads = BTreeMap::new();
+    let mut read = BTreeMap::new();
+    for game in &games {
+        if let Ok(Some(files)) = read_schedule_game(&root.join(game), game, &mut reads, None) {
+            read.insert(game.clone(), files);
+        }
+    }
+    let mut schedules = read
+        .iter()
+        .filter_map(|(game, files)| {
+            files
+                .schedule
+                .as_ref()
+                .map(|bytes| (game.clone(), bytes.as_slice()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    loop {
+        let inputs = composer_inputs(
+            &read,
+            |game| schedules.get(game).copied(),
+            |game| read.get(game).and_then(|files| files.catalog.as_deref()),
+        );
+        let failure = match compose_standard_pack_rules(&StandardPackComposeInput {
+            instances: bound,
+            games: &inputs,
+            subsystems,
+            catalog_version: 1,
+        }) {
+            Ok(_) => return None,
+            Err(failure) => failure,
+        };
+        let refused = failure
+            .issues()
+            .iter()
+            .filter_map(|issue| issue.game_id.clone())
+            .collect::<BTreeSet<_>>();
+        let before = schedules.len();
+        schedules.retain(|game, _| !refused.contains(game));
+        if schedules.len() == before {
+            return failure.whole_refusal(bound.len());
+        }
+    }
+}
+
+impl HostShared {
+    /// Workflow #515 CATALOG-PREFLIGHT (`instance_change.rs`, its dry run): in composer mode, the
+    /// refusal as a whole of the composition the scheduler workbench would make with the instance
+    /// `alias` bound to `game` and `server` beside the other instances its policy inputs bind now,
+    /// of the game roots as they are, with the workbench's subsystems
+    /// ([`standard_pack_whole_refusal`]); `None` when that composition is not refused as a whole,
+    /// and in configured mode. Read only: nothing is recorded and the workbench is not touched.
+    pub(super) fn standard_pack_refusal_with(
+        &self,
+        alias: &str,
+        game: &str,
+        server: &str,
+    ) -> RuntimeHostResult<Option<Outcome>> {
+        let Some(workbench) = self.standard_packs.schedule.as_ref() else {
+            return Ok(None);
+        };
+        let mut identities = lock(&self.policy_inputs, HostLocation::ApplyInstanceChange)?
+            .as_ref()
+            .map(|inputs| {
+                inputs
+                    .instance_identities()
+                    .filter(|identity| identity.instance_id != alias)
+                    .map(|identity| {
+                        (
+                            identity.instance_id.to_owned(),
+                            identity.game_id.to_owned(),
+                            identity.server_id.to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        identities.push((alias.to_owned(), game.to_owned(), server.to_owned()));
+        Ok(standard_pack_whole_refusal(
+            self.standard_packs.root(),
+            &games_in_use(&identities),
+            workbench.subsystems.as_ref(),
+        ))
+    }
+}
+
 /// ROUT-L RL-1b (model §6.4 step 1, §7.2): what check-config shows of the composition the
 /// workbench would make: the games in use with their rules and classification, the composed
 /// counts, and each problem. Read only; nothing is recorded.
@@ -2897,7 +3204,8 @@ pub struct StandardPackSchedulePreview {
     /// One `standard_pack_root_invalid` per refusal of a `schedule.json`; Workflow #455 G-R2s fix
     /// round 1: and one `standard_pack_package_unreadable` per package of a composed game whose
     /// declaration could not be read (G-R2x: it marks no task), with the reader's refusal as its
-    /// cause, by game, then package id.
+    /// cause, by game, then package id. Workflow #515 CATALOG-LOUD: and a composition refused as
+    /// a whole, one `policy_catalog_compile_failed` naming no game, after them.
     pub problems: Vec<Outcome>,
     /// The games in use whose game root is broken (listed with their problem in check-config's
     /// `standard_packs`), left out of the preview.
@@ -2994,25 +3302,29 @@ pub fn preview_standard_pack_schedule(
         }
         Err(failure) => {
             for issue in failure.issues() {
-                // G-R2s fix round 3: a refusal of the composition as a whole is each composed
-                // game's problem, as `compose_configured_standard_packs` and the workbench give
-                // it, so every `standard_pack_root_invalid` names its game and that game's
-                // `schedule.json`, the keys its catalog entry requires (before, it named no game).
-                let games = match &issue.game_id {
-                    Some(game) => vec![game.clone()],
-                    None => inputs.keys().cloned().collect(),
+                // A refused file names its game and the file.
+                let Some(game) = &issue.game_id else {
+                    continue;
                 };
-                for game in &games {
-                    // Workflow #477 CV-2: at the file the issue names.
-                    preview.problems.push(
-                        RootFailure::Invalid {
-                            path: root.join(game).join(issue.issue.file),
-                            issue: issue.issue.clone(),
-                        }
-                        .outcome(Some(game.as_str())),
-                    );
-                }
+                // Workflow #477 CV-2: at the file the issue names.
+                preview.problems.push(
+                    RootFailure::Invalid {
+                        path: root.join(game).join(issue.issue.file),
+                        issue: issue.issue.clone(),
+                    }
+                    .outcome(Some(game.as_str())),
+                );
             }
+            // Workflow #515 CATALOG-LOUD: a refusal of the composition as a whole is one problem
+            // naming no game, as `compose_configured_standard_packs` and the workbench give it:
+            // `policy_catalog_compile_failed` caused by the compiler's diagnostics with what the
+            // composition holds and the bound (G-R2s fix round 3 gave it as one
+            // `standard_pack_root_invalid` `schedule_invalid` of each composed game).
+            preview.problems.extend(
+                failure
+                    .whole_refusal(bound.len())
+                    .map(|refusal| refusal.operation(HostLocation::StandardPackRead)),
+            );
         }
     }
     preview

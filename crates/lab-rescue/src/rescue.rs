@@ -97,7 +97,7 @@ use crate::codes::{
 };
 use crate::install::deploy::{self, HoldStart};
 use crate::install::files;
-use crate::install::hold::{self, HoldInputs, OwnedHold};
+use crate::install::hold::{self, DeadlinePauses, HoldInputs, OwnedHold};
 use crate::install::host::{Host, SystemHost};
 use crate::install::journal::{self, Operation, StepKind, StepState};
 use crate::install::lock::WriterLock;
@@ -279,6 +279,7 @@ pub(crate) fn answer_with(
             "up" => up(context, handed, params),
             "down" => down(context, handed, params),
             "op status" => op_status(context, handed, params),
+            "op resume" => op_resume(context, handed, params),
             _ => installer(context, handed, params),
         });
     }
@@ -426,6 +427,32 @@ fn op_status(context: &Context<'_>, handed: &'static Handed, params: &Map<String
             STATE_ROOT_MEMBER.to_owned(),
             state_root_installation(context),
         );
+    }
+    line(context, answer)
+}
+
+/// `op resume`: the installer's `install resume` with the module's face. Workflow #515
+/// START-ROLLBACK fix round 2: of a `config_replace` operation whose return to the file it replaced
+/// stops again (`install_operation_interrupted`, the operation still unfinished), the answer says
+/// where the return stands as the command's own answer did ([`deploy::config_rollback_stopped`]):
+/// `operation_id`, `rollback` with `stopped_at`, the hold kept and `next` naming `op resume`. Any
+/// other answer is the installer's, as before.
+fn op_resume(context: &Context<'_>, handed: &'static Handed, params: &Map<String, Value>) -> Exit {
+    let words = installer_line(handed, params, &context.root_word());
+    let mut answer = context.install(&words);
+    if answer
+        .outcome
+        .is(ActingctlCode::InstallOperationInterrupted)
+        && let Some(operation_id) = text(rescue_reads::handing(handed, params), "op")
+        && let Ok(paths) = context.paths(InstallLocation::Resume)
+        && let Some(members) = deploy::config_rollback_stopped(
+            context.host,
+            &paths,
+            &context.location.state_root,
+            operation_id,
+        )
+    {
+        answer.members.extend(members);
     }
     line(context, answer)
 }
@@ -1760,6 +1787,20 @@ fn commit(
         crate::install::launch::refuse_running(context.host, paths, &loaded.state_root, command)?;
     }
     let begun = if live {
+        // Workflow #515 CATALOG-PREFLIGHT (`contracts/install-cli.md`, the composites;
+        // `contracts/standard-pack-schedule.md`, "A composition refused as a whole"): a file
+        // whose composition of the scheduler workbench's rules check-config found
+        // refused as a whole would start a Runtime that keeps the rules it has and never takes the
+        // file's: refused `config_refused_by_target`, that refusal its cause, before anything is
+        // held, paused, closed, swapped or journalled. A file that composes passes whatever the
+        // running Runtime's composition is; fix round 1 (the coordinator's ruling): so does one
+        // refused as a whole while the live file's composition is refused too and the file binds
+        // no instance more (`config_swap::whole_refusal`).
+        if let Some(refusal) =
+            config_swap::whole_refusal(context.host, paths, loaded, &candidate, command)
+        {
+            return Ok(composite_exit(context, steps, refusal, Map::new()));
+        }
         // #503 INST-DISK: this path stops the Runtime and starts it again, so the state disk is held
         // to the soft line first: a refusal holds, pauses, closes, swaps and journals nothing.
         if let Err(refusal) = crate::install::state_disk::refuse_low(
@@ -1779,6 +1820,9 @@ fn commit(
             only: None,
             global: commit.adding.is_some(),
         };
+        // PAUSE-EXPIRY fix round 2: the commit restarts the Runtime anyway, so another party's
+        // pause with a deadline is borrowed (`Borrow`), never released by the hold; a deadline not
+        // yet come is restored with it at the start.
         match deploy::hold_start(
             context.host,
             paths,
@@ -1788,6 +1832,7 @@ fn commit(
             true,
             &[],
             context.face(),
+            DeadlinePauses::Borrow,
         )? {
             Ok(begun) => Some(begun),
             Err(answer) => return Ok(stopped(context, steps, answer)),
@@ -1820,7 +1865,24 @@ fn commit(
     // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
     // the instance's own.
     let held_by = begun.as_ref().map(|begun| &begun.hold.reason);
-    let mut swapped = crate::install::update::run(operation, loaded)?;
+    let mut swapped = match crate::install::update::run(operation, loaded) {
+        Ok(swapped) => swapped,
+        // Workflow #515 START-ROLLBACK: the new file did not start and the return to the file it
+        // replaced stopped before its end (a swap not put back, a Runtime found running; fix round
+        // 2: its close refused): the operation stays unfinished, nothing is started, and the answer
+        // says where the return stopped, the hold kept and `next` naming `op resume` of it alone.
+        Err(failure) => {
+            let Some(members) = deploy::config_rollback_stopped(
+                context.host,
+                paths,
+                &loaded.state_root,
+                &operation_id,
+            ) else {
+                return Err(failure);
+            };
+            return Ok(composite_exit(context, steps, failure, members));
+        }
+    };
     if stops(&swapped) {
         // INST-5: a stop after the swap may leave a Runtime running the added instance (Workflow
         // #453 S3: only on the path with a Runtime; the swap alone starts none).
@@ -2323,6 +2385,8 @@ fn remove_commit(
         only: Some(vec![removed.alias.clone()]),
         global: false,
     };
+    // PAUSE-EXPIRY fix round 2: a removal that would take an instance another party holds with a
+    // deadline is refused before anything is recorded or paused (`Refuse`).
     let begun = match deploy::hold_start(
         context.host,
         paths,
@@ -2332,6 +2396,7 @@ fn remove_commit(
         false,
         &[],
         context.face(),
+        DeadlinePauses::Refuse,
     )? {
         Ok(begun) => begun,
         Err(answer) => return Ok(stopped(context, steps, answer)),
@@ -2574,7 +2639,9 @@ fn pause_own(
     let mut from_hold = false;
     if let Some(pause) = &instance.pause {
         // Workflow #479 INST-H: the hold's own pause of an instance registered before is handed
-        // over; any other pause is left as it is.
+        // over; any other pause is left as it is. PAUSE-EXPIRY fix round 2 (the coordinator's
+        // rule: a configuration commit that restarts the Runtime borrows a pause with a deadline):
+        // another party's pause with a deadline too, as one without a deadline is.
         let hold_owned = adding.registered && held_by == Some(&pause.reason);
         let lifted = hold_owned
             && match runtime.resume(&loaded.state_root, alias, &seen.owner_epoch, pause.revision) {
@@ -2773,6 +2840,9 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             only: Some(bound.clone()),
             global: false,
         };
+        // PAUSE-EXPIRY fix round 2: a placement whose instances another party holds with a
+        // deadline is refused before anything is recorded or paused (`Refuse`): the pause would
+        // end in the middle of the placement.
         let begun: HoldStart = match deploy::hold_start(
             context.host,
             &paths,
@@ -2782,6 +2852,7 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             false,
             &[],
             context.face(),
+            DeadlinePauses::Refuse,
         )? {
             Ok(begun) => begun,
             Err(answer) => return Ok(stopped(context, steps, answer)),

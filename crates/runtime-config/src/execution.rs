@@ -48,6 +48,14 @@
 //!   a package or an observation, so an instruction takes effect at the next one; `false` judges
 //!   every frame as before.
 //!
+//! - `scan.measured_margin_milli` (SCAN-MEASURED, `contracts/runtime-config.md`, "A scan's need
+//!   from what it measured"; `actingd-config` revision 51): the margin, in thousandths, by which a
+//!   select step's scan multiplies the longest candidate projection it has measured to take the
+//!   need of every viewport it reads after its first, where that is less than the layout's
+//!   declared worst need; integer `1000..=5000`, default 1500 from the defaults file, settable, no
+//!   per-instance form. The host hands it to the kernel with each step's pacing, so an
+//!   instruction takes effect at the next step.
+//!
 //! Host-wide but for those per-instance keys. The host hands every key to the kernel with each
 //! step's pacing, so an instruction may change each while the Runtime runs: the ceiling takes
 //! effect at the next run, the back-off, the still limit and the loading mode at the next step.
@@ -94,6 +102,15 @@ pub const TEMPLATE_VARIANTS: &str = "execution.template_variants";
 /// Workflow #392 RM-1: whether a template that did not reach its bar on a frame the frame gate
 /// resampled is compared once more, both sides smoothed. Host-wide only.
 pub const SMOOTHED_RETRY_ENABLED: &str = "execution.smoothed_retry.enabled";
+/// SCAN-MEASURED: the margin, in thousandths, by which a select step's scan multiplies the longest
+/// projection it has measured to take the need of its later viewports. Host-wide only.
+pub const SCAN_MEASURED_MARGIN_MILLI: &str = "execution.scan.measured_margin_milli";
+/// SCAN-MEASURED: the bounds of the margin, in thousandths. Schema: at least the measured time
+/// itself (1000, no margin), at most five times it.
+pub const SCAN_MEASURED_MARGIN_RANGE: KeyRange = KeyRange::Integer {
+    min: 1_000,
+    max: 5_000,
+};
 
 /// The bounds of `capture.max_interval_ms`. Schema: at least the 5 000 ms every package was held
 /// to before PERF-B1, so no configuration refuses a package that was admitted before; at most the
@@ -148,6 +165,12 @@ pub struct ExecutionFile {
     // revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     smoothed_retry: Option<SmoothedRetryFile>,
+    // SCAN-MEASURED. Interface anchor `actingd-config` revision 51
+    // (contracts/component-interfaces.md): a Runtime before it refuses a file that names the
+    // member, because the section denies unknown members; a file that does not name it keeps its
+    // revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan: Option<ScanFile>,
 }
 
 /// Workflow #392 RM-1: the `execution.smoothed_retry` member of the section.
@@ -156,6 +179,14 @@ pub struct ExecutionFile {
 pub struct SmoothedRetryFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     enabled: Option<Value>,
+}
+
+/// SCAN-MEASURED: the `execution.scan` member of the section.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured_margin_milli: Option<Value>,
 }
 
 /// LOAD-3: the `execution.loading` member of the section and of an instance's `execution` member.
@@ -288,6 +319,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "#392 RM-1",
         since: "0.12.141",
     },
+    // SCAN-MEASURED: handed to the kernel with each step's pacing, so an instruction takes effect
+    // at the next step.
+    KeyRow {
+        name: KeyName::Exact(SCAN_MEASURED_MARGIN_MILLI),
+        file_path: FilePath::Key,
+        value_type: ValueType::Integer,
+        range: SCAN_MEASURED_MARGIN_RANGE,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "SCAN-MEASURED",
+        since: "0.12.169",
+    },
 ];
 
 /// Workflow #392 RM-1: `smoothed_retry.enabled` in effect; `config_value_invalid` (`wrong_type`)
@@ -302,6 +345,30 @@ pub(crate) fn smoothed_retry_enabled(
             ConfigValueProblem::WrongType,
         )),
     }
+}
+
+/// SCAN-MEASURED: `scan.measured_margin_milli` in effect, in thousandths, within
+/// [`SCAN_MEASURED_MARGIN_RANGE`]; `config_value_invalid` for the key otherwise (`wrong_type`,
+/// `out_of_range` with the range).
+pub(crate) fn scan_measured_margin_milli(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<u32, ConfigFailure> {
+    let invalid = |problem| {
+        ConfigFailure::invalid_value(SCAN_MEASURED_MARGIN_MILLI, problem)
+            .with_range(SCAN_MEASURED_MARGIN_RANGE)
+    };
+    let number = match value(SCAN_MEASURED_MARGIN_MILLI) {
+        Some(FactScalar::Integer(number)) => number,
+        _ => return Err(invalid(ConfigValueProblem::WrongType)),
+    };
+    let within = match SCAN_MEASURED_MARGIN_RANGE {
+        KeyRange::Integer { min, max } => (min..=max).contains(&number),
+        KeyRange::Any | KeyRange::Tokens(_) => true,
+    };
+    if !within {
+        return Err(invalid(ConfigValueProblem::OutOfRange));
+    }
+    u32::try_from(number).map_err(|_| invalid(ConfigValueProblem::OutOfRange))
 }
 
 /// LOAD-3: the instance's own loading mode, named as the section-level key it overrides. No

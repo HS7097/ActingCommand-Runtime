@@ -165,7 +165,7 @@ reads such an event.
 `ConfigureSettings` that switched an instance's touch and capture backends
 ([runtime-config.md](runtime-config.md), "Switching an instance's backends") records one
 `runtime.lifecycle_observed` with the action `device.backend_switched`, after
-`host.config_overrides` and `config.parameters.instance` and before the command's
+`host.config_overrides` and the instance's `config.parameters.instance.<instance id>` and before the command's
 `command.validated`, only when the switch committed:
 
 ```text
@@ -220,6 +220,10 @@ The producer records Passed only at the following existing success points:
   parameter or required-symbol rejection retains Failed through original error
   and cleanup propagation; missing installation/transport observations remain
   Unknown. The capture-triggered pair reports its checked input role as well.
+
+- ACIPB (Workflow #515 ACIPB-WIRE, `ledger` 16; see "ACIPB" below): the open's
+  handshake, its session's hello of protocol version 2, `ping` and
+  `capabilities`.
 
 The checked pressure comes from the producer's actual start result. Registry
 does not fill it from an assumed default. PID remains original handshake metadata;
@@ -322,6 +326,40 @@ already carry the closed capture-check enum and dimensions; no wire field or
 event type is added. This is a capture/layout observation, not a complete
 connection self-check or dispatch availability by itself.
 
+## ACIPB (Workflow #515 ACIPB-WIRE, `ledger` 16)
+
+An Android handset's touch and capture `acipb`
+([device-binding.md](device-binding.md), "The ACIPB backends").
+
+- **The touch's open** is its handshake. Passed, its Input report is native,
+  `requested` and `selected` `acipb`, its status, `connection` and
+  `input_check` passed, and `input_geometry` the screen the session's
+  `capabilities` answered: its natural (unturned) width and height
+  (`natural_max_x`, `natural_max_y`, the width and height swapped for a
+  rotation of 1 or 3) and its rotation in degrees. No `handshake`, pressure or
+  frame size. `warnings` holds what the self-check noted, one closed word
+  each (`self_check policy_not_active`, `self_check root_not_off`,
+  `self_check display_not_calibrated`, `self_check not_ok <command>`,
+  `self_check not_clean <command>`, `self_check schema_other <command>`,
+  `self_check unanswered <command>`), at most 8 (`dropped_warnings` counts the
+  rest); the protocol is none of them (fix round 1: an open that passed spoke
+  version 2), so an open whose self-check noted nothing is an info record.
+  Failed, its status is failed, `connection` failed when the handshake
+  was not done (left unknown when the self-check held the phone back),
+  `input_check` unknown and nothing selected; the failure's cause is its
+  `acipb_problem`. The record's check takes `acipb` with no `handshake`,
+  pressure or frame size, and a passed one with its `input_geometry`.
+- **The capture's open** is its first frame (the explicit choice's prime,
+  `capture_check`), one single-frame command: `requested` and `selected`
+  `acipb`, the frame's size.
+- **A run's geometry record of an ACIPB frame** names the capture backend
+  `acipb`, the source `acipb_frame_header` and the rotation source
+  `frame_header` (the frame header's width, height and rotation, the picture
+  its display, `frame_transform` `identity`); a record of that source with
+  another backend, another rotation source or a transform is refused, and no
+  other source records `frame_header`.
+- Neither report nor record names the phone's serial or a text it answered.
+
 ## Stream backends and frame freshness (#398 R1 RD-3i, #402 RD-3)
 
 `CaptureBackend::capture_fresh(floor)` acquires a frame that meets a
@@ -333,12 +371,14 @@ otherwise the sequence of the frame it received last; the kernel hands the floor
 to the session's capture backend, and wrappers (the selected and the primed
 backend) forward it.
 
-A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures) acquires after
+A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures; Workflow #515
+ACIPB-WIRE: `acipb`, one single-frame command per frame) acquires after
 the call, so every frame it returns meets any floor: `capture_fresh` is its
 `capture_timed`, the primed frame is returned exactly as before, and its frames
-carry no stream stamp. Nothing changes for emulators.
+carry no stream stamp. Nothing changes for an instance on a snapshot backend.
 
-A stream backend (`scrcpy`, real devices only, explicit selection only) keeps the
+A stream backend (`scrcpy`, explicit selection only; on a handset, and on an
+emulator since 0.12.170, #402 SCRCPY-EMU) keeps the
 latest decoded frame with a `FrameStreamStamp { sequence, device_pts_us,
 received_at }` (sequence 1, 2, … per open). It delivers a frame only when the
 frame is newer than `after_sequence` and, for `after`, arrived after it and was
@@ -349,6 +389,33 @@ within its `fresh_wait`, the capture fails with `capture_frame_stale` and the st
 makes no input. A stream that ended fails at once with `scrcpy_stream_ended`; it
 never falls back to another backend. A primed stream frame goes back through the
 backend's own check when a floor is given.
+
+A still screen (Workflow #402 SCRCPY-STILL, since 0.12.170). The scrcpy server
+sends a frame only when the screen changes, so a still screen sends none. A
+capture with a floor waits up to 200 ms (the device layer's `RESET_QUIET_WAIT`)
+for a frame that meets it; when none comes, the backend sends the server its video
+reset (the control message `RESET_VIDEO`, the only control message it ever sends),
+which restarts the server's capture session: a new session packet, the codec
+configuration and a key frame of the screen as it is. The capture then waits for a
+frame that meets the floor until `fresh_wait` has passed since it started, the
+reset's wait included, and fails `capture_frame_stale` as before when none does. A
+frame the reset brings passes the same checks as every other frame (newer than
+`after_sequence`; arrived after `after` and estimated encoded no earlier); none is
+let through because the backend asked for it. A capture sends at most one reset;
+a reset is never sent while the last one is in flight (no session started since
+it, for less than `fresh_wait`), nor within 1 s of the last one (`RESET_MIN_INTERVAL`);
+a capture that may not send one yet waits for the moment it may, within its
+`fresh_wait`. A capture without a floor never sends one. The session a reset
+starts is judged by the size rule below, as every session: the same size or its
+quarter turn goes on, any other ends the stream with `scrcpy_video_size_mismatch`.
+Sequences go on across sessions, and the offset window keeps its samples across
+them: the server sends the encoder's presentation times as they are, on the
+device's clock, with no origin of their own per session, and the estimate takes
+the smallest difference, so a sample of an earlier session can only move the
+estimated encode time earlier, never later. A reset the control socket refuses
+ends the stream (`scrcpy_stream_ended`). What the device sends on the control
+channel is read and dropped on a thread of its own; nothing of it is kept or
+logged, and the video never waits for it.
 
 A stream frame must show the logical display pixel for pixel. When the display's
 sides are not multiples of the encoder alignment, the stream encodes a centred

@@ -568,6 +568,7 @@ impl HostShared {
                 pause_reason,
                 drain_timeout_ms,
                 pause_mode,
+                expires_at_unix_ms,
             } => {
                 if let Some(instance_alias) = scope.instance_alias() {
                     self.require_physical_instance_alias(instance_alias)?;
@@ -578,6 +579,7 @@ impl HostShared {
                     pause_reason,
                     *drain_timeout_ms,
                     *pause_mode,
+                    *expires_at_unix_ms,
                 )
             }
             RuntimeOperation::ResumeScheduling {
@@ -651,6 +653,7 @@ impl HostShared {
                 token,
                 action,
                 frame,
+                named_application_id,
             } => self
                 .input(
                     validated,
@@ -660,6 +663,12 @@ impl HostShared {
                     ExecutionBackendProvenance::PhysicalDevice,
                     RuntimeInputContext {
                         input_frame: *frame,
+                        // Workflow #515 NAMED-TAP: a client's plain tap may name the package of
+                        // the window it is for; every other client input expects the assigned
+                        // application, as before.
+                        foreground: named_application_id
+                            .clone()
+                            .map_or(InputForeground::Assigned, InputForeground::Named),
                         ..RuntimeInputContext::default()
                     },
                 )
@@ -915,6 +924,12 @@ impl HostShared {
             // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): an application's pools read now
             // under the evaluation's gates; it records nothing and stores nothing.
             RuntimeOperation::PoolView { instance_alias } => self.pool_view(instance_alias),
+            // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): the resumed
+            // activity and each display's window focus, read through adb now; it records nothing
+            // and writes or invalidates no fact.
+            RuntimeOperation::ForegroundView { instance_alias } => {
+                self.foreground_view(validated, instance_alias)
+            }
         }
     }
 }

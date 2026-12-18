@@ -46,6 +46,8 @@ mod linear_identity;
 mod replay_bind;
 // EMPTY-CONFIRM: a one-frame end of `pick` confirmed on a further frame, on this gate's fixtures.
 mod empty_confirm;
+// SELECT-STAY: select steps that stay on their page, each reading its own choice back there.
+mod select_stay;
 
 const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
 const OPERATION_INVALID: &str = ExecutionKernelCode::ContainedTaskOperationInvalid.as_str();

@@ -776,6 +776,7 @@ fn runtime_request_debug_redacts_alias_key_and_text() {
         action: InputAction::Text {
             text: secret_text.to_string(),
         },
+        named_application_id: None,
     });
     let key = request(RuntimeOperation::Input {
         frame: None,
@@ -783,6 +784,7 @@ fn runtime_request_debug_redacts_alias_key_and_text() {
         action: InputAction::Key {
             key: secret_key.to_string(),
         },
+        named_application_id: None,
     });
     let debug = format!("{acquire:?}{text:?}{key:?}");
     assert!(!debug.contains(alias));
@@ -3301,6 +3303,7 @@ fn pg2c_status_pause_members_round_trip_and_are_strict() {
         stage,
         pause_mode: (!in_the_way.is_empty()).then_some(SchedulingPauseMode::Stand),
         in_the_way,
+        expires_at_unix_ms: None,
     };
     let instance = |alias: &str, held: InstancePauseState| {
         RuntimeInstanceStatus::new(

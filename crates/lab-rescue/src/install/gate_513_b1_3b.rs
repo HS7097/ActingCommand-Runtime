@@ -70,8 +70,9 @@ const WORD: Initiator = Initiator::LabRescue;
 const GAME: &str = "neutral-game";
 const SERVER: &str = "neutral-server";
 const HOST_ID: &str = "neutral.host";
-/// The instance the tests remove, and the other one.
-const TARGET: &str = "neutral.a";
+/// The instance the tests remove, and the other one (PAUSE-EXPIRY fix round 2: `gate_pause_expiry`
+/// removes it too).
+pub(super) const TARGET: &str = "neutral.a";
 const OTHER: &str = "neutral.b";
 const ID_A: &str = "instance_0000000000000000000000000000000a";
 const ID_B: &str = "instance_0000000000000000000000000000000b";
@@ -79,7 +80,7 @@ const ID_B: &str = "instance_0000000000000000000000000000000b";
 const REMOVING: &str = "instance.removing";
 const PERSON: &str = "neutral.person";
 /// The `runtime-client` range of a Runtime that applies a change, and of one before it.
-const APPLIES: [u64; 2] = [12, 21];
+pub(super) const APPLIES: [u64; 2] = [12, 21];
 const BEFORE: [u64; 2] = [12, 20];
 
 fn entry(alias: &str, instance_id: &str, index: u16) -> Value {
@@ -114,7 +115,7 @@ fn file_hash(root: &Path) -> String {
 /// has the emulator instances [`TARGET`] (index 0) and [`OTHER`] (index 1) in both places. The
 /// Runtime runs both, knows their ids, reads the root's files for `ApplyInstanceChange` and uses
 /// the live file (`config.selection`).
-fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> PathBuf {
+pub(super) fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> PathBuf {
     let mut build = BuildSpec::new(C1);
     for half in [&mut build.runtime, &mut build.tools] {
         half.speaks["runtime-client"] = json!(client);
@@ -185,7 +186,7 @@ fn remove_alias(host: &FakeHost, root: &Path, alias: &str) -> (Value, u8) {
 }
 
 /// `instance remove` of [`TARGET`].
-fn remove(host: &FakeHost, root: &Path) -> (Value, u8) {
+pub(super) fn remove(host: &FakeHost, root: &Path) -> (Value, u8) {
     remove_alias(host, root, TARGET)
 }
 

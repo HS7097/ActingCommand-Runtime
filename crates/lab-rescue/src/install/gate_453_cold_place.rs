@@ -72,6 +72,10 @@
 // - `s6_fix2_the_hint_names_the_start_that_composes_the_game`: `next` is
 //   `composition_at_start_once_bound` with no instance bound to the game, `composition_at_start`
 //   with one.
+// Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17):
+// - `catalog_loud_a_refusal_as_a_whole_fails_the_row_with_its_cause_and_numbers`: check-config's
+//   one problem of a composition refused as a whole, naming no game, fails the row in
+//   `composition_refused` with its cause's code and two numbers.
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // sleep; every root is a temporary folder with neutral files (a schedule here has no rule and no
 // hold, and the fixture's root carries no `standard-pack check`). Workflow #463 S3-2: each
@@ -1859,6 +1863,61 @@ fn s6_fix2_a_composition_refused_as_a_whole_fails_every_placement() {
     assert!(values.get("composition_problems").is_none(), "{checked}");
     assert!(values.get("collisions").is_none(), "{checked}");
     assert!(values.get("notes").is_none(), "{checked}");
+}
+
+// Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17, the tools' tests): no Runtime
+// runs and the configuration binds an instance to the game; check-config passes, its report (and
+// its note, uncut) giving the composition refused as a whole as this build's check-config gives
+// it: one problem naming no game, `policy_catalog_compile_failed` (`count` the bound instances)
+// caused by `catalog_too_large` with its `actual_bytes` and `limit_bytes`. The row `check_config`
+// fails with that problem whole in `composition_refused`, the cause's code and its two numbers
+// there, and nothing in `composition_problems`, `collisions` or `game_notes`.
+#[test]
+fn catalog_loud_a_refusal_as_a_whole_fails_the_row_with_its_cause_and_numbers() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let refused_whole = json!({
+        "code": "policy_catalog_compile_failed",
+        "category": "error",
+        "values": {"count": 1, "operation": "standard_pack_read"},
+        "causes": [{
+            "code": "catalog_too_large",
+            "category": "error",
+            "relation": "caused_by",
+            "values": {"actual_bytes": 16_777_300, "limit_bytes": 16_777_216},
+        }],
+    });
+    host.programs
+        .check_config_notes
+        .borrow_mut()
+        .push(as_note(&refused_whole));
+    host.programs.check_config_report.borrow_mut().extend([
+        ("standard_packs", packs_report(&[table_report(&[])])),
+        (
+            "standard_pack_schedule",
+            schedule_report(std::slice::from_ref(&refused_whole)),
+        ),
+    ]);
+
+    let (_, checked, _) =
+        failed_check_config(temp.path(), &host, "refused-size", &[("neutral.a", GAME)]);
+    let values = &checked["values"];
+    assert_eq!(values["bound"], json!(["neutral.a"]), "{checked}");
+    assert_eq!(
+        values["composition_refused"],
+        json!([refused_whole]),
+        "{checked}"
+    );
+    let cause = &values["composition_refused"][0]["causes"][0];
+    assert_eq!(cause["code"], "catalog_too_large", "{checked}");
+    assert_eq!(
+        cause["values"],
+        json!({"actual_bytes": 16_777_300, "limit_bytes": 16_777_216}),
+        "{checked}"
+    );
+    assert_eq!(values["game_notes"], json!([]), "{checked}");
+    assert!(values.get("composition_problems").is_none(), "{checked}");
+    assert!(values.get("collisions").is_none(), "{checked}");
 }
 
 // S6 fix 2, point 2 (b): no Runtime runs and the configuration binds an instance to the game and

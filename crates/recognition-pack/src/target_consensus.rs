@@ -312,13 +312,16 @@ impl<'a> SceneEvaluation<'a> {
                 }
                 _ => 0,
             };
-            if self.sample_deadline.is_some_and(|deadline| {
-                Instant::now() >= deadline
-                    || std::time::Duration::from_millis(remaining_provider_ms)
-                        > deadline.saturating_duration_since(Instant::now())
+            if let Some(refusal) = self.sample_deadline.and_then(|deadline| {
+                SampleTimeRefusal::passed_or_short_of(
+                    deadline,
+                    Instant::now(),
+                    remaining_provider_ms,
+                )
             }) {
-                return Err(RecognitionPackError::fatal(
+                return Err(RecognitionPackError::refused_in_time(
                     "recognition sample budget insufficient before backend evaluation",
+                    refusal,
                 ));
             }
             let scene = scenes[usize::from(sample.frame)];

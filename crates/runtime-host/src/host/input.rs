@@ -47,6 +47,40 @@ fn input_key_refusal() -> RuntimeHostError {
     )
 }
 
+/// Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB backends"):
+/// whether a handset's ACIPB touch refuses an input for `problem` before anything is sent, as an
+/// input it does not perform (`input_acipb_frame_required`, `input_acipb_unsupported`).
+fn acipb_refuses_unsent(problem: actingcommand_device::AcipbProblem) -> bool {
+    matches!(
+        problem.landing(),
+        actingcommand_device::AcipbLanding::FrameRequired
+            | actingcommand_device::AcipbLanding::Unsupported
+    )
+}
+
+/// Workflow #515 ACIPB-WIRE fix round 1: the refusal of an input of the instance `instance_id`,
+/// whose touch is ACIPB, for `problem`, nothing sent: `input_acipb_frame_required` for a coordinate
+/// input that rests on no committed frame, `input_acipb_unsupported` for every other input it does
+/// not perform, each with its cause `acipb_problem` and of no ladder class. The same at the
+/// input's admission and when the session refuses it after the admission.
+fn acipb_input_refusal(
+    problem: actingcommand_device::AcipbProblem,
+    instance_id: InstanceId,
+) -> RuntimeHostError {
+    let code = match problem.landing() {
+        actingcommand_device::AcipbLanding::FrameRequired => HostCode::InputAcipbFrameRequired,
+        _ => HostCode::InputAcipbUnsupported,
+    };
+    let mut refused = RuntimeHostError::request(
+        code,
+        HostLocation::ExecuteInput,
+        RuntimeErrorCode::InvalidRequest,
+    )
+    .with_outcome_values(|outcome| outcome.acipb_problem(problem));
+    refused.lifecycle.instance_id = Some(instance_id);
+    refused
+}
+
 /// Workflow #437 MAPP-2a: whose application an application command drives.
 #[derive(Clone, Copy)]
 enum ApplicationOf<'a> {
@@ -130,6 +164,18 @@ impl HostShared {
                 None,
             ));
         }
+        // Workflow #515 NAMED-TAP (a) (`contracts/application-lifecycle.md`, "The foreground
+        // gate"): a tap that names a package is taken on an Android handset alone; on any other
+        // instance it is refused here, before its frame, its touch's admission or anything of the
+        // device is looked at.
+        self.refuse_named_tap_off_android_handset(
+            request,
+            token,
+            &resolved,
+            action,
+            run_links,
+            &foreground,
+        )?;
         // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
         // iOS handset's touch presses only on the frame the input was decided on, whose size and
         // orientation it sends: a coordinate input that names none is denied here, before its
@@ -146,6 +192,21 @@ impl HostShared {
             refused.lifecycle.instance_id = Some(resolved.instance_id());
             return Err(RequestFailure::request(
                 refused,
+                RuntimeReceiptState::Denied,
+                None,
+            ));
+        }
+        // Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB
+        // backends"): a handset whose touch is ACIPB presses only on the screen of a frame the
+        // Runtime committed, and only what its session takes. An input it does not perform is
+        // denied here, before its foreground gate and its intent, nothing sent, on a code of no
+        // ladder class (`acipb_admission`).
+        if self.touch_is_acipb(&resolved.instance_alias)?
+            && let Some(problem) =
+                self.acipb_admission(&resolved.instance_alias, action, input_frame)?
+        {
+            return Err(RequestFailure::request(
+                acipb_input_refusal(problem, resolved.instance_id()),
                 RuntimeReceiptState::Denied,
                 None,
             ));
@@ -225,8 +286,9 @@ impl HostShared {
         }
         // Slice #316-B3: the foreground gate sits after the frame resolution and before the
         // input is prepared, so both touch backends pass the same check. STORE-FG-2: it compares
-        // the foreground with the application this input expects.
-        self.require_foreground_application(
+        // the foreground with the application this input expects. Workflow #515 NAMED-TAP: a tap
+        // that names a package passes the gate's (b) to (d), which answers what it read of it.
+        let named_window = self.require_foreground_application(
             request,
             token,
             &resolved,
@@ -292,6 +354,16 @@ impl HostShared {
             before_frame_id,
             execution_audit(execution_provenance, resolved.audit_endpoint()),
         );
+        // Workflow #515 NAMED-TAP (ledger 18): the intent of a named tap names the package and the
+        // Android user of the window the gate read holding the focus; every other intent is as
+        // before.
+        let intent_payload = match &named_window {
+            Some(named) => intent_payload
+                .with_named_application(named.application_id.clone(), named.focus_user),
+            None => intent_payload,
+        };
+        // Workflow #515 NAMED-TAP: the package the handset's touch binds for this one tap.
+        let named_application = named_window.map(|named| named.application_id);
         let intent = self
             .events
             .draft(
@@ -369,10 +441,11 @@ impl HostShared {
                         };
                     }
                 };
-                let backend_result = execution.input_prepared_in_frame(
+                let backend_result = execution.input_prepared_named(
                     &instance_alias,
                     action_for_worker,
                     input_frame,
+                    named_application,
                     input_check.map(|check| check.fenced(Arc::clone(&witness))),
                     witness,
                     registration,
@@ -460,13 +533,35 @@ impl HostShared {
                                     // resources not left unconfirmed and nothing merged into it,
                                     // is the input capability's refusal, as the host's own before
                                     // an intent: denied, its effect not performed, the lease kept.
-                                    if error.failure_context().input_unsupported()
-                                        && error.resource_quiescence()
-                                            != Some(ResourceQuiescence::Unconfirmed)
+                                    // Workflow #515 ACIPB-WIRE fix round 1: an input a handset's
+                                    // ACIPB touch refused before it pressed anything because it
+                                    // does not perform it (no committed frame, a point outside
+                                    // it, a plan its session does not take, another key, a text)
+                                    // is refused so too, on the code its admission refuses it
+                                    // with, its record saying its effect not performed.
+                                    let refused_unsent = error.resource_quiescence()
+                                        != Some(ResourceQuiescence::Unconfirmed)
                                         && error.secondary_code().is_none()
                                         && error.lifecycle_causes().is_empty()
-                                        && error.cleanup_cause().is_none()
-                                    {
+                                        && error.cleanup_cause().is_none();
+                                    let refusal = match error.failure_context().acipb_failure() {
+                                        Some(failure)
+                                            if refused_unsent
+                                                && acipb_refuses_unsent(failure.problem) =>
+                                        {
+                                            Some(acipb_input_refusal(
+                                                failure.problem,
+                                                token.instance_id(),
+                                            ))
+                                        }
+                                        _ if refused_unsent
+                                            && error.failure_context().input_unsupported() =>
+                                        {
+                                            Some(input_capability_refusal())
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(refusal) = refusal {
                                         capability_refused = true;
                                         return CriticalActionReport::Failed {
                                             error: ActionFailure {
@@ -474,7 +569,7 @@ impl HostShared {
                                                 effect: EffectDisposition::NotPerformed,
                                                 release_after: false,
                                                 destructive_started: false,
-                                                ..ActionFailure::backend(input_capability_refusal())
+                                                ..ActionFailure::backend(refusal)
                                             },
                                             effect: EffectDisposition::NotPerformed,
                                         };
@@ -684,6 +779,81 @@ impl HostShared {
             .is_some_and(actingcommand_device::DeviceKey::sent_alone_by))
     }
 
+    /// Workflow #515 ACIPB-WIRE fix round 1: whether the touch backend the instance `alias` is
+    /// configured with is ACIPB; `false` for an instance whose configuration names none, and for
+    /// one the registry no longer resolves, whose input then fails at its execution with that
+    /// failure's own code (this check reads memory only and refuses nothing of its own).
+    fn touch_is_acipb(&self, alias: &str) -> Result<bool, RequestFailure> {
+        let Ok(resolved) = self.execution()?.resolve(alias) else {
+            return Ok(false);
+        };
+        Ok(resolved.configuration().and_then(|configuration| {
+            actingcommand_device::TouchBackendChoice::parse(&configuration.input_backend).ok()
+        }) == Some(actingcommand_device::TouchBackendChoice::Acipb))
+    }
+
+    /// Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB backends"):
+    /// the cause an instance whose touch is ACIPB refuses `action` for at its admission, before
+    /// anything is written or sent: a coordinate input that names no frame (`frame_missing`); one
+    /// whose point lies outside its frame (`point_outside`) or whose plan's longest gap between two
+    /// frames is not under the idle time of the touch's last open less one second
+    /// (`plan_unusable`; with no open yet, the session's own check refuses it the same way); a key
+    /// other than the back key (`key_unsupported`); a text (`text_unsupported`). `None` lets the
+    /// input go on. A plan that cannot be prepared is left to the preparation's own failure.
+    fn acipb_admission(
+        &self,
+        alias: &str,
+        action: &InputAction,
+        frame: Option<actingcommand_contract::InputFrameReference>,
+    ) -> Result<Option<actingcommand_device::AcipbProblem>, RequestFailure> {
+        use actingcommand_device::{AcipbProblem, InputBridgeGesture};
+        if let InputAction::Text { .. } = action {
+            return Ok(Some(AcipbProblem::TextUnsupported));
+        }
+        if let InputAction::Key { key } = action {
+            return Ok(actingcommand_device::DeviceKey::named(key)
+                .is_none()
+                .then_some(AcipbProblem::KeyUnsupported));
+        }
+        if !super::foreground_gate::coordinate_input(action) {
+            return Ok(None);
+        }
+        let Some(frame) = frame else {
+            return Ok(Some(AcipbProblem::FrameMissing));
+        };
+        let gesture = match PreparedInputAction::try_from(action.clone()) {
+            Ok(PreparedInputAction::Direct(InputAction::Tap { x, y })) => {
+                InputBridgeGesture::Tap { at: (x, y) }
+            }
+            Ok(PreparedInputAction::Direct(InputAction::LongTap { x, y, duration_ms })) => {
+                InputBridgeGesture::LongTap {
+                    at: (x, y),
+                    hold_ms: duration_ms,
+                }
+            }
+            Ok(PreparedInputAction::Direct(InputAction::Swipe {
+                x1,
+                y1,
+                x2,
+                y2,
+                duration_ms,
+            })) => InputBridgeGesture::Swipe {
+                from: (x1, y1),
+                to: (x2, y2),
+                duration_ms,
+            },
+            Ok(PreparedInputAction::SegmentedSwipe(plan)) => InputBridgeGesture::Drag(plan),
+            Ok(PreparedInputAction::Direct(_)) | Err(_) => return Ok(None),
+        };
+        let idle_timeout = self.execution()?.acipb_idle_timeout(alias);
+        Ok(actingcommand_device::acipb_gesture_refusal(
+            &gesture,
+            frame.width,
+            frame.height,
+            idle_timeout,
+        ))
+    }
+
     /// Drives the assigned application under an existing lease. `run_links` carries the task
     /// and run ids when the action is a task package's `application` effect (slice #316-B3),
     /// so the `application.*` events sit inside the run's chain. `key` says whose key `token`
@@ -697,6 +867,32 @@ impl HostShared {
         run_links: Option<RuntimeRunLinks>,
         key: ApplicationKey,
     ) -> Result<OperationSuccess, RequestFailure> {
+        self.application_control_for_step(
+            request,
+            token,
+            action,
+            connection_id,
+            run_links,
+            key,
+            None,
+        )
+    }
+
+    /// [`Self::application_control`]; Workflow #501 P2: `source_step` the step of an external
+    /// step's proxy program that asked for the action, which its `application.intent` names
+    /// (ledger revision 14, `source_step_action_id`); `None` for every other command, whose
+    /// records keep their bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn application_control_for_step(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        action: ApplicationLifecycleAction,
+        connection_id: ConnectionId,
+        run_links: Option<RuntimeRunLinks>,
+        key: ApplicationKey,
+        source_step: Option<ActionId>,
+    ) -> Result<OperationSuccess, RequestFailure> {
         self.control_application_of(
             request,
             token,
@@ -704,6 +900,7 @@ impl HostShared {
             connection_id,
             run_links,
             ApplicationOf::KeyHolder(key),
+            source_step,
         )
     }
 
@@ -741,9 +938,11 @@ impl HostShared {
             connection_id,
             None,
             ApplicationOf::Member(member),
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn control_application_of(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -752,6 +951,7 @@ impl HostShared {
         connection_id: ConnectionId,
         run_links: Option<RuntimeRunLinks>,
         of: ApplicationOf<'_>,
+        source_step: Option<ActionId>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let (member, key) = match of {
             ApplicationOf::KeyHolder(key) => (None, Some(key)),
@@ -819,6 +1019,11 @@ impl HostShared {
             links = run_links.apply(links);
         }
         let event_action = action.event_action();
+        let audit = audit_endpoint(resolved.audit_endpoint());
+        let intent_payload = match source_step {
+            Some(step) => ApplicationPayloadDraft::intent_for_step(event_action, audit, step),
+            None => ApplicationPayloadDraft::intent(event_action, audit),
+        };
         let intent = self
             .events
             .draft(
@@ -827,10 +1032,7 @@ impl HostShared {
                 OriginModule::DeviceProxy,
                 EventActor::Runtime,
                 links.clone(),
-                ApplicationPayloadDraft::intent(
-                    event_action,
-                    audit_endpoint(resolved.audit_endpoint()),
-                ),
+                intent_payload,
             )
             .and_then(|draft| self.events.sanitize(draft))
             .map_err(RequestFailure::poison_without_terminal)?;
@@ -1497,6 +1699,13 @@ pub(super) enum InputForeground {
     /// gate checks it against `store_foreground.allowed_application_ids` again and expects it
     /// only for a plain `Tap`; any other action still expects the assigned application.
     Store(String),
+    /// Workflow #515 NAMED-TAP (`contracts/application-lifecycle.md`, "The foreground gate"): a
+    /// client `Input`'s plain tap that names the package of the window it is for
+    /// (`named_application_id`), on an Android handset alone. The gate checks it against
+    /// `named_tap.allowed_application_ids`, takes the resumed activity of the assigned application
+    /// or of that package, and expects that package's window to hold the focus of the handset's
+    /// default display; the handset's touch binds it for that one tap.
+    Named(String),
 }
 
 fn input_execution_plan_record(

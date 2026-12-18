@@ -50,6 +50,13 @@
 //   gate decides; an owner journal it cannot read refuses `processes_unreadable` (F6);
 // - fix1-9s: `status --check-rollback` evaluates the whole gate toward the previous build, also
 //   while a Runtime runs.
+// Workflow #515 CONFIG-PREFLIGHT:
+// - preflight_515_g1: toward a target that records every instance's configuration rows as one
+//   fact, the part `config` counts them with the rows the running Runtime's instructions add at the
+//   target's restore, and fails past the record's bound naming it.
+// - preflight_515_g2 (fix round 1): toward such a target whose check-config report holds no
+//   manifest, the part fails with its rows unknown, its cause naming the target's check-config
+//   (`check_config_failed`), never the record's bound.
 // The codes are the family's folded codes (ruling 54): `install_command_done`,
 // `install_caveat_noted` and `install_command_refused` with the command as `operation`, and
 // `install_operation_interrupted`. The machine is the fake host of `fixture.rs`; every root is a
@@ -1998,5 +2005,201 @@ fn s11_an_update_and_a_rollback_leave_the_installation_identity_in_place() {
         identity_files(&root),
         ["identity.json"],
         "after the rollback"
+    );
+}
+
+/// Workflow #515 CONFIG-PREFLIGHT: the per-instance rows of the live configuration as the target's
+/// check-config renders them, `instances` instances of `rows` rows each, as its report's
+/// `config_manifest`; and the instances' ids.
+fn rendered(instances: usize, rows: usize) -> (Value, Vec<String>) {
+    let ids = (0..instances)
+        .map(|index| format!("instance_{index:032x}"))
+        .collect::<Vec<_>>();
+    let parameters = ids
+        .iter()
+        .flat_map(|id| {
+            (0..rows).map(move |member| {
+                json!({"key": format!("instance.{id}.member_{member:02}"), "value": 1,
+                    "source": "default", "settable": true})
+            })
+        })
+        .collect::<Vec<_>>();
+    (
+        json!({"config_manifest": {"subsystems": [], "parameters": parameters}}),
+        ids,
+    )
+}
+
+/// Workflow #515 CONFIG-PREFLIGHT: `count` instructions on keys of the instance `id` that the file
+/// layer has no row of, each adding a row at the restore; and three that add none: one on a row the
+/// file layer has, one of an instance it does not have, one of a section key.
+fn instructions_adding(id: &str, count: usize) -> Vec<(String, String)> {
+    let mut instructions = (0..count)
+        .map(|extra| (format!("instance.{id}.extra_{extra}"), "true".to_owned()))
+        .collect::<Vec<_>>();
+    instructions.extend([
+        (format!("instance.{id}.member_00"), "2".to_owned()),
+        (
+            "instance.instance_ffffffffffffffffffffffffffffffff.extra_0".to_owned(),
+            "true".to_owned(),
+        ),
+        (
+            "scheduling.day_boundary.quiet".to_owned(),
+            "true".to_owned(),
+        ),
+    ]);
+    instructions
+}
+
+/// `rollback plan --preview` toward C1, as a plan made while a Runtime runs.
+fn plan_rollback_preview(host: &FakeHost, root: &Path) -> super::Answer {
+    run(
+        host,
+        &[
+            "rollback",
+            "plan",
+            "--root",
+            word(root),
+            "--to",
+            C1,
+            "--preview",
+        ],
+    )
+}
+
+// Workflow #515 CONFIG-PREFLIGHT (contracts/install-cli.md, "The rollback gate", part 4; the
+// review of #2217, its second point to watch at install): toward a target whose `runtime-client`
+// ends below 29,
+// which records every instance's configuration rows as the one fact `config.parameters.instance`,
+// the part `config` counts those rows as the target's check-config renders them (250 here, within
+// the bound) with the rows the running Runtime's instructions add at the target's restore (an
+// instruction on a per-instance key of an instance the file has and no row of): 256 rows pass, 257
+// fail the part with the record's refusal as the cause (`fact_key`, `count` and `limit_count`),
+// and the row names the counts. With no Runtime answering, the file's rows alone are counted
+// (`restored` null). Toward a target of 29 or later nothing is counted (`instance_rows` null).
+#[test]
+fn preflight_515_g1_the_config_part_counts_the_running_instructions_toward_a_merging_target() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, _) = updated(&temp, &host, "merging", &BuildSpec::new(C1));
+    own_start_log(&root, even_phases(1_000));
+    let (manifest, ids) = rendered(10, 25);
+    host.programs
+        .check_config_report_of
+        .borrow_mut()
+        .insert(C1.to_owned(), manifest.clone());
+    host.runtime.boot(&["neutral.a"]);
+
+    // 250 + 6 = 256 rows: within the bound.
+    *host.runtime.instructions.borrow_mut() = instructions_adding(&ids[0], 6);
+    let planned = plan_rollback_preview(&host, &root);
+    assert_done(&planned, "install_rollback_plan");
+    assert_eq!(
+        gate_row(&planned, "config")["instance_rows"],
+        json!({"count": 256, "limit_count": 256, "file": 250, "restored": 6}),
+        "{planned:?}"
+    );
+
+    // 250 + 7 = 257 rows: one past it.
+    *host.runtime.instructions.borrow_mut() = instructions_adding(&ids[0], 7);
+    let refused = plan_rollback_preview(&host, &root);
+    assert_refused(&refused, "install_rollback_plan", "rollback_gate_failed");
+    assert_eq!(gate_parts(&refused), ["config"]);
+    assert_eq!(
+        gate_row(&refused, "config")["instance_rows"],
+        json!({"count": 257, "limit_count": 256, "file": 250, "restored": 7}),
+        "{refused:?}"
+    );
+    let cause = refused
+        .outcome
+        .causes()
+        .iter()
+        .map(|link| link.outcome())
+        .find(|cause| cause.code().as_str() == "runtime_fact_record_list_too_large")
+        .unwrap_or_else(|| panic!("the record's refusal: {refused:?}"));
+    assert_eq!(
+        cause.value("fact_key"),
+        Some(&json!("config.parameters.instance"))
+    );
+    assert_eq!(cause.value("count"), Some(&json!(257)));
+    assert_eq!(cause.value("limit_count"), Some(&json!(256)));
+
+    // No Runtime answers: the file's rows alone.
+    host.runtime.running.set(false);
+    let planned = plan_rollback_preview(&host, &root);
+    assert_done(&planned, "install_rollback_plan");
+    assert_eq!(
+        gate_row(&planned, "config")["instance_rows"],
+        json!({"count": 250, "limit_count": 256, "file": 250, "restored": null}),
+        "{planned:?}"
+    );
+
+    // A target that records each instance's rows apart: nothing is counted.
+    let host = FakeHost::new(&temp.path().join("own-work"));
+    let mut own = BuildSpec::new(C1);
+    set_speaks(&mut own, "runtime-client", json!([2, 29]));
+    let (root, _) = updated(&temp, &host, "own-facts", &own);
+    own_start_log(&root, even_phases(1_000));
+    host.programs
+        .check_config_report_of
+        .borrow_mut()
+        .insert(C1.to_owned(), manifest);
+    host.runtime.boot(&["neutral.a"]);
+    *host.runtime.instructions.borrow_mut() = instructions_adding(&ids[0], 7);
+    let planned = plan_rollback_preview(&host, &root);
+    assert_done(&planned, "install_rollback_plan");
+    assert_eq!(
+        gate_row(&planned, "config")["instance_rows"],
+        Value::Null,
+        "{planned:?}"
+    );
+}
+
+// Workflow #515 CONFIG-PREFLIGHT fix round 1 (the review of #2220, its third point that may stay):
+// toward a target whose `runtime-client` ends below 29 and whose check-config passes with a report
+// that holds no `config_manifest`, the part `config` fails with its rows unknown (`count` and
+// `file` null; nothing of the Runtime's instructions read) and its cause names the read that failed,
+// `check_config_failed` with `path` the target's actingd, and not the record's bound.
+#[test]
+fn preflight_515_g2_a_target_report_without_the_manifest_fails_the_config_part_naming_the_read() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, _) = updated(&temp, &host, "unrendered", &BuildSpec::new(C1));
+    own_start_log(&root, even_phases(1_000));
+    host.programs
+        .check_config_report_of
+        .borrow_mut()
+        .insert(C1.to_owned(), json!({"config_manifest": null}));
+    host.runtime.boot(&["neutral.a"]);
+
+    let refused = plan_rollback_preview(&host, &root);
+    assert_refused(&refused, "install_rollback_plan", "rollback_gate_failed");
+    assert_eq!(gate_parts(&refused), ["config"]);
+    assert_eq!(
+        gate_row(&refused, "config")["instance_rows"],
+        json!({"count": null, "limit_count": 256, "file": null, "restored": null}),
+        "{refused:?}"
+    );
+    let causes = refused
+        .outcome
+        .causes()
+        .iter()
+        .map(|link| link.outcome())
+        .collect::<Vec<_>>();
+    let read = causes
+        .iter()
+        .find(|cause| cause.code().as_str() == "check_config_failed")
+        .unwrap_or_else(|| panic!("the failed read: {refused:?}"));
+    assert!(
+        read.value("path")
+            .and_then(Value::as_str)
+            .is_some_and(|path| path.ends_with("actingcommand-actingd.exe")),
+        "{refused:?}"
+    );
+    assert!(
+        causes
+            .iter()
+            .all(|cause| cause.code().as_str() != "runtime_fact_record_list_too_large"),
+        "{refused:?}"
     );
 }

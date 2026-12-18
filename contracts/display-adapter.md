@@ -25,6 +25,12 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S1 | a rule that gives its factor (`by` `factor`, an instance's own rule only); a translation whose anchor area is smaller than the base mapped and sent under like any other uncropped, upright one; a search hint placed as the envelope of the region moved whole by each corner's zone; a found box where the stretches overlap goes back to the first of start, middle, end; the records' word `factor` (the coordinator's ruling of 12-14 on board #522) | sections 2, 2.3, 3, 4, 8 and 10, the release after 0.12.164 |
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
+| #522 S4a | the adapter's placements for a box or a point with an anchor, which no package can declare yet and no production caller gives (every one gives none, so every run is as before, byte for byte): a search hint moved whole with its anchor and never grown, cut to the frame; a positional box or an input box placed strictly, wholly inside the scale frame or `outside_frame`, never cut; an input's boxes and points given their anchors; a found box and a `target_center` tap brought back to the base in the given anchor's zones alone, never `between_zones` | sections 3, 4 and 10, 0.12.170 |
+| #522 S4b | a package declares a box's anchor on the recognition side (`display_anchor`, `package` 49): a recognition target's own box and its rectangular colour check are placed with it by S4a's placements; such a box that does not fit leaves its own target unread, and a page recognition judges a page by that target only where the page's match depends on it (fix round 1); the placed copies are kept per map and per kind of rule; a target without the member, every `click` and every input as before, byte for byte | sections 3, 4 and 8, 0.12.170 |
+| #522 S4c | the input that follows a recognition target that declares its anchor: on a translation the box a click follows (found, or the target's own `click`, an `offset` and a `rect_move` from it) goes back to the base in that anchor's zones alone, never `between_zones`, and leaves placed strictly with it (`outside_frame` at `display_input_map` naming the target, nothing sent; in the Lab's projection a target's `click` that does not fit leaves its element alone not actionable, `invalid_frame_geometry`); the anchor rides on the effect intent's sampling regions (`ledger` 17), so the host's exit, the task evidence and the Lab's press read one anchor; every other input, and every input under the identity and a pure scale, as before, byte for byte | sections 3, 4, 10 and 11 |
+| #522 S4d | an input's own anchor (`package` 51): a click with a box or a point of its own (an operation's point, box, long press, drag and vertical-brake drag; a navigation edge's, page operation's or control point's click) names the one anchor they all move with (`display_anchor` in the click), and a recognition target's `click` its own (`click_display_anchor` beside it, else the target's); on a translation each such box, a point as the one-pixel box there, is placed strictly with it (`outside_frame` at `display_input_map` naming the operation, `pack_operation_id`, nothing sent, no later step run), and its sampling regions carry it (`ledger` 17's member), so the host's exit, the task evidence and the Lab's declared operation read one anchor; in the Lab's projection such a box that does not fit leaves its element alone not actionable (`invalid_frame_geometry`); a path drag takes none (no record of one carries a sampling region); every other input, and every input under the identity and a pure scale, as before, byte for byte | sections 3, 4, 10 and 11 |
+| #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
+| #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -150,6 +156,41 @@ frame–display check below.
   (77, 680, 49, 18) is (94, 583, 119, 40), and the hint (100, 200, 40, 80) by the factor 1735 on
   the screen is (100, 102, 143, 178). A positional box, an explicit anchor, a point and a rule by
   `height` or `width` are placed as before.
+- Workflow #522 S4a (0.12.170): a box with an anchor. No package can declare an anchor yet and no
+  production caller gives one, so every run places as before, byte for byte; these are the
+  adapter's placements for one (`DisplayMap::map_region`, `map_input_box` and `map_point` given
+  `Some` anchor). Under every rule the box moves whole with its anchor and keeps its size: a search
+  hint is not grown by S3a, and is cut to the frame, `outside_frame` only when nothing of it lies
+  there, as before. A positional box (section 4, an input box among them) is placed **strictly**: it
+  must lie wholly inside the scale frame, else `outside_frame`, and is never cut, since a colour
+  probe's average or a text area cut short reads something else; a positional box without an anchor
+  is cut as before. On 2400×1080 by the factor 1734 with insets of 30 left and right on the safe
+  area (above) an anchor moves a coordinate by 17 + 0, 35 or 70 across and by 0, −49 or −97 down:
+  x 1254 under `top` lands at 1306 (the device pixel 2265), x 512 under `right` at 599 (1039), x 100
+  under `left` at 117 (203), y 200 under `center` at 151 (262); the box (600, 650, 40, 30) under
+  `center` lands at 601 .. 631 down, past the frame's 623, so as a search hint it is
+  (652, 601, 40, 22) and as a positional box `outside_frame`.
+- Workflow #522 S4b (0.12.170; `package` 49): a package declares a box's anchor on the recognition
+  side. A recognition target with a box of its own (a task file's `anchors[]`, `verify_templates[]`,
+  `color_probes[]` or `ocr_targets[]` entry whose `region` is of the mode `rect`; a recognition
+  pack's `template`, `color`, `color_digest`, `ocr` or `nn` target whose `region` is four numbers)
+  may write `display_anchor`, one of the nine words above, and so may its `color_check` given as a
+  rectangle, which without one of its own takes its target's
+  ([resource-declarations.md](resource-declarations.md), "A box's display anchor"). Recognition
+  places each such box with its anchor by S4a's placements: a search hint (a template's search
+  region, a region a text is located in) moved whole and never grown, a positional box (a colour
+  probe, a colour digest, a colour check, a plain text area, an NN region) wholly inside the scale
+  frame or `outside_frame` (section 8, "A declared anchor"). A box without the member and every
+  box under the identity and a pure scale are placed as before, byte for byte; from Workflow #522
+  S4c a target's `click` and every input that follows the target (section 10, "Found boxes") take
+  its anchor too, and from Workflow #522 S4d an input's own box or point takes the anchor its click
+  declares and a target's `click` the one it declares of its own (section 10, "An operation's own
+  anchor"); every other input is placed as before. On
+  2400×1080 by the factor 1734 with insets of 30 left and right on the safe area a colour probe
+  (1254, 300, 20, 20) under `top` is read at (1306, 300, 20, 20) of the scale frame (its left edge
+  the device pixel 2265), a text area (512, 400, 60, 30) under `right` at (599, 351, 60, 30) (1039),
+  a search region (100, 200, 40, 40) under `left` at (117, 151, 40, 40) (203 across, 262 down), and
+  a colour check (1200, 650, 60, 40) under `bottom_right` at (1287, 553, 60, 40).
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
@@ -179,6 +220,22 @@ frame–display check below.
 The identity and a pure scale never refuse a crossing box, and place every box where it is.
 Workflow #392 DA-2b-A: no box is refused for crossing a third line any more; `straddles_zones` is
 given by no build from 0.12.123 and stays registered for the records of the builds before it.
+Workflow #522 S4a (0.12.170): with an anchor, which no package can declare yet, a box of either
+class moves whole with it; a search hint is cut to the frame and a positional box must lie wholly
+inside it or is `outside_frame` (section 3).
+
+Workflow #522 S4b (0.12.170): a recognition target's own box whose package declares its anchor
+(`display_anchor`, section 3) keeps its class below and moves whole with that anchor under every
+rule: a search hint is not grown by S3a and is cut to the frame, a positional box must lie wholly
+inside the scale frame, else its own target is left unread, which a page recognition depends on
+only where a page's match does (section 8, "A declared anchor"). Every
+box of a candidate layout, every input box and the kernel's own regions take no declared anchor in
+this slice and are placed as below. Workflow #522 S4c: an input box that follows a target that
+declares its anchor (its `click`, a box found of it) takes that anchor, placed strictly (section
+10). Workflow #522 S4d: an operation's own boxes (and a navigation edge's, page operation's or
+control point's) take the anchor their click declares, and a target's `click` the one it declares of
+its own, placed strictly (section 10, "An operation's own anchor"); a candidate layout's boxes, a
+scan's geometry and the kernel's own regions still take none.
 
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
@@ -267,7 +324,9 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   base for a game of which the task package registry holds no admitted package, or admitted
   packages of more than one coordinate space (section 11, "The rule in effect"); and (item 19)
   `rotation_unknown`, which no map gives either: a `DisplayRuleView` that states no known rotation
-  of the display for an instance that declares a device model under a rule on the safe area; it
+  of the display for an instance that declares a device model under a rule on the safe area (from
+  Workflow #522 S5b, 0.12.170: a handset, or an emulator instance whose declaration has not
+  exactly one form of the frame's size); it
   does not say a run would be refused.
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
@@ -406,6 +465,45 @@ DA-3.
   below). The Lab's dry runs map without a declaration and never meet a
   translation. The identity and a pure scale read as before, byte for byte: their scenes carry no
   map and the package's own evaluator reads them.
+- **A declared anchor** (Workflow #522 S4b, 0.12.170; fix round 1, the coordinator's ruling on the
+  independent review). A placed copy of a recognition pack places each box whose package declares
+  its anchor (`display_anchor`, section 3) with that anchor. Such a box that does not fit the scale
+  frame (a positional box not wholly inside it, a search hint with nothing inside it) leaves its
+  own target unread on that map: its refusal is `display_map_unresolved` (`outside_frame`, stage
+  `display_region_map`, the target's `target_id`), every read of that target there (by a check, a
+  guard, a reading, a field, a sample) is an evaluation error with that outcome, and every other
+  target of the pack is placed and read as before. A page recognition reads no such target and
+  judges a page by it only where the page's match depends on it: in `optional` never; in
+  `required`, and in an `any_of` group none of whose other targets passed, only while no other
+  target ruled the page out (a `required` target that did not pass, a `forbidden` one that passed,
+  a group of read targets none of which passed); in `forbidden` only while every `required` target
+  and every group passed. A page that does not depend on it is judged without it, with the match,
+  the results and the message of the same page without the target (its results leave it out); its
+  other targets are read in their order and with their skips as before, a located text that does
+  not fit staying lazy. A page that depends on it is undetermined, never a page that did not
+  match: a recognition with such a page, and no page that failed otherwise, ends with that target's
+  refusal, `display_map_unresolved` with its values (the first such page's); a page that failed
+  otherwise keeps its code, as does a check, a value test or a region relative to a match or between
+  two templates that reads such a target (its evaluation error fails its page, as before). The
+  table below says what each reader answers. A box without the member that does not fit still
+  refuses the whole copy, byte for byte as before: every target of the pack answers that refusal,
+  which names no `target_id`, and a page recognition fails `contained_task_recognition_failed`. A
+  placed copy is kept per map and per kind of rule the map was built by (no rule, `by` `height`,
+  `width` or `factor`): a search hint without an anchor is placed otherwise under a rule by
+  `factor` (S3a) than under one by `height` or `width` that gives the same map, so the two never
+  share a copy. Under the identity and a pure scale nothing is placed and the member reads nothing.
+
+  | Reader | A target its scene's placed copy leaves unread |
+  |---|---|
+  | A run's page recognition: its entry, a page frame and its samples, a navigation locate, a shared interrupt check of the package's pages | as above: not read; an undetermined page ends the recognition `display_map_unresolved` with the target's values |
+  | A step plan's look for another page on the frame it would pin | as a page recognition; an undetermined page is `check_failed`, as an error of that evaluation |
+  | A step's guard | `contained_task_guard_evaluation_failed`, the refusal in its detail's `cause=` (unchanged) |
+  | An operation's `when` | `contained_task_recognition_failed`, the refusal in its detail's `cause=` (unchanged) |
+  | `expect_after` | unknown, never gone (unchanged) |
+  | A reading's `when_seen` | not seen: the reading goes on to read its text, each recorded (unchanged) |
+  | An online observation (one the Runtime serves the Lab) | as a page recognition; an undetermined page is that page's error and the observation `partial` |
+  | The Lab's offline reads | a read of the target `validation_failed`, its values dropped (unchanged); the offline page detection as a page recognition, an undetermined page failing it as any page's error |
+
 - **Scans** (Workflow #392 DA-2b-S, 0.12.124; the owner's ruling of 2026-12-03). A select step's
   scan and a `read_list` step's scan (one session) run on a translated frame through the gate as on
   the base. The session reads the scale frame, where recognition finds the anchors, reads the
@@ -624,9 +722,26 @@ frame and:
 
 | Instance | Insets |
 |---|---|
-| declares a model | the insets of the form whose `display` is the frame's logical display and whose `rotation` its recorded rotation, in the file that declares the model |
+| declares a model | the insets of the form whose `display` is the frame's logical display and whose `rotation` its recorded rotation, in the file that declares the model; for a frame whose source records no rotation, of the one form whose `display` is the frame's logical display, when the file has exactly one (Workflow #522 S5b) |
 | declares none, an emulator (no handset bound) | 0 on every side: an emulator needs no file |
 | declares none, a handset | none: `contained_task_geometry_unavailable` (`safe_area_unavailable`), section 8 |
+
+Workflow #522 S5 (0.12.170): the Lab's requests the Runtime serves under such a rule take the
+same insets, frame by frame: each frame the Runtime captures for one takes what this table gives
+it, by the logical display and the rotation its capture recorded (section 11).
+
+Workflow #522 S5b (0.12.170): a source that records no rotation (`not_provided_by_source`, an
+emulator's screenshot source) is matched by the display alone. When the model's file has exactly
+one form whose `display` is the frame's logical display, whatever that form's `rotation`, the frame
+takes its insets; when it has two or more (of other rotations, where a cutout lies on other sides)
+the Runtime never chooses between them, and with none the frame is refused as before (9.4). A
+source that records its rotation is matched by the display and the rotation as before, even where
+the file has one form of that display. Every handset's source records its rotation (or gives no
+frame), so only an emulator's frames are matched by the display alone. One function decides this
+for a run's frame, a Lab request's frame and the question the client forms ask on an emulator
+instance (section 11, "The rule in effect"), so they never disagree; asked without a rotation on a
+handset (the coordinator's ruling), whose display turned the other way shows the same size with
+its insets on other sides, the question is answered `rotation_unknown` as before.
 
 Workflow #479 IOS-RUN (0.12.116): an iOS handset is a handset here. Its frames record their
 geometry (source `acib_screenshot`), the display the picture itself and the rotation its shape says
@@ -667,10 +782,12 @@ A frame whose declared insets cannot be given ends its run before any input,
 | the directory or a file cannot be read, or a file breaks 9.1 | `safe_area_declaration_invalid` | `path` (the file, or the directory), `json_pointer` |
 | one model in two files | `safe_area_model_repeated` | `path` (the later file in name order), `other_path` (the earlier) |
 | no file declares the instance's model (a directory that does not exist declares none) | `safe_area_model_undeclared` | `config_key` (the setting the model was read from), `path` (the directory) |
-| the model's file covers no display size and rotation the frame shows (a source that records no rotation matches no form) | `safe_area_form_undeclared` | `path` (the file) |
+| the model's file covers no display size and rotation the frame shows (a source that records no rotation: until Workflow #522 S5b no form matched it; from 0.12.170 the file has not exactly one form of the frame's display size, 9.3) | `safe_area_form_undeclared` | `path` (the file) |
 
 A broken directory refuses every model until it is mended: a file that does not parse may declare
-any model.
+any model. Workflow #522 S5 (0.12.170): a frame the Runtime captures for a Lab request of such an
+instance is refused the same way, with the same values, and ends that request before any input
+(section 11).
 
 ## 10 The input side (DA-3)
 
@@ -774,7 +891,20 @@ with no interface revision, no new code and no record gaining a member.
   along each axis on its own (a corner may move one along each); a point outside its bound in the
   scale frame is `contained_task_input_out_of_bounds` and is not moved. Every refusal sends
   nothing. So no point inside its bound is refused for its rounding, whichever point of its box
-  was drawn (a declaration error must be the same on every run).
+  was drawn (a declaration error must be the same on every run). Workflow #522 S4a (0.12.170): a
+  caller may give an input's boxes and points their anchors, in the order of its points
+  (`DisplayMap::send_input_anchored`, `device_input_anchored`: the `i`-th for the `i`-th point's box,
+  or for the point itself where it was drawn in no box; a path drag's own box takes the first). A box
+  with an anchor is placed with it strictly (section 3: wholly inside the scale frame, else
+  `outside_frame`, nothing sent) and its points move with the anchor's zones; a point drawn in no box
+  with an anchor moves with the anchor's zones, bound by the frame; a brake's end follows its corner
+  as before. Workflow #522 S4c (`ledger` 17): the host, the task evidence and the Lab's declared
+  operation give each box the anchor its effect intent's sampling region carries (`display_anchor`,
+  read by `sampled_input_boxes`), which only an input that follows a target that declares its anchor
+  carries ("Found boxes"); the Lab's press of an element has no effect intent and takes the anchor
+  the package declares for the element's target instead (section 11); every other input leaves as
+  before, byte for byte. Workflow #522 S4d: so does an input whose click declares its own anchor
+  ("An operation's own anchor"), each of its regions carrying it.
   - *At most one device pixel* (on one axis, `s = num / den ≥ 1`, which every map has: a smaller
     factor is `scale_below_base`). A box `a ≤ v < b` whose device box `⌈a · s⌉ ≤ X < ⌊b · s⌋`
     holds a pixel sends its point `P = ⌊v · s + ½⌋`, and `⌊a · s + ½⌋ ≤ P ≤ ⌊(b − 1) · s + ½⌋`.
@@ -861,6 +991,55 @@ with no interface revision, no new code and no record gaining a member.
      centre, the earlier at a tie (`DisplayMap::base_point_in`): on 1334x750 the box found at
      (851, y, 7, h), centre 854, taps 853. Only a box no point of which is placed is
      `between_zones`.
+
+  Workflow #522 S4a (0.12.170): given the anchor the found box moves with, the box goes back to the
+  base box of its size the anchor's zones move onto it (`DisplayMap::base_input_box_anchored`), and
+  a `target_center` tap to the base point those zones place at the centre of the placed box
+  (`base_point_in_anchored`): one zone per axis, so nothing lies between stretches, nothing is cut
+  and nothing is `between_zones`; under every map but a translation each is itself. On 2400×1080 by
+  the factor 1734 with the anchors on the safe area (section 3) the box found at
+  (450, 100, 20, 20), its centre 460 between the start's stretch (centres below 443 2/3) and the
+  middle's (from 478 2/3), is `between_zones` without an anchor and goes back to (398, 100, 20, 20)
+  under `top`, its tap to (408, 110). Given no anchor both answer as `base_input_box` and
+  `base_point_in`, byte for byte.
+
+  Workflow #522 S4c (`ledger` 17): a click that follows a recognition target that declares its
+  anchor (`display_anchor`: a `target`, `target_center` or `offset` click and a `rect_move` on its
+  match or located text, and in the Lab an element that presses the target's centre, its own
+  `click` or an offset from it) takes that anchor on a translation. The box goes back to the base in
+  the anchor's zones alone (`base_input_box_anchored`, never `between_zones`, never cut) and must lie
+  wholly inside the scale frame where the anchor places it again, else `display_map_unresolved`
+  (`outside_frame`) at `display_input_map`, naming the target (`target_id`, fix round 1), with
+  nothing drawn, recorded or sent and no later step run. Each sampling
+  region of the effect intent records the anchor (`display_anchor`), and the input leaves placed
+  with it, so the point lands where the box was found and the task evidence pairs it. A
+  `target_center` tap is the base box's centre, drawn as the one-pixel box there so that its region
+  carries the anchor. The Lab places a target's own `click` in its projection with the anchor too,
+  strictly; one that does not fit leaves its element alone not actionable (section 11). Every
+  other click, and every click under the identity and a pure scale, as before, byte for byte.
+- **An operation's own anchor** (Workflow #522 S4d, `package` 51; [resource-declarations.md](resource-declarations.md),
+  "A box's display anchor"). Until this slice an operation's own boxes and points (a `rect`, a
+  `point`, a long press's box or point, a drag's two ends, a vertical-brake drag's press and corner)
+  moved with the zones of their own centres, and a target's `click` with the target's anchor. A
+  click may now name the one anchor all of them move with (`display_anchor` in the click), and a
+  recognition target the anchor of its `click` (`click_display_anchor`, beside it; without it the
+  target's). On a translation each such base box must lie wholly inside the scale frame where the
+  anchor places it, else `display_map_unresolved` (`outside_frame`) at `display_input_map`, naming
+  the operation (`pack_operation_id`), with nothing drawn, recorded or sent and no later step run;
+  every sampling region of the effect intent records the anchor (`display_anchor`, `ledger` 17's
+  member) and the host sends each point in the anchor's zones, so the task evidence and the Lab's
+  declared operation read the same anchor and pair it. The inputs that recorded no sampling region
+  are drawn, only when their click names an anchor, as S4c draws an anchored `target_center` tap: a
+  `point` and a long press without a box as the one-pixel box at their point, whose region carries
+  the anchor; a seedless draw records no evidence and sends it by its own zone. A path drag takes
+  none: its effect intent may carry no sampling region (`invalid_input_sampling_action`), so no
+  record could carry its anchor, and admission refuses the member there. A click that follows a
+  found box keeps S4c's rule and takes none of its own. On 2400×1080 by the factor 1734 with the
+  anchors on the safe area (section 3) a `rect` click's point at x 1254 under `top` lands at the
+  device column 2265, one at x 512 under `right` at 1039, one at x 100 under `left` at 203, and
+  one at y 200 under `center` at the device row 262. Every click that names none, and every click
+  under the identity, a pure scale and a display within a pixel of the base's shape, as before,
+  byte for byte.
 - **Kinds.** A tap and a long press map their point; a swipe its press and its end; a drag with a
   pause and a brake its press and end, and its brake's cross `round_half_up(|d| · s)` with its
   sign from its end as sent (DA-NEAREST: the brake's end is bound by the frame, "Points"); a path
@@ -870,7 +1049,8 @@ with no interface revision, no new code and no record gaining a member.
 - **Records.** The task's effect intent keeps what the package asked for, in base pixels: the
   input, its sampling regions (the base boxes) and the device frame's size (`frame_extent`). The
   input intent records what is sent, in device pixels: the input of its provenance and its
-  execution plan. No record gains a member; a reader that needs the scale finds it in the run's
+  execution plan. No record gains a member (but, from Workflow #522 S4c, `ledger` 17, a sampling
+  region's `display_anchor`, "Found boxes"); a reader that needs the scale finds it in the run's
   `task.geometry_observed` record (`display_map`, section 8). The Lab's `run evidence` reads them
   so: a step's `action` (its `point` and its `rect`) is the effect intent's, in base pixels, and a
   recognised target's `box` is the recognition record's, in device-frame pixels (section 8,
@@ -978,10 +1158,27 @@ translation", below).
   the source a run's frames take theirs from (fix round 1; section 9.3): an instance that is not a
   handset and declares no device model takes 0, as a run's frames do; a handset that declares none
   takes none, as a run's frames do, and the request ends `display_map_unresolved`
-  (`safe_area_unavailable`) at `display_map_build`; an instance that declares a model ends the same
-  way, since its declaration gives insets by the display's size and rotation and a frame read back
-  from its picture records no rotation, so no form of it matches (section 9.4). An instance whose
-  game declares no layout and which declares no rule is answered as before, byte for byte.
+  (`safe_area_unavailable`) at `display_map_build`. An instance that declares a model ended the
+  same way until Workflow #522 S5, since its declaration gives insets by the display's size and
+  rotation and a frame read back from its picture records neither. From 0.12.170 each frame the
+  Runtime captures for such a request keeps the geometry its capture recorded, and takes the
+  insets the model's declaration gives that frame's logical display at its rotation (Workflow
+  #522 S5b: from a source that records no rotation, the one form of that display), by the
+  function and the model in effect a run's frame takes them by (section 9.3), so a frame of the
+  Lab and a frame of a run take the same insets: an observation's frame, an operation's before
+  and after frames and each arrival sample, and each frame of a declared operation (the kernel's
+  frame gate reads it with them and its input leaves under them). An observation's transaction
+  (its earlier frames, and the frames of a candidate layout's series) is read with the insets of
+  the observation's own frame. Where the declarations refuse the frame (section 9.4) the request
+  ends with the run's refusal, `display_map_unresolved` with its `safe_area_*` word at
+  `display_map_build`, the frame's size and its path or setting, before any input: an observation,
+  and an element's or a coordinate operation's at the observation (`before_projection`,
+  `after_projection`), a declared operation's at the frame (`before_frame`, `after_frame`). A frame
+  whose producer recorded no geometry, or whose size is not its logical display's (a cropped or a
+  turned frame, which a frame read back from its picture cannot show as its display), takes none
+  and ends `safe_area_unavailable` as before. An instance whose game declares no layout and which
+  declares no rule is answered as before, byte for byte, and so is every instance that declares no
+  model or whose rule measures nothing on the safe area.
 - **On a translation** (Workflow #392 DA-2b-C1). Where the rule maps the frame by a translation,
   the Lab speaks the scale frame, `Wc × Hc`; under the identity and a pure scale it speaks as the
   rest of this section says. Evaluation is on the scale frame, every region of the recognition
@@ -990,16 +1187,30 @@ translation", below).
   and the base is still refused), and every rectangle and point of the projection is a scale-frame
   pixel: a template's match as it was found; a declared box (a non-template target's `click`, a
   navigation edge's, page operation's or control point's own box) moved whole with the zone of its
-  centre, its size kept and its point with it, as an input box is placed (section 3). No projection
-  mixes the two spaces. Its RGB8 hash is the scale frame's. On 1560×720 by height the scale frame
-  is the device frame (`s` = 1); on 1334×750 it is 1281×720, not 1280×720.
+  centre, its size kept and its point with it, as an input box is placed (section 3). Workflow #522
+  S4c: a target's `click` whose target declares its anchor (`display_anchor`) is moved whole with
+  that anchor instead, placed strictly as an input box with one is; fix round 1: one that does not
+  lie wholly inside the scale frame leaves that element alone not actionable (`blocked_reason`
+  `invalid_frame_geometry`, no `input`), the page and every other element as they are, since a run
+  never presses that box. No projection mixes the two spaces. Its RGB8 hash is the scale frame's.
+  On 1560×720 by height the scale frame is the device frame (`s` = 1); on 1334×750 it is 1281×720,
+  not 1280×720.
   `ContainedPageObservation::validate` takes such a frame (it is the device frame or of its shape),
   so no interface revision moves. An element's press: its rectangle and point go back to the base
   as a run brings back the box a click follows (section 10, "Found boxes": the base box placed
   there, `base_input_box`, its longest part with one when the whole has none, and the tap at the
   centre of the box it is placed at, `base_point_in`; a box wholly between two zones' stretches is
   `display_map_unresolved` (`between_zones`) at `display_input_map` with nothing sent), then leave
-  through the run's exit under the same map, drawn in those base boxes. A declared operation's
+  through the run's exit under the same map, drawn in those base boxes. Workflow #522 S4c: an
+  element whose entry names a recognition target that declares its anchor (read from the package's
+  declaration of that target) goes back in that anchor's zones alone, never `between_zones`, its tap
+  the base box's centre, and leaves placed with the anchor. Workflow #522 S4d: a declared box whose
+  own click names its anchor (a navigation edge's, page operation's or control point's
+  `display_anchor`), and a target's `click` that names its own (`click_display_anchor`), are placed
+  with that anchor strictly; one that does not lie wholly inside the scale frame leaves its element
+  alone not actionable (`blocked_reason` `invalid_frame_geometry`, no `input`), the page and every
+  other element as they are; its press goes back and leaves in that anchor's zones. A declared
+  operation's
   input is the kernel's, in the base, and leaves under the same map. The map a request reads under
   and the map its input leaves under come from the one rule. A coordinate selection (`--tap`,
   `--swipe`, a recorded click) is refused before anything is sent, `display_map_unresolved`
@@ -1021,7 +1232,7 @@ translation", below).
   `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels.
   Workflow #392 DA-2b-C1b (0.12.126; the coordinator's ruling): a client form reads its instance's
   own rule in effect from the Runtime's facts (`instance.<id>.display_layout.*` in
-  `config.parameters.instance`, by the configuration's own reading, from the `Status` and
+  `config.parameters.instance.<instance id>`, by the configuration's own reading, from the `Status` and
   `RuntimeFactSnapshot` it reads the template allowance from) and judges every frame set under it
   by the frame gate (`lab_display_map_under`, with no insets) before anything is decided. Under the
   identity and a pure scale it evaluates as before, byte for byte. Where the rule maps the frame by
@@ -1149,17 +1360,29 @@ translation", below).
   Runtime takes the insets the declaration gives such a frame, as a run's frame takes them (section
   9), and answers as the gate judges that frame, or the declaration's refusal; unstated (or
   `not_provided_by_source`), a rule on the safe area there is answered `rotation_unknown`, which
-  does not say a run would be refused, while `observe --capture`, whose frame records no rotation,
-  is still refused `safe_area_unavailable`. Workflow #392 (0.12.139; the coordinator's rulings of
-  12-05, items 5 and 6, and of 12-06): the three client forms (`do --capture --dry-run`, `ensure
-  --capture`, `wait --capture`) ask it of a Runtime whose manifest declares `runtime-client` 22 or
+  does not say a run would be refused. Workflow #522 S5b (0.12.170): unstated, on an emulator
+  instance (one bound to no handset) the Runtime takes what a frame from a source that records no
+  rotation takes (section 9.3), the model's one form whose `display` is the frame's size when its
+  file has exactly one, and answers as the gate judges the frame under its insets; with two or
+  more forms of that size, with none, where the declaration refuses the model, and on a handset
+  (the coordinator's ruling: its display turns both ways), the answer is `rotation_unknown` as
+  before. `observe --capture`, refused `safe_area_unavailable` there
+  until Workflow #522 S5, takes from 0.12.170 the insets of the frame the Runtime captures for it,
+  as a run's frame does ("The one implementation", above). Workflow #392 (0.12.139; the
+  coordinator's rulings of 12-05, items 5 and 6, and of 12-06): the three client forms (`do
+  --capture --dry-run`, `ensure --capture`, `wait --capture`) ask it of a Runtime whose manifest
+  declares `runtime-client` 22 or
   later, for each frame set they capture, naming the instance, the game their package's control
   names, the frame's size and the package's base, and no rotation (the Runtime capture they read
   records none). They judge by the answer: under the identity and a pure scale they evaluate on the
   Lab's side as before; a translation is refused `display_map_unresolved`
   (`translation_unsupported`) at `display_map_build` with both sizes; a refusal is refused with the
   answer's outcome itself, its code and values unchanged (so an instance that declares a device
-  model under a rule on the safe area is refused `rotation_unknown`); nothing is decided or sent on
+  model under a rule on the safe area is refused `rotation_unknown`; from Workflow #522 S5b, 0.12.170,
+  on a handset, or on an emulator instance whose declaration has not exactly one form of the
+  frame's size, and an emulator instance whose model has one such form is judged under that form's
+  insets, as the Runtime's own requests take them on a source that records no rotation); nothing is
+  decided or sent on
   a refused set. A game root's own layout thus decides for them as for the forms the Runtime
   evaluates. The manifest is the Runtime manifest of the installation actinglab runs from
   (`runtime\BUILD-MANIFEST.json` of its root, of the selected slot's program root when the root has

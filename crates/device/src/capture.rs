@@ -40,12 +40,13 @@ use std::time::{Duration, Instant, SystemTime};
 // Workflow #479 F-3a: an iOS handset's frame, one `acib screenshot` child per frame.
 mod acib;
 // Workflow #437 InputBridge S0: the closed command set, the runner and the readers of an Android
-// handset's InputBridge module. No backend calls them yet, so the allowance below is this module's
-// alone; the slice that wires it into the touch backend (S1) takes the allowance away.
-#[allow(dead_code)]
-mod inputbridge;
+// handset's InputBridge module. Workflow #515 ACIPB-WIRE: wired into the touch and capture
+// backends `acipb`, its allowance for unused code taken away; public, so the Runtime's registry
+// and its tests reach its source and its launcher.
+pub mod inputbridge;
 mod nemu_input;
-// #402 RD-3: the scrcpy continuous-stream backend for real devices.
+// #402 RD-3: the scrcpy continuous-stream backend, an explicit choice on a handset or (#402
+// SCRCPY-EMU) an emulator.
 mod scrcpy;
 pub use acib::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS,
@@ -58,6 +59,14 @@ pub use acib::{
     acib_screen_geometry, acib_touch_deadline_ms, acib_touch_wait_ms, control_acib_application,
     observe_acib_application_front, observe_acib_front, open_acib_screen_capture, open_acib_touch,
 };
+pub use inputbridge::InputBridgeSource;
+pub use inputbridge::acipb::{
+    AcipbApplication, AcipbCaptureBackend, AcipbInputBackend, AcipbTouchOpened,
+    acipb_capture_backend, acipb_frame_geometry, acipb_gesture_refusal, open_acipb_touch,
+};
+// Workflow #515 ACIPB-WIRE fix round 1: the gesture the host's admission judges with
+// `acipb_gesture_refusal`.
+pub use inputbridge::gesture::InputBridgeGesture;
 pub use nemu_input::{
     InputCheckPhase, InputCheckStop, InputExecutionContext, InputOperationCheck, NemuAppIndex,
     NemuApplicationTarget, NemuFrameGeometry, NemuInputConfig, NemuInputSupport, NemuIpcSession,
@@ -179,8 +188,13 @@ pub enum CaptureBackendChoice {
     DroidcastRaw,
     NemuIpc,
     /// #402 RD-3: the scrcpy continuous stream. Only an explicit choice selects it (the
-    /// automatic orders never include it) and only on a real device ([`Self::allowed_on`]).
+    /// automatic orders never include it), on a handset or, since #402 SCRCPY-EMU, an emulator
+    /// ([`Self::allowed_on`]).
     Scrcpy,
+    /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): an Android
+    /// handset's InputBridge module, one single-frame command per frame, an explicit choice of a
+    /// handset only ([`Self::allowed_on`]).
+    Acipb,
 }
 
 impl CaptureBackendChoice {
@@ -192,8 +206,9 @@ impl CaptureBackendChoice {
             "droidcast_raw" | "droidcast" => Ok(Self::DroidcastRaw),
             "nemu_ipc" | "nemu" => Ok(Self::NemuIpc),
             "scrcpy" => Ok(Self::Scrcpy),
+            "acipb" => Ok(Self::Acipb),
             other => Err(DeviceError::fatal(format!(
-                "unknown capture backend '{other}', expected auto, auto-fastest, adb, droidcast_raw, nemu_ipc, or scrcpy"
+                "unknown capture backend '{other}', expected auto, auto-fastest, adb, droidcast_raw, nemu_ipc, scrcpy, or acipb"
             ))),
         }
     }
@@ -206,18 +221,20 @@ impl CaptureBackendChoice {
             Self::DroidcastRaw => "droidcast_raw",
             Self::NemuIpc => "nemu_ipc",
             Self::Scrcpy => "scrcpy",
+            Self::Acipb => "acipb",
         }
     }
 
-    /// #398 R1 §5.1 (RD-3i): scrcpy is a third-party component for real devices only. R1 §3.1
-    /// (RD-1b): a handset has no Nemu IPC, and DroidCast is a third-party component no handset
-    /// may select; screencap and scrcpy remain. The automatic choices are refused elsewhere
-    /// (every instance names its backend).
+    /// #398 R1 §3.1 (RD-1b): a handset has no Nemu IPC, and DroidCast is a third-party component
+    /// no handset may select; screencap and scrcpy remain. #402 SCRCPY-EMU: an emulator has every
+    /// capture backend, scrcpy too (R1 §5.1, RD-3i, kept scrcpy to real devices until then), so
+    /// that scrcpy can be tried on an emulator first. The automatic choices are refused elsewhere
+    /// (every instance names its backend). Workflow #515 ACIPB-WIRE: an emulator has no ACIPB.
     pub fn allowed_on(self, kind: DeviceKind) -> bool {
         !matches!(
             (self, kind),
-            (Self::Scrcpy, DeviceKind::Emulator)
-                | (Self::DroidcastRaw | Self::NemuIpc, DeviceKind::Handset)
+            (Self::DroidcastRaw | Self::NemuIpc, DeviceKind::Handset)
+                | (Self::Acipb, DeviceKind::Emulator)
         )
     }
 }
@@ -806,6 +823,20 @@ pub fn create_capture_backend_with_memory(
                 config.requested,
                 CaptureBackendName::Scrcpy,
                 Box::new(backend),
+                memory,
+            )
+        }
+        // Workflow #515 ACIPB-WIRE: one single-frame command per frame; the open's first frame
+        // (its prime, `capture_check`) is the capture's handshake.
+        CaptureBackendChoice::Acipb => {
+            let serial = config.target.serial.clone().unwrap_or_else(|| {
+                crate::DeviceSerial::new(config.target.adb_arg(), config.target.label())
+            });
+            let source = InputBridgeSource::new(config.adb_config.adb_path.clone(), serial);
+            selected_explicit_primed(
+                config.requested,
+                CaptureBackendName::Acipb,
+                Box::new(acipb_capture_backend(source)),
                 memory,
             )
         }
@@ -1405,6 +1436,11 @@ fn build_capture_backend(
         // Workflow #479 F-3a: an iOS handset's capture, which no configuration selects.
         CaptureBackendName::AcibScreenCapture => Err(DeviceError::fatal(
             "acib screen capture is never probed automatically; it opens only for an iOS handset",
+        )),
+        // Workflow #515 ACIPB-WIRE: no automatic order lists ACIPB; only an explicit choice opens
+        // it.
+        CaptureBackendName::Acipb => Err(DeviceError::fatal(
+            "ACIPB capture is never probed automatically; it opens only as an explicit choice",
         )),
     }
 }

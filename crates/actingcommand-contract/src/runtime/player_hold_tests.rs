@@ -194,6 +194,7 @@ fn pause(revision: u64) -> InstancePauseState {
         stage: InstancePauseStage::Released,
         pause_mode: None,
         in_the_way: Vec::new(),
+        expires_at_unix_ms: None,
     }
 }
 

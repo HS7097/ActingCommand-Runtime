@@ -21,9 +21,15 @@
 //! ([`failed_pause`]). The end of the recording resumes only the pause that shows its reason,
 //! found by that reason as the rescue module's `release_own` finds its own
 //! ([`release_recording_hold`]), and each `--record` press or application operation reads whether
-//! the instance is held ([`instance_scheduling_paused`]).
+//! the instance is held ([`instance_scheduling_paused`]). PAUSE-EXPIRY fix round 1: `record start`
+//! reads the shown pause whole ([`instance_pause_shown`]) and borrows it only when it has no
+//! deadline; one with a deadline ends the start ([`held_until_deadline`]), nothing held. #517
+//! TAKEOVER: an agent's takeover (`crate::takeover`) takes and releases its holds through the same
+//! two functions, its pause with a deadline ([`pause_tool_hold`]); fix round 1: released only
+//! where both its reason and its deadline are its own ([`release_hold_where`]).
 
 use crate::codes::ActingctlCode;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     EventId, FactObservation, FactRecord, FactScope, InstancePauseStage, InstancePauseState,
@@ -159,6 +165,31 @@ pub fn instance_pause_reason(
     Ok(instance_pause(&status, alias).map(|pause| pause.pause_reason.clone()))
 }
 
+/// PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"):
+/// `record start`'s status read on `client`: the pause the instance `alias` shows, or none; a
+/// status the Runtime refuses, or does not answer, is the error. Its deadline
+/// (`expires_at_unix_ms`) tells a pause the recording may borrow (none) from one it may not
+/// ([`held_until_deadline`]).
+pub fn instance_pause_shown(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<Option<InstancePauseState>, RuntimeClientError> {
+    let status = client.status()?;
+    Ok(instance_pause(&status, alias).cloned())
+}
+
+/// PAUSE-EXPIRY fix round 1 (the coordinator's ruling: no tool borrows a pause that ends by
+/// itself, which would end in the middle of its work): the failure of a tool's hold that finds the
+/// instance it would hold or borrow paused with a deadline, `deadline` that pause's and `reason`
+/// its reason: `scheduling_pause_held_until_deadline`, the code the Runtime denies a tool's pause
+/// of that instance with, its values `pause_reason` and `due_at_unix_ms`. The hold ends its step
+/// with it before it pauses anything.
+pub fn held_until_deadline(reason: &SchedulingPauseReason, deadline: u64) -> Outcome {
+    Outcome::new(SharedCode::SchedulingPauseHeldUntilDeadline)
+        .pause_reason(reason.as_str())
+        .due_at_unix_ms(deadline)
+}
+
 /// #463 S1-7: `record start`'s pause of the instance `alias` on `client` for the recording's own
 /// reason `hold`, with the `pause` row's drain ([`LAB_PAUSE_DRAIN_TIMEOUT_MS`]): the answer waits
 /// for a run in flight to end (the client waits for the receipt the drain, the pause's checkpoint
@@ -174,12 +205,31 @@ pub fn pause_for_recording(
     alias: &str,
     hold: SchedulingPauseReason,
 ) -> Result<SchedulingPauseAnswer, RuntimeClientError> {
-    client.pause_scheduling_as(
-        pause_scope(Some(alias.to_owned())),
-        hold,
-        LAB_PAUSE_DRAIN_TIMEOUT_MS,
-        SchedulingPauseMode::QuietOrLift,
-    )
+    pause_tool_hold(client, alias, hold, None)
+}
+
+/// #517 TAKEOVER: a tool's hold of the instance `alias` on `client` for the tool's own reason
+/// `hold`, as [`pause_for_recording`] pauses it (the `pause` row's drain, `quiet_or_lift`, the same
+/// receipt wait), and with `expires_at_unix_ms` a deadline of the Runtime's clock at which the
+/// Runtime lifts it by itself (PAUSE-EXPIRY, `runtime-client` 28: the client's one call that writes
+/// the member). Without a deadline the request is the recording's, byte for byte.
+pub fn pause_tool_hold(
+    client: &RuntimeClient,
+    alias: &str,
+    hold: SchedulingPauseReason,
+    expires_at_unix_ms: Option<u64>,
+) -> Result<SchedulingPauseAnswer, RuntimeClientError> {
+    match expires_at_unix_ms {
+        None => client.pause_scheduling_as(
+            pause_scope(Some(alias.to_owned())),
+            hold,
+            LAB_PAUSE_DRAIN_TIMEOUT_MS,
+            SchedulingPauseMode::QuietOrLift,
+        ),
+        Some(deadline) => {
+            client.pause_scheduling_expiring_as(alias, hold, LAB_PAUSE_DRAIN_TIMEOUT_MS, deadline)
+        }
+    }
 }
 
 /// #480 PG-2c fix round 1 (item 9): whether a tool's hold's pause, answered Completed, did not get
@@ -269,12 +319,28 @@ pub fn release_recording_hold(
     alias: &str,
     hold: &SchedulingPauseReason,
 ) -> Result<RecordingHoldReleased, RuntimeClientError> {
+    release_hold_where(client, alias, |pause| pause.pause_reason == *hold)
+}
+
+/// #517 TAKEOVER fix round 1: [`release_recording_hold`] of a hold that `own` tells from every
+/// other pause (a takeover's: its own reason and its own deadline): one status read; only the
+/// instance's pause that `own` takes for the caller's is resumed, by the pause it shows now; any
+/// other pause, or none, is left as it is, its reason answered. A status or resume the Runtime
+/// refuses, or does not answer, is the error: the hold stays.
+pub fn release_hold_where(
+    client: &RuntimeClient,
+    alias: &str,
+    own: impl Fn(&InstancePauseState) -> bool,
+) -> Result<RecordingHoldReleased, RuntimeClientError> {
     let status = client.status()?;
     let shown = instance_pause(&status, alias);
-    let Some(pause) = shown.filter(|pause| pause.pause_reason == *hold) else {
-        return Ok(RecordingHoldReleased::Gone(
-            shown.map(|pause| pause.pause_reason.clone()),
-        ));
+    let pause = match shown {
+        Some(pause) if own(pause) => pause,
+        _ => {
+            return Ok(RecordingHoldReleased::Gone(
+                shown.map(|pause| pause.pause_reason.clone()),
+            ));
+        }
     };
     let expected = SchedulingPauseExpectation {
         owner_epoch: status.owner_epoch(),

@@ -25,9 +25,14 @@ An instance entry of the actingd configuration takes an optional member `device`
 - A handset names no `serial`, `host`, `port` or `connect` (its target is the bound serial, and
   USB has no `adb connect`), no discovery key (`instance_index`, `instance_name`) and no
   `nemu_app_index`.
-- A handset selects only the backends a handset has: input `adb_shell_input`, `maatouch` or
-  `minitouch`; capture `adb` or `scrcpy`. Nemu IPC does not exist on a phone, and DroidCast is a
-  third-party component no handset may select. `scrcpy` is selectable on a handset only (#402).
+- A handset selects only the backends a handset has: input `adb_shell_input`, `maatouch`,
+  `minitouch` or `acipb`; capture `adb`, `scrcpy` or `acipb`. Nemu IPC does not exist on a phone,
+  and DroidCast is a third-party component no handset may select. `scrcpy` is an explicit choice
+  only; an emulator may select it too since 0.12.170 (#402 SCRCPY-EMU, `actingd-config` 52),
+  beside a touch backend other than `nemu_ipc` (Nemu touch pairs only with Nemu capture).
+- Workflow #515 ACIPB-WIRE (`actingd-config` revision 55): `acipb` (touch and capture) is an
+  Android handset's alone, an explicit choice only, with no pairing rule between the two; an
+  emulator that names it for either is `backend_kind_unsupported` ("The ACIPB backends", below).
 - A handset's alias is at most 248 bytes, so its label `handset:<alias>` fits the 256 bytes of a
   `name` value (coordinator ruling 2026-10-13).
 - A fixture entry names no `device` (`fixture_device_fields_forbidden`).
@@ -36,13 +41,54 @@ An instance entry of the actingd configuration takes an optional member `device`
   only, `android` (also what an absent `system` means) or `ios` ("An iOS handset", below); an iOS
   handset names no touch or capture backend and no member only a device reached through adb has
   (`adb_path`, `command_timeout_ms`, a touch tool's member).
+- Workflow #515 T3 (`actingd-config` revision 54): `android_user_id` and `launch_component` are an
+  Android handset's members only ("The application commands of an Android handset", below); an
+  emulator and an iOS handset name neither.
 
 A declaration that breaks one of these rules is refused at stage `assemble`, by check-config and
 by a start alike, with `device_config_invalid` and the value `device_config_problem`
 (`kind_unknown`, `transport_unsupported`, `endpoint_with_handset`, `serial_in_config`,
 `discovery_key_with_handset`, `backend_kind_unsupported`, `alias_too_long`; since 0.12.74
-`system_unsupported`, `adb_member_with_ios`). check-config prints `{alias,
-device_config_problem}` as `error.detail`.
+`system_unsupported`, `adb_member_with_ios`; since Workflow #515 T3 `android_handset_member`).
+check-config prints `{alias, device_config_problem}` as `error.detail`.
+
+## The application commands of an Android handset (Workflow #515 T3)
+
+One package may be installed on one phone under several Android users (the owner's `0`, a clone's,
+for example `999`); each installation is an application of its own. An Android handset's entry
+names which with two optional members: `android_user_id` (an integer, the user the package is
+installed for; absent, `0`) and `launch_component` (`<package>/<activity>`, the package the entry's
+`application_id`, every character of both a letter, a digit, `.` or `_`; any other form is
+`instance_config_invalid`, a `$` too, since the phone's shell would expand it, so a nested class
+such as `.Outer$Inner` cannot be named). Neither is a key of the key table
+or a manifest row; both are read once at assembly.
+
+- **Launch.** The launcher activity is `launch_component` when the entry names one; otherwise one
+  read-only `cmd package resolve-activity --brief --user <user> -a android.intent.action.MAIN -c
+  android.intent.category.LAUNCHER <package>`, whose last line must be `<package>/<activity>` of the
+  package in the same form (`No activity found`, a chooser, another package's activity or an
+  activity with a `$`: the launch fails with
+  `application_backend_operation_failed`, device stage `adb_launch_activity_resolve`, and nothing is
+  started). Then one `am start --user <user> -a android.intent.action.MAIN -c
+  android.intent.category.LAUNCHER -f 0x10200000 -n <component>`: the launcher's own intent (action,
+  category, `FLAG_ACTIVITY_NEW_TASK` and `FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`), so an application
+  already running is brought to the front with its task and not started again. `am start` reports
+  some failures with exit status 0, so an `Error:` line on its output fails the launch too (device
+  stage `adb_launch_activity_start`); the `Warning:` of a task brought to the front is a success.
+- **Stop.** `am force-stop --user <user> <package>`: the package under that user only (without
+  `--user` Android stops it under every user).
+- **Foreground.** The user of the resumed activity (the `u<user>` of its record) is read with its
+  package, and the instance's application is in front only when both are its own: the same package
+  under another user is not, for the foreground gate, an external step's gate and the switch before
+  a run alike.
+- **An emulator** keeps its commands byte for byte (`monkey -p <package> -c
+  android.intent.category.LAUNCHER 1`, `am force-stop <package>`) and compares the package alone.
+- **Not carried by the user.** The device-state check's "another application in front" (`in_use`,
+  [runtime-config.md](runtime-config.md), "The `device_state` section") compares packages only, so the
+  instance's own package under a user no instance has counts as no other application there (the
+  foreground gate still refuses an input then); an external runner is handed the adb and the
+  device's address only, and starts what it starts by its own means; the input bridge's `bind` names
+  a package and no user.
 
 The manifest reports the kind of an instance that names `device` as the parameter
 `instance.<instance id>.device_kind` (section `instance`, not settable, read at assembly); an
@@ -55,8 +101,9 @@ device instance's backends as `instance.<instance id>.touch_backend` and
 `instance.<instance id>.capture_backend` (section `instance`, by the device layer's own names,
 settable since #402 HS-2: a change switches the device, [runtime-config.md](runtime-config.md),
 "Switching an instance's backends"); a fixture has neither. Which backends each kind has is the
-rule above (an emulator: every touch backend, every capture backend but `scrcpy`; a handset: no
-`nemu_ipc`, no `droidcast_raw`), and Nemu touch works only beside Nemu capture. actingd applies it
+rule above (an emulator: every touch backend and every capture backend but `acipb`, `scrcpy` since
+0.12.170; a handset: no `nemu_ipc`, no `droidcast_raw`), and Nemu touch works only beside Nemu
+capture. actingd applies it
 to the file (`device_config_invalid` with `backend_kind_unsupported`;
 `nemu_input_requires_paired_capture`); the configuration's whole-instance check applies the same
 rule, which the host fills in from the device layer, to the values in effect, and so to an
@@ -156,6 +203,86 @@ application runs is not an open's condition.
 
 No record, key, code or word is added; the switch's refusal no longer names `display_missing` or
 `application_not_running`, and a switch to Nemu touch no longer needs the application running.
+
+## The ACIPB backends (Workflow #515 ACIPB-WIRE)
+
+`acipb` (display name "ACIPB") is an Android handset's touch and capture through its InputBridge
+module, in the simplest form that works: one session per gesture and one single-frame command per
+frame. Whether a phone runs it is its handshake's alone: nothing reads the phone's model, kernel or
+properties, and no list of phones is kept. A session kept for a lease, a kept stream of frames and
+keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
+
+- **Selection.** `touch_backend: "acipb"` and `capture_backend: "acipb"` (`actingd-config` 55), each
+  an explicit choice of a bound Android handset alone, either beside any other backend a handset
+  has. An emulator naming it is `device_config_invalid` `backend_kind_unsupported` (by check-config
+  and a start; an instruction `config_value_invalid` `backend_kind_unsupported`); an iOS handset
+  names no backend. The Lab's capability table lists each with `device_kinds: ["handset"]` and the
+  status `unverified`; `instance add --handset android` takes them.
+- **The touch's open is its handshake.** First the self-check: the policy's, the controlled root's
+  and the touch channel's status. It holds the phone back only for a quarantine it says in so many
+  words (`policy_quarantined`, `kernel_quarantined`, `broker_quarantined`); everything else it
+  noted goes into the open's report as closed words (`self_check <word>`). Then one session: its
+  hello (it must list protocol version 2), the handshake's `ping`, the session's `capabilities` and
+  its close. Done, the open passes and its report ([backend-open-observation.md](backend-open-observation.md),
+  "ACIPB") records the screen the capabilities answered; the protocol is no warning (an open that
+  passed spoke version 2), so an open whose self-check noted nothing is an info record. The Runtime
+  keeps the hello's `idle_timeout_ms` for the admission of the inputs that follow. Another writer
+  holding the phone's one writer seat is `device_in_use` (`acipb_problem` `writer_busy`, with
+  `device_label`): refused, not waited for, not taken, not asked again, and never a code that climbs
+  the ladder (the preparation's self-check fails with that code too, and the instance is unavailable
+  by its self-check with it, after a run's open as after a preparation's; the `device.self_check`
+  record's own `failure_code` stays `input_backend_open_failed`, its list having no other). A hello
+  that says input is not available is `device_asleep` (`input_unavailable`), likewise: nothing is
+  sent and nothing wakes the phone. Every other handshake not done (no hello, a first line that is no
+  hello, no version 2, a session that ended before its hello, a handshake refused) is
+  `input_backend_open_failed` with its one closed cause.
+- **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session that
+  binds the instance's `application_id` and checks, before anything is pressed, that the package
+  and the Android user bound are the instance's (`android_user_id`, `0` when absent;
+  `application_not_foreground` with `bound_other_package` or `bound_other_user`, or with
+  `not_in_front` when the application does not own the focus), that the bound screen's width and
+  height are the frame's the input rests on and, when that frame's producer read one (an ACIPB
+  frame's header), its rotation too (`capture_frame_stale` with `frame_stale`). The device layer
+  asks again only within the input's own time limit; a binding lost at the press is
+  `capture_frame_stale` (`layout_changed`) or `application_not_foreground` (`not_in_front`), and the
+  run ends there (a scheduled rerun starts over on a new frame). An outcome not known
+  (`outcome_unknown`, `still_pressed`, an answer that did not come or could not be read) is
+  `input_backend_operation_failed` and is never asked again. Workflow #515 NAMED-TAP: a tap that
+  names the package of the window it is for ([application-lifecycle.md](application-lifecycle.md),
+  "A named tap") binds that package for that tap alone, checks the package bound but not its user,
+  and checks the screen's size and rotation as above; the next gesture binds the instance's
+  application again.
+- **The admission** (fix round 1). An input this touch does not perform is denied before its intent,
+  nothing sent and no input record written, on a code of no ladder class: a coordinate input that
+  rests on no frame the Runtime committed is `input_acipb_frame_required` (`frame_missing`); a point
+  outside that frame (`point_outside`), a plan whose longest gap between two frames is not under the
+  `idle_timeout_ms` of the touch's last open less one second (`plan_unusable`; no ping keeps a
+  session alive, so a press held 9 s or longer against the usual 10 s ends every run with it),
+  another key (`key_unsupported`) and a text (`text_unsupported`) are `input_acipb_unsupported`. The
+  session keeps its own checks as a second line: one it meets after the admission (the touch not
+  opened yet when the input was admitted) is refused before anything is pressed, on the same code,
+  denied, its record saying its effect not performed.
+- **Keys and text.** The back key alone, as the system's `input keyevent KEYCODE_BACK` through
+  adb's shell (the `adb_shell_input` way), not yet verified on a phone whose touch is ACIPB; every
+  other key and every text are refused before anything is sent (`input_acipb_unsupported`, above).
+  The reset (`touch-probe`) sends nothing: no session is kept between two inputs.
+- **A frame** is one single-frame command (`exec-out`): its 40-byte header and its PNG picture,
+  decoded. Its geometry is the header's width, height and rotation (`acipb_frame_header`, rotation
+  source `frame_header`, untransformed); the display's geometry is the last frame's, and no command
+  reads `wm size` or `dumpsys display`. A picture of another size than its header names is
+  `capture_frame_invalid` with both sizes (`picture_size_mismatch`; `frame_width`, `frame_height`
+  the header's, `picture_width`, `picture_height` the picture's); bytes that are no frame are
+  `frame_unreadable`. The open's first frame is the capture's handshake (`capture_check`). A
+  snapshot backend: taken after the call, a frame meets any lower bound.
+- **Device state.** A handset whose touch backend in effect is `acipb` is awake and unlocked by
+  convention: the start gate's and the in-run screen checks read neither its power nor its
+  keyguard and send it nothing (no wake, no dismissal), and a sample records `device.screen` and
+  `device.keyguard` as `by_convention`. Its thermal, battery and in-use checks are as for any
+  handset.
+- **Privacy.** The module's session, self-check and frames keep no text the phone answered and
+  never its serial: a failure of theirs carries its cause and the handset's label, and the open's
+  report names neither. The back key goes adb's way, and its failure carries adb's answer as the
+  `adb_shell_input` key's does.
 
 ## The private binding file
 
@@ -338,12 +465,23 @@ the Lab's MCP server:
   selection, below). It runs `adb devices -l` once per `list` and once per `bind`.
 - **A row** is one device of adb's list: `handle` `<transport>:<transport_id>` (the adb server's
   session number for the device, never a device value; it changes when the device is replugged
-  or the server restarts), `transport` `usb` when the row has a `usb:` segment and `tcp`
-  otherwise, `state` as adb reports it (`device`, `unauthorized`, `offline`, …), `model`, the
-  aliases the private file binds the device to (`bound_aliases`, compared locally; Workflow #479
-  G1, 0.12.115: every one of them, in the file's order, where the member `bound_alias` named the
-  first alone) and, for a `tcp` row whose address is a loopback address (an emulator),
-  `endpoint`. A row without a `transport_id` has no handle. **No row names a serial.**
+  or the server restarts), `transport` (below), `state` as adb reports it (`device`,
+  `unauthorized`, `offline`, …), `model`, the aliases the private file binds the device to
+  (`bound_aliases`, compared locally; Workflow #479 G1, 0.12.115: every one of them, in the
+  file's order, where the member `bound_alias` named the first alone) and, for a `tcp` row whose
+  address is a loopback address (an emulator), `endpoint`. A row without a `transport_id` has no
+  handle. **No row names a serial.**
+- **A row's transport** (Workflow #515 DEVICE-ROW) is `usb` when the row has a `usb:` segment.
+  adb writes that segment only on a system that prints a device's USB path: **on a system that
+  does not (Windows), the row of a device plugged in by USB has no `usb:` segment**. So a row
+  without one is read by the form of its serial alone: `tcp` for a network serial,
+  `<host>:<port>` (an IPv4 address, a host name or an IPv6 address in brackets, and a decimal
+  port), or one holding adb's wireless-debugging service (`._adb-tls-connect._tcp`,
+  `._adb-tls-pairing._tcp`, or the older discovery's `._adb._tcp`), and for a local emulator's
+  console serial, `emulator-<digits>`; `usb` for any other serial. The handle follows: a phone on
+  USB is `usb:<transport_id>` on every system. Until Workflow #515 a row without the segment was
+  `tcp`, so on Windows a phone plugged in by USB was `tcp:<transport_id>` and no handset could be
+  bound to it.
 - **`bind`** checks that the selected configuration has the alias as a handset (`instance_unknown`
   with `instance_selector` when it has no such instance, `device_kind_unsupported` with `alias`
   when the instance is not a handset; actingd reports a handset's broken fields as
@@ -473,8 +611,13 @@ the Lab's MCP server:
   (`unauthorized`, `offline`, no permissions, which `adb devices -l` prints as `no`,
   `authorizing`, `recovery` and the rest), and a row whose transport is not the one the handset
   declares (`device.transport`, `usb` when it names none: a handset on USB is not bound to a `tcp`
-  row, an emulator's loopback row among them). Each is `device_row_unbindable` with `alias`, the
-  row's `handle` when it has one and `device_row_problem` (`state_not_device`,
+  row, an emulator's loopback row among them). The transport is the row's as read above ("A
+  row's transport", Workflow #515 DEVICE-ROW): a row with a `usb:` segment, or without one and
+  with a serial of no network or emulator form (a phone plugged in by USB on Windows), has the
+  transport of a handset on USB; a row of a network address, a wireless-debugging service or an
+  emulator's console is refused, `transport: tcp` staying reserved. Each is
+  `device_row_unbindable` with `alias`, the row's `handle` when it has one and
+  `device_row_problem` (`state_not_device`,
   `transport_mismatch`); fix round 1: `state_not_device` with `device_link_state`, the row's state
   as a word of that vocabulary (`unauthorized`, `offline`, `no_permissions` for adb's `no`,
   `other`), never the row's text. This changes what `bind` accepted before 0.12.72, which bound

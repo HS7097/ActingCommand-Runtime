@@ -35,7 +35,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// side; one with no whole device pixel inward along an axis takes the device pixel
         /// holding the centre of its exact device range there.
         Collapsed => "collapsed",
-        /// The mapped region or point lies wholly outside the frame.
+        /// The mapped region or point lies wholly outside the frame. Workflow #522 S4a: or a
+        /// positional box or an input box placed with an anchor does not lie wholly inside it (no
+        /// package declares an anchor yet and no production caller gives one).
         OutsideFrame => "outside_frame",
         /// A positional box crosses a third line, names no anchor, and the map is a
         /// translation. Workflow #392 DA-2b-A (0.12.123; the owner's ruling of 2026-12-03): no

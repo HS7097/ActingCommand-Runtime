@@ -353,6 +353,10 @@ mod gate_503_perf_gate;
 // #503 SPC-1 (0.12.106; register §1.567): the scheduler workbench records a rule whose outcome a
 // member names by a key its package does not declare once per rule, and activates as without it.
 mod gate_503_spc1;
+// STOP-LINT (0.12.168): the scheduler workbench records a rule bounded by nothing of its own that
+// does not stop on an end of its package on which a run did nothing once per rule and end, and
+// activates as without it.
+mod gate_end_not_stopped;
 // #503 PLACE-R (0.12.107; register §1.569): a placement that changes a package and not the
 // catalogue is read at the workbench's next check: the remedy table and the recognition
 // maintenance packages' marks are read again.
@@ -431,6 +435,14 @@ mod gate_503_factp;
 // FACT-PREFIX (`runtime-client` 27): the Runtime's own facts read by key prefixes, kept under the
 // write gate before the frame is measured, with the whole read's header and settings' version.
 mod gate_fact_prefix;
+// Workflow #515 INSTANCE-FACTS: each instance's parameter rows are a fact of their own, the old one
+// fact recorded empty at the first start; an instruction records only the facts it changes; a
+// record list past its bound is refused naming the record and its rows.
+mod gate_515_instance_facts;
+// Workflow #515 CONFIG-PREFLIGHT: every record a change of the configuration writes is checked
+// before the first is written: an instruction past `host.config_overrides`' bound is refused and
+// records nothing; a dry run whose records a start could not write is refused.
+mod gate_515_preflight;
 
 // #506 S3 (0.12.106; register §1.565): a run reads its dispatch's `spend_bounded` as the boolean
 // fact `session.dispatch.schedule.spend_bounded`; a task that does not opt in has none.
@@ -467,6 +479,11 @@ mod gate_437_g1;
 // the device is free, before its startup package and any other lease of it; a fenced member and an
 // instance alone on its device are refused as before.
 mod gate_resume_defer;
+// PAUSE-EXPIRY: a tool's instance hold with a deadline is lifted by the lease sweep at it and its
+// instance reconnected; a start drops one whose deadline came; a person's pause displaces it and a
+// tool's is refused; one instance's failed lift stops nothing, nor does a hold whose pause two
+// other ends followed.
+mod gate_pause_expiry;
 // Workflow #437 AG-1 (0.12.135; the coordinator's rulings of 12-05): the members of one device group
 // bound to one Android device share one device-state read and its holds, one reconnect per link
 // drop, and see each other's application in front as their own.
@@ -775,6 +792,19 @@ mod gate_392_da2b_c1;
 // Workflow #392 (`runtime-client` 22): `DisplayRuleView` answers as the frame gate judges a frame
 // of that size in the same fixture.
 mod gate_392_rev22;
+// Workflow #522 S4c fix round 1: through the host's entries, a run whose click follows an anchored
+// target and does not fit ends naming it, and the Lab projects and presses with each target's anchor.
+mod gate_522_s4c;
+// Workflow #522 S4d: through the host's entries, a run sends each input in the anchor its own click
+// declares and the task evidence pairs it, a box that does not fit ends the run naming its
+// operation, and the Lab projects and presses declared boxes and a target's click with their own.
+mod gate_522_s4d;
+// Workflow #522 S5: on an instance that declares a device model, the Lab's requests the Runtime
+// serves take the insets a run's frame takes, frame by frame.
+mod gate_522_s5;
+// Workflow #522 S5b: a frame whose source records no rotation takes its model's one form of the
+// frame's display size, never one of two; a run, the Lab and the client forms' question alike.
+mod gate_522_s5b;
 // POOL-VIEW (`runtime-client` 23): `PoolView` reads each pool of an application now, with its
 // names, and records nothing; its refusals carry no reading.
 mod gate_pool_view;
@@ -805,6 +835,18 @@ mod gate_479_ios_app;
 // Workflow #479 IOS-RUN (0.12.116): a bound iOS handset is prepared, self-checked and scheduled; its
 // coordinate inputs pass `acib front` and press on their frame through a scripted `acib`.
 mod gate_479_ios_run;
+// Workflow #515 ACIPB-WIRE: an ACIPB failure lands on the existing code its cause names (another
+// writer's seat `device_in_use`, never a code that climbs the ladder); a handset whose touch is
+// ACIPB is awake and unlocked by convention, its power and its keyguard never read.
+mod gate_515_acipb_wire;
+// Workflow #515 FOCUS-READ: `ForegroundView` answers the resumed activity and each display's window
+// focus through the host's own entry; an iOS handset is refused before anything is asked, and a
+// failed query fails its request alone, writing and invalidating no fact.
+mod gate_515_focus_read;
+// Workflow #515 NAMED-TAP: a client's plain tap that names the package of the window it is for
+// passes the gate's list, its resumed activity and the default display's window focus, and its
+// intent names the package; every refusal sends nothing.
+mod gate_515_named_tap;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
@@ -1120,6 +1162,14 @@ mod gate_501_s3;
 // probe's events kept within their bounds, its result where the ledger takes it; a lent instance's
 // observation refused; a run without an external step writes no external member.
 mod gate_501_s4;
+// Workflow #501 P2 (contracts/external-proxy.md; contracts/linear-steps.md, "External steps", "The
+// host"): an external step's `proxy` program, its requests served one at a time by the run's own
+// capture and input, a capture sooner than the interval waiting for it; a gate's refusal, an input
+// on another frame, the run's stop and the step's limit ending its tree with nothing more read or
+// sent; bytes out of the protocol ending the step; a `proxy` runner refused on a handset. Fix
+// round 1: what comes while a capture waits taken at once, one request held; an answer not taken;
+// an application's action leaving no frame handed; a step that moved the device.
+mod gate_501_p2;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`
 // (FGBG-1: a `ui` connection is answered the kept read, reading nothing).

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #411 Lab L4 (v0.12.x; register §1.120; exec gate key 98): the offline capability
-// listing names the backends the Runtime can use. `capabilities` lists `scrcpy` (a handset only),
-// keeps `auto` and `auto-fastest` as refused by actingd (`capture_backend_must_be_explicit`)
-// instead of declared support, and lists the four touch backends with the gestures each
-// performs, as declared support, unverified; `schema control` and `session instance registry`
-// name the same explicit choices (contracts/actinglab-capabilities.md). Requirement basis:
-// rd-1019/plan-lab-backends/plan.md §4 L4 R2 and §1.2.
+// listing names the backends the Runtime can use. `capabilities` lists `scrcpy` (a handset, and
+// since #402 SCRCPY-EMU an emulator), keeps `auto` and `auto-fastest` as refused by actingd
+// (`capture_backend_must_be_explicit`) instead of declared support, and lists the four touch
+// backends with the gestures each performs, as declared support, unverified; `schema control`
+// and `session instance registry` name the same explicit choices
+// (contracts/actinglab-capabilities.md). Requirement basis: rd-1019/plan-lab-backends/plan.md §4
+// L4 R2 and §1.2.
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,14 +72,23 @@ fn l4_capabilities_list_scrcpy_and_refuse_the_automatic_capture_choices() {
             "droidcast_raw",
             "nemu_ipc",
             "scrcpy",
+            "acipb",
             "auto",
             "auto-fastest"
         ])
     );
-    for id in ["adb", "droidcast_raw", "nemu_ipc", "scrcpy"] {
+    for id in ["adb", "droidcast_raw", "nemu_ipc", "scrcpy", "acipb"] {
         assert_declared_unverified(&capture[id]);
     }
-    assert_eq!(capture["scrcpy"]["device_kinds"], json!(["handset"]));
+    // Workflow #515 ACIPB-WIRE: an Android handset's capture alone, unverified (asserted above).
+    assert_eq!(capture["acipb"]["device_kinds"], json!(["handset"]));
+    // #402 SCRCPY-EMU (adapted from `["handset"]`): the owner's direction is to try scrcpy on an
+    // emulator first, so both kinds may select it; it stays unverified (asserted above), having
+    // run on no device yet.
+    assert_eq!(
+        capture["scrcpy"]["device_kinds"],
+        json!(["emulator", "handset"])
+    );
     for id in ["auto", "auto-fastest"] {
         let entry = &capture[id];
         assert_eq!(entry["declared_support"], false, "{entry}");
@@ -147,7 +157,21 @@ fn l4_capabilities_list_the_four_touch_backends_with_the_gestures_each_performs(
                 PATH_DRAG,
             ]),
         ),
+        // Workflow #515 ACIPB-WIRE: an Android handset's touch, every coordinate gesture; its back
+        // key alone is the capability table's `input.key` row, as `adb_shell_input`'s; no text.
+        (
+            "acipb",
+            set(&[
+                "tap",
+                "long_tap",
+                "swipe",
+                VERTICAL_BRAKE,
+                PAUSE_AND_BRAKE,
+                PATH_DRAG,
+            ]),
+        ),
     ];
+    assert_eq!(touch["acipb"]["device_kinds"], json!(["handset"]));
     assert_eq!(
         touch.keys().cloned().collect::<BTreeSet<_>>(),
         expected
@@ -169,8 +193,15 @@ fn l4_schema_control_and_the_instance_registry_name_the_explicit_runtime_choices
     let schema = run_cli(["--json", "schema", "control"], true);
     let registry = run_cli(["--json", "session", "instance", "registry"], true);
 
-    let capture = set(&["adb", "droidcast_raw", "nemu_ipc", "scrcpy"]);
-    let touch = set(&["nemu_ipc", "maatouch", "minitouch", "adb_shell_input"]);
+    // Workflow #515 ACIPB-WIRE: `acipb` in both lists.
+    let capture = set(&["adb", "droidcast_raw", "nemu_ipc", "scrcpy", "acipb"]);
+    let touch = set(&[
+        "nemu_ipc",
+        "maatouch",
+        "minitouch",
+        "adb_shell_input",
+        "acipb",
+    ]);
     assert_eq!(schema.exit_code(), 0, "{}", schema.envelope_json());
     let schema = schema.envelope.data.as_ref().unwrap();
     assert_eq!(strings(&schema["capture_backend"]), capture, "{schema}");

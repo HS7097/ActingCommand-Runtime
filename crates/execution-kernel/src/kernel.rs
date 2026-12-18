@@ -139,10 +139,36 @@ impl ExecutionKernel {
         step: Arc<FencedWrite>,
         registration_guard: G,
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
+        self.input_prepared_named(
+            instance_alias,
+            action,
+            frame,
+            None,
+            check,
+            step,
+            registration_guard,
+        )
+    }
+
+    /// Workflow #515 NAMED-TAP (`contracts/device-binding.md`, "The ACIPB backends"): as
+    /// [`Self::input_prepared_in_frame`], the input naming `named`, the package of the window a
+    /// plain tap is for, which the session hands its input backend just before this one input
+    /// (`InputBackend::name_application`); `None` names none, as every other input.
+    #[allow(clippy::too_many_arguments)]
+    pub fn input_prepared_named<G>(
+        &self,
+        instance_alias: &str,
+        action: PreparedInputAction,
+        frame: Option<InputFrameReference>,
+        named: Option<String>,
+        check: Option<Arc<dyn InputOperationCheck>>,
+        step: Arc<FencedWrite>,
+        registration_guard: G,
+    ) -> ExecutionKernelResult<ExecutionInputOutcome> {
         let session = self.session(instance_alias)?;
         drop(registration_guard);
         session
-            .input_prepared_in_frame(action, frame, check, step)
+            .input_prepared_in_frame(action, frame, named, check, step)
             .map_err(|error| error.with_instance_id(session.resolved().instance_id()))
     }
 
@@ -515,6 +541,17 @@ impl ExecutionKernel {
         self.provider.observe_foreground_application(instance_alias)
     }
 
+    /// Workflow #515 FOCUS-READ: read-only, each display's window focus the provider reports for
+    /// the instance (`ExecutionBackendProvider::observe_window_focus`), driven on the provider
+    /// directly outside any session, as the foreground observation is; the device error comes back
+    /// untyped for the host.
+    pub fn observe_window_focus(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<Vec<actingcommand_contract::DisplayFocusView>> {
+        self.provider.observe_window_focus(instance_alias)
+    }
+
     /// Workflow #479 IOS-RUN: read-only, the foreground gate of an iOS handset for a frame of
     /// `width` x `height` (`ExecutionBackendProvider::observe_ios_front`), driven on the provider
     /// directly outside any session; the device error comes back untyped for the host.
@@ -669,6 +706,18 @@ impl ExecutionKernel {
     /// read on the provider directly, from memory; no device is queried.
     pub fn assigned_application_id(&self, instance_alias: &str) -> Option<String> {
         self.provider.assigned_application_id(instance_alias)
+    }
+
+    /// Workflow #515 T3: the Android user of the application the provider's registration assigns
+    /// the instance, when it is an Android handset; read on the provider directly, from memory.
+    pub fn assigned_android_user(&self, instance_alias: &str) -> Option<u32> {
+        self.provider.assigned_android_user(instance_alias)
+    }
+
+    /// Workflow #515 ACIPB-WIRE fix round 1: the idle time the hello of the instance's last ACIPB
+    /// touch open gave; read on the provider directly, from memory.
+    pub fn acipb_idle_timeout(&self, instance_alias: &str) -> Option<std::time::Duration> {
+        self.provider.acipb_idle_timeout(instance_alias)
     }
 
     pub fn observe_monitor(

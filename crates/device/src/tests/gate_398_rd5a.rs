@@ -18,9 +18,10 @@ use crate::adb::recovery::command_evidence;
 use crate::{
     AdbCommandEvidence, AdbRecoveryText, AdbTransportState, BatteryPlugged, BatteryState,
     BatteryStatus, CommandOutput, DeviceError, DeviceResult, DeviceSerial, DeviceStateAction,
-    DeviceStateRead, DeviceStateShell, InsecureKeyguardAction, KeyguardState, ScreenCheckPolicy,
-    ScreenReady, ScreenState, ScreenTimeoutSettings, ThermalStatus, check_screen, read_battery,
-    read_foreground, read_home, read_keyguard, read_screen, read_screen_timeout, read_thermal,
+    DeviceStateRead, DeviceStateShell, InsecureKeyguardAction, KeyguardState, ScreenAsleepAction,
+    ScreenCheckPolicy, ScreenReady, ScreenState, ScreenTimeoutSettings, ThermalStatus,
+    check_screen, read_battery, read_foreground, read_home, read_keyguard, read_screen,
+    read_screen_timeout, read_thermal,
 };
 use actingcommand_contract::FencedWrite;
 use actingcommand_contract::outcome::{Category, Outcome};
@@ -184,10 +185,21 @@ fn witness() -> FencedWrite {
     )
 }
 
+/// Workflow #515 NO-WAKE: the rows of RD-5b-T1 to T3 pin the screen check under
+/// `device_state.screen_asleep` `wake`, the behaviour they were written for.
 fn policy(wake_settle: Duration, keyguard_insecure: InsecureKeyguardAction) -> ScreenCheckPolicy {
     ScreenCheckPolicy {
         wake_settle,
         keyguard_insecure,
+        screen_asleep: ScreenAsleepAction::Wake,
+    }
+}
+
+/// Workflow #515 NO-WAKE: the screen check under `device_state.screen_asleep` `wait`.
+fn waiting(keyguard_insecure: InsecureKeyguardAction) -> ScreenCheckPolicy {
+    ScreenCheckPolicy {
+        screen_asleep: ScreenAsleepAction::Wait,
+        ..policy(SETTLES[0], keyguard_insecure)
     }
 }
 
@@ -598,6 +610,87 @@ fn rd5b_t3_a_secure_keyguard_is_device_locked_and_gets_no_command() {
             Sent::Act(DeviceStateAction::Wake),
             Sent::Settle(SETTLES[0]),
             Sent::Read(DeviceStateRead::Power),
+            Sent::Read(DeviceStateRead::Keyguard),
+        ]
+    );
+}
+
+/// Workflow #515 NO-WAKE, device part: under `device_state.screen_asleep` `wait` a screen that is
+/// not awake (asleep, dozing or dreaming) ends the check `device_asleep` (warning, the handset's
+/// label) after the one power read: no wake key, no settle wait, no keyguard read, nothing else.
+/// An awake screen goes on to the keyguard as under `wake`: none shows and the check is ready
+/// without a wake; one without a credential is still dismissed under `dismiss`, its own key.
+#[test]
+fn no_wake_under_wait_a_screen_not_awake_is_device_asleep_and_gets_no_command() {
+    for answer in [POWER_ASLEEP, POWER_DOZING, POWER_DREAMING] {
+        for insecure in [
+            InsecureKeyguardAction::Dismiss,
+            InsecureKeyguardAction::Wait,
+        ] {
+            let mut shell = ScriptedShell::default()
+                .answering(DeviceStateRead::Power, &[answer])
+                .answering(DeviceStateRead::Keyguard, &[KEYGUARD_SECURE]);
+            let asleep = check_screen(&mut shell, &witness(), waiting(insecure))
+                .expect_err("a person wakes the handset");
+            assert_eq!(asleep.code().as_str(), "device_asleep", "{answer}");
+            assert_eq!(asleep.category(), Category::Warning, "{answer}");
+            assert_labelled(&asleep);
+            assert_eq!(
+                shell.sent,
+                [Sent::Read(DeviceStateRead::Power)],
+                "{answer}: nothing but the power read"
+            );
+        }
+    }
+
+    let mut shell = ScriptedShell::default()
+        .answering(DeviceStateRead::Power, &[POWER_AWAKE])
+        .answering(DeviceStateRead::Keyguard, &[KEYGUARD_NONE]);
+    let ready = check_screen(
+        &mut shell,
+        &witness(),
+        waiting(InsecureKeyguardAction::Dismiss),
+    );
+    assert_eq!(
+        ready,
+        Ok(ScreenReady {
+            woken: false,
+            keyguard_dismissed: false,
+        })
+    );
+    assert_eq!(
+        shell.sent,
+        [
+            Sent::Read(DeviceStateRead::Power),
+            Sent::Read(DeviceStateRead::Keyguard),
+        ]
+    );
+
+    let mut shell = ScriptedShell::default()
+        .answering(DeviceStateRead::Power, &[POWER_AWAKE])
+        .answering(
+            DeviceStateRead::Keyguard,
+            &[KEYGUARD_INSECURE, KEYGUARD_NONE],
+        );
+    let ready = check_screen(
+        &mut shell,
+        &witness(),
+        waiting(InsecureKeyguardAction::Dismiss),
+    );
+    assert_eq!(
+        ready,
+        Ok(ScreenReady {
+            woken: false,
+            keyguard_dismissed: true,
+        })
+    );
+    assert_eq!(
+        shell.sent,
+        [
+            Sent::Read(DeviceStateRead::Power),
+            Sent::Read(DeviceStateRead::Keyguard),
+            Sent::Act(DeviceStateAction::DismissKeyguard),
+            Sent::Settle(SETTLES[0]),
             Sent::Read(DeviceStateRead::Keyguard),
         ]
     );

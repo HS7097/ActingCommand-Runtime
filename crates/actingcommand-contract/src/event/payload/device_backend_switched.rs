@@ -41,9 +41,9 @@ pub struct DeviceBackendSwitched {
     pub session_generation: u64,
 }
 
-/// `device.backend_switched` (#402 HS-2): recorded after `host.config_overrides` and
-/// `config.parameters.instance`, before the command's `command.validated`, only when the switch
-/// committed. Its sensitivity is `internal`.
+/// `device.backend_switched` (#402 HS-2): recorded after `host.config_overrides` and the
+/// instance's `config.parameters.instance.<instance id>`, before the command's
+/// `command.validated`, only when the switch committed. Its sensitivity is `internal`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceBackendSwitchedPayload {

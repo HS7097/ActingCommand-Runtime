@@ -8,7 +8,10 @@ use actingcommand_contract::candidate_projection::{
     validate_candidate_feature_name, validate_candidate_layout_id,
 };
 use actingcommand_contract::codes::{SharedCode, TaskflowCode};
-use actingcommand_contract::{ResourceDeclarationIssue, ResourceDeclarationReason, TaskSchema};
+use actingcommand_contract::{
+    CLICK_DISPLAY_ANCHOR_MEMBER, DISPLAY_ANCHOR_MEMBER, DisplayAnchor, ResourceDeclarationIssue,
+    ResourceDeclarationReason, TaskSchema,
+};
 use actingcommand_recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestGrid, MAX_GRID_AXIS,
 };
@@ -41,6 +44,20 @@ const LAYOUT_PROVIDER_EVALUATIONS: &str = "provider_evaluations";
 
 /// Workflow #406 T3 (plan Q17): the click kind of the path drag the kernel generates in a box.
 const PATH_DRAG_KIND: &str = "single_touch_path_drag_v1";
+
+/// Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): the click
+/// kinds with boxes or a point of their own, which a click's `display_anchor` moves: a point, a long
+/// press, a box, a drag and a drag with a vertical brake. A click that follows a found box (`target`,
+/// `target_center`, `offset`) takes the anchor of what it follows, and a path drag none.
+const OWN_BOX_CLICK_KINDS: &[&str] = &[
+    "point",
+    "long_press",
+    "long_tap",
+    "rect",
+    "specific_rect",
+    "drag",
+    "single_touch_drag_with_vertical_brake_v1",
+];
 
 /// Workflow #428 S168-4 (`contracts/resource-readings.md`, "List readings"): the operation member
 /// that declares a list reading. Its spelling is the kernel's stage location `read_list` (register
@@ -461,9 +478,30 @@ impl Declaration<'_> {
 
     fn navigation_click(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
         let kind = value.get("kind").and_then(Value::as_str);
+        // Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): a
+        // navigation click with a box or a point of its own may name the anchor it moves with, as
+        // an operation's click does; one that follows a target, a segmented drag and a path drag,
+        // which the Lab presses no other way, take none.
+        if let Some(anchor) = value.get(DISPLAY_ANCHOR_MEMBER) {
+            let anchor_pointer = child(pointer, DISPLAY_ANCHOR_MEMBER);
+            self.anchor_word(anchor, &anchor_pointer)?;
+            if matches!(
+                kind,
+                Some(
+                    "target"
+                        | "target_center"
+                        | "offset"
+                        | "single_touch_drag_with_vertical_brake_v1"
+                        | PATH_DRAG_KIND
+                )
+            ) {
+                return Err(self.error(&anchor_pointer, ResourceDeclarationReason::UnconsumedField));
+            }
+        }
         let fields: &[&str] = match kind {
-            Some("point") => &["kind", "point", "x", "y"],
-            Some("rect") | None => &["kind", "x", "y", "width", "height"],
+            // Workflow #522 S4d: `display_anchor`, checked above.
+            Some("point") => &["kind", "point", "x", "y", DISPLAY_ANCHOR_MEMBER],
+            Some("rect") | None => &["kind", "x", "y", "width", "height", DISPLAY_ANCHOR_MEMBER],
             Some("target" | "target_center") => {
                 if value.get("offset").is_some() {
                     return Err(self.error(
@@ -473,7 +511,7 @@ impl Declaration<'_> {
                 }
                 &["kind", "target_id"]
             }
-            Some("drag") => &["kind", "from", "to", "duration_ms"],
+            Some("drag") => &["kind", "from", "to", "duration_ms", DISPLAY_ANCHOR_MEMBER],
             // Generated task metadata preserves this supported contained-task action.
             // Workflow #406 T3: and the path drag, with its `box_rect`.
             Some("single_touch_drag_with_vertical_brake_v1" | "single_touch_path_drag_v1") => {
@@ -506,6 +544,13 @@ impl Declaration<'_> {
             match field.as_str() {
                 "kind" | "target_id" => self.string(value, &pointer)?,
                 "point" => self.point(value, &pointer)?,
+                // Workflow #522 S4d: a drag's anchor stands on the drag, never on one of its ends.
+                "from" | "to" if value.get(DISPLAY_ANCHOR_MEMBER).is_some() => {
+                    return Err(self.error(
+                        &child(&pointer, DISPLAY_ANCHOR_MEMBER),
+                        ResourceDeclarationReason::UnconsumedField,
+                    ));
+                }
                 "from" | "to" => self.navigation_click(value, &pointer)?,
                 "duration_ms" => self.unsigned(value, &pointer)?,
                 "x" | "y" | "width" | "height" => {
@@ -734,6 +779,19 @@ impl Declaration<'_> {
                     ));
                 }
             }
+        }
+        // Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): a
+        // `rect_move` makes the click an offset from the box its template finds, which follows that
+        // box, so the click names no anchor of its own.
+        if declares(object, "rect_move")
+            && object
+                .get("click")
+                .is_some_and(|click| click.get(DISPLAY_ANCHOR_MEMBER).is_some())
+        {
+            return Err(self.error(
+                &child(&child(pointer, "click"), DISPLAY_ANCHOR_MEMBER),
+                ResourceDeclarationReason::UnconsumedField,
+            ));
         }
         for field in ["id", "from"] {
             self.string(
@@ -2164,15 +2222,29 @@ impl Declaration<'_> {
             )
         })?;
         let fields: &[&str] = match kind {
-            "point" => &["kind", "x", "y"],
-            "long_press" | "long_tap" => &["kind", "x", "y", "width", "height", "duration_ms"],
-            "rect" | "specific_rect" => &["kind", "x", "y", "width", "height"],
+            "point" => &["kind", "x", "y", DISPLAY_ANCHOR_MEMBER],
+            "long_press" | "long_tap" => &[
+                "kind",
+                "x",
+                "y",
+                "width",
+                "height",
+                "duration_ms",
+                DISPLAY_ANCHOR_MEMBER,
+            ],
+            "rect" | "specific_rect" => {
+                &["kind", "x", "y", "width", "height", DISPLAY_ANCHOR_MEMBER]
+            }
             "offset" => &["kind", "target_id", "offset"],
             "target" | "target_center" => &["kind", "target_id", "offset"],
-            "drag" if canonical && value.get("from").is_none() && value.get("to").is_none() => {
-                &["kind", "from_rect", "to_rect", "duration_ms"]
-            }
-            "drag" => &["kind", "from", "to", "duration_ms"],
+            "drag" if canonical && value.get("from").is_none() && value.get("to").is_none() => &[
+                "kind",
+                "from_rect",
+                "to_rect",
+                "duration_ms",
+                DISPLAY_ANCHOR_MEMBER,
+            ],
+            "drag" => &["kind", "from", "to", "duration_ms", DISPLAY_ANCHOR_MEMBER],
             "single_touch_drag_with_vertical_brake_v1" if canonical => &[
                 "kind",
                 "from_rect",
@@ -2181,6 +2253,7 @@ impl Declaration<'_> {
                 "corner_hold_ms",
                 "brake_distance_px",
                 "brake_duration_ms",
+                DISPLAY_ANCHOR_MEMBER,
             ],
             "single_touch_drag_with_vertical_brake_v1" => &[
                 "kind",
@@ -2190,6 +2263,7 @@ impl Declaration<'_> {
                 "corner_hold_ms",
                 "brake_distance_px",
                 "brake_duration_ms",
+                DISPLAY_ANCHOR_MEMBER,
             ],
             // Workflow #406 T3 (plan Q17): the path drag, its box `box` in the task file and
             // `box_rect` once compiled.
@@ -2216,8 +2290,23 @@ impl Declaration<'_> {
                 ));
             }
         };
+        // Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): a click
+        // with boxes or a point of its own may name the one anchor they all move with
+        // (`display_anchor`, one of the nine words); a click that follows a found box and a path
+        // drag take none (`UnconsumedField`).
+        if let Some(anchor) = value.get(DISPLAY_ANCHOR_MEMBER) {
+            let anchor_pointer = child(pointer, DISPLAY_ANCHOR_MEMBER);
+            self.anchor_word(anchor, &anchor_pointer)?;
+            if !OWN_BOX_CLICK_KINDS.contains(&kind) {
+                return Err(self.error(&anchor_pointer, ResourceDeclarationReason::UnconsumedField));
+            }
+        }
         let object = self.object(value, pointer, fields)?;
-        for field in fields.iter().filter(|field| **field != "kind") {
+        // Workflow #522 S4d: `display_anchor` is optional and checked above.
+        for field in fields
+            .iter()
+            .filter(|field| **field != "kind" && **field != DISPLAY_ANCHOR_MEMBER)
+        {
             // Workflow #390 lpbox: a long press's click box, `width` and `height` together; a
             // long press without either holds its point.
             if matches!(kind, "long_press" | "long_tap")
@@ -2870,6 +2959,8 @@ impl Declaration<'_> {
                 "unique",
                 "scales",
                 "luma_floor",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ],
             "verify_templates" => &[
                 "id",
@@ -2887,6 +2978,8 @@ impl Declaration<'_> {
                 "unique",
                 "scales",
                 "luma_floor",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ],
             "color_probes" => &[
                 "id",
@@ -2896,6 +2989,8 @@ impl Declaration<'_> {
                 "alternatives",
                 "digest",
                 "provenance",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
             ],
             "ocr_targets" => &[
                 "id",
@@ -2912,6 +3007,10 @@ impl Declaration<'_> {
                 "locate",
                 "unique",
                 "preprocess",
+                // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
+                // Workflow #522 S4d: the anchor of its `click`.
+                CLICK_DISPLAY_ANCHOR_MEMBER,
             ],
             _ => unreachable!("fixed declaration family"),
         };
@@ -2977,7 +3076,14 @@ impl Declaration<'_> {
                     let check = self.object(
                         value,
                         &pointer,
-                        &["region", "expected", "max_distance", "alternatives"],
+                        &[
+                            "region",
+                            "expected",
+                            "max_distance",
+                            "alternatives",
+                            // Workflow #522 S4b.
+                            DISPLAY_ANCHOR_MEMBER,
+                        ],
                     )?;
                     let region = self.required(check, &pointer, "region")?;
                     if region.get("mode").is_some() {
@@ -3008,6 +3114,13 @@ impl Declaration<'_> {
                 _ => {}
             }
         }
+        // Workflow #522 S4b: a display anchor beside the target's own box, and its colour check's.
+        self.display_anchor(object, pointer)?;
+        if let Some(check) = object.get("color_check").and_then(Value::as_object) {
+            self.display_anchor(check, &child(pointer, "color_check"))?;
+        }
+        // Workflow #522 S4d: and beside its own `click`.
+        self.click_display_anchor(object, pointer)?;
         if family == "ocr_targets" {
             for field in [
                 "languages",
@@ -3065,6 +3178,66 @@ impl Declaration<'_> {
                     ));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor"): the
+    /// member `display_anchor` of a recognition target or of its `color_check`, `object`, at
+    /// `pointer`: one of the nine anchor words, beside the object's own box, a `region` of the mode
+    /// `rect` (a colour check's given as four numbers too). A value that is no text is
+    /// `InvalidType`, a text outside the nine `InvalidValue`, and the member beside a `full_frame`
+    /// region, one relative to a match, one between two templates or none `UnconsumedField`, each
+    /// at the member.
+    fn display_anchor(&self, object: &Map<String, Value>, pointer: &str) -> CliOutcome<()> {
+        let Some(anchor) = object.get(DISPLAY_ANCHOR_MEMBER) else {
+            return Ok(());
+        };
+        let pointer = child(pointer, DISPLAY_ANCHOR_MEMBER);
+        let word = anchor
+            .as_str()
+            .ok_or_else(|| self.error(&pointer, ResourceDeclarationReason::InvalidType))?;
+        if DisplayAnchor::from_word(word).is_none() {
+            return Err(self.error(&pointer, ResourceDeclarationReason::InvalidValue));
+        }
+        let own_box = object
+            .get("region")
+            .is_some_and(|region| match region.get("mode") {
+                Some(mode) => mode.as_str() == Some("rect"),
+                None => region.is_object(),
+            });
+        if !own_box {
+            return Err(self.error(&pointer, ResourceDeclarationReason::UnconsumedField));
+        }
+        Ok(())
+    }
+
+    /// Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): an
+    /// anchor word at `pointer`, one of the nine: a value that is no text is `InvalidType`, a text
+    /// outside the nine `InvalidValue`, each at the member.
+    fn anchor_word(&self, anchor: &Value, pointer: &str) -> CliOutcome<()> {
+        let word = anchor
+            .as_str()
+            .ok_or_else(|| self.error(pointer, ResourceDeclarationReason::InvalidType))?;
+        if DisplayAnchor::from_word(word).is_none() {
+            return Err(self.error(pointer, ResourceDeclarationReason::InvalidValue));
+        }
+        Ok(())
+    }
+
+    /// Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): the
+    /// member `click_display_anchor` of a recognition target `object` at `pointer`, the anchor its
+    /// own `click` moves with in place of the target's: one of the nine words
+    /// ([`Self::anchor_word`]), beside a `click` that is not `null`, else `UnconsumedField` at the
+    /// member.
+    fn click_display_anchor(&self, object: &Map<String, Value>, pointer: &str) -> CliOutcome<()> {
+        let Some(anchor) = object.get(CLICK_DISPLAY_ANCHOR_MEMBER) else {
+            return Ok(());
+        };
+        let pointer = child(pointer, CLICK_DISPLAY_ANCHOR_MEMBER);
+        self.anchor_word(anchor, &pointer)?;
+        if !declares(object, "click") {
+            return Err(self.error(&pointer, ResourceDeclarationReason::UnconsumedField));
         }
         Ok(())
     }
@@ -4273,6 +4446,24 @@ pub(super) fn validate_pack_loading_declarations(
                     &child(&pointer, "digest"),
                     ResourceDeclarationReason::UnconsumedField,
                 ));
+            }
+            // Workflow #522 S4b: a loading page's target takes no display anchor yet, neither on
+            // itself nor on its colour check (a copy's `package` revision is counted by its
+            // presence alone, so its members would raise none).
+            let check = target
+                .declaration()
+                .get("color_check")
+                .and_then(Value::as_object);
+            for (holder, at) in [
+                (Some(target.declaration()), pointer.clone()),
+                (check, child(&pointer, "color_check")),
+            ] {
+                if holder.is_some_and(|holder| holder.contains_key(DISPLAY_ANCHOR_MEMBER)) {
+                    return Err(declaration.error(
+                        &child(&at, DISPLAY_ANCHOR_MEMBER),
+                        ResourceDeclarationReason::UnconsumedField,
+                    ));
+                }
             }
         }
     }

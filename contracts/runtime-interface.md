@@ -546,6 +546,7 @@ application is in front; text and the reset are not checked. The handset's wake 
 | `StartReport` (#421 INST-2; #421 deploy design §4; served since v0.12.19 under `runtime-client` 2, as `ScheduleExplanation` is: only actingctl of the same build sent it; Workflow #429 R-0c, register §1.216: part of `runtime-client` revision 3, as §3 W5 is, since it reads only memory and the console reads its `instructions_dropped`) | general | read (what the Runtime knows about its own start, from memory: the ledger open's eight phases, their sum, the deadline, `slow`, the owner read and the frame index note; the tagged state `load` or `seed`; the recovery's time; the pauses restored and the aliases dropped; the instructions restored (`instructions_restored`, those kept over a changed default included), the keys not restored (`instructions_dropped`: `config_override_dropped` or `config_override_superseded`) and, from v0.12.21 (#421 S2-IF), the keys restored although the default they override changed (`instructions_base_changed`, `config_override_base_changed`; informational, never in `instructions_dropped`; additive, absent when empty); the instances bound; the standard packs registered with their counts; the dispatches admitted per instance since the start; `ready_at_unix_ms` once ready; nothing read from or written to the ledger; success `request_start_report_completed`, a wrong shape `invalid_start_report`). A build before it drops the connection without a receipt; the client reports `runtime_operation_unsupported` and the installer checks from status, the configuration facts and the start log instead | cli: `actingctl install start` and the composite `install update apply … --start` (post-start checks) | no |
 | `QueryRuns{instance_id?, since_unix_ms, until_unix_ms?, cursor?, limit, states?, dispatch?, task_prefix?}` (#422 P32 B-1; the request `QueryRunsRequest` and the result `QueryRunsPage` are defined in 0.12.27 and served from the release that carries P32 B-3, which adds the operation and its runtime interface revision row; in 0.12.27 no client sends it and no Runtime answers it) | general | read (the window's runs newest first from the ledger's in-memory run summary at one snapshot, P32 B-2, no SQLite statement: each row a run's brief status as the contract's `RunFold` folds it, its order sequence, first fact and terminal times, policy task id, `settled` and `opened_in_window`; the page's snapshot, `next` cursor `{snapshot_ledger_position, before_sequence}` and coverage `{from_unix_ms, state: complete, building or unavailable}`; a wrong request or page `invalid_query_runs`, naming the member) | none in 0.12.27; from P32 B-4: cli `overview`, `runs`, `diagnose`; mcp `ac_overview`, `ac_runs`, `ac_diagnose` | no |
 | `PoolView{instance_alias}` (POOL-VIEW, `runtime-client` 23; answered `PoolViewed{view}`; section "The pools of an application") | general | read (one application's pools read at the request from the catalog in force, the fact store and the list readings; records nothing and stores nothing) | ui (on the UI list, its first reader the console's resource bar); the Lab's `pools` (actinglab, mcp `ac_pools`) | no |
+| `ForegroundView{instance_alias}` (Workflow #515 FOCUS-READ, `runtime-client` 31; answered `ForegroundViewed{view}`; [application-lifecycle.md](application-lifecycle.md), "The foreground gate") | general | read (one instance's resumed activity and the window focus of each display that names one, two adb queries through its endpoint at the request; records nothing, writes and invalidates no fact; an adb child left unconfirmed fences the instance as the foreground gate's query does) | not on the UI list; the Lab's `foreground` (actinglab, mcp `ac_foreground`) | no |
 | a later #369 same-queue request, if any | option two | operation (lease family) | actinglab | yes |
 
 The new option-two kinds `LoadPack` and `UnloadPack` were to accept only a `(Lab, Lab)`
@@ -1084,7 +1085,18 @@ off for the same reason's code (their counts and notes are not compared; else `s
 so the first instance bound by discovery takes the restart); over its file layer the instruction
 values in effect are restored as a start restores them, and none of another instance or of no
 instance may be dropped or superseded; the rows in effect outside that instance's rows and the
-counts of instances must stay as they are. A dry run (`dry_run` `true`) names the candidate `part`,
+counts of instances must stay as they are. Workflow #515 CONFIG-PREFLIGHT: last, each configuration
+fact an apply of the file records over them (`config.subsystems`, `host.config_overrides` when its
+rows change, each `config.parameters.<fact section>` that changes) must be one the ledger takes,
+checked as the apply checks it before it writes (`candidate_invalid`, the record's refusal its
+cause: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key`,
+`count` and `limit_count`), so a dry run refuses what the apply would. Workflow #515
+CATALOG-PREFLIGHT: a dry run of an instance added, in composer mode, then composes the scheduler
+workbench's rules with it bound beside the instances bound now; a composition refused as a whole
+refuses it `candidate_invalid` (`alias` the instance) caused by `policy_catalog_compile_failed`
+(`count` the instances composed, caused by the compiler's diagnostic with `actual_bytes` and
+`limit_bytes`, or `count` and `limit_count`), as [standard-pack-schedule.md](standard-pack-schedule.md)
+says ("A composition refused as a whole"); the apply does not compose. A dry run (`dry_run` `true`) names the candidate `part`,
 a file name beside the configuration file of the form the Lab writes (`<file>.new-<digits>.part`;
 never a path), whose sha256 must be `config_sha256` (a hash not of the form `sha256:` and 64
 lowercase hexadecimal digits is refused `config_changed` before anything is read); it records
@@ -1348,13 +1360,23 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
     `safe_area_model_repeated`, `safe_area_model_undeclared` or `safe_area_form_undeclared` with its
     path, other path or setting, as a run's frame is refused).
   - absent, or `{"state": "not_provided_by_source"}`: the rotation is unknown, which is no refusal
-    of the request: the answer is `unresolved` `display_map_unresolved` with `display_problem`
-    `rotation_unknown` at `display_map_build` with the frame's size. **`rotation_unknown` does not
-    say a run would be refused**: a run's frame records its rotation, and the run takes the insets
-    of that rotation; it says only that the Runtime cannot judge the frame without it.
+    of the request. Workflow #522 S5b (0.12.170): on an emulator instance (one bound to no
+    handset), where the model's declaration file has exactly one form whose display is the frame's
+    size, the Runtime takes that form's insets, as a run's frame from a source that records no
+    rotation takes them, and answers as the gate judges the frame under them. Otherwise (two or
+    more forms of that size, of other rotations, which it never chooses between; none; a
+    declaration that refuses the model; or a handset, whose display turns both ways, the
+    coordinator's ruling) the answer is `unresolved`
+    `display_map_unresolved` with `display_problem` `rotation_unknown` at `display_map_build` with
+    the frame's size, as before. **`rotation_unknown` does not say a run would be refused**: a
+    run's frame that records its rotation takes the insets of that rotation; it says only that the
+    Runtime cannot judge the frame without it.
 
-  `observe --capture`, whose frame is read back from its picture and records no rotation, is still
-  refused `safe_area_unavailable` on such an instance. The answer carries no insets.
+  `observe --capture`, whose frame is read back from its picture and records no rotation, was
+  refused `safe_area_unavailable` on such an instance until Workflow #522 S5; from 0.12.170 it
+  takes the insets of the frame the Runtime captures for it, by the display and the rotation that
+  frame's capture recorded, as a run's frame does ([display-adapter.md](display-adapter.md) section
+  11). The answer carries no insets.
 - **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
   `display-layout.json` that cannot be read or is not one refuses the read with the root's code
   (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that

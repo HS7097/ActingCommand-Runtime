@@ -32,11 +32,15 @@ use actingcommand_contract::{
 use actingcommand_contract::{TaskPhaseRefusal, validate_task_phases_located};
 // Workflow #392 DA-2a: the run's display declaration, the frame gate's scale frame.
 use actingcommand_contract::StandardPackDisplayLayout;
+// Workflow #522 S4c: the anchor a recognition target declares, which the input that follows it takes.
+use actingcommand_contract::DisplayAnchor;
 use display_gate::{FramePixels, ScaleFrame};
 // Workflow #392 DA-5ab: the Lab's frames and inputs take the frame gate's own map and resample.
 pub use display_gate::{LabBaseScene, lab_display_map, lab_scene_on_base};
 // Workflow #392 DA-2b-C1: and, in the Runtime, under the rule a run of their instance takes.
-pub use display_gate::{lab_display_map_under, lab_found_box_on_base, lab_scene_under};
+pub use display_gate::{
+    lab_display_map_under, lab_found_box_on_base, lab_found_box_on_base_anchored, lab_scene_under,
+};
 // #411 A44: each candidate page's verdict (ledger revision 4, register §1.153 LR-8).
 use actingcommand_contract::{
     RecognitionCandidateScore, RecognitionCandidateScores, TASK_RECOGNITION_CANDIDATE_SCORE_LIMIT,
@@ -309,6 +313,10 @@ mod gate_428_diag_si;
 // reading's candidate provider need with the step's limit, by the run's own rule.
 #[cfg(test)]
 mod gate_448_sbud1;
+// SCAN-MEASURED: a select's scan checks its later viewports against the need it measured, and the
+// recognition pack's own time check before a recognition is reported by the sampling's codes.
+#[cfg(test)]
+mod gate_scan_measured;
 // Workflow #396 REC-6.
 #[cfg(test)]
 mod value_test_tests;
@@ -444,6 +452,18 @@ mod gate_392_da2b_a;
 // box's corners' moves it is still found.
 #[cfg(test)]
 mod gate_522_s3a;
+// Workflow #522 S4b: a recognition target's box placed with the anchor its package declares; such a
+// box that does not fit fails its own target alone, one without the member the whole pack as before.
+#[cfg(test)]
+mod gate_522_s4b;
+// Workflow #522 S4c: the input that follows a target that declares its anchor goes back to the base
+// and leaves in that anchor's zones, its sampling regions carrying it.
+#[cfg(test)]
+mod gate_522_s4c;
+// Workflow #522 S4d: an operation's own boxes and points take the anchor their click declares,
+// placed strictly and carried on their sampling regions.
+#[cfg(test)]
+mod gate_522_s4d;
 // Workflow #392 DA-2b-S: a select step's scan and a list reading on a translated frame, their
 // tracking area and readable band placed by the dispatched frame's map.
 #[cfg(test)]
@@ -719,6 +739,34 @@ impl ContainedTaskError {
     /// (`layer_outcome_key`); the failure's code, timing and detail are unchanged.
     pub fn with_layer_outcome_key(self, key: &str) -> Self {
         let outcome = self.outcome().layer_outcome_key(key);
+        self.with_values(outcome)
+    }
+
+    /// Workflow #522 S4c fix round 1: the failure whose outcome also names the recognition target
+    /// `target_id` (`target_id`), when the key table takes the name as an id; its code, detail and
+    /// every other mark and value unchanged.
+    fn naming_target(self, target_id: &str) -> Self {
+        if !actingcommand_contract::outcome::key_text_fits(
+            actingcommand_contract::outcome::KeyKind::Id,
+            target_id,
+        ) {
+            return self;
+        }
+        let outcome = self.outcome().target_id(target_id);
+        self.with_values(outcome)
+    }
+
+    /// Workflow #522 S4d: the failure whose outcome also names the package's operation
+    /// `operation_id` (`pack_operation_id`), when the key table takes the name as an id; its code,
+    /// detail and every other mark and value unchanged.
+    fn naming_operation(self, operation_id: &str) -> Self {
+        if !actingcommand_contract::outcome::key_text_fits(
+            actingcommand_contract::outcome::KeyKind::Id,
+            operation_id,
+        ) {
+            return self;
+        }
+        let outcome = self.outcome().pack_operation_id(operation_id);
         self.with_values(outcome)
     }
 
@@ -2850,6 +2898,13 @@ pub struct StepPacing {
     /// LOAD-3 (Workflow #407, register §1.260): `execution.loading.mode` in effect for the step's
     /// instance; [`LoadingMode::Off`] (the default) evaluates no loading page.
     pub loading: LoadingMode,
+    /// SCAN-MEASURED (`contracts/business-identity-consensus.md`, the select step's budget):
+    /// `execution.scan.measured_margin_milli` in effect, in thousandths. A select's scan checks
+    /// each viewport it reads after its first against the longest projection it has measured
+    /// times this margin, where that is less than the layout's declared worst need
+    /// ([`Self::with_scan_margin_milli`]). `None` (the default, a runtime without the
+    /// configuration) checks every viewport against the declared worst need, as before.
+    pub scan_margin_milli: Option<u32>,
 }
 
 impl Default for StepPacing {
@@ -2872,12 +2927,21 @@ impl StepPacing {
             capture_cadence: CaptureCadence::UNCONFIGURED,
             settled_path: None,
             loading: LoadingMode::Off,
+            scan_margin_milli: None,
         }
     }
 
     /// LOAD-3: the same pacing under the loading mode `loading`.
     pub const fn with_loading(self, loading: LoadingMode) -> Self {
         Self { loading, ..self }
+    }
+
+    /// SCAN-MEASURED: the same pacing with the scan margin `margin_milli`, in thousandths.
+    pub const fn with_scan_margin_milli(self, margin_milli: u32) -> Self {
+        Self {
+            scan_margin_milli: Some(margin_milli),
+            ..self
+        }
     }
 
     /// ACT-1: the same pacing with the settled path `settled_path`.
@@ -5207,7 +5271,9 @@ impl PreparedContainedTask {
             .expect("single page")
             .result
             .map_err(|error| {
-                ContainedTaskError::with_detail(
+                // Workflow #522 S4b: a page that depends on a target its placed copy leaves unread.
+                page_recognition_failure(
+                    page_unresolved(&error),
                     page_evaluation_failure_code(page_failed_by_provider(&error)),
                     error.to_string(),
                 )
@@ -5267,6 +5333,8 @@ impl PreparedContainedTask {
             Err(error) => error.ppocr_diagnostics(),
         };
         let failure_code = page_batch_failure_code(&results);
+        // Workflow #522 S4b: a page that depends on a target its placed copy leaves unread.
+        let unresolved = page_batch_unresolved(&results);
         let evaluations = results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -5274,7 +5342,7 @@ impl PreparedContainedTask {
             })
             .and_then(require_all_page_evaluations)
             .map_err(|error| {
-                ContainedTaskError::with_detail(failure_code, error.to_string())
+                page_recognition_failure(unresolved, failure_code, error.to_string())
                     .with_ppocr_diagnostics(error.ppocr_diagnostics())
             })?;
         let matched_pages = evaluations
@@ -5359,7 +5427,9 @@ impl PreparedContainedTask {
     /// evaluation (one read per distinct request, REC-1), as a shared interrupt check evaluates
     /// its feature package: the ids of the pages that matched, in `pages` order. An evaluation
     /// error is `contained_task_recognition_failed`, or `contained_task_vision_provider_failed`
-    /// when the vision provider failed (Workflow #387 D1c-G).
+    /// when the vision provider failed (Workflow #387 D1c-G). Workflow #522 S4b: a page that could
+    /// match but depends on a target the scene's placed copy leaves unread is
+    /// `display_map_unresolved` with that target's values, when no page failed otherwise.
     pub fn matching_pages_on_scene(
         &self,
         scene: &Scene,
@@ -5371,6 +5441,7 @@ impl PreparedContainedTask {
                 .evaluate_pages_outcomes_in_context(&context, pages)
         };
         let failure_code = page_batch_failure_code(&results);
+        let unresolved = page_batch_unresolved(&results);
         let evaluations = results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -5378,7 +5449,7 @@ impl PreparedContainedTask {
             })
             .and_then(require_all_page_evaluations)
             .map_err(|error| {
-                ContainedTaskError::with_detail(failure_code, error.to_string())
+                page_recognition_failure(unresolved, failure_code, error.to_string())
                     .with_ppocr_diagnostics(error.ppocr_diagnostics())
             })?;
         Ok(evaluations
@@ -5899,8 +5970,9 @@ impl PreparedContainedTask {
         // PERF-B1 (R2): the run captures nothing of a package that declares a capture interval
         // above the ceiling in effect at its start.
         self.check_declared_intervals(pacing)?;
-        observation_timing =
-            observation_timing.with_pace(paced_step(runtime, observation_timing.pace(), pacing)?);
+        observation_timing = observation_timing
+            .with_pace(paced_step(runtime, observation_timing.pace(), pacing)?)
+            .with_scan_margin(pacing.scan_margin_milli);
         if self.control.execution_mode == linear::LINEAR_STEPS {
             // Workflow #336: the admitted step plan, resolved again from the admitted program.
             let plan = self
@@ -6241,12 +6313,10 @@ impl PreparedContainedTask {
                         .map_err(ContainedTaskRunError::operation::<R>)?;
                     // #385 P-k (performance model v1.4.2 §5.6 item 2): the step's factor holds
                     // from here until the next step's answer, whatever the runtime would answer
-                    // during this step.
-                    observation_timing = observation_timing.with_pace(paced_step(
-                        runtime,
-                        observation_timing.pace(),
-                        pacing,
-                    )?);
+                    // during this step. SCAN-MEASURED: and so does its scan margin.
+                    observation_timing = observation_timing
+                        .with_pace(paced_step(runtime, observation_timing.pace(), pacing)?)
+                        .with_scan_margin(pacing.scan_margin_milli);
                     let pace = observation_timing.pace();
                     let mut attempt = 1;
                     // ACT-2: the step's gap is asked and waited once, whatever is verified again.
@@ -6739,14 +6809,25 @@ impl PreparedContainedTask {
                                         })?;
                                         let frame = rechecked.as_ref().unwrap_or(observed);
                                         // Workflow #392 DA-2b-B: a target found on a translated
-                                        // frame goes back to its base box first.
-                                        let (action, sampling) = click.draw_input_on::<R::Error>(
-                                            &self.control.resolution,
-                                            Some(&frame.display_map),
-                                            target.as_ref(),
-                                            draw,
-                                            &mut runtime_touch_choice(runtime),
-                                        )?;
+                                        // frame goes back to its base box first. Workflow #522
+                                        // S4c: in its declared anchor's zones when it names one.
+                                        // Workflow #522 S4d: a click's own boxes with its own
+                                        // anchor, a refusal of one naming the operation.
+                                        let (action, sampling) = click
+                                            .draw_input_anchored::<R::Error>(
+                                                &self.control.resolution,
+                                                Some(&frame.display_map),
+                                                target.as_ref(),
+                                                target_display_anchor(
+                                                    &self.evaluator,
+                                                    target.as_ref(),
+                                                ),
+                                                draw,
+                                                &mut runtime_touch_choice(runtime),
+                                            )
+                                            .map_err(|error| {
+                                                own_anchor_refusal(error, click, &operation_id)
+                                            })?;
                                         (action, sampling, frame.input_context.clone())
                                     }
                                 };
@@ -8990,6 +9071,8 @@ impl PreparedContainedTask {
                 Err(error) => error.ppocr_diagnostics(),
             };
             let failure_code = page_batch_failure_code(&results);
+            // Workflow #522 S4b: a page that depends on a target its placed copy leaves unread.
+            let unresolved = page_batch_unresolved(&results);
             let evaluations = results
                 .map_err(|error| {
                     actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -8997,7 +9080,7 @@ impl PreparedContainedTask {
                 })
                 .and_then(require_all_page_evaluations)
                 .map_err(|error| {
-                    ContainedTaskError::with_detail(failure_code, error.to_string())
+                    page_recognition_failure(unresolved, failure_code, error.to_string())
                         .with_ppocr_diagnostics(error.ppocr_diagnostics())
                 })?;
             // Workflow #386 SR-1 (§2.2): a cancellation ends the run under its own code; past the
@@ -11852,6 +11935,96 @@ fn declared_target_rect(
     })
 }
 
+/// Workflow #522 S4c (`contracts/resource-declarations.md`, "A box's display anchor"): the anchor
+/// the recognition target `target` (a click's guard target, as evaluated) declares for its box
+/// (`display_anchor`), which a click that follows what it found takes; `None` without a target, for
+/// a target that declares none and for a kind that takes none.
+pub(crate) fn target_display_anchor(
+    evaluator: &RecognitionEvaluator,
+    target: Option<&TargetEvaluation>,
+) -> Option<DisplayAnchor> {
+    declared_display_anchor(evaluator, &target?.id)
+}
+
+/// Workflow #522 S4d (`contracts/display-adapter.md` section 10, "An operation's own anchor"): the
+/// failure `error` of drawing the input of `click`, the click of the package's operation
+/// `operation_id`: a `display_map_unresolved` of a click that declares its own anchor (a box of its
+/// own that anchor does not place wholly inside the scale frame) names the operation
+/// (`pack_operation_id`); every other failure as it is.
+fn own_anchor_refusal<E>(
+    error: ContainedTaskRunError<E>,
+    click: &TaskClick,
+    operation_id: &str,
+) -> ContainedTaskRunError<E> {
+    match error {
+        ContainedTaskRunError::Task(error)
+            if click.display_anchor.is_some()
+                && error
+                    .outcome()
+                    .is(actingcommand_display_adapter::DisplayCode::MapUnresolved) =>
+        {
+            ContainedTaskRunError::Task(error.naming_operation(operation_id))
+        }
+        other => other,
+    }
+}
+
+/// Workflow #522 S4d (`contracts/display-adapter.md` sections 10 and 11): the anchor the Lab places
+/// and presses the box of an element that follows the recognition target `target_id` of
+/// `evaluator`'s pack with: a template's own anchor (`display_anchor`), its element pressing the box
+/// its template found; any other target's `click` anchor (`click_display_anchor`), else its own, its
+/// element pressing its declared `click`; `None` for a target that declares neither or is not in the
+/// pack.
+pub(crate) fn declared_click_anchor(
+    evaluator: &RecognitionEvaluator,
+    target_id: &str,
+) -> Option<DisplayAnchor> {
+    evaluator
+        .pack()
+        .targets
+        .iter()
+        .find(|declared| recognition_target_id(declared) == target_id)
+        .and_then(|declared| match declared {
+            RecognitionTarget::Template(declared) => declared.display_anchor,
+            RecognitionTarget::Color(declared) => {
+                declared.click_display_anchor.or(declared.display_anchor)
+            }
+            RecognitionTarget::Ocr(declared) => {
+                declared.click_display_anchor.or(declared.display_anchor)
+            }
+            RecognitionTarget::Nn(declared) => {
+                declared.click_display_anchor.or(declared.display_anchor)
+            }
+            RecognitionTarget::ColorDigest(declared) => declared.display_anchor,
+            RecognitionTarget::ClickOnly(_)
+            | RecognitionTarget::Composite(_)
+            | RecognitionTarget::ValueTest(_) => None,
+        })
+}
+
+/// Workflow #522 S4c: the anchor the recognition target `target_id` of `evaluator`'s pack declares
+/// for its box (`display_anchor`); `None` for a target that declares none or is not in the pack.
+pub(crate) fn declared_display_anchor(
+    evaluator: &RecognitionEvaluator,
+    target_id: &str,
+) -> Option<DisplayAnchor> {
+    evaluator
+        .pack()
+        .targets
+        .iter()
+        .find(|declared| recognition_target_id(declared) == target_id)
+        .and_then(|declared| match declared {
+            RecognitionTarget::Template(declared) => declared.display_anchor,
+            RecognitionTarget::Color(declared) => declared.display_anchor,
+            RecognitionTarget::ColorDigest(declared) => declared.display_anchor,
+            RecognitionTarget::Ocr(declared) => declared.display_anchor,
+            RecognitionTarget::Nn(declared) => declared.display_anchor,
+            RecognitionTarget::ClickOnly(_)
+            | RecognitionTarget::Composite(_)
+            | RecognitionTarget::ValueTest(_) => None,
+        })
+}
+
 fn recognition_target_id(target: &RecognitionTarget) -> &str {
     match target {
         RecognitionTarget::Template(target) => &target.id,
@@ -13445,6 +13618,13 @@ struct TaskClick {
     turns: Option<u64>,
     #[serde(default)]
     min_segment_px: Option<u64>,
+    /// Workflow #522 S4d (`package` 51; `contracts/display-adapter.md` section 10, "An operation's
+    /// own anchor"): the one anchor every box and point of the click's own moves with on a
+    /// translated display (a point, a box, a long press, a drag's two ends, a vertical-brake drag's
+    /// press and corner); absent means each is placed as before. A click that follows a found box
+    /// and a path drag take none (admission refuses it).
+    #[serde(default)]
+    display_anchor: Option<DisplayAnchor>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -13555,8 +13735,10 @@ impl TaskClick {
                     ContainedTaskError::new(ExecutionKernelCode::ContainedTaskGuardMissing.code())
                 })?;
                 // Workflow #396 REC-1: a located text gives a `target` or `offset` box; a text
-                // target never takes `target_center`, a fixed point.
+                // target never takes `target_center`, a fixed point. Workflow #522 S4d: such a
+                // click takes the anchor of the target it follows, never one of its own.
                 if (guard.verify_template.is_none() && guard.verify_text.is_none())
+                    || self.display_anchor.is_some()
                     || (self.kind == "target_center" && guard.verify_text.is_some())
                     || self
                         .target_id
@@ -13627,7 +13809,9 @@ impl TaskClick {
     /// a `target_center` tap is the base point placed at the centre of its box
     /// (`display_gate::base_centre_tap`); under every other map, and without one, both are as
     /// before. Fix round 1 (review item 2): the click's own offset is added to the box as found,
-    /// in the scale frame, before it goes back to the base.
+    /// in the scale frame, before it goes back to the base. Tests only since Workflow #522 S4c:
+    /// [`Self::draw_input_anchored`] with no anchor.
+    #[cfg(test)]
     fn draw_input_on<E>(
         &self,
         resolution: &Resolution,
@@ -13636,14 +13820,70 @@ impl TaskClick {
         draw: PointDraw,
         choose: &mut TouchChoice<'_, E>,
     ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        self.draw_input_anchored(resolution, map, target, None, draw, choose)
+    }
+
+    /// Workflow #522 S4c (`contracts/display-adapter.md` section 10, "Found boxes"): the click's
+    /// input and its sampling evidence as [`Self::draw_input_on`] draws them, `anchor` the
+    /// `display_anchor` of the recognition target the click follows. Under a translation a box
+    /// found of such a target goes back to the base in the anchor's zones alone
+    /// (`display_gate::base_click_box_anchored`: never `between_zones`, `outside_frame` at
+    /// `display_input_map` unless it lies wholly inside the scale frame where the anchor places
+    /// it; fix round 1: that refusal names the target, `target_id`), and every sampling region of
+    /// the input carries the anchor (`display_anchor`, ledger revision 17), so that the host sends
+    /// it and the task evidence pairs it in those zones; a
+    /// `target_center` tap is the base box's centre, drawn as the one-pixel box there so that its
+    /// region carries the anchor (a seedless draw records no evidence and sends it by its own
+    /// zone). Without an anchor, and under every map but a translation, as before, byte for byte.
+    fn draw_input_anchored<E>(
+        &self,
+        resolution: &Resolution,
+        map: Option<&actingcommand_display_adapter::DisplayMap>,
+        target: Option<&TargetEvaluation>,
+        anchor: Option<DisplayAnchor>,
+        draw: PointDraw,
+        choose: &mut TouchChoice<'_, E>,
+    ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        // Workflow #522 S4c: an anchor moves anything only on a translation.
+        let anchor = anchor.filter(|_| {
+            map.is_some_and(|map| map.kind() == actingcommand_contract::DisplayMapKind::Translate)
+        });
+        // Workflow #522 S4d (`contracts/display-adapter.md` section 10, "An operation's own
+        // anchor"): the anchor the click declares for its own boxes and points, likewise only on a
+        // translation. Each of its boxes (a point as the one-pixel box there) must lie wholly inside
+        // the scale frame where that anchor places it, else `display_map_unresolved`
+        // (`outside_frame`) at `display_input_map` before anything is drawn, and every sampling
+        // region of the input carries it, so that the host sends it and the task evidence pairs it
+        // in its zones. Without one, and under every map but a translation, as before, byte for
+        // byte.
+        let own = self.display_anchor.filter(|_| {
+            map.is_some_and(|map| map.kind() == actingcommand_contract::DisplayMapKind::Translate)
+        });
+        let fits = |rect: ClickRect| -> Result<(), ContainedTaskError> {
+            match map {
+                Some(map) => display_gate::own_box_fits(map, rect, own),
+                None => Ok(()),
+            }
+        };
+        let carried = |sampling: Option<InputSamplingEvidence>| {
+            sampling.map(|sampling| sampling.with_display_anchor(own))
+        };
         let (action, sampling) = match self.kind.as_str() {
-            "point" => (
-                InputAction::Tap {
-                    x: required(self.x)?,
-                    y: required(self.y)?,
-                },
-                None,
-            ),
+            "point" => {
+                let (x, y) = (required(self.x)?, required(self.y)?);
+                match own {
+                    // Workflow #522 S4d: drawn as the one-pixel box there, so that its region
+                    // carries the anchor.
+                    Some(_) => {
+                        let pixel = one_pixel_box(x, y);
+                        pixel.validate(resolution)?;
+                        fits(pixel)?;
+                        let (action, sampling) = drawn_tap(pixel, draw, choose)?;
+                        (action, carried(sampling))
+                    }
+                    None => (InputAction::Tap { x, y }, None),
+                }
+            }
             "rect" | "specific_rect" => {
                 let rect = ClickRect {
                     x: required(self.x)?,
@@ -13652,7 +13892,9 @@ impl TaskClick {
                     height: required(self.height)?,
                 };
                 rect.validate(resolution)?;
-                drawn_tap(rect, draw, choose)?
+                fits(rect)?;
+                let (action, sampling) = drawn_tap(rect, draw, choose)?;
+                (action, carried(sampling))
             }
             "long_press" | "long_tap" => {
                 let duration_ms = self.duration_ms.ok_or_else(|| {
@@ -13660,12 +13902,23 @@ impl TaskClick {
                         ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
                     )
                 })?;
-                match self.long_press_box()? {
-                    Some(rect) => {
+                match (self.long_press_box()?, own) {
+                    (Some(rect), _) => {
                         rect.validate(resolution)?;
-                        drawn_long_tap(rect, duration_ms, draw, choose)?
+                        fits(rect)?;
+                        let (action, sampling) = drawn_long_tap(rect, duration_ms, draw, choose)?;
+                        (action, carried(sampling))
                     }
-                    None => (
+                    // Workflow #522 S4d: a long press without a box held as the one-pixel box at
+                    // its point, so that its region carries the anchor.
+                    (None, Some(_)) => {
+                        let pixel = one_pixel_box(required(self.x)?, required(self.y)?);
+                        pixel.validate(resolution)?;
+                        fits(pixel)?;
+                        let (action, sampling) = drawn_long_tap(pixel, duration_ms, draw, choose)?;
+                        (action, carried(sampling))
+                    }
+                    (None, None) => (
                         InputAction::LongTap {
                             x: required(self.x)?,
                             y: required(self.y)?,
@@ -13688,7 +13941,9 @@ impl TaskClick {
                 })?;
                 from.validate(resolution)?;
                 to.validate(resolution)?;
-                sampled_swipe(
+                fits(from)?;
+                fits(to)?;
+                let (action, sampling) = sampled_swipe(
                     from,
                     to,
                     self.duration_ms.ok_or_else(|| {
@@ -13697,7 +13952,8 @@ impl TaskClick {
                         )
                     })?,
                     draw,
-                )?
+                )?;
+                (action, carried(sampling))
             }
             "single_touch_drag_with_vertical_brake_v1" => {
                 let from = self.from_rect.ok_or_else(|| {
@@ -13710,7 +13966,9 @@ impl TaskClick {
                         ExecutionKernelCode::ContainedTaskOperationInvalid.code(),
                     )
                 })?;
-                sampled_segmented_swipe(
+                fits(from)?;
+                fits(corner)?;
+                let (action, sampling) = sampled_segmented_swipe(
                     from,
                     corner,
                     self.horizontal_duration_ms.ok_or_else(|| {
@@ -13734,7 +13992,8 @@ impl TaskClick {
                         )
                     })?,
                     draw,
-                )?
+                )?;
+                (action, carried(sampling))
             }
             "single_touch_path_drag_v1" => {
                 let path = self.path_drag()?;
@@ -13781,17 +14040,49 @@ impl TaskClick {
                     };
                 }
                 if let Some(map) = map {
-                    rect = display_gate::base_click_box(map, rect)?;
+                    // Workflow #522 S4c: in the anchor's zones alone when the target declares one.
+                    // Fix round 1: a refusal of such a box names the target (`target_id`).
+                    rect = display_gate::base_click_box_anchored(map, rect, anchor).map_err(
+                        |refused| {
+                            if anchor.is_some() {
+                                refused.naming_target(&target.id)
+                            } else {
+                                refused
+                            }
+                        },
+                    )?;
                 }
                 rect.validate(resolution)?;
-                if self.kind == "target_center" {
-                    let (x, y) = match map {
-                        Some(map) => display_gate::base_centre_tap(map, rect)?,
-                        None => (rect.x + rect.width / 2, rect.y + rect.height / 2),
-                    };
-                    (InputAction::Tap { x, y }, None)
-                } else {
-                    drawn_tap(rect, draw, choose)?
+                match (self.kind == "target_center", map, anchor) {
+                    // Workflow #522 S4c: the base box's centre, which the anchor's zones place at
+                    // the centre of the box as found, drawn as the one-pixel box there.
+                    (true, Some(_), Some(anchor)) => {
+                        let centre = ClickRect {
+                            x: rect.x + rect.width / 2,
+                            y: rect.y + rect.height / 2,
+                            width: 1,
+                            height: 1,
+                        };
+                        let (action, sampling) = drawn_tap(centre, draw, choose)?;
+                        (
+                            action,
+                            sampling.map(|sampling| sampling.with_display_anchor(Some(anchor))),
+                        )
+                    }
+                    (true, _, _) => {
+                        let (x, y) = match map {
+                            Some(map) => display_gate::base_centre_tap(map, rect)?,
+                            None => (rect.x + rect.width / 2, rect.y + rect.height / 2),
+                        };
+                        (InputAction::Tap { x, y }, None)
+                    }
+                    (false, _, _) => {
+                        let (action, sampling) = drawn_tap(rect, draw, choose)?;
+                        (
+                            action,
+                            sampling.map(|sampling| sampling.with_display_anchor(anchor)),
+                        )
+                    }
                 }
             }
             _ => {
@@ -13846,9 +14137,11 @@ impl TaskClick {
     }
 
     /// Workflow #406 T3 (plan Q17): a `single_touch_path_drag_v1` click's members, exactly
-    /// `box_rect`, `turns`, `min_segment_px`, `duration_ms` and `corner_hold_ms`.
+    /// `box_rect`, `turns`, `min_segment_px`, `duration_ms` and `corner_hold_ms`. Workflow #522
+    /// S4d: never a `display_anchor`, which no record of a path drag could carry.
     fn path_drag(&self) -> Result<PathDragClick, ContainedTaskError> {
-        if self.x.is_some()
+        if self.display_anchor.is_some()
+            || self.x.is_some()
             || self.y.is_some()
             || self.width.is_some()
             || self.height.is_some()
@@ -14085,8 +14378,57 @@ fn page_evaluation_failure_code(provider_failed: bool) -> Code {
 
 /// Workflow #387 D1c-G: the code of a page evaluation batch that failed
 /// (`page_evaluation_failure_code`), for the run and for the host's records of the same batch.
+/// Workflow #522 S4b: `display_map_unresolved` for a batch whose every failed page could match
+/// but depends on a target the scene's placed copy leaves unread (`page_batch_unresolved`).
 pub fn page_batch_failure_code(results: &PageBatchResult) -> Code {
+    if page_batch_unresolved(results).is_some() {
+        return actingcommand_display_adapter::DisplayCode::MapUnresolved.code();
+    }
     page_evaluation_failure_code(pages_failed_by_provider(results))
+}
+
+/// Workflow #522 S4b (`contracts/display-adapter.md` section 8, "A declared anchor"): the outcome
+/// of the target the first failed page of `results` could match by but cannot be judged without,
+/// one whose box, placed with the anchor its package declares, does not fit the scene
+/// (`display_map_unresolved` with `outside_frame` and its `target_id`), when every page that
+/// failed failed so ([`page_unresolved`]); `None` for a batch that did not fail, failed as a
+/// batch, or has a page that failed for any other cause, which keeps its code as before.
+fn page_batch_unresolved(results: &PageBatchResult) -> Option<Outcome> {
+    let Ok(outcomes) = results else {
+        return None;
+    };
+    let mut failures = outcomes
+        .iter()
+        .filter_map(|outcome| outcome.result.as_ref().err())
+        .map(page_unresolved);
+    let first = failures.next()??;
+    failures.all(|failure| failure.is_some()).then_some(first)
+}
+
+/// Workflow #522 S4b: the outcome of the target a page that failed with `error` could match by
+/// but cannot be judged without (`PageDetectorError::unplaced_target`, its refusal's outcome);
+/// `None` for every other failure.
+fn page_unresolved(error: &actingcommand_page_detector::PageDetectorError) -> Option<Outcome> {
+    error.unplaced_target()?.cause.outcome().cloned()
+}
+
+/// Workflow #522 S4b: the failure, with `detail`, of a run's page recognition that failed: with
+/// `unresolved`, the outcome of a target a page could match by but cannot be judged without
+/// ([`page_batch_unresolved`], [`page_unresolved`]), `display_map_unresolved` with its values;
+/// otherwise `code`, as before.
+fn page_recognition_failure(
+    unresolved: Option<Outcome>,
+    code: Code,
+    detail: String,
+) -> ContainedTaskError {
+    match unresolved {
+        Some(values) => ContainedTaskError::with_detail(
+            actingcommand_display_adapter::DisplayCode::MapUnresolved.code(),
+            detail,
+        )
+        .with_values(values),
+        None => ContainedTaskError::with_detail(code, detail),
+    }
 }
 
 fn contained_task_admission_error(error: ExecutionBundleError) -> ContainedTaskError {
@@ -14305,6 +14647,19 @@ fn drawn_press<E>(
     )
     .map_err(|_| sampling_invalid())?;
     Ok((point, Some(sampling)))
+}
+
+/// Workflow #522 S4d (`contracts/display-adapter.md` section 10, "An operation's own anchor"): the
+/// one-pixel box at `(x, y)`, which a point or a long press without a box whose click declares its
+/// own anchor is drawn in, as S4c draws an anchored `target_center` tap, so that its sampling region
+/// carries the anchor; every draw in it gives the point itself.
+const fn one_pixel_box(x: i32, y: i32) -> ClickRect {
+    ClickRect {
+        x,
+        y,
+        width: 1,
+        height: 1,
+    }
 }
 
 /// A tap at the point [`drawn_press`] draws in `rect`.

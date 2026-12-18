@@ -43,6 +43,7 @@
 use super::Flags;
 use super::host::Host;
 use super::journal::S0;
+use super::manifest::Speaks;
 use super::runtime::{
     ConfigSeen, Drained, PauseFailed, PauseSeen, PlanSeen, ResumeFailed, Resumed, RuntimeLink,
     RuntimeSeen,
@@ -442,6 +443,84 @@ impl ReleaseEvidence<'_> {
     }
 }
 
+/// PAUSE-EXPIRY fix round 2 (`contracts/scheduling-pause.md`, "Persistence and expiry", "The Lab's
+/// holds and a pause with a deadline"; the coordinator's rule of fix round 2): what a hold does
+/// with another party's pause that has a deadline on an instance it would take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeadlinePauses {
+    /// Borrowed as another party's pause without a deadline is, and never released by the hold:
+    /// the holds that stop or restart the Runtime anyway (`down`, a deploy or rollback to a build
+    /// that reads deadlines, a configuration commit that restarts the Runtime), after which a
+    /// deadline not yet come is restored with its pause and still ends it.
+    Borrow,
+    /// Refused before anything is paused or recorded (`scheduling_pause_held_until_deadline`): the
+    /// holds whose work the pause's end would cut off in its middle (a placement, an instance
+    /// remove), and a deploy or rollback to a build that does not read deadlines, which would
+    /// restore the pause without its deadline so that nothing ever ends it.
+    Refuse,
+}
+
+/// The `runtime-client` revision from which a Runtime reads a pause's deadline (PAUSE-EXPIRY,
+/// `contracts/component-interfaces.md`, revision 28): a build whose declaration ends below it
+/// restores such a pause without its deadline.
+pub(crate) const DEADLINE_CLIENT_REVISION: u64 = 28;
+
+/// What a deploy's or a rollback's hold does with a pause that has a deadline: borrowed when the
+/// build it installs declares `runtime-client` up to [`DEADLINE_CLIENT_REVISION`] or later
+/// (`target`, the Runtime half's declaration; only the target build's counts), refused otherwise
+/// (no declaration that parses included).
+pub(crate) fn deadlines_for_install(target: Option<&Speaks>) -> DeadlinePauses {
+    let reads = target
+        .and_then(|speaks| speaks.get("runtime-client"))
+        .is_some_and(|range| range[1] >= DEADLINE_CLIENT_REVISION);
+    if reads {
+        DeadlinePauses::Borrow
+    } else {
+        DeadlinePauses::Refuse
+    }
+}
+
+/// PAUSE-EXPIRY fix round 1 (`contracts/scheduling-pause.md`, "Persistence and expiry"; the
+/// coordinator's ruling: no tool borrows a pause that ends by itself): the refusal of a hold of
+/// `operation` with the reason `own` when `seen` shows one of `aliases`, the instances it would
+/// pause or borrow, paused by another party with a deadline: `runtime_stop_failed`, before
+/// anything is paused; `None` when none is. A pause without a deadline is met as before. Fix round
+/// 2: every such instance is named (`aliases`, `count`), each by one cause
+/// `scheduling_pause_held_until_deadline` with its `alias` and its pause's reason and deadline.
+pub(crate) fn held_until_deadline<'a>(
+    seen: &RuntimeSeen,
+    aliases: impl IntoIterator<Item = &'a str>,
+    own: &SchedulingPauseReason,
+    operation: InstallLocation,
+) -> Option<Outcome> {
+    let held = aliases
+        .into_iter()
+        .filter_map(|alias| {
+            let pause = seen.instance(alias)?.pause.as_ref()?;
+            let deadline = pause.expires_at_unix_ms.filter(|_| &pause.reason != own)?;
+            Some((alias, &pause.reason, deadline))
+        })
+        .collect::<Vec<_>>();
+    if held.is_empty() {
+        return None;
+    }
+    let mut refusal = super::refusal(operation, InstallRefusal::RuntimeStopFailed)
+        .count(held.len())
+        .aliases(
+            held.iter()
+                .map(|(alias, ..)| (*alias).to_owned())
+                .collect::<Vec<_>>(),
+        );
+    for (alias, reason, deadline) in held {
+        refusal = refusal.joined(
+            CauseRelation::CausedBy,
+            actingcommand_lab_ops::scheduling::held_until_deadline(reason, deadline)
+                .alias(alias.to_owned()),
+        );
+    }
+    Some(refusal)
+}
+
 /// `runtime_stop_failed` of `operation`, the step's own failure as its cause.
 pub(crate) fn stop_failed(operation: InstallLocation, cause: Outcome) -> Outcome {
     super::refusal(operation, InstallRefusal::RuntimeStopFailed)
@@ -547,6 +626,17 @@ fn pause_all(
     else {
         return Ok(None);
     };
+    // PAUSE-EXPIRY fix round 1: an instance of the intent another party paused with a deadline
+    // since S0 is not paused (the Runtime would deny it `scheduling_pause_held_until_deadline`)
+    // and not borrowed: the step ends with that code before any pause is sent.
+    if let Some(refusal) = held_until_deadline(
+        &seen,
+        intent.instances.iter().map(String::as_str),
+        &intent.reason,
+        operation,
+    ) {
+        return Err(refusal);
+    }
     let pending = intent
         .instances
         .iter()

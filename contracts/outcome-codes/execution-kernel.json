@@ -2402,7 +2402,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: an argument of a linear_steps external step, once the runtime filled it, holds :// or a NUL character, or its {var:<name>} names a variable the run holds no choice or integer value of; index is the argument's place among the step's own arguments (from 0), so nothing was started or lent and no effect completion is written; detail operation=<id> runner=<id> argument=<index>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: an argument of a linear_steps external step, once the runtime filled it, holds :// or a NUL character, or its {var:<name>} names a variable the run holds no choice or integer value of, or (Workflow #501 P2) it is {adb_path} or {device_address} of a runner whose device_access is proxy, which reaches no device of its own; index is the argument's place among the step's own arguments (from 0), so nothing was started or lent and no effect completion is written; detail operation=<id> runner=<id> argument=<index>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
       "common_causes": "A choice variable whose value is a web address, or a run that holds no value of the variable the argument names.",
       "handling": "Give the variable a value without ://, or change the step's argument; a value the program must fetch from elsewhere is not handed through an argument."
     },
@@ -2427,7 +2427,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: while the process of a linear_steps external step ran, the system's wait for its exit, or the read of what it wrote to its standard output, failed; the runtime ended it and every process it started and confirmed none left, and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner; Workflow #501 S4 fix round 1: external_run_stage which of the two (wait, read), os_error the system's error number when it gave one, else io_kind the kind of the pipe's failure when it gave one. The operation: the run ends there; its class is environment_fault, which no task-stage trigger of the shipped recovery ladder names; the failure does not accumulate toward a pause, and a later run starts the step again. A tree that could not be confirmed empty is external_run_tree_unconfirmed instead.",
+      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: while the process of a linear_steps external step ran, the system's wait for its exit, or the read of what it wrote to its standard output, failed; the runtime ended it and every process it started and confirmed none left, and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner; Workflow #501 S4 fix round 1: external_run_stage which of the two (wait, read; Workflow #501 P2: write, the write of an answer to a proxy program's request on its standard input, the program still running 2 s after it failed, since 0.12.169: one that exits within them ends the step with its exit, its code kept, and a refused answer it does not take leaves the step's own end), os_error the system's error number when it gave one, else io_kind the kind of the pipe's failure when it gave one. The operation: the run ends there; its class is environment_fault, which no task-stage trigger of the shipped recovery ladder names; the failure does not accumulate toward a pause, and a later run starts the step again. A tree that could not be confirmed empty is external_run_tree_unconfirmed instead.",
       "common_causes": "The system refused a wait on the process or a read of its pipe (resources exhausted, the process's handle invalidated).",
       "handling": "Look at the daemon's log and the host's resources at the time; the next run starts the step again."
     },
@@ -2818,6 +2818,7 @@
       "values": {
         "required_ms": "required",
         "remaining_ms": "required",
+        "required_measured": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2827,8 +2828,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A running selection step had less time left (remaining_ms) than its candidate sampling needs (required_ms). Settles like recognition_sample_budget_insufficient: a condition termination with a rerun. Not a recovery ladder trigger.",
-      "common_causes": "Earlier steps used up the task time; host load lengthened the run.",
+      "description": "A running selection step had less time left (remaining_ms) than its candidate sampling needs (required_ms). Settles like recognition_sample_budget_insufficient: a condition termination with a rerun. Not a recovery ladder trigger. SCAN-MEASURED (since 0.12.169): on a viewport a select step's scan reads after its first, required_ms is the smaller of the layout's declared need and the longest projection the scan measured times execution.scan.measured_margin_milli, and required_measured (true) says it is the measured one; also when one recognition of the projection was refused by the recognition pack's own time check before it started, something being left but less than that recognition's own limit, which required_ms then is (for a recognition over several frames, the sum of the limits of the frames it still had to read).",
+      "common_causes": "Earlier steps used up the task time; host load lengthened the run; a scan's later pages read slower than its earlier ones.",
       "handling": "Nothing to repair for one occurrence; the rerun follows."
     },
     "candidate_sample_deadline_exceeded": {
@@ -2849,7 +2850,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A candidate sampling of a selection step did not finish within its window, and every observe-only retry (attempts) ran out too. Same rule as recognition_sample_deadline_exceeded: a new timing context per retry, no repeated input, a condition termination with a rerun. Not a recovery ladder trigger. Workflow #469 V0: the condition termination is by name (the default scheduling.rerun.condition_codes lists it); no default trigger item reads its class.",
+      "description": "A candidate sampling of a selection step did not finish within its window, and every observe-only retry (attempts) ran out too. Same rule as recognition_sample_deadline_exceeded: a new timing context per retry, no repeated input, a condition termination with a rerun. Not a recovery ladder trigger. Workflow #469 V0: the condition termination is by name (the default scheduling.rerun.condition_codes lists it); no default trigger item reads its class. SCAN-MEASURED (since 0.12.169): also when the window had passed as one recognition of the projection was to start, which the recognition pack's own time check refused.",
       "common_causes": "A slow or stalled emulator under host load.",
       "handling": "Nothing to repair for one occurrence; the rerun follows."
     },

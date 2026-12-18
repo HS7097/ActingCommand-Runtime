@@ -18,8 +18,13 @@ pub use actingcommand_contract::resource_effect::{
 
 pub const SCHEDULING_SCHEMA_VERSION: &str = "actingcommand.scheduling.v1";
 pub const SCHEDULING_SCHEMA_VERSION_V2: &str = "actingcommand.scheduling.v2";
-pub const MAX_DOCUMENT_BYTES: usize = 1_048_576;
-pub const MAX_CATALOG_BYTES: usize = 4_194_304;
+/// The largest catalog document, the contract's one bound with a game root's `schedule.json`
+/// (`actingcommand_contract::MAX_STANDARD_PACK_SCHEDULE_BYTES`). Workflow #515 CATALOG-BOUND:
+/// 4 MiB (1 MiB before).
+pub const MAX_DOCUMENT_BYTES: usize = 4_194_304;
+/// The largest catalog, its documents together; a composed catalog's one document too
+/// ([`crate::compile_composed_catalog`]). Workflow #515 CATALOG-BOUND: 16 MiB (4 MiB before).
+pub const MAX_CATALOG_BYTES: usize = 16_777_216;
 pub const MAX_ID_BYTES: usize =
     actingcommand_contract::resource_effect::MAX_SCHEDULING_IDENTIFIER_BYTES;
 pub const MAX_TEXT_BYTES: usize = 1_024;

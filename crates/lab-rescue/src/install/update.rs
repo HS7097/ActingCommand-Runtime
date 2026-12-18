@@ -31,10 +31,14 @@ use super::plan::{self, Action, Loaded, PlanInputs, PlanKind, Planned, Refused};
 use super::programs::{self, Deadline, PageRefused};
 use super::state::{self, KindLocation, LiveBuild, OperationKind, Paths};
 use super::{Answer, Face, Flags};
-use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal, RollbackGatePart};
+use crate::codes::{
+    ActingctlCode, InstallCaveat, InstallLocation, InstallRefusal, RollbackGatePart,
+};
+use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome, OutcomeEnvelope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -417,7 +421,10 @@ fn open_of(path: &Path) -> Option<u64> {
 
 /// The rollback gate (`contracts/install-cli.md`, "The rollback gate"): the interface edges, the
 /// target's own reader over the ledger after S0, the target's own last open within its deadline
-/// minus the margin, and the live configuration passing the target's check-config.
+/// minus the margin, and the live configuration passing the target's check-config. Workflow #515
+/// CONFIG-PREFLIGHT: and, toward a target that records every instance's configuration rows as one
+/// fact, those rows with the ones the running Runtime's instructions add within that fact's bound
+/// ([`MergedRows`]).
 pub(crate) fn gate(host: &dyn Host, paths: &Paths, planned: &Planned) -> Gate {
     let mut gate = Gate {
         rows: Vec::new(),
@@ -526,20 +533,157 @@ pub(crate) fn gate(host: &dyn Host, paths: &Paths, planned: &Planned) -> Gate {
         }),
     );
     // 4. The live configuration passes the target's check-config (without `--install-root` for
-    // a target that does not take it, judged by its outcome's category: review S1 F1).
+    // a target that does not take it, judged by its outcome's category: review S1 F1). Workflow
+    // #515 CONFIG-PREFLIGHT: and a target that records every instance's configuration rows as one
+    // fact holds them there, with those the running Runtime's instructions add at its restore.
     let passes = planned.target_check.passed();
+    let rows = merged_rows(host, paths, planned);
+    let rows_fit = rows.as_ref().is_none_or(MergedRows::fit);
     if !passes {
         gate.config_refusal = Some(planned.target_check.received.clone());
+    } else if !rows_fit {
+        // Fix round 1: the target's check-config as `plan` ran it, named when its report holds no
+        // manifest.
+        let program = paths
+            .build(target)
+            .join(Half::Runtime.dir())
+            .join(programs::DAEMON);
+        gate.config_refusal = rows.as_ref().map(|rows| rows.refusal(&program));
     }
     gate.part(
         RollbackGatePart::Config,
-        passes,
+        passes && rows_fit,
         json!({
             "check_config": planned.target_check.summary,
             "install_root": planned.target_check.install_root,
+            "instance_rows": rows.as_ref().map(MergedRows::value),
         }),
     );
     gate
+}
+
+/// Workflow #515 CONFIG-PREFLIGHT (`contracts/install-cli.md`, "The rollback gate", part 4): the
+/// first `runtime-client` revision whose Runtime records each instance's configuration rows as a
+/// fact of its own (`config.parameters.instance.<instance id>`). A build whose range ends below it
+/// records every instance's rows together as the one fact [`MERGED_INSTANCE_FACT_KEY`], and a start
+/// of it whose rows there pass a record list's bound fails at its configuration stage.
+const OWN_INSTANCE_FACTS_REVISION: u64 = 29;
+/// The interface whose revision says so.
+const RUNTIME_CLIENT: &str = "runtime-client";
+/// The one fact of every instance's configuration rows of a build before
+/// [`OWN_INSTANCE_FACTS_REVISION`].
+const MERGED_INSTANCE_FACT_KEY: &str = "config.parameters.instance";
+
+/// Workflow #515 CONFIG-PREFLIGHT: the rows of [`MERGED_INSTANCE_FACT_KEY`] a start of the target
+/// would record: `file`, the per-instance rows of the live configuration as the target's
+/// check-config renders them (its report's `config_manifest`; `None` when the report carries
+/// none), and `restored`, the rows the running Runtime's instructions add when the target restores
+/// them: each instruction in effect on a per-instance key of an instance the configuration has
+/// that the file layer has no row of (a key whose default is none that the file does not write;
+/// `None` when no Runtime answered the read of its instructions).
+struct MergedRows {
+    file: Option<usize>,
+    restored: Option<usize>,
+}
+
+impl MergedRows {
+    /// The rows together; `None` when the file layer's are unknown.
+    fn count(&self) -> Option<usize> {
+        self.file
+            .map(|file| file.saturating_add(self.restored.unwrap_or(0)))
+    }
+
+    /// Whether they are known and within a record list's bound.
+    fn fit(&self) -> bool {
+        self.count()
+            .is_some_and(|count| count <= actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS)
+    }
+
+    /// The gate row's member `instance_rows`.
+    fn value(&self) -> Value {
+        json!({
+            "count": self.count(),
+            "limit_count": actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS,
+            "file": self.file,
+            "restored": self.restored,
+        })
+    }
+
+    /// The gate's cause when they do not fit: the refusal a start of the target would meet, the
+    /// record's code with its key and its rows against the bound, as the Runtime's own refusal of
+    /// it names them. Fix round 1: when the rows are unknown (the row's `file` is `null`: the
+    /// target's check-config report holds no manifest), `check_config_failed` naming that
+    /// check-config's program (`program`), as the installer names a check-config whose report it
+    /// cannot use, never the bound.
+    fn refusal(&self, program: &Path) -> Outcome {
+        match self.count() {
+            Some(count) => Outcome::new(SanitizationCode::RuntimeFactRecordListTooLarge)
+                .fact_key(MERGED_INSTANCE_FACT_KEY)
+                .count(count)
+                .limit_count(actingcommand_contract::MAX_RUNTIME_FACT_RECORD_ROWS),
+            None => Outcome::new(ActingctlCode::CheckConfigFailed).path(program),
+        }
+    }
+}
+
+/// Workflow #515 CONFIG-PREFLIGHT: [`MergedRows`] of the rollback `planned` toward a target whose
+/// `runtime-client` range ends below [`OWN_INSTANCE_FACTS_REVISION`]; `None` toward any other
+/// target, whose start records each instance's rows apart. The instructions are those in effect in
+/// the Runtime of the root, read once.
+fn merged_rows(host: &dyn Host, paths: &Paths, planned: &Planned) -> Option<MergedRows> {
+    let merges = planned
+        .target
+        .speaks()
+        .and_then(|speaks| speaks.get(RUNTIME_CLIENT).copied())
+        .is_some_and(|range| range[1] < OWN_INSTANCE_FACTS_REVISION);
+    if !merges {
+        return None;
+    }
+    let Some(parameters) = planned.target_check.report["config_manifest"]["parameters"].as_array()
+    else {
+        return Some(MergedRows {
+            file: None,
+            restored: None,
+        });
+    };
+    let keys = parameters
+        .iter()
+        .filter_map(|row| row["key"].as_str())
+        .filter(|key| instance_of(key).is_some())
+        .collect::<BTreeSet<_>>();
+    let instances = keys
+        .iter()
+        .copied()
+        .filter_map(instance_of)
+        .collect::<BTreeSet<_>>();
+    let restored = host
+        .runtime()
+        .config(&planned.state_root, &paths.root)
+        .ok()
+        .map(|seen| {
+            seen.instructions
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .filter(|key| {
+                    !keys.contains(key)
+                        && instance_of(key).is_some_and(|instance| instances.contains(instance))
+                })
+                .count()
+        });
+    Some(MergedRows {
+        file: Some(keys.len()),
+        restored,
+    })
+}
+
+/// The instance id a per-instance configuration key `instance.<instance id>.<member>` names;
+/// `None` for any other key.
+fn instance_of(key: &str) -> Option<&str> {
+    key.strip_prefix(actingcommand_contract::CONFIG_INSTANCE_SECTION)?
+        .strip_prefix('.')?
+        .split_once('.')
+        .map(|(instance, _)| instance)
+        .filter(|instance| !instance.is_empty())
 }
 
 /// A step's intent: the file, its part, the kept build's source and the wanted SHA-256.

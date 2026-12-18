@@ -438,7 +438,11 @@ edges or the gate ("Undo and resume", below).
   it; once a Runtime of the undone build has started, inside the operation or after it (below), the
   undo is a rollback and the interface edges, then the whole rollback gate, must pass; with none
   started neither is judged. Every step is reversed as the step table says; every displaced file
-  is kept. Result: done (`install_operation_id`).
+  is kept. Result: done (`install_operation_id`). Workflow #515 START-ROLLBACK fix round 2: a
+  `swap_file` step that replaced a file whose kept copy is gone while the path still holds the
+  operation's version refuses the undo before anything is moved or written: `swap_not_reversed`
+  (`files`: the file, the copy, the part, each as it is now), caused by `build_invalid` naming the
+  copy; put the copy back, then undo again.
 - `resume` continues an unfinished operation: each step's postcondition is checked on disk, a
   step already true is done, a missing half is finished. Result: done (`install_operation_id`)
   with the operation's own result members, and the operation's own result as its `related`
@@ -730,6 +734,60 @@ judges against.
   also when scheduling resumed. After the resume nothing rolls back by itself; `install rollback
   plan|apply` (gated) remains. A composite rollback, or a stop or start of their own, never rolls
   back: a failed fail-class check ends it `post_check_failed` (the hold stays).
+- **The return to the replaced configuration** (Workflow #515 START-ROLLBACK; the coordinator's
+  work order of 12-16, not the owner's words). A `config_replace` operation with a hold (the rescue
+  module's `config replace`, `config restore`, and `instance add` and `instance device` on their
+  restart path) whose new start ends without readiness (not `start_timeout`, whose process the
+  stall rule leaves running) returns by itself, once, to the file it replaced. The build is the
+  same, so no rollback gate is judged. Before anything acts it journals `rollback` (`to` the
+  replaced file's `sha256:<hex>`, `failed` `["ready"]`), marks the new file's checks `{"skipped":
+  "rollback"}` and plans, each `rollback: true`: `close` (no Runtime answering: `already_stopped`;
+  fix round 2: a Runtime that does not stop, or after the close the owner lock held, an actingd
+  under the root or processes that cannot be read, leave the operation unfinished as the reversal's
+  check does, never ended on the new files);
+  `reverse_files` (no owner lock held and no actingd under the root, else the operation stays
+  unfinished; then each swap put back as it was, **in the reverse of the order it was swapped in,
+  the last one first**, as `undo` and a failed second swap put them back (fix round 1, the
+  coordinator's ruling of 12-16): a handset added or made one, the binding file's, then the
+  configuration's; a binding taken away (`instance device` back to an emulator), the
+  configuration's, then the binding file's. The forward order ("A handset") leaves, stopped between
+  its two swaps, a handset the file does not bind, never a row of an alias the configuration has no
+  handset of; put back in reverse, a return stopped between the two leaves that same state. Each by
+  a copy of the new file kept as its part and the replaced file renamed over it in one replacing
+  rename, both checked, each step recorded undone once its file is back; then the parts set aside
+  `.abandoned-<ms2>` and `reversed_at_unix_ms` recorded); `start` and `post_check` on the replaced
+  file (`config` judged against `inputs.replaced_sha256`, never the new file's; `no_seeding` reads
+  the first epoch of the close that stopped S0's Runtime); and `release_hold` when those checks
+  passed. Whether the operation returned is read from `reversed_at_unix_ms` (its swaps put back),
+  never from the `rollback` record alone, which is written before the return's steps (fix round 2:
+  a crash between those writes leaves a record with nothing returned, and `op resume` starts the
+  new files again; one that comes ready ends as the operation's own start would). Its answers, never
+  a success: every step ran: refused `config_rolled_back`
+  (`install_operation_id`; fix round 1: one code for this one end, as `deploy_rolled_back` is the
+  update's), caused by the new start's `runtime_start_failed` (`path` the new start's log, the start
+  path's own code its cause), with `start` (here the new file's start's evidence) and `rollback` `{to,
+  candidate: {config_sha256, failure, terminal, log}, config_restored, runtime_running, start,
+  post_check, released}` (`terminal` the code the new start's log ended with, `runtime_running`
+  whether a Runtime answers now, `false` too when its status cannot be read), the hold handed back,
+  or kept with `next` `release_hold` and the
+  caveat `post_check_mismatch` when the return's checks failed. The return's own
+  start ends too: `runtime_start_failed` of that start, the replaced files in place, no Runtime, the
+  hold kept (`next` `start` and `release_hold`), `start` here the return's start's evidence,
+  `rollback` `config_restored: true`, `runtime_running: false`. The return's release refused (the
+  fourth end): the release's own refusal at the top (as the module's `release-hold` refuses, e.g.
+  `hold_release_refused`), not `config_rolled_back`, with what that release kept and `rollback`
+  (`config_restored: true`, `released: false`). A swap that cannot be put back, or (fix round 2) a
+  close of the return refused: `install_operation_interrupted` caused by `swap_not_reversed`
+  (`files`) or by the close's refusal, nothing more put back or started, the hold kept, the
+  operation unfinished; the rescue module adds `rollback` (`config_restored: false`, `stopped_at {n,
+  kind}`), `hold` `kept: true` and `next` `resume` alone (`op resume <op>`: once the cause is gone,
+  the close, the rest put back, the start, its checks and the release); and an `op resume` that
+  stops again answers the same members. Fix round 2: never `undo` there: with a kept copy gone it
+  would leave the path without a file, with an actingd running it would move files under it. Clear
+  the cause first (put the kept copy back, let the actingd end), then `op resume`. A failed
+  post-start check after a start that came ready returns nothing by itself (`post_check_failed`,
+  the hold kept), as before. The `install_refusal` word `config_rolled_back` is new; no key or
+  location is.
 - `--detach` first refuses an unfinished operation and a configuration or install section that
   cannot be read, then runs the same command again without it through the watchdog's
   manual-run method (WMI `Win32_Process.Create`, hidden, no handle of the caller, so it outlives
@@ -819,7 +877,7 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
-| `pauses` | S0's pauses, plus the hold on every instance it took; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row) | yes |
+| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
 | `no_dispatch` | no dispatch admitted on a held instance since the start (report; else no lease on one) | yes |
 | `new_keys` | each key the update adds `default`, or `explicit` where the file names it (`config.parameters.*` sources) | yes |
@@ -995,7 +1053,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     its own revision, so one reason names the whole hold), unless a global pause is in effect
     (anyone's: it sets none and leaves that one alone, reason and revision, since it holds every
     instance as well). The Runtime persists it and restores it at its start before any physical
-    instance is prepared ([scheduling-pause.md](scheduling-pause.md), "Persistence, no expiry"),
+    instance is prepared ([scheduling-pause.md](scheduling-pause.md), "Persistence and expiry"),
     so every instance, the new one too, is held from the new Runtime's readiness to the new
     instance's own pause. The step's intent asks for it (`global: true`), and its evidence records
     it as the operation's own (`own_pauses.global`, its revision, in `own_pauses.owner_epoch`); the
@@ -1057,13 +1115,17 @@ restore` ([lab-operations.json](lab-operations.json)).
     limit of every `config_replace` that a later slice lifts. With a Runtime answering, the
     candidate, its commit and its answer are as before: no entry gains the member. Kept off the
     production root until 0.12.62 ("Journals across versions").
-  - **Taking it back**: `config restore <backup>` puts the kept file back by the same path. Its
-    post-start checks judge the pauses from before the restore, so the instance it removes shows
-    as a `pauses` failure (the hold's pause on it is not restored): it ends `post_check_failed`
-    with its hold kept, the previous configuration running, and `release-hold <its reason>` hands
-    the hold back. `bindings` judges the restored file (Workflow #454, 0.12.59; before, the file
-    from before the restore, and the removed instance failed it too). `instance remove` (since
-    0.12.139, "Removing an instance", below) is the clean way while the Runtime runs.
+  - **Taking it back**: `config restore <backup>` puts the kept file back by the same path.
+    `bindings` judges the restored file (Workflow #454, 0.12.59; before, the file from before the
+    restore, and the removed instance failed it too). Workflow #515 CATALOG-PREFLIGHT: so does
+    `pauses`: an instance the file the start was given no longer has and the started Runtime does
+    not run is gone, so neither its pause from before the restore nor the hold's is expected, and
+    the command ends done and hands the hold back (before, the instance it removed showed as a
+    `pauses` failure: it ended `post_check_failed` with its hold kept, and `release-hold <its
+    reason>` handed the hold back). The same holds for every `config replace` of a file without
+    an instance the Runtime ran.
+    `instance remove` (since 0.12.139, "Removing an instance", below) is the clean way while the
+    Runtime runs.
   - **A handset** (Workflow #479 INST-H, since 0.12.117; the work order
     `rd-1123/brief-479-inst-handset.md` and the coordinator's ruling on it, not the owner's
     words). `instance add <alias> --game <g> --server <s> --handset ios --device-key <key>
@@ -1124,8 +1186,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     application_id, touch_backend, capture_backend, device: {kind: "handset", transport: "usb"}}`,
     then the `--like` members and `start_paused` as above. `--device-key` is the key `devices`
     lists the phone's adb row by; the two backends are required, with no default, and judged by
-    check-config as an emulator's (a handset takes `adb_shell_input`, `maatouch` or `minitouch`,
-    and `adb` or `scrcpy`); `--mumu-index` beside it is `conflicting`; the application id, when
+    check-config as an emulator's (a handset takes `adb_shell_input`, `maatouch`, `minitouch` or,
+    since Workflow #515 ACIPB-WIRE, `acipb`, and `adb`, `scrcpy` or `acipb`; an emulator never
+    `acipb`, [device-binding.md](device-binding.md), "The ACIPB backends"); `--mumu-index` beside it is `conflicting`; the application id, when
     none is given, the one the server declares on Android. Its private row is the Android row of
     that device, staged by `devices bind`'s rules by key (an iOS phone's key `device_row_unbindable`
     `system_mismatch`, a key no row carries `device_key_unknown`) and committed as an iOS
@@ -1139,7 +1202,13 @@ restore` ([lab-operations.json](lab-operations.json)).
     a startup package: once a second member joins, check-config names a member without one
     (`device_group_config_invalid` `startup_package_missing`). Which path it takes is the
     running Runtime's to say ("An Android handset without a restart", below); the module does not
-    look at who else is in the group. The iOS form and an emulator's are those of before.
+    look at who else is in the group. The iOS form and an emulator's are those of before. Workflow
+    #515 T3 (`actingd-config` 54; [device-binding.md](device-binding.md), "The application
+    commands of an Android handset"): `[--android-user-id <n>] [--launch-component
+    <package>/<activity>]` beside it, each written, only when given, as the entry's
+    `android_user_id` and `launch_component` after its device (and its group's two members), and
+    named in `added` and the journal input; their values are check-config's to judge. Beside an
+    emulator's three parameters or `--handset ios` either is `conflicting`.
   - **An emulator like another** (Workflow #513 B0, since 0.12.129). `instance add <alias> --game
     <g> --server <s> --mumu-index <n> --touch-backend <b> --capture-backend <b> --like <alias>`
     names an emulator's entry (no `device`, or `device.kind` `emulator`) whose row of
@@ -1171,7 +1240,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     the step `pause_added` finds it paused (`already_paused`), the post-start row `pauses` names it
     in `start_paused`, the ledger holds its `host.start_pause_applied` row, and the gap named under
     "What device drives an instance" is not there. Another refusal is `config_refused_by_target`
-    (the Runtime's refusal its cause), nothing swapped. Under the writer lock, before the hot
+    (the Runtime's refusal its cause), nothing swapped; Workflow #515 CONFIG-PREFLIGHT: among them a
+    configuration fact the apply could not record (`candidate_invalid` caused by
+    `runtime_fact_record_list_too_large` with `fact_key`, `count` and `limit_count`), which the dry
+    run judges as the apply does. Under the writer lock, before the hot
     operation or the restart path's opens (and on the restart path of a Runtime that declares
     less, and while stopped), the live file must still be the one the candidate was composed
     from: else `config_base_changed` (`path`), nothing held, swapped or journalled. A refused apply
@@ -1335,8 +1407,15 @@ restore` ([lab-operations.json](lab-operations.json)).
     the hold handed back, nothing closed and no live file changed; the parts are kept as every
     refused candidate's. A check-config that does not answer is `check_config_unanswered`, one
     that refuses or answers without `instructions` `config_refused_by_target`, each ending the same
-    way. What this check cannot see: which instances a start binds by discovery (hence the
-    `start_emulator` refusal above, by key); the command clears no instruction. An index another
+    way. Workflow #515 CONFIG-PREFLIGHT: check-config then checks the configuration in effect over
+    the restored instructions as a start checks what it records (each record and the manifest), so
+    a file a start could not record is refused here, before the close, `config_refused_by_target`
+    with check-config's refusal as its cause (a record list past its bound:
+    `runtime_fact_record_list_too_large` with `fact_key`, `count` and `limit_count`), and not by a
+    Runtime that no longer starts; the rescue module's `config replace` and `config restore` hand
+    the instructions over the same way (the composites below). What this check cannot see: which
+    instances a start binds by discovery (hence the `start_emulator` refusal above, by key); the
+    command clears no instruction. An index another
     entry binds is `instance_invalid` as for `instance add`. The commit is `instance add`'s, the
     binding file's row written for a handset or taken out for an emulator (the file swapped first
     then), journal input `instance_device`, answer member `changed` (`to` `handset` or
@@ -1601,7 +1680,13 @@ The rescue face:
   keeps as a known pause). A hand-back that fails keeps the hold (`kept: true`), its failure a note. After
   a change on disk the hold stays (a failed start or post-check,
   `place`'s failed checks), with `kept: true`, `next` naming the ways out below (and `undo` where it
-  applies). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
+  applies); Workflow #515: a `config replace`, `config restore`, `instance add` or `instance
+  device` whose new file does not start first returns to the file it replaced and hands the hold
+  back when that start's checks pass, refused `config_rolled_back` ("The return to the replaced
+  configuration"). `undo` keeps the
+  record of the operation's pause step whole (`kept` beside it), so `release-hold <its reason>`
+  after an undo still hands back the hold's global pause and each instance pause (before, the
+  record was replaced and it answered `hold_not_owned`). A `release-hold` that finds no Runtime answering (or cannot read its status) refuses
   `runtime_not_running`, its hold kept: `kept: true`, `next` with `up` when none runs.
   INSTALL-BUSY: a release of the module's own hold (`release-hold`, the hand-back after a refusal)
   asks the hold's global pause and every instance as the installer's `release-hold` does and refuses by
@@ -1681,7 +1766,46 @@ The rescue face:
   before anything changes, then stops with hold, stages it as `actingd.config.json.new-<ms>.part`,
   swaps it in with the replaced file kept as `actingd.config.json.prev-<ms>`, starts, waits for
   `alive` and releases (the file's content is never printed, only its SHA-256); `config restore
-  <prev>` does the same with a kept `.prev-<ms>`; with no Runtime answering both swap the file
+  <prev>` does the same with a kept `.prev-<ms>`. Workflow #515 CONFIG-PREFLIGHT: in the hold,
+  after its pause and before the close, both hand the running Runtime's `host.config_overrides`
+  rows, when it holds any, to the live build's check-config with the file (`--instructions`, as
+  "What device drives an instance" says for `instance device`). Fix round 1: the file handed over
+  is the one the command checked before the operation opened (`--config` names it, not its part,
+  which the stage step copies only after the close), and only once it still holds the SHA-256 the
+  command read it with (the stage step's `sha256`), checked right before; a file another hand
+  changed since ends the command `build_invalid` naming it, before check-config is asked, the hold
+  handed back, nothing closed and the live file unchanged. A file whose configuration in
+  effect over them a start could not record ends the command `config_refused_by_target` with
+  check-config's refusal as its cause (`runtime_fact_record_list_too_large` with `fact_key`,
+  `count` and `limit_count` for a record list past its bound), the hold handed back, nothing
+  closed and the live file unchanged; an instruction the file supersedes or that no longer fits
+  refuses neither (the start drops it, and the post-start check's `instructions` row names it).
+  Workflow #515 CATALOG-PREFLIGHT ("A composition refused as a whole" of
+  [standard-pack-schedule.md](standard-pack-schedule.md)): with a Runtime running, a file whose
+  check-config report gives the composition of the scheduler workbench's rules refused as a whole
+  (`standard_pack_schedule` in composer mode, a problem `policy_catalog_compile_failed` naming no
+  game) and that makes the composition worse ends `config replace`, `config restore` and the
+  restart path of `instance add` and `instance device` `config_refused_by_target` naming the file,
+  that problem its cause (`count` the instances composed, caused by the compiler's diagnostic with
+  `actual_bytes` and `limit_bytes`, or `count` and `limit_count`), before anything is held,
+  paused, closed, swapped or journalled: a Runtime started from it would keep the rules it has and
+  never take the file's. Fix round 1 (the coordinator's ruling): only such a file has the live
+  file judged, by the live build's check-config (`--install-root`) read the same way, and it makes
+  the composition worse when the live file's composition is not refused as a whole, or when it
+  binds an instance the live file does not (an alias its `policy.facts.instances` rows name, by
+  `instance_id`, that no row of the live file names). So while the running composition is refused
+  as a whole already, a file that binds no instance more goes through (an instance removed or
+  moved to another device, a parameter changed, the same file put back: none makes it worse, and
+  some mend it), and one that adds an instance is still refused. A live file check-config does
+  not answer for, or refuses, counts as one whose composition is not refused, so the file is
+  refused, check-config's failure a `note` of the refusal naming the live file
+  (`check_config_unanswered`, or `config_refused_by_target` caused by check-config's refusal); a
+  file whose rows cannot be read again counts as one that binds more, the read's failure a
+  `note`. A file that composes goes through whatever the running Runtime's composition is (the
+  way to mend one refused as a whole), and a problem of a game's own file refuses nothing here
+  (check-config keeps it a note, and a start keeps that game's last good rules). Check-config
+  itself still passes such a file;
+  with no Runtime answering both swap the file
   alone, and (Workflow #453 S3, since 0.12.60; register §1.365) only after the stopped rule,
   under the writer lock and before the operation opens: an `actingcommand-actingd.exe` under the
   root refuses `runtime_running` (`path`, `pid`), the state root's owner lock held
@@ -2630,7 +2754,31 @@ evaluated at `rollback plan`, again at apply under the writer lock, by `status
    <root>`, or without it for a target that does not take the option, as the plan's
    check-config says, judged by its outcome's category; the row lists `check_config` and
    `install_root`); a key of a newer `actingd-config` revision fails here, so the person
-   restores the configuration first.
+   restores the configuration first. Workflow #515 CONFIG-PREFLIGHT: a target whose
+   `runtime-client` range ends below 29 records every instance's configuration rows as the one
+   fact `config.parameters.instance`, at most 256 rows, and a start of it whose rows there pass
+   that bound fails at its configuration stage and is not returned from again. Toward such a
+   target the part also counts those rows: the per-instance rows (`instance.<instance id>.<member>`)
+   of the target's check-config report's `config_manifest`, plus one for each instruction in
+   effect in the root's running Runtime on a per-instance key of an instance that manifest has
+   and has no row of (a key whose default is none that the file does not write, which the
+   target's restore adds; read once, by the instructions' keys alone). More than 256 fails the
+   part, its cause `runtime_fact_record_list_too_large` (`fact_key` `config.parameters.instance`,
+   `count` the rows together, `limit_count` 256). The row's member `instance_rows` is
+   `{count, limit_count, file, restored}` (`restored` `null` when no Runtime answered the read,
+   then the file's rows alone are counted, so a configuration that passes 256 only once the
+   instructions a stopped Runtime holds are restored passes this part; `file` and `count` `null`,
+   and the part failed, when the report holds no manifest, its cause then `check_config_failed`
+   with `path` the target's `actingcommand-actingd.exe` and not the record's bound: fix round 1),
+   and `null` toward a target of 29 or later, whose start records each instance's rows apart. To
+   roll back past such a configuration, take instances out of it or clear the instructions on keys
+   the file does not write first. Workflow #515 CATALOG-PREFLIGHT: the target's check-config
+   previews its start's catalog plan from the state root and so reads the active generation; a
+   generation past the target's own bounds (a composed document's file past its catalog bound, or
+   the documents together) is that check-config's refusal at stage `policy_state`
+   (`catalog_file_too_large`, or `catalog_generation_invalid` when the target cannot compile it),
+   so this part fails and the rollback is refused: a target whose bounds are lower than the
+   generation the running build composed is not returned to.
 
 A failed gate leaves a forward fix only.
 
@@ -2863,6 +3011,10 @@ LAB-3 fix 1: the evidence of the module's `pause` step carries `"own_pauses": {"
 (fix 2: no start step records it any more, and the epoch and revisions are evidence only; "The
 Lab's rescue module").
 
+Workflow #515 START-ROLLBACK: the `rollback` record of a `config_replace` operation's return to
+the file it replaced names that file's `sha256:<hex>` as `to` ("The return to the replaced
+configuration"); its steps carry `rollback: true`, `reverse_files` too.
+
 Workflow #454 (0.12.59; register §1.348; fix 1): the evidence of a `close` step that is not an
 automatic rollback's carries `first_epoch` and, when they apply, `first_epoch_unread` and
 `first_epoch_guard` ("The post-start checks (INST-2)"), written by the close of the rescue
@@ -2891,12 +3043,12 @@ state alone, so a step repeated after a crash is either already true or done aga
 | `stage_file` | `<dst>.new-<ms>.part` holds the wanted SHA-256 | copy again | part → `.abandoned-<ms2>` |
 | `swap_file` | `<dst>` holds the new SHA-256; a replaced file's `.old-<ms>` holds the old one | finish whichever half is missing | `<dst>` → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; an added file → `.rolledback-<ms2>` |
 | `record_state` | `state.json` says so | rewrite | rewrite the previous state |
-| `pause` | `status` shows the hold on every instance of the intent and every other pause as S0 had it (no Runtime: its pauses persist) | pause what is not yet held | — (the hold stays until `release-hold`) |
+| `pause` | `status` shows the hold on every instance of the intent and every other pause as S0 had it (no Runtime: its pauses persist) | pause what is not yet held | — (the hold stays until `release-hold`; Workflow #515: the step's record kept whole, `kept` beside it, which `release-hold` reads) |
 | `close` | no Runtime answers; S0's head recorded | close again | — |
 | `start` | a Runtime answers whose owner started at or after the step's first spawn | start again | — |
 | `post_check` | — | check again | — |
 | `release_hold` | no instance paused with the reason | release again | — |
-| `reverse_files` | the previous build verified in place | reverse what is not yet reversed | — |
+| `reverse_files` | the previous build verified in place (Workflow #515, a `config_replace`'s return: every swap put back, the last one swapped first) | reverse what is not yet reversed | — |
 | `config_swap` | INST-3 | | |
 | `pack_item` | INST-4, as `swap_file` per item | | |
 | `write_config` | Workflow #453 S4 (`new`): `actingd.config.json` is in place | check the part (written first when it is not there) with the live build's check-config, then rename it in | `actingd.config.json` → `.rolledback-<ms2>`; its part → `.abandoned-<ms2>` |
@@ -3302,6 +3454,18 @@ the fragment registers, names the command.
   `runtime_not_running` (`alias`) only for a resume no Runtime answered, every other pause not
   handed back a `related` link; the plan's `running.renamed_helpers` (rows as `running.renamed`'s);
   no code, location or key is new.
+- **Workflow #515 START-ROLLBACK** ("The return to the replaced configuration"): a
+  `config_replace` operation's return whose every step ran answers `install_refusal`
+  `config_rolled_back` (fix round 1; `install_operation_id`, caused by the new start's
+  `runtime_start_failed` with `path` and the start path's code as its cause), which only the rescue
+  module answers; a return whose own start ends answers the existing `runtime_start_failed` of that
+  start (`path`, the start path's code as its cause), one with a file it cannot put back the
+  existing `swap_not_reversed` (`files`, the cause of `install_operation_interrupted`), and each
+  the result's `rollback`; no code, location or key is new. Fix round 2: a close of the return
+  refused is `install_operation_interrupted` caused by the close's existing refusal
+  (`runtime_stop_failed`, `runtime_running`, `owner_lock_held`, `processes_unreadable`), and
+  `install undo` answers the existing `swap_not_reversed` (`files`, caused by `build_invalid`) for a
+  swap whose kept copy is gone; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

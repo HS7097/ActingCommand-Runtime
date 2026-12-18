@@ -41,6 +41,12 @@ mod tests {
     // Workflow #501 S1: the process-tree runner through a fake system (its real trees are tested
     // in `process_tree.rs`, on the real clock).
     mod gate_501_s1;
+    // Workflow #515 T3: an Android handset's application commands and foreground under its
+    // Android user, and an emulator's commands as before, through a scripted adb.
+    mod gate_515_t3;
+    // Workflow #515 FOCUS-READ: the window focus of each display, parsed from the filtered
+    // `dumpsys window displays`, and the query's status marker.
+    mod gate_515_focus_read;
 }
 
 pub mod adb;
@@ -79,9 +85,9 @@ pub use adb_bounds_diagnostic::*;
 pub use backend_open::*;
 pub use capture::*;
 pub use codes::{
-    AcibApplicationStage, AcibProblem, AcibStage, DeviceLocation, IosApplicationProblem,
-    IosCaptureProblem, IosFrontMismatch, IosFrontProblem, IosInputProblem, NemuResolutionReason,
-    StreamCaptureCode,
+    AcibApplicationStage, AcibProblem, AcibStage, AcipbLanding, AcipbProblem, DeviceLocation,
+    IosApplicationProblem, IosCaptureProblem, IosFrontMismatch, IosFrontProblem, IosInputProblem,
+    NemuResolutionReason, StreamCaptureCode,
 };
 pub use desktop::{
     DEFAULT_DESKTOP, DesktopControl, DesktopSystem, DesktopSystemError, HOST_PLACEMENT_READ_BOUND,

@@ -14,7 +14,8 @@ use actingcommand_contract::{
 use actingcommand_device::{
     AcibCaptureSource, AcibKeySalt, AdbConfig, CaptureBackendChoice, CaptureBackendConfig,
     CaptureBackendName, DeviceKind, DeviceSerial, DeviceTarget, EnvOverrides, Frame,
-    MaaTouchConfig, MinitouchConfig, PixelFormat, TouchBackendChoice, TouchBackendConfig,
+    HandsetApplication, MaaTouchConfig, MinitouchConfig, PixelFormat, TouchBackendChoice,
+    TouchBackendConfig,
 };
 use actingcommand_execution_kernel::PreparedContainedTask;
 use actingcommand_policy::{
@@ -80,6 +81,10 @@ mod gate_rb2;
 // own application.
 #[cfg(test)]
 mod gate_store_fg2;
+// Test-only: Workflow #515 NAMED-TAP, the `named_tap` section refuses a configured instance's own
+// application.
+#[cfg(test)]
+mod gate_515_named_tap;
 // Test-only: Workflow #432 AGT-1a, the `agent_wake` section's keys, row and refusals.
 #[cfg(test)]
 mod gate_agt_1a;
@@ -152,6 +157,19 @@ mod gate_455_rr3b;
 // rule writes a negative fixed value beside a production of a priced pool.
 #[cfg(test)]
 mod gate_503_fixv;
+
+// Test-only: Workflow #515 T3, an Android handset's `android_user_id` and `launch_component`, their
+// refusal on every other kind, and one package under two Android users in one device group.
+#[cfg(test)]
+mod gate_515_t3;
+// Test-only: Workflow #515 ACIPB-WIRE, the values `acipb` of `touch_backend` and
+// `capture_backend`: an Android handset takes them, an emulator and an iOS handset do not.
+#[cfg(test)]
+mod gate_515_acipb_wire;
+// Test-only: Workflow #515 CONFIG-PREFLIGHT, check-config's `--instructions` checks the records a
+// start writes of the configuration in effect over them.
+#[cfg(test)]
+mod gate_515_preflight;
 
 const CONFIG_SCHEMA_VERSION: &str = "actingcommand.actingd.config.v1";
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -394,6 +412,13 @@ pub(super) struct ActingdConfigFile {
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
     store_foreground: Option<actingcommand_runtime_config::StoreForegroundFile>,
+    /// Workflow #515 NAMED-TAP: the packages a client's plain tap may name as the one whose window
+    /// it is for (`named_tap.allowed_application_ids`); the defaults file holds `[]`.
+    // Interface anchor `actingd-config` revision 56 (contracts/component-interfaces.md): a Runtime
+    // before NAMED-TAP refuses a file that names the section, because the file denies unknown
+    // members; a file that does not name it keeps its revision.
+    #[serde(default)]
+    named_tap: Option<actingcommand_runtime_config::NamedTapFile>,
     /// Workflow #432 AGT-1a: the Runtime's messages to registered channels (`agent_wake.*`), whole
     /// or absent, with no default anywhere. Interface anchor: see the type.
     #[serde(default)]
@@ -1216,6 +1241,22 @@ struct InstanceConfig {
     // that names `system`, because the member denies unknown members (`config_decode_failed`).
     #[serde(default)]
     device: Option<device_binding::InstanceDeviceConfigFile>,
+    /// Workflow #515 T3 (`contracts/device-binding.md`, "The application commands of an Android
+    /// handset"): the Android user the entry's package is installed for on an Android handset (`0`,
+    /// the phone's owner, when the entry names none; a clone's user, for example `999`). An
+    /// Android handset's member only (`device_config_invalid` `android_handset_member` beside any
+    /// other kind); read once at assembly, no manifest row.
+    // Interface anchor `actingd-config` revision 54: a Runtime before #515 T3 refuses an entry that
+    // names it, because the entry denies unknown members (`config_decode_failed`).
+    #[serde(default)]
+    android_user_id: Option<u32>,
+    /// Workflow #515 T3: the launcher activity of the entry's package on an Android handset,
+    /// `<package>/<activity>` (the package the entry's `application_id`), started as it is; when the
+    /// entry names none, the handset resolves it at each launch. An Android handset's member only,
+    /// as `android_user_id`; a value of another form is `instance_config_invalid`.
+    // Interface anchor `actingd-config` revision 54, as `android_user_id`.
+    #[serde(default)]
+    launch_component: Option<String>,
     /// Workflow #398 RD-1b: a handset's device from the private binding file, bound or unbound,
     /// set by `assemble`; `None` for an emulator.
     #[serde(skip)]
@@ -2099,7 +2140,7 @@ impl ActingdConfigFile {
         // order.
         let mut emulator_autostart = Vec::new();
         // STORE-FG-2 (design-store-fg §2.2): the instances' own applications, which the
-        // `store_foreground` list may not name.
+        // `store_foreground` list may not name; Workflow #515 NAMED-TAP: nor the `named_tap` list.
         let application_ids = instances
             .iter()
             .filter_map(|instance| instance.application_id.clone())
@@ -2310,6 +2351,8 @@ impl ActingdConfigFile {
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "store_foreground": serde_json::to_value(&self.store_foreground)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "named_tap": serde_json::to_value(&self.named_tap)
+                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "agent_wake": serde_json::to_value(&self.agent_wake)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "external_runners": self.external_runners,
@@ -2474,6 +2517,11 @@ impl ActingdConfigFile {
                     // STORE-FG-2: a game is never its own store.
                     effective
                         .store_foreground()?
+                        .refuse_instance_applications(application_ids.iter().map(String::as_str))?;
+                    // Workflow #515 NAMED-TAP: a tap never names its way into an instance's own
+                    // application.
+                    effective
+                        .named_tap()?
                         .refuse_instance_applications(application_ids.iter().map(String::as_str))?;
                     // Workflow #432 AGT-1a: what only the assembly can check, and the row.
                     let agent_wake_row = agent_wake_named
@@ -3271,6 +3319,20 @@ impl InstanceConfig {
             .application_id
             .filter(|value| !value.trim().is_empty())
             .ok_or(ActingdCode::ApplicationIdentityMissing.code())?;
+        // Workflow #515 T3: a launch component names the entry's own package and an activity
+        // (`<package>/<activity>`), nothing else; only an Android handset names one
+        // (`device_binding::check_device`).
+        if self.launch_component.as_deref().is_some_and(|component| {
+            !actingcommand_device::launch_component_of(component, &application_id)
+        }) {
+            return Err(ActingdCode::InstanceConfigInvalid.code());
+        }
+        // Workflow #515 T3: an Android handset's application, its Android user (`0` when the entry
+        // names none) and its launch component; an emulator's registration carries none.
+        let handset_application = self.handset.as_ref().map(|_| HandsetApplication {
+            user: self.android_user_id.unwrap_or_default(),
+            launch_component: self.launch_component.clone(),
+        });
         let mut adb = AdbConfig {
             adb_path,
             ..AdbConfig::default()
@@ -3366,6 +3428,10 @@ impl InstanceConfig {
             Some(handset) => registration.with_handset(handset),
             None => registration,
         })
+        .map(|registration| match handset_application {
+            Some(application) => registration.with_handset_application(application),
+            None => registration,
+        })
         .map_err(|_| ActingdCode::InstanceRegistrationInvalid.code())
     }
 
@@ -3436,6 +3502,8 @@ impl InstanceConfig {
             || self.shutdown_timeout_ms.is_some()
             || self.tap_hold_ms.is_some()
             || self.device.is_some()
+            || self.android_user_id.is_some()
+            || self.launch_component.is_some()
         {
             return Err(ActingdCode::FixtureDeviceFieldsForbidden.code());
         }
@@ -4507,10 +4575,12 @@ mod tests {
         );
     }
 
-    /// #398 R1 RD-3i-T5: `capture_backend: scrcpy` on an emulator instance (no `device`
-    /// member) is refused as `device_config_invalid`.
+    /// #402 SCRCPY-EMU (adapted and renamed from #398 R1 RD-3i-T5, which refused it as
+    /// `device_config_invalid`): `capture_backend: scrcpy` on an emulator instance (no `device`
+    /// member) assembles, as an explicit choice. The owner's direction is to try scrcpy on an
+    /// emulator first, so the device layer's kind rule admits it there.
     #[test]
-    fn scrcpy_capture_on_an_emulator_instance_is_refused() {
+    fn scrcpy_capture_on_an_emulator_instance_assembles() {
         let id = IdentifierIssuer::new()
             .expect("issuer")
             .mint_instance_id()
@@ -4530,10 +4600,80 @@ mod tests {
             }]
         });
         let config = serde_json::from_value::<ActingdConfigFile>(value).expect("typed config");
+        let assembly = config
+            .assemble()
+            .unwrap_or_else(|code| panic!("scrcpy capture on an emulator assembles: {code:?}"));
         assert_eq!(
-            config.assemble().err().map(Code::as_str),
-            Some(ActingdCode::DeviceConfigInvalid.as_str())
+            assembly.provider.mode_for_alias("node.a"),
+            Some(ScheduledExecutionMode::DeviceRegistry)
         );
+    }
+
+    /// #402 SCRCPY-EMU: emulator entries that name `capture_backend: scrcpy`, each beside a touch
+    /// backend an emulator keeps with a capture other than Nemu's (`maatouch`, `minitouch`,
+    /// `adb_shell_input`; Nemu touch pairs only with Nemu capture), pass check-config: exit status
+    /// 0, each entry reported with its explicit endpoint. Nothing runs adb.
+    #[test]
+    fn scrcpy_capture_on_an_emulator_beside_its_touch_backend_passes_check_config() {
+        let root = TempDir::new().expect("tempdir");
+        let issuer = IdentifierIssuer::new().expect("issuer");
+        // One emulator per touch backend, each on its own port (two entries outside one device
+        // group may not name one device).
+        let emulators = [
+            ("maatouch", 16384_u16),
+            ("minitouch", 16416),
+            ("adb_shell_input", 16448),
+        ];
+        let mut instances = Vec::new();
+        for (touch, port) in emulators {
+            let id = issuer.mint_instance_id().expect("instance id");
+            instances.push(json!({
+                "alias": format!("neutral.emulator.{touch}"),
+                "instance_id": id.transport(),
+                "application_id": "neutral.application",
+                "adb_path": root.path().join("missing-adb.exe"),
+                "connect": false, "host": "127.0.0.1", "port": port,
+                "touch_backend": touch,
+                "capture_backend": "scrcpy"
+            }));
+        }
+        let path = root.path().join("actingd.config.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!({
+                "schema_version": CONFIG_SCHEMA_VERSION,
+                "state_root": root.path().join("state"),
+                "bind_host": "127.0.0.1",
+                "bind_port": 0,
+                "secret_fingerprint_salt": "0123456789abcdef",
+                "instances": instances
+            }))
+            .expect("the configuration JSON"),
+        )
+        .expect("write the configuration");
+        let reported = crate::check_config::run(vec![
+            OsString::from("check-config"),
+            OsString::from("--config"),
+            path.into_os_string(),
+        ])
+        .unwrap_or_else(|error| panic!("check-config passes: {}", error.outcome()));
+        assert_eq!(
+            reported.outcome.category().exit_code(),
+            0,
+            "{}",
+            reported.outcome
+        );
+        let report = reported.data.get("report").expect("the report");
+        let entries = report["instances"].as_array().expect("the instances");
+        assert_eq!(entries.len(), emulators.len(), "{report}");
+        for (touch, _) in emulators {
+            let alias = format!("neutral.emulator.{touch}");
+            let entry = entries
+                .iter()
+                .find(|entry| entry["alias"] == json!(alias))
+                .unwrap_or_else(|| panic!("{alias} is reported: {report}"));
+            assert_eq!(entry["binding"], json!("explicit"), "{report}");
+        }
     }
 
     #[test]

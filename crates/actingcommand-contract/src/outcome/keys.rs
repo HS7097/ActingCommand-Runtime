@@ -599,6 +599,15 @@ outcome_keys! {
     // Workflow #437 GROUP-PROBE: beside `input_ios_failed` of a failed `acib hid-probe`, the first
     // of its parts that was not answered and `acib`'s words for it.
     acib_probe_part: token,
+    // ---- Workflow #515 ACIPB-WIRE (an Android handset's touch and frames through ACIPB,
+    // contracts/device-binding.md "The ACIPB backends"): begin. Why its open, its input or its
+    // frame failed or was refused, beside the code it landed on, and the size of the PNG picture
+    // whose header named another (`capture_frame_invalid`, beside `frame_width` and
+    // `frame_height`, the header's). ----
+    acipb_problem: vocab(acipb_problem),
+    picture_width: integer,
+    picture_height: integer,
+    // ---- Workflow #515 ACIPB-WIRE: end ----
     // ---- Workflow #385 P-m (the shadow measurement's codes, PERF §11): begin ----
     pacing_stage_from: vocab(pacing_stage),
     pacing_stage_to: vocab(pacing_stage),
@@ -1066,4 +1075,8 @@ outcome_keys! {
     // `external_run_wait_failed`). ----
     external_handshake_failure: vocab(external_handshake_failure),
     external_run_stage: vocab(external_run_stage),
+    // ---- SCAN-MEASURED (contracts/business-identity-consensus.md, the select step's budget): a
+    // select's scan refused a later viewport by the need it measured (`required_ms` is that need,
+    // not the declared one; `candidate_sample_budget_insufficient`). ----
+    required_measured: boolean,
 }

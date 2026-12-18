@@ -880,7 +880,9 @@ fn s3_a_page_graph_package_with_an_external_step_is_refused_at_admission() {
 }
 
 // The revision pair (contracts/component-interfaces.md, the `package` row 47): this build reads
-// `package` up to 47 (48 since an OCR region between two templates), so at the installer's
+// `package` up to 47 (48 since an OCR region between two templates, 49 since Workflow #522 S4b,
+// a box's display anchor, 50 since Workflow #463 SELECT-STAY, a select step that stays on its
+// page, 51 since Workflow #522 S4d, an input's own display anchor), so at the installer's
 // `package` edge (`package_edge_holds`) its range holds a bundle whose package has an external
 // step, which declares [47, 47], and a range that ends at 46, every earlier build's, refuses it; a
 // bundle without one keeps its revision ([3, 15]) and both ranges hold it. This build admits both
@@ -900,7 +902,7 @@ fn s3_a_package_with_an_external_step_needs_revision_47_and_an_earlier_range_ref
     let with_external = [EXTERNAL_REVISION, EXTERNAL_REVISION];
     let without_external = [3, 15];
 
-    assert_eq!(own, [3, EXTERNAL_REVISION + 1]);
+    assert_eq!(own, [3, EXTERNAL_REVISION + 4]);
     assert!(package_edge_holds(own, with_external));
     assert!(!package_edge_holds(earlier, with_external));
     assert!(package_edge_holds(own, without_external));
@@ -1251,4 +1253,90 @@ fn s3_fix2_a_package_with_an_external_step_is_no_recognition_package() {
     );
     bundle_check(MaintenanceUse::Recognition, &tapped)
         .unwrap_or_else(|error| panic!("a recognition package with a tap: refused: {error}"));
+}
+
+// Workflow #501 P2 (the coordinator's second item; contracts/linear-steps.md, "External steps"):
+// a `proxy` runner on an instance whose backend that form does not serve. The runtime answers
+// before anything starts; the run fails with `external_proxy_backend_unsupported`, its detail the
+// step's and the runner's and its values naming both, and no effect completion.
+#[test]
+fn p2_a_proxy_runner_on_a_backend_that_form_does_not_serve_ends_the_run_with_its_own_code() {
+    let error = assert_step_failed(
+        "a proxy runner on a handset",
+        ExternalStepAnswer::ProxyBackendUnsupported,
+        false,
+    );
+    assert_eq!(
+        error.code().as_str(),
+        "external_proxy_backend_unsupported",
+        "{error}"
+    );
+    assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+}
+
+// Workflow #501 P2 (the coordinator's fifth item; contracts/external-proxy.md, "Frames and
+// coordinates"): a `proxy` process's input that named another frame than the last one handed to
+// it. The runtime answered it `refused` and ended the process; the run fails with
+// `external_proxy_input_frame_stale`, the step's detail and values, and no effect completion.
+#[test]
+fn p2_a_proxy_input_on_another_frame_ends_the_run_with_its_own_code() {
+    let error = assert_step_failed(
+        "an input on another frame",
+        ExternalStepAnswer::InputFrameStale,
+        false,
+    );
+    assert_eq!(
+        error.code().as_str(),
+        "external_proxy_input_frame_stale",
+        "{error}"
+    );
+    assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+}
+
+// Workflow #501 P2 fix round 1 (the review's second finding; contracts/linear-steps.md, "External
+// steps", "The runner"): a handset whose configuration's runner is a `proxy` one answers so when
+// it is asked whether its configuration names the runner. The host's question before any layer of
+// the run (`refuse_unready_runners`) ends the run there with `external_proxy_backend_unsupported`,
+// naming the step and the runner, the device having recorded nothing; the run's own question
+// after `RunStarted` ends it the same way before any capture, input or effect intent. The device
+// is never asked to run the step.
+#[test]
+fn p2_fix1_a_proxy_runner_on_a_handset_refuses_the_run_before_any_capture() {
+    let prepared = admitted("an external step", &path_task(external_step()));
+    let mut device = ScriptedRuntime::new(path_screens())
+        .with_external_runners(&[RUNNER])
+        .with_proxy_runners_on_a_handset();
+    let early = match prepared.refuse_unready_runners(&mut device) {
+        Err(ContainedTaskRunError::Task(error)) => error,
+        other => panic!("expected the run refused before its layers, got {other:?}"),
+    };
+    assert!(device.traces().is_empty(), "{:?}", device.traces());
+    let (result, device) = run(&prepared, device);
+    let late = failed("a proxy runner on a handset", result);
+    for error in [&early, &late] {
+        assert_eq!(
+            error.code().as_str(),
+            "external_proxy_backend_unsupported",
+            "{error}"
+        );
+        assert_eq!(error.detail(), Some(RUN_DETAIL), "{error}");
+        assert_eq!(value(error, "pack_operation_id"), json!("run"), "{error}");
+        assert_eq!(value(error, "external_runner"), json!(RUNNER), "{error}");
+    }
+    assert_eq!(device.external_runner_asks(), [RUNNER, RUNNER]);
+    assert!(device.external_requests().is_empty());
+    assert_eq!(device.captures(), 0);
+    assert!(device.inputs().is_empty(), "{:?}", device.inputs());
+    assert!(device.traces().contains(&ContainedTaskTrace::RunStarted));
+    assert!(
+        !device.traces().iter().any(|trace| matches!(
+            trace,
+            ContainedTaskTrace::CaptureCompleted { .. }
+                | ContainedTaskTrace::StepStarted { .. }
+                | ContainedTaskTrace::EffectIntent { .. }
+                | ContainedTaskTrace::EffectCompleted { .. }
+        )),
+        "{:?}",
+        device.traces()
+    );
 }

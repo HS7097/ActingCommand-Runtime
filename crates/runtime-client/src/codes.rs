@@ -280,6 +280,9 @@ actingcommand_contract::outcome_locations! {
         RuntimeDisplayRuleView => "runtime_display_rule_view",
         // POOL-VIEW: an application's pools read now, `runtime-client` 23.
         RuntimePoolView => "runtime_pool_view",
+        // Workflow #515 FOCUS-READ: what is in front of an instance's device now, `runtime-client`
+        // 31.
+        RuntimeForegroundView => "runtime_foreground_view",
         RuntimeMonitorConfigure => "runtime_monitor_configure",
         RuntimeMonitorClear => "runtime_monitor_clear",
         RuntimeConfigureSettings => "runtime_configure_settings",

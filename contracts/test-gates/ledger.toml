@@ -1096,6 +1096,14 @@ tests = [
 ]
 incident = ["#522 S1"]
 
+# Workflow #522 S4c (ledger revision 17; contracts/display-adapter.md section 10, "Found boxes" and "The task evidence"): input_as_sent reads the anchor an effect intent's sampling region carries (display_anchor) by the host's own reading (sampled_input_boxes) and converts in its zones: on 2400x1080 by 867/500 with the anchors on the screen the tap (1254, 310) drawn in (1244, 300, 20, 20) under top at (2265, 538) and the same region without the anchor at (2355, 453), and each pairs with its own only
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::s4c_an_anchored_input_pairs_in_its_anchors_zones",
+]
+incident = ["#522 S4c"]
+
 # LIFECYCLE-PHASE (the coordinator's rulings of 12-15; runtime-client 26; contracts/global-ledger-query.md, the paragraph of with_lifecycle_phase): a view page asked with_lifecycle_phase gives each runtime lifecycle record's public payload its phase, and a page asked without it is the page as before. One correlation's records (a shutdown request accepted, one refused busy or for another owner, a drill's own ladder end, a device self-check, an effect intent sampled uniformly in its box), on the Runtime's view page of a formal root and on the offline one (query_view_page on an opened snapshot), and on the segment store, whose rows the in-memory indexes select: without the member every ui row's public payload is its record's public_projection and none carries lifecycle_phase; with it the lifecycle rows carry {kind: shutdown_request, decision} and {kind: recovery_ladder_finished, drill: true} and differ in their payload alone, the self-check's and the intent's rows are as without it, the page's snapshot, count, cursor and read scope the same; the lab profile's lifecycle rows, which carry a public payload, carry the phase too, every other lab row as without it; asked for both members the lifecycle rows carry their phase and the intent its sampling evidence; the offline rows are the online rows.
 [[gate]]
 coverage = "Y"
@@ -1115,3 +1123,11 @@ tests = [
     "actingcommand-ledger-forensics::lib::export_tests::diag_evict_a_store_diagnostic_removed_after_the_open_is_missing_not_an_export_failure",
 ]
 incident = ["DIAG-EVICT"]
+
+# Workflow #522 S4d (contracts/display-adapter.md section 10, "An operation's own anchor"; ledger 17's member, no record shape added): a point whose click declares its own anchor, recorded as the one-pixel region at its point carrying the anchor, converts in that anchor's zones as the host's exit sent it, (2265, 538) under top on 2400x1080 by 1734 with its anchors on the screen, and the same point recorded without a region by its own zones, (2355, 453); each pairs with its own record and not with the other's (1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-forensics::lib::input_pairing::tests::s4d_a_point_recorded_as_its_anchored_pixel_pairs_in_its_anchors_zones",
+]
+incident = ["#522 S4d"]

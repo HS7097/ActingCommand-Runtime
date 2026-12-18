@@ -61,6 +61,10 @@ actingcommand_contract::outcome_codes! {
         /// `device_label`). Workflow #469 D4a (since 0.12.62): of the ladder class
         /// `planned_stop`, as the host's three other holds of a handset's start gate are.
         DeviceLocked => "device_locked": warning / planned_stop,
+        /// Workflow #515 NO-WAKE: the screen was not awake and `device_state.screen_asleep` is
+        /// `wait`: nothing is sent and a person wakes the handset (value `device_label`). Of the
+        /// ladder class `planned_stop`, as `device_locked`.
+        DeviceAsleep => "device_asleep": warning / planned_stop,
     }
 }
 // Workflow #398 RD-5a (end).
@@ -477,6 +481,152 @@ actingcommand_contract::outcome_vocabulary! {
 }
 // Workflow #479 IOS-RUN (end).
 
+// Workflow #515 ACIPB-WIRE: an Android handset's touch and frames through ACIPB (begin).
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #515 ACIPB-WIRE (vocabulary `acipb_problem`; `contracts/device-binding.md`, "The
+    /// ACIPB backends"): why an Android handset's touch open, input or frame through ACIPB failed
+    /// or was refused, the one cause beside the code it lands on ([`AcipbProblem::landing`]). Each
+    /// is a word of the Runtime's own: no text the phone answered is ever kept.
+    pub enum AcipbProblem: "acipb_problem" {
+        /// The open's self-check read the policy quarantined (`FAILED_QUARANTINED`).
+        PolicyQuarantined => "policy_quarantined",
+        /// The open's self-check read the kernel's injector quarantined (`l4_quarantined`).
+        KernelQuarantined => "kernel_quarantined",
+        /// The open's self-check read the broker quarantined (`broker_quarantined`).
+        BrokerQuarantined => "broker_quarantined",
+        /// A child of the open's self-check could not be confirmed ended.
+        SelfCheckUnconfirmed => "self_check_unconfirmed",
+        /// adb could not be started as the session needs it; nothing was sent.
+        AdbNotStarted => "adb_not_started",
+        /// No hello came within its wait.
+        NoHello => "no_hello",
+        /// The session's first line is not a hello the Runtime reads.
+        NotHello => "not_hello",
+        /// The hello does not list protocol version 2.
+        VersionUnsupported => "version_unsupported",
+        /// The session ended before its hello.
+        EndedBeforeHello => "ended_before_hello",
+        /// The hello says input is not available: the phone sleeps, and nothing wakes it.
+        InputUnavailable => "input_unavailable",
+        /// Another writer holds the phone's one writer seat: refused, not waited for, not taken.
+        WriterBusy => "writer_busy",
+        /// The handshake was not done otherwise.
+        HandshakeRefused => "handshake_refused",
+        /// The open's `capabilities` gave no screen the Runtime reads.
+        CapabilitiesUnanswered => "capabilities_unanswered",
+        /// The instance's application does not own the focused window, or lost it.
+        NotInFront => "not_in_front",
+        /// The bind was refused with another word.
+        BindRefused => "bind_refused",
+        /// The bind answered another package than the instance's.
+        BoundOtherPackage => "bound_other_package",
+        /// The bind answered the package under another Android user than the instance's.
+        BoundOtherUser => "bound_other_user",
+        /// The bound screen's width, height or rotation is not the frame's the input rests on.
+        FrameStale => "frame_stale",
+        /// The binding no longer holds: its layout, its touch device or its generation changed.
+        LayoutChanged => "layout_changed",
+        /// The input names no frame the Runtime committed, so nothing is pressed.
+        FrameMissing => "frame_missing",
+        /// A point of the gesture lies outside its frame.
+        PointOutside => "point_outside",
+        /// The gesture's plan is no plan the session takes: not one press, its moves and holds and
+        /// one lift, or a gap between two of its frames not under the session's idle time less one
+        /// second.
+        PlanUnusable => "plan_unusable",
+        /// Fix round 1: a key other than the back key, which this touch does not send.
+        KeyUnsupported => "key_unsupported",
+        /// Fix round 1: a text, which this touch does not send.
+        TextUnsupported => "text_unsupported",
+        /// A frame of the gesture was refused, not executed.
+        TouchRejected => "touch_rejected",
+        /// The gesture was cancelled and the phone lifted its contact.
+        GestureCancelled => "gesture_cancelled",
+        /// Whether the gesture pressed is not known: never asked again.
+        OutcomeUnknown => "outcome_unknown",
+        /// The lift was answered with a contact still down.
+        StillPressed => "still_pressed",
+        /// An answer the Runtime cannot read.
+        AnswerUnreadable => "answer_unreadable",
+        /// An answer did not come within its wait.
+        NoAnswer => "no_answer",
+        /// The session ended before its answer.
+        SessionEnded => "session_ended",
+        /// A child was ended and its end could not be confirmed.
+        NotEnded => "not_ended",
+        /// The frame's bytes are no frame of the module's header and PNG picture.
+        FrameUnreadable => "frame_unreadable",
+        /// The PNG picture's size is not the one its header names.
+        PictureSizeMismatch => "picture_size_mismatch",
+    }
+}
+
+/// Workflow #515 ACIPB-WIRE: the existing code an ACIPB failure lands on, by its cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcipbLanding {
+    /// `device_in_use`: another writer holds the seat. Never a code that climbs the ladder.
+    InUse,
+    /// `device_asleep`: the phone sleeps; nothing is sent and a person wakes it.
+    Asleep,
+    /// `application_not_foreground`: the instance's application (its package and Android user)
+    /// is not the one in front.
+    NotInFront,
+    /// `capture_frame_stale`: the frame the input rests on is no longer the screen.
+    FrameStale,
+    /// Fix round 1: `input_acipb_frame_required`: a coordinate input that rests on no frame the
+    /// Runtime committed; nothing is sent. No ladder class.
+    FrameRequired,
+    /// Fix round 1: `input_acipb_unsupported`: an input this touch does not perform (a point
+    /// outside its frame, a plan the session does not take, another key, a text); nothing is
+    /// sent. No ladder class.
+    Unsupported,
+    /// The code the operation fails with as before (`input_backend_open_failed`,
+    /// `input_backend_operation_failed`, a capture's own).
+    Kept,
+}
+
+impl AcipbProblem {
+    /// Workflow #515 ACIPB-WIRE: the existing code this cause lands on.
+    pub const fn landing(self) -> AcipbLanding {
+        match self {
+            Self::WriterBusy => AcipbLanding::InUse,
+            Self::InputUnavailable => AcipbLanding::Asleep,
+            Self::NotInFront | Self::BoundOtherPackage | Self::BoundOtherUser => {
+                AcipbLanding::NotInFront
+            }
+            Self::FrameStale | Self::LayoutChanged => AcipbLanding::FrameStale,
+            Self::FrameMissing => AcipbLanding::FrameRequired,
+            Self::PointOutside
+            | Self::PlanUnusable
+            | Self::KeyUnsupported
+            | Self::TextUnsupported => AcipbLanding::Unsupported,
+            Self::PolicyQuarantined
+            | Self::KernelQuarantined
+            | Self::BrokerQuarantined
+            | Self::SelfCheckUnconfirmed
+            | Self::AdbNotStarted
+            | Self::NoHello
+            | Self::NotHello
+            | Self::VersionUnsupported
+            | Self::EndedBeforeHello
+            | Self::HandshakeRefused
+            | Self::CapabilitiesUnanswered
+            | Self::BindRefused
+            | Self::TouchRejected
+            | Self::GestureCancelled
+            | Self::OutcomeUnknown
+            | Self::StillPressed
+            | Self::AnswerUnreadable
+            | Self::NoAnswer
+            | Self::SessionEnded
+            | Self::NotEnded
+            | Self::FrameUnreadable
+            | Self::PictureSizeMismatch => AcipbLanding::Kept,
+        }
+    }
+}
+// Workflow #515 ACIPB-WIRE (end).
+
 // Workflow #411 A36a: the vendor stdio redirect's process-wide gate (begin).
 actingcommand_contract::outcome_codes! {
     /// Workflow #411 A36a: the process-wide gate around the stdio redirect of a vendor library
@@ -583,6 +733,12 @@ actingcommand_contract::outcome_locations! {
         AdbEnsureDeviceGetState => "adb_ensure_device_get_state",
         AdbInputBoundsValidate => "adb_input_bounds_validate",
         AdbInputRotationResolve => "adb_input_rotation_resolve",
+        /// Workflow #515 T3: an Android handset's launch found no launcher activity of the
+        /// package under the instance's Android user (`cmd package resolve-activity`).
+        AdbLaunchActivityResolve => "adb_launch_activity_resolve",
+        /// Workflow #515 T3: an Android handset's `am start` of the launcher activity reported an
+        /// error on its output.
+        AdbLaunchActivityStart => "adb_launch_activity_start",
         CaptureFrameLayout => "capture_frame_layout",
         CaptureScrcpyConfig => "capture_scrcpy_config",
         CaptureScrcpyConnect => "capture_scrcpy_connect",

@@ -494,6 +494,7 @@
     "wake_settle_ms": 1000,
     "keepalive_margin_ms": 60000,
     "keyguard_insecure": "dismiss",
+    "screen_asleep": "wait",
     "battery_min_percent": 15,
     "thermal_hold_at": "severe",
     "thermal_resume_below": "moderate",
@@ -568,6 +569,9 @@
     },
     "smoothed_retry": {
       "enabled": false
+    },
+    "scan": {
+      "measured_margin_milli": 1500
     }
   },
   "idle": {
@@ -629,6 +633,9 @@
     "process_io_priority": "normal"
   },
   "store_foreground": {
+    "allowed_application_ids": []
+  },
+  "named_tap": {
     "allowed_application_ids": []
   },
   "artifact_store": {

@@ -1379,6 +1379,7 @@ impl OwnHost {
                 .expect("pause reason"),
             drain_timeout_ms: 1_000,
             pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
         });
     }
 
@@ -1562,6 +1563,7 @@ fn idle_w2_fix1_host_own_plan_close_its_claim_a_refused_client_run_and_a_due_tas
         frame: None,
         token: token.clone(),
         action: InputAction::Tap { x: 1, y: 1 },
+        named_application_id: None,
     });
     let refused = client.send(&tap);
     assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");

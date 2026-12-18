@@ -216,6 +216,9 @@ crate::outcome_codes! {
         DisplayRuleViewCompleted => "request_display_rule_view_completed": success / none,
         // POOL-VIEW (`runtime-client` 23): an application's pools read now.
         PoolViewCompleted => "request_pool_view_completed": success / none,
+        // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's device
+        // now.
+        ForegroundViewCompleted => "request_foreground_view_completed": success / none,
     }
 }
 
@@ -552,6 +555,15 @@ crate::outcome_codes! {
         // every scheduled run of it would be refused before it touches the device.
         // `standard-pack check` warns, the workbench records it once per rule at activation.
         StandardPackRuleMaximumNotOptedIn => "standard_pack_rule_maximum_not_opted_in": warning / declaration_error,
+        // STOP-LINT: a rule of a game root's `schedule.json` (held or not) that nothing of its own
+        // bounds (no clock, edge, reading or projection in its trigger through `all`, no
+        // `reserves`, no `daily_limit` or `window_iteration_limit`, a stop that reads no reading)
+        // does not stop on, nor handle in its trigger, an end of its package on which a run did
+        // nothing (keys `game`, `path`, `json_pointer` the rule's `feedback_stop`, `task_id` the
+        // rule, `package_id` its package, `outcome_key` the end): only its cooldown keeps it from
+        // running again and again. `standard-pack check` and `package bundle --schedule` warn, the
+        // workbench records it once per rule and end at activation.
+        StandardPackRuleEndNotStopped => "standard_pack_rule_end_not_stopped": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare
@@ -608,6 +620,16 @@ crate::outcome_codes! {
         // `state`). A run adds `pack_operation_id`, the step.
         ExternalRunnerUnknown => "external_runner_unknown": error / declaration_error,
         ExternalRunnerHashMismatch => "external_runner_hash_mismatch": error / declaration_error,
+        // PAUSE-EXPIRY fix round 1 (`runtime-client` 28; contracts/scheduling-pause.md,
+        // "Persistence and expiry"): a tool's pause of an instance whose pause has a deadline was
+        // not made, since only a person's pause takes such a pause's place and no tool borrows one
+        // that ends by itself. The runtime host denies the pause with it (keys `pause_reason` and
+        // `due_at_unix_ms`, the holding pause's, on a connection not bound to the console), and the
+        // Lab's recording and the rescue module's holds that must not borrow such a pause (fix
+        // round 2: a placement, an instance remove, an install of a build below `runtime-client`
+        // 28) end their step with it when the status shows one where they would hold or borrow,
+        // one per instance (key `alias`).
+        SchedulingPauseHeldUntilDeadline => "scheduling_pause_held_until_deadline": error / none,
     }
 }
 
@@ -696,6 +718,12 @@ crate::outcome_codes! {
         InvalidCatalogProposal => "invalid_catalog_proposal": error / none,
         InvalidRuntimeMonitorPolicy => "invalid_runtime_monitor_policy": error / none,
         InvalidSchedulingPauseDrainTimeout => "invalid_scheduling_pause_drain_timeout": error / none,
+        // PAUSE-EXPIRY (`runtime-client` 28; contracts/scheduling-pause.md, "Persistence and
+        // expiry"): a pause's deadline outside its bounds of the Runtime's clock, on the global
+        // scope, or on a person's pause (`stand`).
+        InvalidSchedulingPauseExpiry => "invalid_scheduling_pause_expiry": error / none,
+        InvalidSchedulingPauseExpiryScope => "invalid_scheduling_pause_expiry_scope": error / none,
+        InvalidSchedulingPauseExpiryMode => "invalid_scheduling_pause_expiry_mode": error / none,
         UnsupportedRequestSchema => "unsupported_request_schema": error / none,
         InvalidRequestTimestamp => "invalid_request_timestamp": error / none,
         InvalidClientOrigin => "invalid_client_origin": error / none,
@@ -741,6 +769,10 @@ crate::outcome_codes! {
         InvalidRuntimeInfo => "invalid_runtime_info": error / none,
         InvalidInputCoordinate => "invalid_input_coordinate": error / none,
         InvalidInputDuration => "invalid_input_duration": error / none,
+        // Workflow #515 NAMED-TAP (`runtime-client` 31): an `Input` whose action is not a plain tap
+        // names a package, and one whose named package is no Android package name.
+        InvalidInputNamedAction => "invalid_input_named_action": error / none,
+        InvalidInputNamedApplication => "invalid_input_named_application": error / none,
         InvalidSha256 => "invalid_sha256": error / none,
         InvalidGovernanceClientVersion => "invalid_governance_client_version": error / none,
         InvalidGovernanceInstance => "invalid_governance_instance": error / none,
@@ -1322,10 +1354,14 @@ crate::outcome_codes! {
     /// Workflow #501 P1 (`contracts/external-proxy.md`): an external runner's stream that breaks
     /// the line protocol, its reason the word of `external_proxy::Refusal`, and a request of the
     /// closed set the Runtime does not do on this instance. Registered ahead of the host that
-    /// serves the protocol and emits them.
+    /// serves the protocol and emits them. Workflow #501 P2 (the host of the `proxy` form): a
+    /// `proxy` runner on an instance whose backend that form does not serve, and a proxy input
+    /// not decided on the last frame the Runtime handed the program.
     pub enum ExternalProxyCode {
         ExternalProxyProtocolInvalid => "external_proxy_protocol_invalid": error / declaration_error,
         ExternalProxyRequestUnsupported => "external_proxy_request_unsupported": warning / none,
+        ExternalProxyBackendUnsupported => "external_proxy_backend_unsupported": error / declaration_error,
+        ExternalProxyInputFrameStale => "external_proxy_input_frame_stale": error / declaration_error,
     }
 }
 
@@ -1354,6 +1390,9 @@ crate::outcome_locations! {
         ImportSegmentLedger => "import_segment_ledger",
         InstallTransition => "install_transition",
         ObserveForegroundApplication => "observe_foreground_application",
+        /// Workflow #515 FOCUS-READ: the read of each display's window focus, as the kernel's
+        /// provider default and the host's registry name it.
+        ObserveWindowFocus => "observe_window_focus",
         ObserveReadonly => "observe_readonly",
         OpenCapturePipeline => "open_capture_pipeline",
         OpenRuntimeState => "open_runtime_state",

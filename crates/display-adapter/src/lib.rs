@@ -83,13 +83,24 @@
 //! negative one), so a mark the game moves with another zone than its corners' is still searched
 //! where it lands. Under a rule by `height` or `width`, a positional box, an explicit anchor, a
 //! point and a found box going back to the base are placed as before.
+//!
+//! Workflow #522 S4a (`contracts/display-adapter.md` sections 3, 4 and 10): the placements for a
+//! declared anchor, which no package can declare yet and no production caller gives. A search hint
+//! with an anchor moves whole with it and keeps its size under every rule, never grown by S3a, and
+//! is cut to the frame as before. A positional box with an anchor (an input box among them) is
+//! placed strictly: wholly inside the scale frame, else `outside_frame`, never cut. An input's
+//! boxes and its points drawn in no box may be given their anchors
+//! ([`DisplayMap::send_input_anchored`], [`DisplayMap::device_input_anchored`]), and a found box or
+//! a `target_center` tap goes back to the base in the given anchor's zones alone
+//! ([`DisplayMap::base_input_box_anchored`], [`DisplayMap::base_point_in_anchored`]), so never
+//! `between_zones`. Without an anchor every placement is as before, byte for byte.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CaptureExtent, CaptureFrameCrop, CaptureFrameTransform, CaptureGeometryObservation,
-    CaptureInsets, CaptureRotation, CaptureRotationObservation, DisplayArea, DisplayInsetsSource,
-    DisplayMapKind, DisplayScaleBy, InputAction, InputPathPoint, StandardPackDisplayLayout,
-    TaskGeometryDisplayMap,
+    CaptureInsets, CaptureRotation, CaptureRotationObservation, DisplayAnchor, DisplayArea,
+    DisplayInsetsSource, DisplayMapKind, DisplayScaleBy, InputAction, InputPathPoint,
+    InputSamplingEvidence, StandardPackDisplayLayout, TaskGeometryDisplayMap,
 };
 use std::cmp::Ordering;
 
@@ -126,6 +137,10 @@ mod gate_522_s1;
 // end's places along each axis.
 #[cfg(test)]
 mod gate_522_s3a;
+// Workflow #522 S4a: the placements for a declared anchor: a hint moved whole and never grown, a
+// positional box placed strictly, an input's anchors given, a found box back in the given zones.
+#[cfg(test)]
+mod gate_522_s4a;
 
 /// A point in one of the adapter's spaces, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -240,7 +255,10 @@ impl Zone {
 
 /// One of the nine anchors (model 392 §4.3) a box may be mapped with: the whole box then moves
 /// with that anchor and keeps its size. A mapping-side value only: the package member `anchor`
-/// that names one is read where its slice (DA-2b, DA-3) declares it.
+/// that names one is read where its slice (DA-2b, DA-3) declares it. Workflow #522 S4a: a positional
+/// box with an anchor is placed strictly (wholly inside the scale frame, never cut), and an input's
+/// boxes and points and a found box going back to the base may be given one; no package declares
+/// one yet and no production caller gives one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Anchor {
     TopLeft,
@@ -280,6 +298,24 @@ impl Anchor {
             Self::BottomLeft => (Zone::Start, Zone::End),
             Self::Bottom => (Zone::Middle, Zone::End),
             Self::BottomRight => (Zone::End, Zone::End),
+        }
+    }
+}
+
+/// Workflow #522 S4c: the anchor of the word a package declares (`display_anchor`) or an input's
+/// record carries, the same pair of zones.
+impl From<DisplayAnchor> for Anchor {
+    fn from(anchor: DisplayAnchor) -> Self {
+        match anchor {
+            DisplayAnchor::TopLeft => Self::TopLeft,
+            DisplayAnchor::Top => Self::Top,
+            DisplayAnchor::TopRight => Self::TopRight,
+            DisplayAnchor::Left => Self::Left,
+            DisplayAnchor::Center => Self::Center,
+            DisplayAnchor::Right => Self::Right,
+            DisplayAnchor::BottomLeft => Self::BottomLeft,
+            DisplayAnchor::Bottom => Self::Bottom,
+            DisplayAnchor::BottomRight => Self::BottomRight,
         }
     }
 }
@@ -530,14 +566,18 @@ pub enum RegionClass {
     /// region moved whole by each corner's zone, the same under a room of at least 0 and never
     /// smaller than the region under a negative one. Workflow #522 S3a: under a rule by `factor`
     /// the envelope of the region moved whole by the start's, the middle's and the end's zone, the
-    /// region grown by |room| towards the room's side, cut to the frame.
+    /// region grown by |room| towards the room's side, cut to the frame. Workflow #522 S4a: with an
+    /// anchor it moves whole with the anchor and keeps its size under every rule, never grown, cut
+    /// to the frame as before.
     SearchHint,
     /// A positional box (a plain text area, a colour probe, a slot, a still-frame region, an
     /// input box; Workflow #392 DA-2b-S fix round 1: a scan's track and a readable band, which a
     /// scan measures by): stretching would change what it means. Workflow #392 DA-2b-A (the
     /// coordinator's ruling of 2026-12-03, replacing the refusal of the coordinator's ruling of
     /// 2026-10-13, item 1): under a translation a box that names no anchor moves whole with the zone
-    /// of its centre and keeps its size.
+    /// of its centre and keeps its size. Workflow #522 S4a: a box with an anchor moves whole with the
+    /// anchor and must lie wholly inside the scale frame, else `outside_frame`; it is never cut. A
+    /// box without one is cut to the frame as before.
     Positional,
 }
 
@@ -623,7 +663,10 @@ struct InputBound {
     /// each point's own: an explicit anchor's, or under a translation the zones of the box's
     /// centre. A point drawn in the box moves with them, so it lands where it was drawn in the
     /// box. `None` for the frame's bound and under every map whose anchor area is the base, where
-    /// every zone places a coordinate at the same place.
+    /// every zone places a coordinate at the same place. Workflow #522 S4a: the zones of the anchor
+    /// the caller gives the box ([`DisplayMap::device_input_anchored`]), when it gives one, under
+    /// every map; and the frame's bound of a point drawn in no box carries the zones of the anchor
+    /// given to that point.
     zones: Option<(Zone, Zone)>,
 }
 
@@ -993,6 +1036,12 @@ impl DisplayMap {
     /// middle's and the end's (the start's and the end's suffice: the middle's move lies between
     /// them), whatever its corners' zones: the region grown by |room| towards the room's side, then
     /// cut to the frame. Positional regions and every rule by `height` or `width` are as before.
+    ///
+    /// Workflow #522 S4a: with an `anchor` the region moves whole with it and keeps its size, under
+    /// every rule. A search hint so placed is not grown by S3a and is cut to the frame, refused
+    /// `outside_frame` only when nothing of it lies there, as before. A positional region so placed
+    /// is placed strictly: it must lie wholly inside the scale frame, else `outside_frame`, and is
+    /// never cut. Without an anchor every region is placed as before, byte for byte.
     pub fn map_region(
         &self,
         region: Rect,
@@ -1009,7 +1058,9 @@ impl DisplayMap {
 
     /// A base input box in device-frame pixels (model 392 §6.1): mapped as a positional region,
     /// then rounded inward so it never grows on the device. Every refusal is at the stage
-    /// `display_input_map`.
+    /// `display_input_map`. Workflow #522 S4a: with an `anchor` it is placed strictly, as every
+    /// positional region with one is ([`Self::map_region`]): `outside_frame` unless it lies wholly
+    /// inside the scale frame.
     pub fn map_input_box(
         &self,
         region: Rect,
@@ -1317,6 +1368,58 @@ impl DisplayMap {
         Ok(Point::new(x, y))
     }
 
+    /// Workflow #522 S4a (`contracts/display-adapter.md` section 10, "Found boxes"): a box found on
+    /// the scale frame as the base box an input is drawn in, when the caller gives the `anchor` the
+    /// box moves with: the one box of its size the anchor's zones move onto it, whole, so that an
+    /// input drawn in it with that anchor lands where the box was found. Along each axis one zone is
+    /// given, so there is no room between stretches: never `between_zones`, never cut. Under every
+    /// map but a translation the box is itself. Without an anchor, [`Self::base_input_box`], byte
+    /// for byte.
+    pub fn base_input_box_anchored(
+        &self,
+        found: Rect,
+        anchor: Option<Anchor>,
+    ) -> Result<Rect, DisplayMapUnresolved> {
+        let Some(anchor) = anchor else {
+            return self.base_input_box(found);
+        };
+        if self.kind != DisplayMapKind::Translate {
+            return Ok(found);
+        }
+        let (zone_x, zone_y) = anchor.zones();
+        Ok(Rect::new(
+            found.x + self.frame_offset.x - self.place_x(0, zone_x),
+            found.y + self.frame_offset.y - self.place_y(0, zone_y),
+            found.width,
+            found.height,
+        ))
+    }
+
+    /// Workflow #522 S4a (`contracts/display-adapter.md` section 10, "Found boxes"): the base point a
+    /// `target_center` tap takes for `placed`, the box of the scale frame its base box was placed at,
+    /// when the caller gives the `anchor` the tap moves with: the base point the anchor's zones place
+    /// at the box's centre `(x + width / 2, y + height / 2)`. One zone per axis: never
+    /// `between_zones`. Under every map but a translation the box's centre itself. Without an
+    /// anchor, [`Self::base_point_in`], byte for byte.
+    pub fn base_point_in_anchored(
+        &self,
+        placed: Rect,
+        anchor: Option<Anchor>,
+    ) -> Result<Point, DisplayMapUnresolved> {
+        let Some(anchor) = anchor else {
+            return self.base_point_in(placed);
+        };
+        let centre = Point::new(placed.x + placed.width / 2, placed.y + placed.height / 2);
+        if self.kind != DisplayMapKind::Translate {
+            return Ok(centre);
+        }
+        let (zone_x, zone_y) = anchor.zones();
+        Ok(Point::new(
+            centre.x + self.frame_offset.x - self.place_x(0, zone_x),
+            centre.y + self.frame_offset.y - self.place_y(0, zone_y),
+        ))
+    }
+
     /// Workflow #392 DA-2b-B: a point found on the scale frame (the centre of a found box a
     /// `target_center` click taps) as the base point the map places there by its own zone
     /// ([`Self::map_point`]); itself under every map but a translation. A point in the room
@@ -1358,12 +1461,27 @@ impl DisplayMap {
         boxes: &[Rect],
         decided: Option<CaptureExtent>,
     ) -> Result<InputAction, InputSendError> {
+        self.send_input_anchored(action, boxes, &[], decided)
+    }
+
+    /// Workflow #522 S4a (`contracts/display-adapter.md` section 10, "Points"): [`Self::send_input`]
+    /// with the anchors the caller gives the input's boxes and points, `anchors[i]` for the box
+    /// `boxes[i]` or, where the step drew its `i`-th point in no box, for that point
+    /// ([`Self::device_input_anchored`]). An empty `anchors`, or `None` in every place, is
+    /// [`Self::send_input`] byte for byte.
+    pub fn send_input_anchored(
+        &self,
+        action: &InputAction,
+        boxes: &[Rect],
+        anchors: &[Option<Anchor>],
+        decided: Option<CaptureExtent>,
+    ) -> Result<InputAction, InputSendError> {
         self.admit_input(action)
             .map_err(InputSendError::Unresolved)?;
         if let Some(decided) = decided {
             self.current_for(decided).map_err(InputSendError::Stale)?;
         }
-        self.device_input(action, boxes, InputCoordinates::Display)
+        self.device_input_anchored(action, boxes, anchors, InputCoordinates::Display)
             .map_err(|error| match error {
                 InputMapError::Unresolved(refusal) => InputSendError::Unresolved(refusal),
                 InputMapError::OutOfBounds => InputSendError::OutOfBounds,
@@ -1403,14 +1521,34 @@ impl DisplayMap {
         boxes: &[Rect],
         coordinates: InputCoordinates,
     ) -> Result<InputAction, InputMapError> {
+        self.device_input_anchored(action, boxes, &[], coordinates)
+    }
+
+    /// Workflow #522 S4a (`contracts/display-adapter.md` section 10, "Points"): [`Self::device_input`]
+    /// with the anchors the caller gives the input, in the order of its points: `anchors[i]` for the
+    /// `i`-th point's box `boxes[i]` (a tap's or a long press's one, a drag's press and end or
+    /// corner; a path drag's own box is the first), or for the `i`-th point itself where the step
+    /// drew it in no box. A box with an anchor is placed with it strictly ([`Self::map_input_box`]:
+    /// wholly inside the scale frame, else `outside_frame` and nothing is sent) and its points move
+    /// with the anchor's zones; a point drawn in no box with an anchor moves with the anchor's zones,
+    /// bound by the frame. A brake's end follows its corner as before. Where `anchors` gives none (an
+    /// empty slice, a `None`, a shorter slice), the box's or the point's own zones as before, byte for
+    /// byte.
+    pub fn device_input_anchored(
+        &self,
+        action: &InputAction,
+        boxes: &[Rect],
+        anchors: &[Option<Anchor>],
+        coordinates: InputCoordinates,
+    ) -> Result<InputAction, InputMapError> {
         Ok(match action {
             InputAction::Tap { x, y } => {
-                let press = self.device_input_point(*x, *y, self.drawn_box(boxes, 0)?)?;
+                let press = self.device_input_point(*x, *y, self.drawn_box(boxes, anchors, 0)?)?;
                 let (x, y) = self.sent_point(press.device, coordinates)?;
                 InputAction::Tap { x, y }
             }
             InputAction::LongTap { x, y, duration_ms } => {
-                let press = self.device_input_point(*x, *y, self.drawn_box(boxes, 0)?)?;
+                let press = self.device_input_point(*x, *y, self.drawn_box(boxes, anchors, 0)?)?;
                 let (x, y) = self.sent_point(press.device, coordinates)?;
                 InputAction::LongTap {
                     x,
@@ -1425,8 +1563,9 @@ impl DisplayMap {
                 y2,
                 duration_ms,
             } => {
-                let start = self.device_input_point(*x1, *y1, self.drawn_box(boxes, 0)?)?;
-                let end = self.device_input_point(*x2, *y2, self.drawn_box(boxes, 1)?)?;
+                let start =
+                    self.device_input_point(*x1, *y1, self.drawn_box(boxes, anchors, 0)?)?;
+                let end = self.device_input_point(*x2, *y2, self.drawn_box(boxes, anchors, 1)?)?;
                 let (x1, y1) = self.sent_point(start.device, coordinates)?;
                 let (x2, y2) = self.sent_point(end.device, coordinates)?;
                 InputAction::Swipe {
@@ -1458,8 +1597,10 @@ impl DisplayMap {
                         DisplayLocation::InputMap,
                     )));
                 }
-                let start = self.device_input_point(*x1, *y1, self.drawn_box(boxes, 0)?)?;
-                let corner = self.device_input_point(*x2, *y2, self.drawn_box(boxes, 1)?)?;
+                let start =
+                    self.device_input_point(*x1, *y1, self.drawn_box(boxes, anchors, 0)?)?;
+                let corner =
+                    self.device_input_point(*x2, *y2, self.drawn_box(boxes, anchors, 1)?)?;
                 // The brake runs along the frame's height: the height's factor (Workflow #479
                 // F-3b; `s` itself on every map but a display within a pixel of the base's shape).
                 let brake = self.height_scale.up_nearest(i64::from(*brake_distance_px));
@@ -1514,8 +1655,9 @@ impl DisplayMap {
                 y3,
                 brake_duration_ms,
             } => {
-                let start = self.device_input_point(*x1, *y1, self.drawn_box(boxes, 0)?)?;
-                let end = self.device_input_point(*x2, *y2, self.drawn_box(boxes, 1)?)?;
+                let start =
+                    self.device_input_point(*x1, *y1, self.drawn_box(boxes, anchors, 0)?)?;
+                let end = self.device_input_point(*x2, *y2, self.drawn_box(boxes, anchors, 1)?)?;
                 let (cross, down) = (
                     i64::from(*x3) - i64::from(*x2),
                     i64::from(*y3) - i64::from(*y2),
@@ -1562,7 +1704,8 @@ impl DisplayMap {
                             i64::from(*box_width),
                             i64::from(*box_height),
                         ),
-                        None,
+                        // Workflow #522 S4a: the path drag's own box takes the first anchor.
+                        anchor_at(anchors, 0),
                     )
                     .map_err(InputMapError::Unresolved)?;
                 let device_box = bound.device;
@@ -1624,15 +1767,27 @@ impl DisplayMap {
     }
 
     /// The bound of the base input box `boxes[index]` (Workflow #392 DA-NEAREST: in the scale frame
-    /// and on the device, inward), when the step drew its point in one.
-    fn drawn_box(&self, boxes: &[Rect], index: usize) -> Result<Option<InputBound>, InputMapError> {
-        boxes
-            .get(index)
-            .map(|rect| {
-                self.input_bound(*rect, None)
-                    .map_err(InputMapError::Unresolved)
-            })
-            .transpose()
+    /// and on the device, inward), when the step drew its point in one. Workflow #522 S4a: placed
+    /// with the anchor `anchors[index]` when the caller gives one (strictly, [`Self::map_input_box`]);
+    /// a point drawn in no box with an anchor given has the frame's bound with the anchor's zones,
+    /// and one with none has no bound, as before.
+    fn drawn_box(
+        &self,
+        boxes: &[Rect],
+        anchors: &[Option<Anchor>],
+        index: usize,
+    ) -> Result<Option<InputBound>, InputMapError> {
+        let anchor = anchor_at(anchors, index);
+        match boxes.get(index) {
+            Some(rect) => self
+                .input_bound(*rect, anchor)
+                .map(Some)
+                .map_err(InputMapError::Unresolved),
+            None => Ok(anchor.map(|anchor| InputBound {
+                zones: Some(anchor.zones()),
+                ..self.frame_bound()
+            })),
+        }
     }
 
     /// A base point of an input in the scale frame and in device-frame pixels, inside the device
@@ -1712,6 +1867,8 @@ impl DisplayMap {
         stage: DisplayLocation,
     ) -> Result<Rect, DisplayMapUnresolved> {
         let (start, end) = match anchor {
+            // Workflow #522 S4a: an anchor moves the whole region with it and keeps its size under
+            // every rule, a search hint too: S3a's growth below is only for a hint without one.
             Some(anchor) => (anchor.zones(), anchor.zones()),
             // Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03, replacing the
             // coordinator's ruling of 2026-10-13, item 1): under a translation a positional box
@@ -1773,10 +1930,30 @@ impl DisplayMap {
         if right <= left || bottom <= top {
             return Err(self.unresolved(DisplayProblem::Collapsed, stage));
         }
-        let left = (left - self.frame_offset.x).max(0);
-        let top = (top - self.frame_offset.y).max(0);
-        let right = (right - self.frame_offset.x).min(i64::from(self.scale_frame.width()));
-        let bottom = (bottom - self.frame_offset.y).min(i64::from(self.scale_frame.height()));
+        let (left, top, right, bottom) = (
+            left - self.frame_offset.x,
+            top - self.frame_offset.y,
+            right - self.frame_offset.x,
+            bottom - self.frame_offset.y,
+        );
+        let (frame_width, frame_height) = (
+            i64::from(self.scale_frame.width()),
+            i64::from(self.scale_frame.height()),
+        );
+        // Workflow #522 S4a (`contracts/display-adapter.md` sections 3 and 4): a positional box with
+        // an anchor is placed strictly, wholly inside the scale frame or `outside_frame`, never cut:
+        // a colour probe's average or a text area's characters cut short would read something else.
+        // A search hint with an anchor and every box without one are cut to the frame as before.
+        if positional
+            && anchor.is_some()
+            && (left < 0 || top < 0 || right > frame_width || bottom > frame_height)
+        {
+            return Err(self.unresolved(DisplayProblem::OutsideFrame, stage));
+        }
+        let left = left.max(0);
+        let top = top.max(0);
+        let right = right.min(frame_width);
+        let bottom = bottom.min(frame_height);
         if right <= left || bottom <= top {
             return Err(self.unresolved(DisplayProblem::OutsideFrame, stage));
         }
@@ -1824,6 +2001,12 @@ fn place(value: i64, zone: Zone, area_start: i64, area_length: i64, base: u32) -
         Zone::End => room,
     };
     area_start + value + offset
+}
+
+/// Workflow #522 S4a: the anchor the caller gives the `index`-th box or point of an input; `None`
+/// where it gives none (an empty or a shorter slice, or `None` in that place).
+fn anchor_at(anchors: &[Option<Anchor>], index: usize) -> Option<Anchor> {
+    anchors.get(index).copied().flatten()
 }
 
 /// Workflow #522 S1 (`contracts/display-adapter.md` sections 3 and 4): along one axis, the span
@@ -1939,6 +2122,37 @@ fn device_input_span(scale: Scale, start: i64, length: i64) -> Option<(i64, i64)
         return Some((low, high - low));
     }
     Some((scale.up_half_floor(start * 2 + length), 1))
+}
+
+/// Workflow #522 S4c (`contracts/display-adapter.md` section 10, "Records"): the input boxes an
+/// effect intent's sampling regions name (base pixels), in order, and the anchor each carries
+/// (`display_anchor`, ledger revision 17), the two slices [`DisplayMap::send_input_anchored`] and
+/// [`DisplayMap::device_input_anchored`] take. The host's exit and the task evidence read an effect
+/// intent by this one function. Without sampling, no box and no anchor; a region without an anchor
+/// gives `None` in its place, so an input none of whose regions carries one leaves as before.
+pub fn sampled_input_boxes(
+    sampling: Option<&InputSamplingEvidence>,
+) -> (Vec<Rect>, Vec<Option<Anchor>>) {
+    sampling.map_or_else(
+        || (Vec::new(), Vec::new()),
+        |sampling| {
+            sampling
+                .source_regions()
+                .iter()
+                .map(|region| {
+                    (
+                        Rect::new(
+                            i64::from(region.x()),
+                            i64::from(region.y()),
+                            i64::from(region.width()),
+                            i64::from(region.height()),
+                        ),
+                        region.display_anchor().map(Anchor::from),
+                    )
+                })
+                .unzip()
+        },
+    )
 }
 
 /// The insets of `area` (none for the screen); the safe area needs read insets that leave a

@@ -466,7 +466,9 @@ fn write_frame(path: &Path, first_pixel: [u8; 3]) -> DeviceResult<()> {
 pub fn neutral_foreground() -> actingcommand_runtime_host::ForegroundApplicationObservation {
     actingcommand_runtime_host::ForegroundApplicationObservation {
         foreground: Some("neutral.application".to_owned()),
+        foreground_user: None,
         assigned: "neutral.application".to_owned(),
+        assigned_user: None,
     }
 }
 

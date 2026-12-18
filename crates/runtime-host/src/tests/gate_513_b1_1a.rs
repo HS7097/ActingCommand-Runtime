@@ -143,6 +143,7 @@ fn candidate(
             .collect(),
         manifest,
         discovery_bound: BTreeSet::new(),
+        added_binding: None,
     }
 }
 

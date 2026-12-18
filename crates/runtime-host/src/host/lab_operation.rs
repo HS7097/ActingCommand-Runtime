@@ -67,7 +67,7 @@ impl HostShared {
                 *seed,
             );
         }
-        let observer = (|| {
+        let (mut observer, by_frame) = (|| {
             let path = Path::new(&input.package_path);
             if !path.is_absolute() {
                 return Err(observation_admission_error(
@@ -107,7 +107,9 @@ impl HostShared {
             // layout rule a run of the instance maps its frames under, settled now as a run's
             // preparation settles it, and nothing recorded; the operation's observations read
             // under it and its input leaves under it (fix round 1: with the safe insets a run's
-            // frames of the instance take under it).
+            // frames of the instance take under it; Workflow #522 S5: or, for an instance that
+            // declares a device model, the insets of each frame it captures,
+            // [`HostShared::evaluate_lab_operation_frame`]).
             let display = self.lab_display_layout(instance_alias, observer.game())?;
             let observer = observer.with_display_layout(display.layout, display.safe_insets);
             if input
@@ -121,7 +123,7 @@ impl HostShared {
                     "arrival page must be an exact page ID in the verified package",
                 ));
             }
-            Ok(observer)
+            Ok((observer, display.by_frame))
         })()
         .map_err(|error| {
             self.observation_failure(
@@ -194,7 +196,7 @@ impl HostShared {
             let projection = self.evaluate_lab_operation_frame(
                 original,
                 request,
-                &observer,
+                (&mut observer, by_frame),
                 &samples,
                 &frame,
                 resolved.instance_id(),
@@ -266,6 +268,15 @@ impl HostShared {
         let sent = if record.failure.is_some() {
             None
         } else {
+            // Workflow #522 S4c: an element that follows a recognition target is pressed in the
+            // anchor the target declares, when it declares one. Workflow #522 S4d: one whose own
+            // click declares an anchor (a target's `click_display_anchor`, a navigation edge's, page
+            // operation's or control point's `display_anchor`) in that one, as it was placed.
+            let anchor = record
+                .prepared
+                .selected_element
+                .as_ref()
+                .and_then(|element| observer.element_display_anchor(element));
             let converted = lab_selection_input(
                 observer.base(),
                 observer.display_layout(),
@@ -275,7 +286,7 @@ impl HostShared {
                     .before_frame
                     .as_ref()
                     .expect("prepared frame"),
-                &input.selection,
+                (&input.selection, anchor),
                 record.prepared.action.as_ref().expect("prepared action"),
                 record.prepared.geometry.as_ref(),
             );
@@ -431,7 +442,7 @@ impl HostShared {
                         record.after_projection = Some(self.evaluate_lab_operation_frame(
                             original,
                             request,
-                            &observer,
+                            (&mut observer, by_frame),
                             &samples,
                             &frame,
                             resolved.instance_id(),
@@ -714,7 +725,9 @@ impl HostShared {
             // frame of the operation under it ([`LabOperationRuntime::display_layout`]), its input
             // leaves under it and its after projection reads under it (fix round 1: with the safe
             // insets a run's frames of the instance take under it,
-            // [`LabOperationRuntime::read_back_safe_insets`]).
+            // [`LabOperationRuntime::read_back_safe_insets`]; Workflow #522 S5: for an instance
+            // that declares a device model, the insets of each frame it captures,
+            // [`LabOperationRuntime::capture_frame`]).
             let display = self.lab_display_layout(instance_alias, task.game())?;
             let observer = templates
                 .observation(
@@ -728,9 +741,9 @@ impl HostShared {
                     .map_err(observation_kernel_error)?,
                 )
                 .with_display_layout(display.layout, display.safe_insets);
-            Ok((task, declared, observer))
+            Ok((task, declared, observer, display.by_frame))
         })();
-        let (task, declared, observer) = admitted.map_err(|error| {
+        let (task, declared, mut observer, by_frame) = admitted.map_err(|error| {
             self.observation_failure(
                 error,
                 request.event_links(Some(instance_id), None, None),
@@ -861,6 +874,7 @@ impl HostShared {
             base: task.resolution(),
             display_layout: observer.display_layout().cloned(),
             safe_insets: observer.safe_insets(),
+            by_frame,
         };
         let outcome = task.run_declared_operation(&mut runtime, operation_id);
         let recheck_frames = runtime.recheck_frames()?;
@@ -949,7 +963,7 @@ impl HostShared {
                 .evaluate_lab_operation_frame(
                     original,
                     request,
-                    &observer,
+                    (&mut observer, by_frame),
                     &[],
                     captured,
                     instance_id,
@@ -1357,11 +1371,18 @@ impl HostShared {
         })
     }
 
+    /// One observation of a Lab operation, its transaction's earlier frames `samples` and its frame
+    /// `captured`, evaluated by `observer`. Workflow #522 S5 (`contracts/display-adapter.md`
+    /// sections 9.3 and 11): with `by_frame` (the instance declares a device model under a rule on
+    /// the safe area, `LabDisplay::by_frame`) the observer first takes the
+    /// insets the declaration gives `captured`, by the display and the rotation its capture
+    /// recorded, as a run's frame takes them, and keeps them for the input decided on it; the
+    /// declaration's refusal of the frame fails the observation with the run's code for it.
     fn evaluate_lab_operation_frame(
         &self,
         original: &RuntimeRequest,
         request: &ValidatedRuntimeRequest<'_>,
-        observer: &PreparedPageObservation,
+        (observer, by_frame): (&mut PreparedPageObservation, bool),
         samples: &[CompletedReadonlyObservation],
         captured: &CompletedReadonlyObservation,
         instance_id: InstanceId,
@@ -1388,6 +1409,19 @@ impl HostShared {
             links.clone(),
             RecognitionPayloadDraft::requested(EventAction::RecognitionObserve, AuditInput::new()),
         )?;
+        if by_frame {
+            let insets = self
+                .lab_frame_safe_insets(
+                    instance_id,
+                    observer.display_layout(),
+                    (captured.observation.width(), captured.observation.height()),
+                    &captured.producer_geometry,
+                )?
+                .map_err(|refused| {
+                    self.observation_failure(refused, links.clone(), RuntimeReceiptState::Failed)
+                })?;
+            observer.set_safe_insets(insets);
+        }
         let evaluated = observer.evaluate_frames(
             &frames,
             FrameIdentity {
@@ -1597,14 +1631,20 @@ fn lab_declared_state_invalid() -> RequestFailure {
 /// the map is built with `layout`, the display layout rule the operation's frames were read under
 /// (`lab_display_map_under`; without one, as before), so the input leaves under the same rule; under
 /// a map that is the plain identity it is `action` itself. Fix round 1: with `safe_insets`, the
-/// insets the frames were read with under that rule.
+/// insets the frames were read with under that rule. Workflow #522 S4c: each box with its anchor
+/// in `anchors` (a declared operation's sampling regions carry them,
+/// `actingcommand_display_adapter::sampled_input_boxes`), as a run's exit sends it; none, as
+/// before.
 fn lab_sent_action(
     base: (u32, u32),
     layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
     safe_insets: Option<actingcommand_contract::CaptureInsets>,
     frame: &LabOperationFrame,
     action: &InputAction,
-    boxes: &[actingcommand_display_adapter::Rect],
+    (boxes, anchors): (
+        &[actingcommand_display_adapter::Rect],
+        &[Option<actingcommand_display_adapter::Anchor>],
+    ),
 ) -> Result<InputAction, RequestFailure> {
     let device = (frame.observation.width(), frame.observation.height());
     if layout.is_none() && device == base {
@@ -1614,9 +1654,10 @@ fn lab_sent_action(
     if map.is_plain_identity() {
         return Ok(action.clone());
     }
-    map.send_input(
+    map.send_input_anchored(
         action,
         boxes,
+        anchors,
         actingcommand_contract::CaptureExtent::new(device.0, device.1),
     )
     .map_err(input_send_failure)
@@ -1651,12 +1692,21 @@ fn lab_frame_map(
 ///   naming the device commands, which press in device pixels.
 ///
 /// Fix round 1: the map is built with `safe_insets`, the insets the projection was read with.
+/// Workflow #522 S4c: `anchor` is the `display_anchor` of the recognition target the element follows
+/// (none for any other element and for a coordinate selection); on a translation the element's box
+/// goes back in that anchor's zones alone (`lab_found_box_on_base_anchored`) and leaves with it, as
+/// a run's click that follows the target. Workflow #522 S4d: or the anchor the element's own click
+/// declares (a target's `click_display_anchor`, a declared box's `display_anchor`), with which the
+/// projection placed it.
 fn lab_selection_input(
     base: (u32, u32),
     layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
     safe_insets: Option<actingcommand_contract::CaptureInsets>,
     frame: &LabOperationFrame,
-    selection: &LabOperationSelection,
+    (selection, anchor): (
+        &LabOperationSelection,
+        Option<actingcommand_contract::DisplayAnchor>,
+    ),
     action: &InputAction,
     geometry: Option<&Geometry>,
 ) -> Result<InputAction, RequestFailure> {
@@ -1673,16 +1723,18 @@ fn lab_selection_input(
             safe_insets,
             frame,
             action,
-            &geometry.map_or_else(Vec::new, geometry_boxes),
+            (&geometry.map_or_else(Vec::new, geometry_boxes), &[]),
         );
     };
     if !matches!(selection, LabOperationSelection::Element { .. }) {
         return Err(coordinates_refused_on_translation(&map));
     }
-    let (on_base, boxes) = element_input_on_base(&map, action, geometry)?;
-    map.send_input(
+    let (on_base, boxes) = element_input_on_base(&map, action, geometry, anchor)?;
+    let anchors = vec![anchor.map(actingcommand_display_adapter::Anchor::from); boxes.len()];
+    map.send_input_anchored(
         &on_base,
         &boxes,
+        &anchors,
         actingcommand_contract::CaptureExtent::new(device.0, device.1),
     )
     .map_err(input_send_failure)
@@ -1696,10 +1748,16 @@ fn element_input_on_base(
     map: &actingcommand_display_adapter::DisplayMap,
     action: &InputAction,
     geometry: Option<&Geometry>,
+    anchor: Option<actingcommand_contract::DisplayAnchor>,
 ) -> Result<(InputAction, Vec<actingcommand_display_adapter::Rect>), RequestFailure> {
+    // Workflow #522 S4c: in the anchor of the element's target when it declares one.
     let back = |rect: actingcommand_contract::page_projection::Rect| {
-        actingcommand_execution_kernel::lab_found_box_on_base(map, adapter_rect(rect))
-            .map_err(|error| lab_kernel_failure(&error))
+        actingcommand_execution_kernel::lab_found_box_on_base_anchored(
+            map,
+            adapter_rect(rect),
+            anchor,
+        )
+        .map_err(|error| lab_kernel_failure(&error))
     };
     match (action, geometry) {
         (InputAction::Tap { .. }, Some(Geometry::Tap { rect, .. })) => {
@@ -1787,27 +1845,6 @@ fn geometry_boxes(geometry: &Geometry) -> Vec<actingcommand_display_adapter::Rec
             from_rect, to_rect, ..
         } => vec![adapter_rect(*from_rect), adapter_rect(*to_rect)],
     }
-}
-
-/// Workflow #392 DA-5ab: the boxes (base pixels) an attempt of a declared operation drew its
-/// points in, its sampling regions, as a run's step keeps them for its input; none without a draw.
-fn sampling_boxes(
-    sampling: Option<&InputSamplingEvidence>,
-) -> Vec<actingcommand_display_adapter::Rect> {
-    sampling.map_or_else(Vec::new, |sampling| {
-        sampling
-            .source_regions()
-            .iter()
-            .map(|region| {
-                actingcommand_display_adapter::Rect::new(
-                    i64::from(region.x()),
-                    i64::from(region.y()),
-                    i64::from(region.width()),
-                    i64::from(region.height()),
-                )
-            })
-            .collect()
-    })
 }
 
 /// A projection rectangle as the display adapter's box.
@@ -1928,7 +1965,12 @@ struct LabOperationRuntime<'a> {
     display_layout: Option<actingcommand_contract::StandardPackDisplayLayout>,
     /// Workflow #392 DA-2b-C1 fix round 1: the safe area's insets its frames, read back from their
     /// pictures, take under that rule, as a run's frames of the instance take them; `None` without.
+    /// Workflow #522 S5: with `by_frame`, those of the frame captured last.
     safe_insets: Option<actingcommand_contract::CaptureInsets>,
+    /// Workflow #522 S5: the instance declares a device model under a rule on the safe area: each
+    /// frame the operation captures takes the insets its declaration gives that frame
+    /// ([`Self::capture_frame`]).
+    by_frame: bool,
 }
 
 impl LabOperationRuntime<'_> {
@@ -1962,7 +2004,13 @@ impl LabOperationRuntime<'_> {
 
     /// One frame under the lease, fenced before and after as an element operation's: its entry
     /// is listed whether or not its fence held, and a fence that failed ends the operation. The
-    /// frame after the last one listed is refused, `lab_operation_frame_limit_reached`.
+    /// frame after the last one listed is refused, `lab_operation_frame_limit_reached`. Workflow
+    /// #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): with `by_frame` the frame
+    /// takes the insets the instance's declaration gives it, by the display and the rotation its
+    /// capture recorded, as a run's frame takes them when it is captured; the kernel's frame gate
+    /// reads it with them (`read_back_safe_insets`) and its input leaves under them
+    /// ([`Self::press`]). The declaration's refusal of the frame ends the operation with the run's
+    /// code for it.
     fn capture_frame(&mut self) -> Result<ObservedFrame, RequestFailure> {
         self.clock_read()?;
         if self.frames.len() >= MAX_LAB_DECLARED_OPERATION_FRAMES {
@@ -2001,6 +2049,20 @@ impl LabOperationRuntime<'_> {
         });
         self.last_capture = Some(completed);
         fence?;
+        if self.by_frame {
+            let captured = self.last_capture.as_ref().expect("the frame captured");
+            self.safe_insets = self
+                .host
+                .lab_frame_safe_insets(
+                    self.instance_id,
+                    self.display_layout.as_ref(),
+                    (observation.width(), observation.height()),
+                    &captured.producer_geometry,
+                )?
+                .map_err(|refused| {
+                    RequestFailure::request(refused, RuntimeReceiptState::Failed, None)
+                })?;
+        }
         let png = read_projected_verified(self.host.artifacts.root(), observation.artifact())
             .map_err(observation_artifact_failure)?;
         let frame = Frame::from_png(png, capture_backend_name(observation.capture_backend()))
@@ -2125,13 +2187,17 @@ impl LabOperationRuntime<'_> {
         // Workflow #392 DA-5ab: the kernel made the input in the package's base; on a frame of
         // another size it leaves through the run's own exit, its points inside the device boxes
         // of the boxes the attempt drew them in, or the operation fails with nothing sent.
+        // Workflow #522 S4c: with the anchor each sampling region carries, as a run's exit reads it.
+        let (boxes, anchors) = actingcommand_display_adapter::sampled_input_boxes(
+            self.attempts[index].sampling.as_ref(),
+        );
         let sent = lab_sent_action(
             self.base,
             self.display_layout.as_ref(),
             self.safe_insets,
             &self.frames.last().ok_or_else(invalid)?.frame,
             &action,
-            &sampling_boxes(self.attempts[index].sampling.as_ref()),
+            (&boxes, &anchors),
         )?;
         self.host.device_state_keepalive(
             self.instance_id,
@@ -2255,7 +2321,9 @@ impl ContainedTaskRuntime for LabOperationRuntime<'_> {
     /// Workflow #392 DA-2b-C1 fix round 1 (`contracts/display-adapter.md` section 11): the safe
     /// area's insets the operation's frames, read back from their pictures, take under that rule,
     /// settled with it: the insets a run's frames of the instance take (an emulator that declares
-    /// no device model: 0), none when a run's would not be read from a frame without its rotation.
+    /// no device model: 0). Workflow #522 S5: an instance that declares a model, those its
+    /// declaration gives the frame the kernel captured last ([`Self::capture_frame`]), which the
+    /// kernel reads at once.
     fn read_back_safe_insets(&self) -> Option<actingcommand_contract::CaptureInsets> {
         self.safe_insets
     }
@@ -2384,11 +2452,11 @@ impl ContainedTaskRuntime for LabOperationRuntime<'_> {
     }
 
     /// The configured observe-only retries at the factor 1000, without extra rounds or a
-    /// pre-input wait.
+    /// pre-input wait. SCAN-MEASURED: with the scan margin in effect, as a run's step takes it
+    /// ([`lab_step_pacing`]).
     fn step_pacing(&mut self) -> Result<StepPacing, Self::Error> {
         self.host
-            .sample_timeout_retries()
-            .map(StepPacing::new)
+            .lab_step_pacing()
             .map_err(RequestFailure::poison_without_terminal)
     }
 
@@ -2490,6 +2558,7 @@ pub(super) fn capture_backend_name(backend: RuntimeCaptureBackend) -> CaptureBac
         RuntimeCaptureBackend::NemuIpc => CaptureBackendName::NemuIpc,
         RuntimeCaptureBackend::Scrcpy => CaptureBackendName::Scrcpy,
         RuntimeCaptureBackend::AcibScreenCapture => CaptureBackendName::AcibScreenCapture,
+        RuntimeCaptureBackend::Acipb => CaptureBackendName::Acipb,
     }
 }
 
@@ -2540,4 +2609,57 @@ fn lab_recovery_failure(reason: ContainedTaskCode) -> RequestFailure {
         RuntimeReceiptState::Failed,
         None,
     )
+}
+
+/// SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured", "When it
+/// takes effect"): the pacing of each step of a Lab operation under `config`, the configuration in
+/// effect: its observe-only retries at the factor 1000, without extra rounds or a pre-input wait,
+/// and `execution.scan.measured_margin_milli`, read as a run's step reads it, so that the Lab
+/// checks a scan's later viewports as the instance's runs do. A value that does not read is the
+/// configuration's refusal, never read as no margin.
+pub(super) fn lab_step_pacing(
+    config: &actingcommand_runtime_config::EffectiveConfig,
+) -> Result<StepPacing, actingcommand_runtime_config::ConfigFailure> {
+    Ok(StepPacing::new(config.sample_timeout_retries()?)
+        .with_scan_margin_milli(config.scan_measured_margin_milli()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lab_step_pacing;
+    use actingcommand_contract::{
+        ConfigParameter, ConfigParameterSource, FactScalar, RuntimeConfigManifest,
+    };
+    use actingcommand_runtime_config::EffectiveConfig;
+    use actingcommand_runtime_config::execution::SCAN_MEASURED_MARGIN_MILLI;
+
+    // SCAN-MEASURED (`contracts/runtime-config.md`, "A scan's need from what it measured", "When
+    // it takes effect"): each step of a Lab operation is paced with the scan margin in effect, as a
+    // run's step is: the defaults file's 1500 under the shipped configuration, 3000 where the
+    // configuration sets it; its observe-only retries stay the configuration's.
+    #[test]
+    fn scan_measured_a_lab_operations_step_takes_the_margin_in_effect() {
+        let shipped = EffectiveConfig::default();
+        let pacing = lab_step_pacing(&shipped).expect("the shipped configuration reads");
+        assert_eq!(pacing.scan_margin_milli, Some(1_500));
+        assert_eq!(
+            Ok(pacing.sample_timeout_retries),
+            shipped.sample_timeout_retries()
+        );
+
+        let set = EffectiveConfig::from_manifest(&RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters: vec![ConfigParameter {
+                key: SCAN_MEASURED_MARGIN_MILLI.to_owned(),
+                value: FactScalar::Integer(3_000),
+                source: ConfigParameterSource::Explicit,
+                settable: true,
+            }],
+        })
+        .expect("the key is in the key table");
+        assert_eq!(
+            lab_step_pacing(&set).map(|pacing| pacing.scan_margin_milli),
+            Ok(Some(3_000))
+        );
+    }
 }

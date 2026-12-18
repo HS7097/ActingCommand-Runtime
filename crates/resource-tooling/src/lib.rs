@@ -221,6 +221,11 @@ mod gate_506_s4;
 #[cfg(test)]
 mod gate_482_k1c;
 
+// STOP-LINT: standard-pack check, package bundle --schedule and adopt warn of a rule bounded by
+// nothing of its own that does not stop on an end of its package on which a run did nothing.
+#[cfg(test)]
+mod gate_end_not_stopped;
+
 // Workflow #479 APP-SYS: package bundle and standard-pack check hold a server's
 // `system_application_ids` to the one check of the member.
 #[cfg(test)]

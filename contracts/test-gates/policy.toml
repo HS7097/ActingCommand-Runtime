@@ -1997,3 +1997,20 @@ tests = [
     "actingcommand-scheduler::lib::tests::gate_513_b1_3a::b1_3a_b_the_door_takes_out_the_routine_entries_and_waits_for_no_one",
 ]
 incident = ["#513 B1-3a"]
+
+# Workflow #515 CATALOG-BOUND (the coordinator's work order of 12-17; contracts/scheduling/README.md; contracts/standard-pack-schedule.md, "Composition", step 5), the compiler's two byte bounds, with filler bytes: a document padded to 1 MiB and one byte compiles to the example's hash, one of 4 MiB and one byte is refused document_too_large "document size 4194305 exceeds 4194304 bytes"; a composed catalog of 4 MiB and one byte together, and one whose task document alone is 4 MiB and one byte, compile to the example's hash, one of 16 MiB and one byte together is refused catalog_too_large "catalog size 16777217 exceeds 16777216 bytes"
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::compiler::tests::catalog_bound_a_document_past_one_mib_compiles_and_one_past_four_mib_is_refused",
+    "actingcommand-policy::lib::compiler::tests::catalog_bound_composed_catalogs_past_four_mib_compile_and_past_sixteen_mib_are_refused",
+]
+incident = ["#515 CATALOG-BOUND"]
+
+# Workflow #515 CATALOG-LOUD (the coordinator's work order of 12-17; contracts/standard-pack-schedule.md, "A composition refused as a whole"), the compiler's measure of a size refusal of a composed catalog, with filler bytes: a composed catalog of 16 MiB and one byte together gives catalog_too_large with 16777217 bytes and the bound 16777216; one whose task document alone is 16 MiB and one byte gives catalog_too_large with the catalog's bytes and 16777216 and document_too_large with 16777217 and 16777216; a diagnostic of no size (a missing field) tells none
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::compiler::tests::catalog_loud_a_size_refusal_tells_its_bytes_and_its_bound",
+]
+incident = ["#515 CATALOG-LOUD"]

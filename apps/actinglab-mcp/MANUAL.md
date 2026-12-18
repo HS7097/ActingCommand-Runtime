@@ -302,8 +302,32 @@ naming this file.
   public projection; the client action the server records after a capture holds only ids.
 - A press holds its instance only while it is sent, and `ac_look` does not hold it at all.
   Between your calls the scheduler may dispatch a task to the instance, and a look then shows
-  that task's screen: pause the instance (`ac_pause`) before you play it by hand, and resume it
-  when you are done.
+  that task's screen: take the instance over (`ac_takeover`) before you play it by hand, and hand
+  it back (`ac_handback`) when you are done.
+- `ac_takeover` (#517 TAKEOVER, a debugging tool) holds the scheduler off every application of the
+  instance's device until one deadline, `minutes` (2 to 240, default 30) after the Runtime's clock
+  read the status; the Runtime lifts each hold at that deadline by itself, so a takeover you forget
+  ends anyway. It answers `takeover`, this takeover's own id (`lab-takeover-<deadline>`),
+  `expires_at_unix_ms` and each member's `hold`: `taken` or `borrowed` (another party's pause
+  without a deadline, named by `pause_reason` and never released by you). Keep the id: only
+  `ac_handback` given it (`takeover`) releases this takeover's holds, and it never releases another
+  agent's.
+- Any hold with a deadline on a member refuses the whole takeover
+  (`scheduling_pause_held_until_deadline`, its `pause_reason`, `due_at_unix_ms` and `alias`),
+  your own takeover still running too: its `pause_reason` is then your own takeover id. There is no
+  renewal: to hold longer, hand back and take over again.
+- The deadline does not wait for a member's drain: a member with work in flight is held only once
+  it ended, and a later member then gets the same, nearer deadline. If that is less than a minute
+  ahead, the Runtime refuses the later member's hold (`invalid_scheduling_pause_expiry`, though your
+  `minutes` were within 2 to 240) and the whole call is undone. Give `minutes` well beyond your
+  play, never the least.
+- A member that could not be held undoes the call; the failure names the takeover id, `released`
+  and `kept` (a kept hold still ends at the deadline, or hand it back with that id).
+- `ac_handback` (`instance`, `takeover` required) resumes only the pauses of that takeover id; a
+  member whose takeover already ended (its deadline, a person's pause in its place, another
+  takeover since) is `already_gone`, which is no failure. Neither waits for the deadline, and the
+  hand-back does not go back to a home page: leave the instance on a page the scheduler's next
+  task can start from.
 
 ## 7 What is listed and what is refused
 
@@ -336,8 +360,9 @@ naming this file.
 ## 8 Where a call runs, and what "busy" answers
 
 - **In the server's process**: the rows `actinglab`'s CLI module serves itself (most core rows,
-  and `run start`, `run stop`, `reset`, `drill`), on one Runtime connection the server keeps (a
-  write on a connection of its own, the write first after the handshake: since Runtime 0.12.63
+  and `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback`), on one Runtime connection
+  the server keeps (a write on a connection of its own, the write first after the handshake: since
+  Runtime 0.12.63
   neither server sends the identity card or the client action before a write, the binding's
   `Lab-MCP` naming where it came from); and, on Windows, the rescue module's rows, for the root the
   server runs from, their journals recording `Lab-MCP` (`deploy` and `rollback` start a detached

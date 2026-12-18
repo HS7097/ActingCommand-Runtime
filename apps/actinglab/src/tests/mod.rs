@@ -213,6 +213,13 @@ mod gate_463_s17;
 // a recording's hold sends `quiet_or_lift`.
 #[path = "gate_480_pg2c.rs"]
 mod gate_480_pg2c;
+// PAUSE-EXPIRY fix round 1: `record start` never borrows a pause with a deadline.
+#[path = "gate_pause_expiry.rs"]
+mod gate_pause_expiry;
+// #517 TAKEOVER: `takeover` holds every application of a device until one deadline, borrows a
+// pause without one, refuses another's with one and undoes itself; `handback` releases only its own.
+#[path = "gate_517_takeover.rs"]
+mod gate_517_takeover;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;
@@ -367,6 +374,10 @@ mod gate_503_factp;
 // manifest declares `runtime-client` 27, and read them whole, as before, otherwise.
 #[path = "gate_fact_prefix.rs"]
 mod gate_fact_prefix;
+// Workflow #515 INSTANCE-FACTS: the instance listing and the live forms read each instance's own
+// configuration fact, never another's nor the one fact of a build before the split.
+#[path = "gate_515_instance_facts.rs"]
+mod gate_515_instance_facts;
 // Workflow #506 S1: the revision table counts a `linear_steps` task's `loop` as `package` 33, and
 // nothing else so.
 #[path = "gate_506_s1.rs"]
@@ -475,10 +486,22 @@ mod gate_501_s3;
 // `between_templates` as `package` 48, in a pack of either mode, and nothing else so.
 #[path = "gate_ocr_between.rs"]
 mod gate_ocr_between;
+// Workflow #522 S4b: the revision table counts a box's `display_anchor` anywhere in a task file as
+// `package` 49, in a pack of either mode, and a task file without it as before.
+#[path = "gate_522_s4b.rs"]
+mod gate_522_s4b;
 // Workflow #522 S2: `layout probe` under a rule given and with the factor swept, and the offline
 // readers of a saved frame under a rule given.
 #[path = "gate_522_s2.rs"]
 mod gate_522_s2;
+// Workflow #463 SELECT-STAY: the revision table counts a select step that stays on its page as
+// `package` 50, in a `linear_steps` pack, and nothing else so.
+#[path = "gate_select_stay.rs"]
+mod gate_select_stay;
+// Workflow #522 S4d: the revision table counts an input's own `display_anchor` in a click and a
+// target's `click_display_anchor` as `package` 51, in a pack of either mode, and nothing else so.
+#[path = "gate_522_s4d.rs"]
+mod gate_522_s4d;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
@@ -600,7 +623,9 @@ impl ExecutionBackendProvider for AuthoringRuntimeProvider {
         Ok(
             actingcommand_runtime_host::ForegroundApplicationObservation {
                 foreground: Some("neutral.application".to_owned()),
+                foreground_user: None,
                 assigned: "neutral.application".to_owned(),
+                assigned_user: None,
             },
         )
     }

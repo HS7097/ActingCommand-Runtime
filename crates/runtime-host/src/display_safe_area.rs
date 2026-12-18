@@ -49,7 +49,8 @@ pub(crate) enum SafeAreaRefusal {
     /// `safe_area_model_undeclared`: no file of `directory` declares the instance's model.
     ModelUndeclared { directory: PathBuf },
     /// `safe_area_form_undeclared`: the file `path` declares the model, and no form of it is the
-    /// display size and rotation the frame shows.
+    /// display size and rotation the frame shows (Workflow #522 S5b: for a source that records no
+    /// rotation, not exactly one form is of that display size).
     FormUndeclared { path: PathBuf },
 }
 
@@ -98,7 +99,10 @@ impl Catalog {
         Ok(Self { models })
     }
 
-    /// The insets `model` declares for `display` at `rotation`.
+    /// The insets `model` declares for `display` at `rotation`. Workflow #522 S5b: a source that
+    /// records no rotation (`None`) takes the form of `display` when the model has exactly one of
+    /// that size; with two or more (of other rotations) it is never guessed between, and with none
+    /// it is refused, as before.
     fn insets(
         &self,
         directory: &Path,
@@ -112,10 +116,19 @@ impl Catalog {
                 .ok_or_else(|| SafeAreaRefusal::ModelUndeclared {
                     directory: directory.to_path_buf(),
                 })?;
-        forms
-            .iter()
-            .find(|form| form.display == display && Some(form.rotation) == rotation)
-            .map(|form| form.insets)
+        let form = match rotation {
+            Some(rotation) => forms
+                .iter()
+                .find(|form| form.display == display && form.rotation == rotation),
+            None => {
+                let mut sized = forms.iter().filter(|form| form.display == display);
+                match (sized.next(), sized.next()) {
+                    (Some(form), None) => Some(form),
+                    _ => None,
+                }
+            }
+        };
+        form.map(|form| form.insets)
             .ok_or_else(|| SafeAreaRefusal::FormUndeclared { path: path.clone() })
     }
 }
@@ -148,7 +161,8 @@ impl SafeAreaDeclarations {
     }
 
     /// The insets the instance's `model` declares for a frame of `display` at `rotation`
-    /// (`None`: the source gives no rotation, which no form matches), from the declaration files
+    /// (`None`: the source gives no rotation; Workflow #522 S5b: the model's one form of that
+    /// display size, never one of two or more), from the declaration files
     /// of `directory` as read at most `check_interval_ms` before `now_ms` (the Runtime's
     /// monotonic clock).
     pub(crate) fn insets(

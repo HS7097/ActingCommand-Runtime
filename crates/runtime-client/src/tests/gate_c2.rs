@@ -568,6 +568,7 @@ fn status_after_the_drop(
             stage: InstancePauseStage::Paused,
             pause_mode: None,
             in_the_way: Vec::new(),
+            expires_at_unix_ms: None,
         }))
         .expect("instance pause")
     };

@@ -687,6 +687,19 @@ pub enum ElementResolution {
         passed: bool,
         geometry: Option<Geometry>,
     },
+    /// Workflow #522 S4c fix round 1 (`contracts/display-adapter.md` section 11): a passed target
+    /// whose declared `click`, placed with the anchor the target declares, does not lie wholly
+    /// inside the frame. Listed as a passed target whose geometry falls outside the frame is:
+    /// recognised, not actionable, `invalid_frame_geometry`; nothing else of the projection changes.
+    TargetOutsideFrame {
+        target_id: String,
+    },
+    /// Workflow #522 S4d (`contracts/display-adapter.md` section 11): a declared box (a navigation
+    /// edge's, page operation's or control point's own click) whose click declares its anchor and
+    /// which that anchor does not place wholly inside the frame. Listed as a declared box whose
+    /// geometry falls outside the frame is: not actionable, `invalid_frame_geometry`; nothing else
+    /// of the projection changes.
+    DeclaredOutsideFrame,
     NotEvaluated {
         target_id: String,
         reason: NotEvaluatedReason,
@@ -1070,6 +1083,21 @@ fn project_observation_in(
                     if passed && !control { geometry } else { None },
                 )
             }
+            ElementResolution::TargetOutsideFrame { target_id } => (
+                !control,
+                Some(target_id),
+                "target_evaluation",
+                Some(PageProjectionCode::InvalidFrameGeometry),
+                None,
+            ),
+            // Workflow #522 S4d: as a declared box whose geometry falls outside the frame.
+            ElementResolution::DeclaredOutsideFrame => (
+                !control,
+                None,
+                "matched_page_declaration",
+                Some(PageProjectionCode::InvalidFrameGeometry),
+                None,
+            ),
             ElementResolution::NotEvaluated { target_id, reason } => (
                 false,
                 Some(target_id),

@@ -1252,3 +1252,55 @@ tests = [
     "actingcommand-runtime-client::lib::tests::gate_fact_prefix::fact_prefix_k3_a_runtime_below_27_is_read_whole_and_its_refusal_answered_as_it_is",
 ]
 incident = ["FACT-PREFIX"]
+
+# PAUSE-EXPIRY (the coordinator's work order of 12-16; runtime-client 28; contracts/scheduling-pause.md, "Operations and origin gate", "Persistence and expiry", "Status"; contracts/component-interfaces.md, the runtime-client row of revision 28): a PauseScheduling without expires_at_unix_ms encodes as revision 27's members alone, in both modes and both scopes, without the member's name, and decodes back to the same bytes (c1); a deadline on an instance pause of quiet_or_lift validates and round-trips under expires_at_unix_ms, on the global scope it is invalid_scheduling_pause_expiry_scope and on stand or the mode absent invalid_scheduling_pause_expiry_mode, and the declared bounds are 60 000 and 86 400 000 ms (c2); an instance's status pause without a deadline is revision 27's members alone and one with it carries expires_at_unix_ms and round-trips (c3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_pause_expiry::pause_expiry_c1_a_pause_without_a_deadline_is_byte_for_byte_revision_27s",
+    "actingcommand-contract::lib::runtime::gate_pause_expiry::pause_expiry_c2_only_a_tools_instance_hold_takes_a_deadline_and_it_round_trips",
+    "actingcommand-contract::lib::runtime::gate_pause_expiry::pause_expiry_c3_a_status_pause_carries_its_deadline_only_when_it_has_one",
+]
+incident = ["PAUSE-EXPIRY"]
+
+# Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; runtime-client 29; contracts/runtime-fact-store.md, "Configuration manifest"; contracts/component-interfaces.md, the runtime-client row of revision 29), the contract: a per-instance key's fact section is its instance's instance.<instance id> (a member with dots too), every other key's its section, and the instance's fact key is config.parameters.instance.<instance id> under the one prefix config.parameters.instance. (i1); a manifest of 12 instances of 25 rows each passes its check though their rows together pass a record's bound, its fact sections are the 12 instances' and the sections' and none is instance, and it yields 12 instance facts of 25 rows each passing the record check, each its own instance's rows alone in manifest order (i2); a row of an instance's fact has, field by field, the members {key, value, source, settable} of the row before the split, key the whole key (i3); 256 rows of one instance pass, 257 are config_manifest_parameters_too_many and their fact runtime_fact_record_list_too_large (i4); a record list past its row bound is refused with fact_key, count 257 and limit_count 256, a row past the field bound with count 65 and limit_count 64, a record within both bounds adds nothing and another refusal is left as it is (i5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime_fact::gate_515_instance_facts::instance_facts_i1_a_per_instance_key_belongs_to_its_instance_s_own_fact",
+    "actingcommand-contract::lib::runtime_fact::gate_515_instance_facts::instance_facts_i2_twelve_instances_of_twenty_five_rows_are_twelve_facts_that_each_pass",
+    "actingcommand-contract::lib::runtime_fact::gate_515_instance_facts::instance_facts_i3_a_row_keeps_every_member_of_the_row_before_the_split",
+    "actingcommand-contract::lib::runtime_fact::gate_515_instance_facts::instance_facts_i4_the_bound_of_a_fact_section_holds_per_instance",
+    "actingcommand-contract::lib::runtime_fact::gate_515_instance_facts::instance_facts_i5_a_record_list_past_its_bound_is_refused_naming_its_key_and_rows",
+]
+incident = ["#515 INSTANCE-FACTS"]
+
+# Workflow #515 CATALOG-BOUND (the coordinator's work order of 12-17; contracts/standard-pack-schedule.md, "The file"), the reader: a game root's schedule.json of its version alone padded with trailing whitespace reads at 1 MiB and one byte and at exactly 4 MiB, and one byte more is schedule_invalid with an empty pointer
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::standard_pack_schedule::tests::catalog_bound_a_schedule_past_one_mib_reads_and_one_past_four_mib_is_refused",
+]
+incident = ["#515 CATALOG-BOUND"]
+
+# Workflow #515 FOCUS-READ (the coordinator's work order of 12-17; runtime-client 31; contracts/application-lifecycle.md, "The foreground gate"; contracts/component-interfaces.md, the runtime-client row of revision 31), the contract: the status read encodes byte for byte as under revision 30 ({"operation":"status"}), alone and in its envelope, and decodes from those bytes; ForegroundView names the alias alone, round-trips, refuses an empty alias and another member, is a general read that records nothing, is not on the UI list and completes request_foreground_view_completed (f1); its answer names the resumed activity (package, user on a handset only) and each display's focus (application with package and user, system_window with its word and user, none with nothing), round-trips and holds together, without a resumed activity too, and no display at all (fix round 1), a focus naming the wrong members, a display named twice, more than 32 displays, an empty package, an overlong word and an unknown member do not (f2). The client: foreground_view sends the kind with its alias and answers the view, a Runtime that drops the kind is runtime_operation_unsupported (settled) and another instance's view is unexpected (c1); the input proxy's close after an input answered failed with a backend failure takes a release refused lease_mismatch or lease_missing as the Runtime's own release: the close succeeds after its one release, the input's failure is as the Runtime answered it, not fatal, and the Lab's combination of the two is that failure alone, transient, with no word of a close that failed (c2); a release refused lease_mismatch after a committed or a denied input, and one refused lease_expired after a backend failure, still fail the close, the Lab's combination saying the close failed (c3); fix round 1: after the input answered failed with a backend failure, one beat of the manual heartbeat sends a renewal refused lease_mismatch, which ends the heartbeat before the close, and the close still succeeds after its one release (neither the refused renewal nor the stop that finds the heartbeat ended is its failure), the Lab's combination the input's failure alone, transient; after a committed input the same refused renewal fails the close (c4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_515_focus_read::focus_read_f1_the_status_read_is_revision_30s_and_the_new_kind_names_the_alias_alone",
+    "actingcommand-contract::lib::runtime::gate_515_focus_read::focus_read_f2_the_answer_names_the_resumed_activity_and_each_displays_focus",
+    "actingcommand-runtime-client::lib::tests::gate_515_focus_read::focus_read_c1_foreground_view_sends_its_member_and_answers_the_view",
+    "actingcommand-runtime-client::lib::tests::gate_515_focus_read::focus_read_c2_the_close_after_a_backend_failure_takes_the_lease_as_released_by_the_runtime",
+    "actingcommand-runtime-client::lib::tests::gate_515_focus_read::focus_read_c3_every_other_close_failure_is_reported_as_before",
+    "actingcommand-runtime-client::lib::tests::gate_515_focus_read::focus_read_c4_the_heartbeats_renewal_after_a_backend_failure_takes_the_lease_as_released_too",
+]
+incident = ["#515 FOCUS-READ"]
+
+# Workflow #515 NAMED-TAP (the coordinator's work order of 12-17, items 2 and 9; runtime-client 31, which FOCUS-READ opened; contracts/application-lifecycle.md, "The foreground gate", "A named tap"; contracts/component-interfaces.md, the runtime-client row of revision 31), the contract: an Input without named_application_id encodes byte for byte as under revision 30 (its token and its action) and revision 30's bytes decode into it; one with it round-trips it, alone and in its envelope, naming it once (n1); a long tap, a swipe, a key, a text and a reset that name a package are invalid_input_named_action, the same inputs naming none validate, and a named package that is no Android package name (empty, one segment, an empty segment, a leading digit, a hyphen, past 256 bytes) is invalid_input_named_application (n2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n1_an_input_without_the_member_is_revision_30s_and_one_with_it_round_trips",
+    "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n2_only_a_plain_tap_names_a_package_and_only_an_android_package",
+]
+incident = ["#515 NAMED-TAP"]

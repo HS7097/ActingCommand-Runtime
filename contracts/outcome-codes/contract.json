@@ -1209,6 +1209,7 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -1218,7 +1219,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A device self-check failed: input backend open failed. Opening an instance's input backend failed: in a connection preparation (a start's, a resume's, a self-check's, a ladder's, a probe's), where it is also the failure_code of the instance's device.self_check record when the input open's status or connection failed, or at a contained task's input, where it ends that run (runtime_code backend_open_failed); the Runtime and the other instances go on. The host also denies with it, caused by device_system_backend_missing, an input of a kind the instance's device system has no backend for: a key or a text on an iOS handset (Workflow #479 IOS-RUN). On an iOS handset the open is one read-only acib hid-probe, and its failure is caused by input_ios_failed with its one cause ios_input_problem and, where acib answered one, acib_problem (contracts/device-binding.md \"An iOS handset\", \"The preparation\").",
+      "description": "A device self-check failed: input backend open failed. Opening an instance's input backend failed: in a connection preparation (a start's, a resume's, a self-check's, a ladder's, a probe's), where it is also the failure_code of the instance's device.self_check record when the input open's status or connection failed, or at a contained task's input, where it ends that run (runtime_code backend_open_failed); the Runtime and the other instances go on. The host also denies with it, caused by device_system_backend_missing, an input of a kind the instance's device system has no backend for: a key or a text on an iOS handset (Workflow #479 IOS-RUN). On an iOS handset the open is one read-only acib hid-probe, and its failure is caused by input_ios_failed with its one cause ios_input_problem and, where acib answered one, acib_problem (contracts/device-binding.md \"An iOS handset\", \"The preparation\"). Workflow #515 ACIPB-WIRE: on a handset whose touch is ACIPB the open is its handshake, and a handshake not done otherwise than for another writer's seat (device_in_use) or a sleeping phone (device_asleep) is this code with its one cause acipb_problem (no_hello, not_hello, version_unsupported, ended_before_hello, handshake_refused, a quarantine the self-check read, among them).",
       "common_causes": "An Android instance: its touch backend (maatouch, minitouch or adb shell input, or the one auto chose) could not be opened over ADB: the emulator stopped, restarting or not ready, a handset whose link is down, or the touch tool did not start or answer. An iOS handset: its acib hid-probe failed (ios_input_problem says which): the phone not listed or not paired, its tunnel, display service or HID service failing, no main touchscreen listed, or acib missing, refused or without an answer. In 0.12.116 and 0.12.117 the input of every real iOS handset failed so, since the probe was read for a touchscreen where acib does not write it (Workflow #479 IOS-PROBE fixed it in 0.12.118). A key or a text on an iOS handset, which acib cannot send.",
       "handling": "Read the failure's causes. On an iOS handset since 0.12.119 (Workflow #479 IOS-ENTRY) a preparation whose input open failed so writes that failure, with input_ios_failed, ios_input_problem and acib_problem, as its own runtime.failed record (stage connection_preparation) beside instance_preparation_finished, whose outcome stays the bare code; until 0.12.118 only the bare code was recorded. Fix what the cause names, then run a self-check (actinglab emu selfcheck). Until a preparation passes, the instance is unavailable by its self-check (availability_source self_check): the Runtime probes it again by itself, and a preparation's failure starts the recovery ladder by the default preparation_backend item. A fence of this cause lets a backend switch through (contracts/runtime-config.md, \"Switching an instance's backends\"). A key or a text stays refused on an iOS handset: its packages use coordinate inputs."
     },
@@ -1236,7 +1237,8 @@
         "request_id": "optional",
         "capture_open_cause": "optional",
         "application_id": "optional",
-        "instance_index": "optional"
+        "instance_index": "optional",
+        "acipb_problem": "optional"
       },
       "review": "pending",
       "status": "active",
@@ -2322,6 +2324,7 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2331,7 +2334,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "An input action on an instance's open input backend session failed.",
+      "description": "An input action on an instance's open input backend session failed. Workflow #515 ACIPB-WIRE: on a handset whose touch is ACIPB, a gesture whose cause lands on no other code, with that cause acipb_problem: one known to have pressed nothing (touch_rejected, bind_refused; since fix round 1 frame_missing lands on input_acipb_frame_required and point_outside and plan_unusable on input_acipb_unsupported), one pressed and lifted (gesture_cancelled), and one whose outcome is not known (outcome_unknown, still_pressed, answer_unreadable, no_answer, session_ended, not_ended), which is never asked again; as every failed input of a handset it is recorded of unknown effect.",
       "common_causes": "The input backend returned an error while it executed a tap, swipe, key or text: its command did not succeed or the device stopped answering, as when the emulator stopped, restarted or lost its adb link during the step. The failure keeps the backend's message and, when adb was recovered first, that recovery's report.",
       "handling": "Read the backend's message, which the failure's runtime.failed record keeps as raw_text, and check the instance with actinglab emu selfcheck <alias>: it is the device's or the emulator's condition, not the pack's. In a scheduled run it never pauses the task by repetition, unless the failure poisoned the run."
     },
@@ -5589,6 +5592,92 @@
       "common_causes": "TBD",
       "handling": "TBD"
     },
+    "invalid_scheduling_pause_expiry": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "due_at_unix_ms": "required",
+        "window_start_unix_ms": "optional",
+        "window_end_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "The Runtime denied an instance pause whose deadline (expires_at_unix_ms) lies less than a minute or more than a day ahead of the Runtime's clock when the request was taken (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused or recorded. due_at_unix_ms is the deadline the request gave, window_start_unix_ms and window_end_unix_ms the earliest and the latest deadline the Runtime took at that moment (each left out where it would pass the clock's range), so the side the deadline passed shows. The earliest is counted from the moment the request is taken, not from the moment it was sent.",
+      "common_causes": "A caller that computed the deadline from a clock of its own that runs apart from the Runtime's, a duration of under a minute or over a day, a deadline of exactly one minute that the way to the Runtime took a few milliseconds of, or a request sent again long after its deadline was computed.",
+      "handling": "Compute the deadline again from the Runtime's clock (a status read's time) within one minute to one day ahead, with a margin for the way to the Runtime, and send the pause again."
+    },
+    "invalid_scheduling_pause_expiry_scope": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Runtime contract validation refused a global scheduling pause that carries a deadline (expires_at_unix_ms): only an instance pause may end by itself (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent its deadline with the global scope.",
+      "handling": "Pause each instance with its own deadline, or pause globally without one."
+    },
+    "invalid_scheduling_pause_expiry_mode": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Runtime contract validation refused a person's scheduling pause (pause_mode stand) that carries a deadline (expires_at_unix_ms): only a tool's hold (quiet_or_lift) may end by itself, and a person's pause stands until a person lifts it (PAUSE-EXPIRY, contracts/scheduling-pause.md \"Persistence and expiry\"); nothing was paused.",
+      "common_causes": "A caller that sent a deadline with the absent or stand mode.",
+      "handling": "Send the deadline with pause_mode quiet_or_lift, or send a person's pause without a deadline."
+    },
+    "scheduling_pause_held_until_deadline": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "optional",
+        "due_at_unix_ms": "optional",
+        "alias": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "A code two owners emit with one meaning (contract-owned, PAUSE-EXPIRY fix round 1; contracts/scheduling-pause.md \"Persistence and expiry\"): the result: a tool's hold (pause_mode quiet_or_lift, with a deadline or without one) of an application whose own pause has a deadline (another tool's or an agent's hold that ends by itself) was not made: only a person's pause takes the place of such a pause, and no tool borrows a pause that ends by itself in the middle of its work. Nothing was paused, recorded or changed: the holding pause keeps its reason, revision, stage and deadline. The operation: the Runtime's pause request, denied before anything is recorded (receipt Denied, runtime_code invalid_request), pause_reason and due_at_unix_ms the holding pause's reason and deadline, answered on every connection but one bound to the console; and the Lab's holds that must not borrow such a pause (fix round 2: a recording's start, a placement's hold of its applications, an instance remove's hold of its application, and a deploy's or a rollback's hold when the build it installs declares runtime-client below 28, which would restore the pause without its deadline so that it never ends; #517 TAKEOVER, since 0.12.170: an agent's takeover of the applications of one device, another takeover's pause and the same agent's own earlier one among them, its pause_reason that takeover's id lab-takeover-<deadline>), which read the status first and, finding such a pause there, end that step with this code before they pause anything, one per application held so (alias, pause_reason, due_at_unix_ms; in the rescue module the causes of the step's refusal, which names every such application), so nothing of theirs is held. The holds that stop or restart the Runtime anyway (a down, a deploy or rollback to a build that declares runtime-client 28 or later, a configuration commit that restarts it, such as an instance add or a device change) borrow such a pause as another party's pause without a deadline and never release it: a deadline not yet come is restored at the next start and still ends the pause. A pause without a deadline is met as before (scheduling_already_paused, or borrowed where a hold borrows another party's pause).",
+      "common_causes": "An agent or a tool held the application with a deadline, and a recording, a placement, an instance remove, an install of an older build or another tool's hold came while it held it.",
+      "handling": "Nothing to repair: try again once the holder hands the application back or its deadline (due_at_unix_ms) has passed, which the status shows. A person who needs the application now pauses it (a person's pause takes the hold's place), does the operation and resumes it after. Before installing a build that declares runtime-client below 28, wait for the deadline or have a person pause that application first, so that no pause with a deadline is restored without it."
+    },
     "unsupported_request_schema": {
       "category": "error",
       "ladder_class": "none",
@@ -6555,6 +6644,46 @@
       "description": "Runtime contract validation refused a value: invalid input duration.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "invalid_input_named_action": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "Runtime contract validation refused an Input request that names a package (named_application_id) on an action other than a plain tap (Workflow #515 NAMED-TAP, runtime-client 31; contracts/application-lifecycle.md, The foreground gate): only a tap may name the window it is for; nothing was sent.",
+      "common_causes": "A caller that sent named_application_id with a long tap, a swipe, a drag, a key, a text or a reset.",
+      "handling": "Name a package on a plain tap only; send every other input without it."
+    },
+    "invalid_input_named_application": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "Runtime contract validation refused an Input request whose named_application_id is no Android package name (two or more dot-separated segments, each a letter followed by letters, digits or _, at most 256 bytes; Workflow #515 NAMED-TAP, runtime-client 31); nothing was sent.",
+      "common_causes": "An empty, malformed or overlong package name, or a window title in place of a package.",
+      "handling": "Name the Android package of the window the tap is for, as named_tap.allowed_application_ids lists it."
     },
     "invalid_sha256": {
       "category": "error",
@@ -9171,12 +9300,15 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "fact_key": "optional",
+        "count": "optional",
+        "limit_count": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Event or record sanitization refused a value: runtime fact record list too large.",
+      "description": "Event or record sanitization refused a value: runtime fact record list too large. Workflow #515 INSTANCE-FACTS: where the Runtime refuses a record it was about to record (record_runtime_fact, and an instance change's candidate_invalid cause), the values name it: fact_key the record's key, count its rows against limit_count, the row bound 256; or, when its rows are within that bound, count the fields of its widest row against limit_count, the field bound 64. Since that slice each instance's configuration rows are their own fact, config.parameters.instance.<instance id>, so the number of instances no longer adds to one record. Workflow #515 CONFIG-PREFLIGHT: the same values where a change is refused before anything of it is written: a ConfigureSettings (Denied, operation configure_settings) whose new host.config_overrides, at most 256 instruction rows, or a config.parameters fact it records again would pass a bound, nothing recorded and the Runtime running; the dry run of an instance change (the cause of candidate_invalid); check-config with --instructions (stage config_validate) over a configuration in effect that a start could not record; and the Lab's rollback gate toward a build whose runtime-client ends below 29 (the cause of its part config: fact_key config.parameters.instance, count the rows of every instance with those the running Runtime's instructions add). Operation: take instances out of the configuration, or clear instructions, until the record fits; no bound is raised.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -15413,6 +15545,7 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -15422,7 +15555,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A capture on an open capture backend session failed. In a contained task it fails only that run (nonfatal, runtime_code capture_failed) and the session is closed, so the next capture opens a new one; the Runtime and the other instances go on.",
+      "description": "A capture on an open capture backend session failed. In a contained task it fails only that run (nonfatal, runtime_code capture_failed) and the session is closed, so the next capture opens a new one; the Runtime and the other instances go on. Workflow #515 ACIPB-WIRE: of an ACIPB capture whose single-frame command gave no output the Runtime reads, its cause acipb_problem (adb_not_started, no_answer, answer_unreadable, not_ended).",
       "common_causes": "The emulator stopped, restarted or lost its renderer during the run; a session kept idle from an earlier run went stale.",
       "handling": "A scheduled run's failure starts the configured recovery ladder (item task_capture_backend); a direct run can be repeated once the emulator answers again."
     },
@@ -15433,6 +15566,11 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "acipb_problem": "optional",
+        "frame_width": "optional",
+        "frame_height": "optional",
+        "picture_width": "optional",
+        "picture_height": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -15442,7 +15580,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The capture backend delivered a frame that is not a usable image of the instance's display, so the frame is not used. In a contained task it fails only that run (nonfatal, runtime_code capture_failed); the Runtime and the other instances go on.",
+      "description": "The capture backend delivered a frame that is not a usable image of the instance's display, so the frame is not used. In a contained task it fails only that run (nonfatal, runtime_code capture_failed); the Runtime and the other instances go on. Workflow #515 ACIPB-WIRE: an ACIPB frame whose bytes are no frame of the module's header and PNG picture (acipb_problem frame_unreadable), or whose PNG picture is not of the size its header names (picture_size_mismatch, with the header's frame_width and frame_height and the picture's picture_width and picture_height).",
       "common_causes": "The emulator's display is changing (a restart, a resolution or orientation change); the renderer delivered an incomplete buffer.",
       "handling": "A scheduled run's failure starts the configured recovery ladder (item task_capture_backend); otherwise wait until the display settles and repeat the run."
     },
@@ -15582,12 +15720,14 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "actual_bytes": "optional",
+        "limit_bytes": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): document too large.",
+      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): document too large. Workflow #515 CATALOG-LOUD: as the cause of a composition of the standard packs refused as a whole (policy_catalog_compile_failed, naming no game), it carries actual_bytes, the composed document's bytes, and limit_bytes, the bound of one composed document.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -15864,12 +16004,14 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "count": "optional",
+        "limit_count": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): limit exceeded.",
+      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): limit exceeded. Workflow #515 CATALOG-LOUD: as the cause of a composition of the standard packs refused as a whole (policy_catalog_compile_failed, naming no game) because a list of the composed catalog (its tasks, pools, activity profiles or timeline events) is past its bound, it carries count, the items composed, and limit_count, the bound.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -16325,12 +16467,13 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "count": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): policy catalog compile failed.",
+      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): policy catalog compile failed. Workflow #515 CATALOG-LOUD (contracts/standard-pack-schedule.md, \"A composition refused as a whole\"): a composition of the standard packs refused as a whole, by a compiler diagnostic no game's rule or item gave (the catalog's size, a list of the catalog past its bound), is this code naming no game, count the bound instances composed, caused by each such diagnostic with what the composition holds and the bound (catalog_too_large or document_too_large with actual_bytes and limit_bytes, limit_exceeded with count and limit_count). The Runtime's scheduler workbench keeps its active generation and records it once per set of files and bound instances, one standard_pack_read record (operation standard_pack_read; an error record, as this code's category makes it) and the daemon's line; check-config's preview gives it as one problem and one note and still passes; the Lab's packs gives it as one warning; the installer's post check after a placement reads it as the composition refused as a whole (composition_refused); actingd suspended is refused with this code (operation read_suspension_config), its count and its causes one layer.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -18405,6 +18548,20 @@
       "common_causes": "The request succeeded.",
       "handling": "Nothing to do; the result carries the answer."
     },
+    "request_foreground_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "A completed receipt of a ForegroundView request (Workflow #515 FOCUS-READ, runtime-client 31): what is in front of the instance's device now, read through its ADB endpoint. resumed is the activity Android reports as resumed, as the foreground gate reads it (its package, and its Android user on an Android handset), absent when none is; displays is the window that holds the focus of each display whose block of dumpsys window displays names one, at least one, in its order (display_id; focus application with its package and user, system_window with its word as written and user, or none). The read records nothing, writes and invalidates no fact and changes no gate. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
+    },
     "invalid_contained_task_variable_count": {
       "category": "error",
       "ladder_class": "none",
@@ -18497,6 +18654,32 @@
       "common_causes": "A take-all purchase package placed under a rule that was written before the rule's opt-in, or a package whose quantity step was changed to the maximum while its rule stayed as it was.",
       "handling": "If the package is meant to run under the scheduler, write dispatch_parameters true in the rule (and keep anything that bounds the task's spending off it, or the run is refused for that reason); if it is meant for direct runs only, nothing is needed; if a bound applies, record the quantity as presses that read run_cap instead of the maximum."
     },
+    "standard_pack_rule_end_not_stopped": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "package_id": "required",
+        "outcome_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.168",
+      "description": "The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer its feedback_stop), held or not, is bounded by nothing of its own, and its package package_id declares the end outcome_key, on which a run did nothing, which the rule neither stops on nor names in its trigger: after such a run the rule's trigger stays true and only its cooldown keeps it from being dispatched again and again (contracts/standard-pack-schedule.md \"A rule that runs again after nothing was done\"). Bounded by nothing of its own: its trigger reaches, from its root through all alone, no clock, no dependency_completed with since_own_run true, no fact_time_reached, no fact or record_deadline on a resource. or inventory. key and no resource_projection (an any bounds it when each of its members does, nothing under not does); it declares no reserves; its loop_budget writes neither daily_limit nor window_iteration_limit; its feedback_stop reads no such key and no pool, and does not stop, at its root or through any, on its own dependency_completed that takes succeeded. An end on which a run did nothing: of a page-graph package, a mapping of the effect no_designated_effect; of a linear_steps package, a mapping none of whose terminal pages is the task's target page (an ending page, or the page of a select step's on_empty); in both, not busy, without a remedy and not uncertain, the normal ends standard-pack adopt derives a stop from. The operation: the policy crate's comparison of each rule with its package's declaration (standard_pack_ends_not_stopped), one finding per rule and end, the package read by the Runtime's metadata reader (its no_effect_end_keys); a package whose declaration cannot be read is not judged here. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before; the Runtime's scheduler workbench records it once per rule and end when it composes the game (the generation is activated as before) and again only after the rule has been composed without it. The Runtime's scheduling does not change.",
+      "common_causes": "A rule written by hand, or a stop given in an adoption's overrides, that stops only on the end where the run did its work, so that the end where there was nothing to do leaves the rule due; or a package that gained such an end while its rule stayed as it was. A rule meant to try again after a while is written the same way and is told alike.",
+      "handling": "Name the end in the rule's feedback_stop (beside the end it stops on, under any) so that the rule stops for its activity window after either; or bound the rule by what it waits for: a clock, an edge (since_own_run), the reading its run changes, a reserve or a run-count bound (daily_limit, window_iteration_limit); then check and place the bundle again."
+    },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",
       "ladder_class": "declaration_error",
@@ -18523,6 +18706,50 @@
       "common_causes": "A rule written to stop for the day on every end of its package, the uncertain end among them, or a package whose mapping was marked uncertain while a rule's stop condition still names its key.",
       "handling": "Take the key out of the rule's feedback_stop at json_pointer (a later run, which may read the list whole, decides the day), or, if the end is not uncertain, drop \"uncertain\" from the package's mapping; then check and place the bundle again."
     },
+    "external_proxy_backend_unsupported": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Workflow #501 P2 (contracts/linear-steps.md, \"External steps\", \"The runner\" and \"The host\"; contracts/runtime-config.md, \"External runners\"): the result: a linear_steps external step names a runner whose device_access is proxy, and the run's instance is a handset, which this build serves no proxy program on. Fix round 1: the host answers so when the run asks for its runners, by the instance's declared device kind (its entry's device.kind handset, bound or not), once the run's start is recorded and before any layer of it or its first frame, and the kernel's own question after RunStarted answers the same; the step's recheck (its bound endpoint a handset's) answers so again before anything is started, greeted or asked of the device. No effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
+      "common_causes": "A package with a proxy runner's external step run on a handset instance; a runner configured proxy that was meant for an emulator.",
+      "handling": "Run the package on an emulator instance, or configure a lent runner for the handset."
+    },
+    "external_proxy_input_frame_stale": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "pack_operation_id": "required",
+        "external_runner": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.169",
+      "description": "Workflow #501 P2 (contracts/external-proxy.md, \"Frames and coordinates\"; contracts/linear-steps.md, \"External steps\", \"The host\"): the result: a proxy program asked for an input that names another frame than the last one the Runtime handed it, or one before any frame was handed, or (fix round 1) one after an application action answered ok and before its next capture, which leaves no frame handed; the Runtime sent nothing, answered it refused, read nothing more and ended the program's process tree; no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there, its step's result on its terminal; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
+      "common_causes": "An adapter that decides an input on a frame it kept from before its last capture or from before an application action, or that presses before its first capture.",
+      "handling": "Make the adapter decide each input on the last frame it was answered with, capturing again after it acted; then let the step run again."
+    },
     "external_proxy_protocol_invalid": {
       "category": "error",
       "ladder_class": "declaration_error",
@@ -18541,7 +18768,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "The result: an external runner's standard output, or what it sent there, broke the line protocol of contracts/external-proxy.md (Workflow #501 P1, interface external-proxy 1): a frame without the magic, a length over its bound, a stream that ended inside a frame, a header that is not JSON or not its kind's shape, a kind not taken at that point, a handshake of another protocol or nonce, a frame other than a probe event or image after a lent handshake, a request, an event or an image out of sequence, a value out of its bounds, or a body where none belongs, over its kind's bound or of the wrong size; the reason is the word of the codec's refusal. The operation: the external step ends with this code; the Runtime reads nothing more from the stream, never looks for the next magic, keeps a bounded excerpt of the bytes and ends the runner's process tree. Workflow #501 S4: the host of a lent step emits it once the handshake is done (before it, the same breaks end the step with external_run_handshake_failed); fix round 1: an event whose frame is whole and within the frame's bound but whose body is over an event's is no refusal (it is counted and not kept, the probe then incomplete), and a program's begin, or any frame of the Runtime's, sent back on a lent stream is lent_frame; the run ends with it, pack_operation_id the step, external_runner the runner, detail operation=<id> runner=<id> reason=<word>, so two reasons are two failure identities; the excerpt (up to 256 bytes from where the refused frame began, in hexadecimal) is a report.text attachment of the run. The class declaration_error starts no recovery ladder and the failure does not accumulate toward a pause.",
+      "description": "The result: an external runner's standard output, or what it sent there, broke the line protocol of contracts/external-proxy.md (Workflow #501 P1, interface external-proxy 1): a frame without the magic, a length over its bound, a stream that ended inside a frame, a header that is not JSON or not its kind's shape, a kind not taken at that point, a handshake of another protocol or nonce, a frame other than a probe event or image after a lent handshake, a request, an event or an image out of sequence, a value out of its bounds, or a body where none belongs, over its kind's bound or of the wrong size; the reason is the word of the codec's refusal. The operation: the external step ends with this code; the Runtime reads nothing more from the stream, never looks for the next magic, keeps a bounded excerpt of the bytes and ends the runner's process tree. Workflow #501 S4: the host of a lent step emits it once the handshake is done (before it, the same breaks end the step with external_run_handshake_failed); Workflow #501 P2: so does the host of a proxy step, and a proxy input a point of which lies outside the frame it names is value_invalid; fix round 1: an event whose frame is whole and within the frame's bound but whose body is over an event's is no refusal (it is counted and not kept, the probe then incomplete), and a program's begin, or any frame of the Runtime's, sent back on a lent stream is lent_frame; the run ends with it, pack_operation_id the step, external_runner the runner, detail operation=<id> runner=<id> reason=<word>, so two reasons are two failure identities; the excerpt (up to 256 bytes from where the refused frame began, in hexadecimal) is a report.text attachment of the run. The class declaration_error starts no recovery ladder and the failure does not accumulate toward a pause.",
       "common_causes": "The adapter program, or the engine it loaded, writes log text to its standard output instead of its standard error; an adapter of another protocol revision; an adapter that sends a request before its answer, skips a number or sends anything but probe messages after a lent handshake.",
       "handling": "Make the adapter write only frames to its standard output (its own and its engine's logging to standard error), match the protocol revision the Runtime names in its hello, and send one request at a time numbered from 1; then let the step run again. The bounded excerpt in the run's evidence shows the first bytes that broke the protocol."
     },
@@ -18552,6 +18779,9 @@
       "layer": "contract",
       "uncertain": false,
       "values": {
+        "pack_operation_id": "optional",
+        "external_runner": "optional",
+        "count": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -18561,7 +18791,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "The result: a proxy runner asked for an action of the protocol's closed set that the Runtime does not do on this instance, a key outside its key vocabulary or an input the instance's backend cannot send (contracts/external-proxy.md, Workflow #501 P1). The operation: the Runtime does nothing on the device, answers the request unsupported and goes on serving the step. Registered ahead of the host that serves the protocol.",
+      "description": "The result: a proxy runner asked for an action of the protocol's closed set that the Runtime does not do on this instance, a key outside its key vocabulary or an input the instance's backend cannot send (contracts/external-proxy.md, Workflow #501 P1). The operation: the Runtime does nothing on the device, answers the request unsupported and goes on serving the step. Workflow #501 P2 (the host of the proxy form): once the step's process tree ended, one warning a step that had any, pack_operation_id the step, external_runner the runner and count how many of its requests were answered unsupported.",
       "common_causes": "The adapter forwards a key other than the vocabulary's, or an input the instance's touch backend does not perform.",
       "handling": "None for the run; if the external step needs the action, configure a backend that performs it or change the adapter so it does not ask for it."
     },
@@ -18740,6 +18970,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "An operation several owners name with one meaning (contract-owned, A2a D3): observe foreground application."
+    },
+    "observe_window_focus": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): observe the window focus of each display of an instance's device (Workflow #515 FOCUS-READ), the kernel's provider default and the host's registry; a provider without an ADB baseline refuses it at the stage application_foreground_unsupported."
     },
     "observe_readonly": {
       "owner": "contract",

@@ -1232,7 +1232,13 @@ sampled on its frame, so the moves and the tap of one step stay distinct.
 
 The step's deadline is min(StepStarted + `scan.bounds.max_ms`, task deadline); the step timeout
 does not apply to it. The step's preparation budget is checked against it, and every state of
-the scan checks it first (`selection_scan_bounds_exceeded`, `scan_bound: duration`). Every scan
+the scan checks it first (`selection_scan_bounds_exceeded`, `scan_bound: duration`).
+SCAN-MEASURED: each viewport the scan reads checks what is left of it against its projection's
+need before the projection: the first against the layout's declared need, each later one against
+the smaller of that and the longest projection the scan has measured times
+`execution.scan.measured_margin_milli`
+([business-identity-consensus.md](business-identity-consensus.md), the select step's budget);
+the deadline itself is unchanged. Every scan
 capture (settle, viewport, rewind, return and F2) is taken without the post-admission OCR
 collector, so it feeds neither the post-admission OCR nor the stability sampling; only the
 dispatched frame F1 does.

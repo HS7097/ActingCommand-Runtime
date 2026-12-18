@@ -373,13 +373,27 @@ impl DeviceKey {
 
     /// Workflow #463 KB-1 fix round 1 (the coordinator's ruling R3 of 11-16): whether the touch
     /// backend `backend` sends the keys of this vocabulary alone, refusing every other key before
-    /// anything is sent: the emulator's own input (`nemu_ipc`) and `adb_shell_input`.
+    /// anything is sent: the emulator's own input (`nemu_ipc`) and `adb_shell_input`. Workflow
+    /// #515 ACIPB-WIRE: and `acipb`, whose back key is the system's `input keyevent`.
     pub const fn sent_alone_by(backend: crate::TouchBackendChoice) -> bool {
         matches!(
             backend,
-            crate::TouchBackendChoice::NemuIpc | crate::TouchBackendChoice::AdbShellInput
+            crate::TouchBackendChoice::NemuIpc
+                | crate::TouchBackendChoice::AdbShellInput
+                | crate::TouchBackendChoice::Acipb
         )
     }
+}
+
+/// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): the frame an
+/// input rests on, the one the Runtime committed for it: its width and height in pixels and, when
+/// its producer read one, the screen's rotation. An input backend that presses only on the screen
+/// such a frame shows (ACIPB) is handed it before the input ([`InputBackend::rest_on`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputFrameShape {
+    pub width: u32,
+    pub height: u32,
+    pub rotation: Option<actingcommand_contract::CaptureRotation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -411,6 +425,18 @@ pub trait InputBackend {
     fn selection_context(&self) -> Option<InputSelectionContext> {
         None
     }
+
+    /// Workflow #515 ACIPB-WIRE: the frame the next input rests on (`None` when it names none the
+    /// Runtime committed), handed over just before that input. Only a backend that presses only on
+    /// the screen such a frame shows keeps it (for that input alone); every other ignores it.
+    fn rest_on(&mut self, _frame: Option<InputFrameShape>) {}
+
+    /// Workflow #515 NAMED-TAP: the package the next input names as the one whose window it is for
+    /// (`None` when it names none), handed over just before that input, after its frame. Only a
+    /// backend that binds the window it presses on (ACIPB) binds that package for that input alone,
+    /// and checks the package it bound but not its Android user; every other ignores it, the
+    /// Runtime's foreground gate having checked the window for it.
+    fn name_application(&mut self, _package: Option<&str>) {}
 
     fn tap(&mut self, witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()>;
 

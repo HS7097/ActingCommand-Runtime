@@ -73,12 +73,13 @@ pub fn template_allowance_bounds() -> (u32, u32) {
 /// #479 TPL-LIVE (`contracts/runtime-config.md`, "Template allowance", "Live"): the template
 /// allowance in effect for the Runtime instance whose registry id is `instance_id`, as `facts`, a
 /// snapshot of the Runtime's facts, holds it: the row of
-/// `instance.<instance id>.execution.template_allowance_milli` in `config.parameters.instance`, the
+/// `instance.<instance id>.execution.template_allowance_milli` in the instance's own
+/// `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS), the
 /// configuration in effect, which the Runtime records at its start and again at each instruction,
 /// read by the configuration's own reading (`EffectiveConfig::template_allowance_milli`, the one the
 /// Runtime prepares the instance's runs and observations with), so that the two never part. None
 /// (0) where the fact holds no such row, as the instance then has none. Refused, never read as
-/// none: a `config.parameters.instance` that is no record list, or a row of the key that does not
+/// none: an instance's fact that is no record list, or a row of the key that does not
 /// read back as a parameter row, is `invalid_fact_snapshot_record`; a value of another type or
 /// outside the key's range is `config_value_invalid` naming the key, with its problem and range.
 pub fn instance_template_allowance(
@@ -92,7 +93,7 @@ pub fn instance_template_allowance(
         instance_id,
         actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI,
     );
-    let parameters = instance_parameters(facts, std::slice::from_ref(&key))?;
+    let parameters = instance_parameters(facts, instance_id, std::slice::from_ref(&key))?;
     actingcommand_runtime_config::EffectiveConfig::from_manifest(
         &actingcommand_contract::RuntimeConfigManifest {
             subsystems: Vec::new(),
@@ -107,12 +108,12 @@ pub fn instance_template_allowance(
 /// Workflow #392 (`contracts/runtime-config.md`, "Template variants", "Live"; the coordinator's
 /// rulings of 12-06): the template variants in effect for the Runtime instance whose registry id
 /// is `instance_id`, in order, as `facts`, a snapshot of the Runtime's facts, holds them: the row
-/// of `instance.<instance id>.execution.template_variants` in `config.parameters.instance`, read by
+/// of `instance.<instance id>.execution.template_variants` in the instance's own fact, read by
 /// the configuration's own reading (`EffectiveConfig::template_variants`, the one the Runtime
 /// prepares the instance's runs and observations with), as [`instance_template_allowance`] reads
 /// the allowance. None (empty) where the fact holds no such row: the instance names none, or the
 /// Runtime does not know the key (one before `actingd-config` 47 renders no row of it). Refused,
-/// never read as none, as the allowance is: a `config.parameters.instance` that is no record list,
+/// never read as none, as the allowance is: an instance's fact that is no record list,
 /// or a row of the key that does not read back as a parameter row, is
 /// `invalid_fact_snapshot_record`; a value the key does not take is `config_value_invalid` naming
 /// the key, with its problem.
@@ -124,7 +125,7 @@ pub fn instance_template_variants(
         instance_id,
         actingcommand_runtime_config::execution::TEMPLATE_VARIANTS,
     );
-    let parameters = instance_parameters(facts, std::slice::from_ref(&key))?;
+    let parameters = instance_parameters(facts, instance_id, std::slice::from_ref(&key))?;
     actingcommand_runtime_config::EffectiveConfig::from_manifest(
         &actingcommand_contract::RuntimeConfigManifest {
             subsystems: Vec::new(),
@@ -139,11 +140,11 @@ pub fn instance_template_variants(
 /// "An instance's display layout"): the display layout rule the Runtime instance whose registry id
 /// is `instance_id` declares in effect, as `facts`, a snapshot of the Runtime's facts, holds it: the
 /// rows of its keys `instance.<instance id>.display_layout.*` (Workflow #522 S1: four, the factor of
-/// a rule by `factor` among them) in `config.parameters.instance`,
+/// a rule by `factor` among them) in the instance's own fact,
 /// read by the configuration's own reading (`EffectiveConfig::display_layout_rule`, the one the
 /// Runtime settles the instance's rule with), as [`instance_template_allowance`] reads the
 /// allowance. None where the fact holds none of the three. Refused, never read as none: a
-/// `config.parameters.instance` that is no record list, or a row of a key that does not read back
+/// fact of the instance that is no record list, or a row of a key that does not read back
 /// as a parameter row, is `invalid_fact_snapshot_record`; a rule the configuration refuses (one or
 /// two of the keys, a word outside a key's list, another type) is `config_value_invalid` naming the
 /// key. A game root's own `display-layout.json`, which decides over the instance's rule for a run,
@@ -161,7 +162,7 @@ pub fn instance_display_rule(
     // Workflow #522 S1: and the factor of a rule by `factor`, the fourth key.
     let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA, SCALE_FACTOR_MILLI]
         .map(|member| actingcommand_runtime_config::instance_key(instance_id, member));
-    let parameters = instance_parameters(facts, &keys)?;
+    let parameters = instance_parameters(facts, instance_id, &keys)?;
     actingcommand_runtime_config::EffectiveConfig::from_manifest(
         &actingcommand_contract::RuntimeConfigManifest {
             subsystems: Vec::new(),
@@ -188,9 +189,11 @@ pub fn runtime_smoothed_retry(
     facts: &actingcommand_contract::RuntimeFactSnapshot,
 ) -> Result<bool, actingcommand_contract::outcome::Outcome> {
     let key = actingcommand_runtime_config::execution::SMOOTHED_RETRY_ENABLED.to_owned();
-    let parameters = section_parameters(
+    let parameters = fact_parameters(
         facts,
-        actingcommand_runtime_config::execution::SECTION,
+        &actingcommand_contract::config_parameters_fact_key(
+            actingcommand_runtime_config::execution::SECTION,
+        ),
         std::slice::from_ref(&key),
     )?;
     if parameters.is_empty() {
@@ -206,25 +209,31 @@ pub fn runtime_smoothed_retry(
     .map_err(|failure| failure.outcome())
 }
 
-/// The parameter rows of `keys` in `facts`' `config.parameters.instance`, the configuration in
-/// effect the Runtime records at its start and again at each instruction; none where the fact holds
-/// none. A fact that is no record list, or a row of one of the keys that does not read back as a
-/// parameter row, is `invalid_fact_snapshot_record`.
+/// The parameter rows of `keys`, keys of the instance whose registry id is `instance_id`, in
+/// `facts`' `config.parameters.instance.<instance id>` (Workflow #515 INSTANCE-FACTS: the
+/// instance's own fact), the configuration in effect the Runtime records at its start and again
+/// at each instruction; none where the fact holds none. A fact that is no record list, or a row of
+/// one of the keys that does not read back as a parameter row, is `invalid_fact_snapshot_record`.
 fn instance_parameters(
     facts: &actingcommand_contract::RuntimeFactSnapshot,
+    instance_id: &str,
     keys: &[String],
 ) -> Result<Vec<actingcommand_contract::ConfigParameter>, actingcommand_contract::outcome::Outcome>
 {
-    section_parameters(facts, actingcommand_runtime_config::INSTANCE_SECTION, keys)
+    fact_parameters(
+        facts,
+        &actingcommand_contract::config_instance_parameters_fact_key(instance_id),
+        keys,
+    )
 }
 
-/// The parameter rows of `keys` in `facts`' `config.parameters.<section>` (Workflow #392 RM-1: the
-/// one reading of [`instance_parameters`], for any section); none where the fact holds none. A fact
-/// that is no record list, or a row of one of the keys that does not read back as a parameter row,
-/// is `invalid_fact_snapshot_record`.
-fn section_parameters(
+/// The parameter rows of `keys` in `facts`' configuration fact `fact_key` (Workflow #392 RM-1: the
+/// one reading of [`instance_parameters`], for any `config.parameters.<fact section>`); none where
+/// the fact holds none. A fact that is no record list, or a row of one of the keys that does not
+/// read back as a parameter row, is `invalid_fact_snapshot_record`.
+fn fact_parameters(
     facts: &actingcommand_contract::RuntimeFactSnapshot,
-    section: &str,
+    fact_key: &str,
     keys: &[String],
 ) -> Result<Vec<actingcommand_contract::ConfigParameter>, actingcommand_contract::outcome::Outcome>
 {
@@ -233,10 +242,9 @@ fn section_parameters(
             actingcommand_contract::codes::SanitizationCode::InvalidFactSnapshotRecord,
         )
     }
-    let section = actingcommand_contract::config_parameters_fact_key(section);
     let mut parameters = Vec::new();
     if let Some(record) = facts.records.iter().find(|record| {
-        record.scope == actingcommand_contract::RuntimeFactScope::Runtime && record.key == section
+        record.scope == actingcommand_contract::RuntimeFactScope::Runtime && record.key == fact_key
     }) {
         let actingcommand_contract::FactValue::RecordList(rows) = &record.value else {
             return Err(unreadable());

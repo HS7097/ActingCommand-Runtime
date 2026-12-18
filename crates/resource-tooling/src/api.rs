@@ -394,7 +394,9 @@ pub struct PackageBundleResponse {
     /// `package_bundle_remedy_invalid` per remedy finding; with `--schedule`, the composition's
     /// warnings, then (SS-2b) one `standard_pack_benefit_undeclared` per judged rule that
     /// declares no value, then (SS-2c) one `standard_pack_priority_tier_mismatch` per rule whose
-    /// maintenance declaration disagrees with its tier. Absent when there is none.
+    /// maintenance declaration disagrees with its tier, then (STOP-LINT) one
+    /// `standard_pack_rule_end_not_stopped` per rule, bounded by nothing of its own, and end of its
+    /// package on which a run did nothing that it does not stop on. Absent when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<actingcommand_contract::outcome::Outcome>,
     /// SS-2b (register §1.225): with `--schedule`, how many of the game's judged rules have
