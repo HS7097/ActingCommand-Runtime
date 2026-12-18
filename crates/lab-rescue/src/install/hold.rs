@@ -52,7 +52,7 @@ use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use actingcommand_contract::{MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason};
-use actingcommand_runtime_config::IdleAction;
+use actingcommand_runtime_config::idle::NEVER_CLOSING_TOKENS;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -289,6 +289,7 @@ pub(crate) fn idle_wakes_unread(deferred: Option<&Value>) -> bool {
 /// How many of the `held` instances have an idle action other than `none` by the configuration
 /// document `config`: the instance's own `idle.action`, else the section's, else the shipped
 /// defaults file's (review S2 M6: their owed idle wakes are derived again, never silently).
+/// Workflow #526 A1: nor `return_home`, which closes nothing and so owes no wake.
 pub(crate) fn idle_waking(config: &Value, held: &[String]) -> usize {
     let defaults =
         serde_json::from_str::<Value>(actingcommand_runtime_config::SHIPPED_DEFAULTS).ok();
@@ -308,7 +309,7 @@ pub(crate) fn idle_waking(config: &Value, held: &[String]) -> usize {
                 })
                 .and_then(action_of);
             own.or_else(|| section.clone())
-                .is_some_and(|action| action != IdleAction::None.as_str())
+                .is_some_and(|action| !NEVER_CLOSING_TOKENS.contains(&action.as_str()))
         })
         .count()
 }

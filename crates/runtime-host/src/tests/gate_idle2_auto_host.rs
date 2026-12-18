@@ -133,7 +133,7 @@ fn x_plan_in(at: u64, gap: u64) -> BTreeMap<String, IdlePlan> {
 }
 
 /// X's policy identity: the neutral game and server of the standard-pack root.
-fn x_identity() -> BTreeMap<String, (String, String)> {
+pub(super) fn x_identity() -> BTreeMap<String, (String, String)> {
     BTreeMap::from([(
         X_ALIAS.to_owned(),
         ("neutral".to_owned(), "test".to_owned()),
@@ -142,7 +142,7 @@ fn x_identity() -> BTreeMap<String, (String, String)> {
 
 /// A standard-pack root under `base` whose game declares the return-home package of the server
 /// `test` when `declared` (otherwise it lists another package and declares none).
-fn packs(base: &Path, declared: bool) -> PathBuf {
+pub(super) fn packs(base: &Path, declared: bool) -> PathBuf {
     let mut root = StandardRoot::new(base);
     if declared {
         route(RETURN_HOME, "away", "menu", LEAD_STEPS, None).write(&root.list(RETURN_HOME));
@@ -157,7 +157,7 @@ fn packs(base: &Path, declared: bool) -> PathBuf {
 /// X's idle records after `after`, in order: each `instance_idle_action` and
 /// `instance_idle_action_unsupported` with its operation and `idle_action`, and for the warning
 /// its `member`.
-fn idle_outcomes(host: &RuntimeHost, x: InstanceId, after: u64) -> Vec<String> {
+pub(super) fn idle_outcomes(host: &RuntimeHost, x: InstanceId, after: u64) -> Vec<String> {
     let events = all_events(host);
     phases(&events)
         .into_iter()
@@ -191,7 +191,7 @@ fn idle_outcomes(host: &RuntimeHost, x: InstanceId, after: u64) -> Vec<String> {
 }
 
 /// The rest's record: `instance_idle_action` at `run_idle_action`, `idle_action` `return_home`.
-fn rest_record() -> String {
+pub(super) fn rest_record() -> String {
     format!(
         "{} {} return_home",
         IdleCode::Taken.as_str(),
@@ -200,7 +200,7 @@ fn rest_record() -> String {
 }
 
 /// Whether X's events after `after` admitted the package `package_id`.
-fn admitted(host: &RuntimeHost, after: u64, package_id: &str) -> bool {
+pub(super) fn admitted(host: &RuntimeHost, after: u64, package_id: &str) -> bool {
     all_events(host).iter().any(|event| {
         event.sequence() > after
             && matches!(

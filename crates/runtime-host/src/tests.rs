@@ -851,6 +851,10 @@ mod gate_515_named_tap;
 // focus after the resumed activity, and refuses an input whose expected application's window does
 // not hold it; an emulator reads none.
 mod gate_515_free_touch;
+// Workflow #526 A1: `idle.action` `return_home`, `auto`'s rest alone: it rests once from its
+// threshold on however far the next task is, never closes or stops, sleeps as `none` for the
+// scheduler, is never relief's, and the console sets each instance's threshold.
+mod gate_526_a1;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

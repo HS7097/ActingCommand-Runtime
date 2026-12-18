@@ -121,6 +121,14 @@
 //!   under `auto` the action is switched only when the tier it took is no longer one `auto` allows
 //!   on it, so a restart that restores a closed application under `auto` does not wake it.
 //!
+//! Workflow #526 A1 (`actingd-config` revision 57): the action `return_home`, `auto`'s rest alone.
+//! From `idle.return_home_min_gap_ms` on, however far the next work is or with none, the instance
+//! rests once per idle stretch by the rest above ([`IdleStep::Rest`]); no higher tier is ever
+//! taken, so it never closes, never stops, owes no wake and is never kept. A rest needs no way
+//! back, so nothing is missing for it ([`IdleView::missing`]); relief and the ladder rung may not
+//! stop its emulator ([`IdleView::may_stop_emulator`]); an instance idle after another action is
+//! woken at once when its action becomes `return_home` (a switched action).
+//!
 //! #486 ASLEEP-1 (0.12.77; register §1.497): an instance whose emulator its idle action stops or
 //! holds stopped ([`IdlePlanner::emulators_held_stopped`]) is asleep when nothing but that stop
 //! withdrew its availability (`HostShared::asleep_for_policy`); the evaluation judges it as if it
@@ -236,9 +244,10 @@ impl IdleView {
     /// What the instance lacks to be brought back after `action`; none when it can be (and for
     /// `none`, which never acts). IDLE-2: `auto` lacks only a startup package; without its
     /// configured emulator start its tier stops at `close_app` instead ([`Self::auto_cap`]).
+    /// Workflow #526 A1: `return_home` lacks nothing, since a rest needs no way back.
     const fn missing(&self, action: IdleAction) -> Option<IdleRequirement> {
         let wakeable = match action {
-            IdleAction::None => return None,
+            IdleAction::None | IdleAction::ReturnHome(_) => return None,
             IdleAction::CloseApp | IdleAction::Auto(_) => self.app_wakeable,
             IdleAction::StopEmulator => self.emulator_wakeable,
         };
@@ -271,7 +280,7 @@ impl IdleView {
         let tier = match taken {
             IdleAction::CloseApp => Tier::CloseApp,
             IdleAction::StopEmulator => Tier::StopEmulator,
-            IdleAction::None | IdleAction::Auto(_) => return false,
+            IdleAction::None | IdleAction::Auto(_) | IdleAction::ReturnHome(_) => return false,
         };
         tier as u8 <= self.auto_cap() as u8
     }
@@ -279,12 +288,12 @@ impl IdleView {
     /// #503 MEM-R (register §1.561): whether the idle action `action` in effect may stop the
     /// instance's emulator, by the planner's own rules: `stop_emulator` when the instance can be
     /// brought back after it ([`Self::missing`]), `auto` when it allows that tier
-    /// ([`Self::auto_allows`]); never `none` or `close_app`.
+    /// ([`Self::auto_allows`]); never `none` or `close_app`, nor (Workflow #526 A1) `return_home`.
     pub(crate) const fn may_stop_emulator(&self, action: IdleAction) -> bool {
         match action {
             IdleAction::StopEmulator => self.missing(action).is_none(),
             IdleAction::Auto(_) => self.auto_allows(IdleAction::StopEmulator),
-            IdleAction::None | IdleAction::CloseApp => false,
+            IdleAction::None | IdleAction::CloseApp | IdleAction::ReturnHome(_) => false,
         }
     }
 }
@@ -477,7 +486,8 @@ pub(crate) struct KeptState {
     pub(crate) startup_queued: BTreeSet<String>,
 }
 
-/// IDLE-2: the `idle_action` of a rest's records: the tier, never a value of `idle.action`.
+/// IDLE-2: the `idle_action` of a rest's records: the tier. Workflow #526 A1: the same word under
+/// `idle.action` `return_home`, whose rests are recorded as `auto`'s.
 pub(crate) const REST_IDLE_ACTION: &str = "return_home";
 /// IDLE-2: the `member` of the one `instance_idle_action_unsupported` of a rest whose game declares
 /// no return-home package for the instance's server: the standard pack's `bundle.json` member
@@ -497,12 +507,12 @@ const STOP_EMULATOR_WAKE: &[WakeWork] = &[WakeWork::EmulatorStart, WakeWork::Sta
 const CLOSE_APP_WAKE: &[WakeWork] = &[WakeWork::StartupPackage];
 
 /// What a wake after `action` queues, in order. IDLE-2: `auto` is no tier an instance is idle
-/// after, so it queues nothing.
+/// after, so it queues nothing; nor (Workflow #526 A1) is `return_home`.
 pub(crate) const fn wake_work(action: IdleAction) -> &'static [WakeWork] {
     match action {
         IdleAction::StopEmulator => STOP_EMULATOR_WAKE,
         IdleAction::CloseApp => CLOSE_APP_WAKE,
-        IdleAction::None | IdleAction::Auto(_) => &[],
+        IdleAction::None | IdleAction::Auto(_) | IdleAction::ReturnHome(_) => &[],
     }
 }
 
@@ -1588,7 +1598,8 @@ impl IdlePlanner {
 
 /// An active instance's check: the action, when every condition holds. IDLE-2: under `auto` the
 /// tier by the gap; `rested`, the instance rested in this idle stretch, so a rest is not taken
-/// again (a higher tier is).
+/// again (a higher tier is). Workflow #526 A1: under `return_home` the rest alone, from its
+/// threshold on, never again in the stretch.
 fn decide(
     entry: &mut InstanceIdle,
     config: &IdleConfig,
@@ -1643,23 +1654,34 @@ fn decide(
                 tier = Tier::Rest;
             }
             match tier {
-                Tier::Rest if rested => return None,
-                // EMU-HANG H2: no rest either while a failed idle stop's hold lasts.
-                Tier::Rest
-                    if failed_stop_withholds(entry, config, now_unix_ms, REST_IDLE_ACTION) =>
-                {
-                    return None;
-                }
                 Tier::Rest => {
-                    entry.phase = Phase::Resting;
-                    return Some(IdleStep::Rest {
-                        next_due_unix_ms: plan.next_wake_unix_ms,
-                        within_ms: gaps.return_home_min_gap_ms,
-                    });
+                    return take_rest(
+                        entry,
+                        config,
+                        plan,
+                        now_unix_ms,
+                        rested,
+                        gaps.return_home_min_gap_ms,
+                    );
                 }
                 Tier::CloseApp => IdleAction::CloseApp,
                 Tier::StopEmulator => IdleAction::StopEmulator,
             }
+        }
+        // Workflow #526 A1: `auto`'s rest alone, from its threshold on, however far the next work
+        // is or with none; never a higher tier.
+        IdleAction::ReturnHome(return_home_min_gap_ms) => {
+            if gap_ms.is_some_and(|gap| gap < return_home_min_gap_ms) {
+                return None;
+            }
+            return take_rest(
+                entry,
+                config,
+                plan,
+                now_unix_ms,
+                rested,
+                return_home_min_gap_ms,
+            );
         }
         // A task or a reading within the minimum gap keeps the instance as it is.
         action => {
@@ -1697,6 +1719,32 @@ fn decide(
         action,
         next_due_unix_ms,
         wake_at_unix_ms,
+    })
+}
+
+/// IDLE-2: the rest at home, `auto`'s first tier (Workflow #526 A1: and `return_home`'s only step),
+/// its run bounded by `within_ms`, for the plan `plan` read at `now_unix_ms`: none when the
+/// instance rested in this idle stretch (`rested`) or (EMU-HANG H2) while the hold of a failed idle
+/// stop of it lasts; otherwise the instance is resting until the host reports the rest's end.
+fn take_rest(
+    entry: &mut InstanceIdle,
+    config: &IdleConfig,
+    plan: IdlePlan,
+    now_unix_ms: u64,
+    rested: bool,
+    within_ms: u64,
+) -> Option<IdleStep> {
+    if rested {
+        return None;
+    }
+    // EMU-HANG H2: no rest either while a failed idle stop's hold lasts.
+    if failed_stop_withholds(entry, config, now_unix_ms, REST_IDLE_ACTION) {
+        return None;
+    }
+    entry.phase = Phase::Resting;
+    Some(IdleStep::Rest {
+        next_due_unix_ms: plan.next_wake_unix_ms,
+        within_ms,
     })
 }
 

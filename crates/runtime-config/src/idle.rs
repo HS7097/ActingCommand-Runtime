@@ -33,6 +33,12 @@
 //! whole-section check also holds `return_home_min_gap_ms` ≤ `min_gap_ms` ≤
 //! `stop_emulator_min_gap_ms` (`section_check` on the key that breaks it), and `auto` needs no
 //! `start_emulator`: the tier stops short of `stop_emulator` instead.
+//!
+//! Workflow #526 A1 (`actingd-config` revision 57): the value `return_home` of `idle.action`,
+//! `auto`'s rest alone. From the gap `idle.return_home_min_gap_ms` on, however far the next task
+//! is or with none, the instance rests at home once per idle stretch, by the same path as `auto`'s
+//! rest; it never closes the application nor stops the emulator. Its threshold is range-checked
+//! only (`auto`'s order of the three gaps is not asked), and it needs no `start_emulator`.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -58,8 +64,13 @@ pub const RETURN_HOME_MIN_GAP_MS: &str = "idle.return_home_min_gap_ms";
 /// emulator is stopped.
 pub const STOP_EMULATOR_MIN_GAP_MS: &str = "idle.stop_emulator_min_gap_ms";
 
-/// The values of [`ACTION`]. IDLE-2 adds `auto`.
-pub const ACTION_TOKENS: &[&str] = &["none", "close_app", "stop_emulator", "auto"];
+/// The values of [`ACTION`]. IDLE-2 adds `auto`; Workflow #526 A1 (`actingd-config` revision 57)
+/// adds `return_home`.
+pub const ACTION_TOKENS: &[&str] = &["none", "close_app", "stop_emulator", "auto", "return_home"];
+
+/// Workflow #526 A1: the values of [`ACTION`] under which the Runtime never closes the application
+/// nor stops the emulator, so that an instance under them never sleeps and never owes a wake.
+pub const NEVER_CLOSING_TOKENS: &[&str] = &["none", "return_home"];
 
 /// The bounds of `min_gap_ms` (IDLE-2: and of `return_home_min_gap_ms` and
 /// `stop_emulator_min_gap_ms`): one minute to one day (the scheduler's forward horizon). Schema.
@@ -81,7 +92,9 @@ const WAKE_LEAD_RANGE: KeyRange = KeyRange::Integer {
 // file and its entries deny unknown members; a file that names neither keeps its revision.
 // Revision 28 (IDLE-2): the value `auto` and the members `return_home_min_gap_ms` and
 // `stop_emulator_min_gap_ms`, which a Runtime before IDLE-2 refuses (an unknown value of a closed
-// vocabulary, unknown members); a file that names none of them keeps its revision.
+// vocabulary, unknown members); a file that names none of them keeps its revision. Revision 57
+// (Workflow #526 A1): the value `return_home`, which a Runtime of revision 56 or lower refuses (an
+// unknown value of a closed vocabulary); a file that does not name it keeps its revision.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdleFile {
@@ -241,6 +254,11 @@ pub enum IdleAction {
     /// IDLE-2: one tier by the gap to the next task, with the thresholds in effect: rest at home,
     /// `close_app` or `stop_emulator`. The Runtime records the tier it took, never this word.
     Auto(AutoGaps),
+    /// Workflow #526 A1: `auto`'s rest alone, with the threshold `idle.return_home_min_gap_ms` in
+    /// effect: from that gap on, however far the next task is or with none, the instance rests at
+    /// home once per idle stretch; it never closes the application nor stops the emulator. The
+    /// Runtime records the rest as `auto`'s.
+    ReturnHome(u64),
 }
 
 impl IdleAction {
@@ -251,16 +269,18 @@ impl IdleAction {
             Self::CloseApp => "close_app",
             Self::StopEmulator => "stop_emulator",
             Self::Auto(_) => "auto",
+            Self::ReturnHome(_) => "return_home",
         }
     }
 
-    /// The action `token` names; `auto` with the thresholds `gaps`.
+    /// The action `token` names; `auto` with the thresholds `gaps`, `return_home` with the rest's.
     fn from_token(token: &str, gaps: AutoGaps) -> Option<Self> {
         match token {
             "none" => Some(Self::None),
             "close_app" => Some(Self::CloseApp),
             "stop_emulator" => Some(Self::StopEmulator),
             "auto" => Some(Self::Auto(gaps)),
+            "return_home" => Some(Self::ReturnHome(gaps.return_home_min_gap_ms)),
             _ => None,
         }
     }
@@ -281,10 +301,11 @@ pub struct IdleConfig {
 impl IdleConfig {
     /// The wake lead of `action`: how long before the next due task the instance is brought back
     /// after it; 0 for `none`, which never acts, and for `auto`, which is no tier (IDLE-2: an
-    /// instance is brought back after the tier it took, `close_app` or `stop_emulator`).
+    /// instance is brought back after the tier it took, `close_app` or `stop_emulator`), and for
+    /// `return_home` (Workflow #526 A1), whose rest owes no wake.
     pub const fn wake_lead_ms(&self, action: IdleAction) -> u64 {
         match action {
-            IdleAction::None | IdleAction::Auto(_) => 0,
+            IdleAction::None | IdleAction::Auto(_) | IdleAction::ReturnHome(_) => 0,
             IdleAction::CloseApp => self.close_app_wake_lead_ms,
             IdleAction::StopEmulator => self.stop_emulator_wake_lead_ms,
         }

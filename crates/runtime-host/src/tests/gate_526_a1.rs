@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #526 A1 (`actingd-config` revision 57; `contracts/runtime-config.md`, "The `idle`
+//! section"): `idle.action` `return_home`, `auto`'s rest alone, on emulator instances. The planner
+//! on a manual clock with neutral instances and the scheduler's plan as fixed inputs, and the host
+//! with the scripted emulator of `gate_idle1p` (X: `start_emulator`, a startup package) and the
+//! neutral standard-pack root of `gate_373_nav3a` (game `neutral`, server `test`).
+//!
+//! - (b) Below `idle.return_home_min_gap_ms` nothing; from it a rest, however far the next task is
+//!   or with none planned, also without a startup package; one rest per idle stretch, and no higher
+//!   tier ever. Through the host a gap of a day rests X once by its game's return-home package,
+//!   recorded as `auto`'s rest, nothing stopped or kept, and later checks, a day away or with no
+//!   task planned, take no claim.
+//! - (c) What the idle side hands a policy cycle (the closed instances, those held stopped or
+//!   closed, the sleepers) is the same under `return_home` as under `none`, before and after a
+//!   rest; under `close_app` the same instance is a sleeper.
+//! - (d) Relief may not stop it: of two idle emulators the one under `stop_emulator` is stopped
+//!   though the other comes first by alias, and with only `return_home` instances on, nothing is
+//!   stopped and `emulator_relief_unavailable` is told once.
+//! - (e) A game that declares no return-home package for the server: no run, one
+//!   `instance_idle_action_unsupported` (`return_home`, `maintenance`) across two stretches.
+//! - (g) The console's `ui` connection sets an instance's `idle.return_home_min_gap_ms`, now
+//!   `daily`; the section's key stays hidden and is refused there.
+//!
+//! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
+//! run.
+
+use super::gate_369_s6c::{GATE_WAIT, claims_after, connectivity, head};
+use super::gate_373_nav3a::{AWAY, LEAD, MENU, RETURN_HOME, screens};
+use super::gate_503_memr::{
+    A, B, CONFIRM_MS, GIB, NOW, commit_at, idle_plan, plans, relief_count, relief_host,
+    relief_records, relieve,
+};
+use super::gate_idle1p::{NOW_UNIX_MS, X_ALIAS, kept_rows, stops, x_state};
+use super::gate_idle2_auto_host::{admitted, idle_outcomes, packs, rest_record, x_identity};
+use super::*;
+use crate::codes::{HostCode, IdleCode, IdleLocation};
+use crate::host::ui_gate::ui_may_set;
+use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView};
+use actingcommand_contract::{
+    ConfigSettingChange, FactScalar, InstanceStuckRecovery, RuntimeChannel, RuntimeConfigManifest,
+};
+use actingcommand_host_metrics::NetworkConnectivity;
+use actingcommand_runtime_config::idle::RETURN_HOME_MIN_GAP_MS;
+use actingcommand_runtime_config::{
+    DefaultsFile, IdleAction, IdleConfig, UiTier, annotate_settable, instance_key, mechanism_rows,
+    render_parameters, ui_tier,
+};
+use serde_json::{Value, json};
+
+const MINUTE_MS: u64 = 60_000;
+/// A day, the longest gap the scheduler plans.
+const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
+/// The planner's manual clock's first reading.
+const T0: u64 = 1_800_000_000_000;
+const NODE: &str = "node-a";
+/// `idle.return_home_min_gap_ms`'s default.
+const HOME_MS: u64 = 10 * MINUTE_MS;
+/// `idle.min_gap_ms`'s default.
+const CLOSE_MS: u64 = 30 * MINUTE_MS;
+/// The two wake leads' defaults.
+const WAKE_LEAD_MS: u64 = 5 * MINUTE_MS;
+/// A gap of 20 min: from the rest's threshold, below `idle.min_gap_ms`.
+const REST_GAP_MS: u64 = 20 * MINUTE_MS;
+
+/// The idle keys in effect with `action` and the defaults otherwise.
+const fn idle_keys(action: IdleAction) -> IdleConfig {
+    IdleConfig {
+        action,
+        min_gap_ms: CLOSE_MS,
+        close_app_wake_lead_ms: WAKE_LEAD_MS,
+        stop_emulator_wake_lead_ms: WAKE_LEAD_MS,
+    }
+}
+
+/// `return_home` with the default threshold.
+const fn return_home() -> IdleConfig {
+    idle_keys(IdleAction::ReturnHome(HOME_MS))
+}
+
+/// An instance in no one's use, its emulator running, that every action can bring back.
+fn free() -> IdleView {
+    IdleView {
+        emulator_on: true,
+        app_wakeable: true,
+        emulator_wakeable: true,
+        ..IdleView::default()
+    }
+}
+
+/// A plan evaluated at `at` with no due task and the instance's next wake `next_wake`.
+const fn plan(at: u64, next_wake: Option<u64>) -> Option<IdlePlan> {
+    Some(IdlePlan {
+        evaluated_at_unix_ms: at,
+        due_now: false,
+        next_wake_unix_ms: next_wake,
+        reading_due_unix_ms: None,
+    })
+}
+
+/// The rest for a next due task at `next_due`, bounded by the threshold.
+const fn rest(next_due: Option<u64>) -> IdleStep {
+    IdleStep::Rest {
+        next_due_unix_ms: next_due,
+        within_ms: HOME_MS,
+    }
+}
+
+fn instance_text(instance: InstanceId) -> String {
+    match serde_json::to_value(instance).expect("instance id encodes") {
+        Value::String(text) => text,
+        other => panic!("an instance id is a string: {other}"),
+    }
+}
+
+/// The configuration actingd assembles for X over the defaults file: X's entry names
+/// `start_emulator` and the idle action `action`.
+fn manifest(x: InstanceId, action: &str) -> RuntimeConfigManifest {
+    let id = instance_text(x);
+    let file = json!({"instances": [{
+        "instance_id": id,
+        "start_emulator": true,
+        "idle": {"action": action}
+    }]});
+    let (_, defaults) = DefaultsFile::shipped().expect("the defaults file parses");
+    let mut parameters = render_parameters(
+        &mechanism_rows(),
+        std::slice::from_ref(&id),
+        &defaults,
+        &file,
+        &|_| None,
+    )
+    .expect("the sections resolve");
+    annotate_settable(&mut parameters).expect("every key is in the key table");
+    RuntimeConfigManifest {
+        subsystems: Vec::new(),
+        parameters,
+    }
+}
+
+/// A start of the Runtime on `root` with X alone under the idle action `action`, on `clock`, with
+/// the standard-pack root `packs` when given; X's stuck recovery off.
+fn start_x(
+    root: &TempDir,
+    clock: &Arc<ManualRuntimeClock>,
+    x: InstanceId,
+    state: &Arc<FakeState>,
+    action: &str,
+    packs: Option<PathBuf>,
+) -> RuntimeHost {
+    let package_path = root.path().join("a1-startup-package.zip");
+    fs::write(&package_path, neutral_contained_task_package(true)).expect("write startup package");
+    let startup = ContainedTaskRequest::new(package_path.to_string_lossy().into_owned())
+        .and_then(|request| request.with_response_deadline_ms(60_000))
+        .expect("startup package request");
+    let (read, _reads) = connectivity(Vec::new(), NetworkConnectivity::Internet);
+    let config = config(root)
+        .with_runtime_clock(clock.clone())
+        .with_stuck_recovery(BTreeMap::from([(
+            X_ALIAS.to_owned(),
+            InstanceStuckRecovery {
+                enabled: false,
+                cooldown_secs: 600,
+            },
+        )]))
+        .with_emulator_autostart(vec![X_ALIAS.to_owned()])
+        .with_network_connectivity_for_test(read)
+        .with_startup_packages(BTreeMap::from([(X_ALIAS.to_owned(), startup)]))
+        .with_standard_packs_root(packs)
+        .with_config_manifest(manifest(x, action));
+    RuntimeHost::start(
+        config,
+        Arc::new(FakeProvider::from_entries([(
+            X_ALIAS.to_owned(),
+            x,
+            Arc::clone(state),
+        )])),
+    )
+    .expect("the start")
+}
+
+/// X's plan evaluated at `at`: no task due, the next one `gap` away (none: no task planned).
+fn x_plan(at: u64, gap: Option<u64>) -> BTreeMap<String, IdlePlan> {
+    BTreeMap::from([(
+        X_ALIAS.to_owned(),
+        IdlePlan {
+            evaluated_at_unix_ms: at,
+            due_now: false,
+            next_wake_unix_ms: gap.map(|gap| at + gap),
+            reading_due_unix_ms: None,
+        },
+    )])
+}
+
+// (b) Below the threshold nothing; from it a rest, however far the next task is or with none
+// planned, and on an instance that could be brought back from nothing (a rest needs no way back,
+// so no warning). One rest per idle stretch: rested, later plans with the next task an hour or a
+// day away, or none planned, take nothing; no wake is owed, nothing is kept, closed or stopped.
+#[test]
+fn a1_p1_from_its_threshold_one_rest_per_stretch_however_far_the_next_task_and_never_more() {
+    let unwakeable = IdleView {
+        app_wakeable: false,
+        emulator_wakeable: false,
+        ..free()
+    };
+    for (view, gap, expected) in [
+        (free(), Some(HOME_MS - 1), None),
+        (free(), Some(HOME_MS), Some(rest(Some(T0 + HOME_MS)))),
+        (free(), Some(CLOSE_MS), Some(rest(Some(T0 + CLOSE_MS)))),
+        (free(), Some(DAY_MS), Some(rest(Some(T0 + DAY_MS)))),
+        (free(), None, Some(rest(None))),
+        (unwakeable, Some(DAY_MS), Some(rest(Some(T0 + DAY_MS)))),
+        (unwakeable, None, Some(rest(None))),
+    ] {
+        let step = IdlePlanner::default().check(
+            NODE,
+            &return_home(),
+            view,
+            plan(T0, gap.map(|gap| T0 + gap)),
+            T0,
+        );
+        assert_eq!(step, expected, "gap {gap:?} {view:?}");
+    }
+
+    let mut planner = IdlePlanner::default();
+    let next_due = T0 + REST_GAP_MS;
+    assert_eq!(
+        planner.check(NODE, &return_home(), free(), plan(T0, Some(next_due)), T0),
+        Some(rest(Some(next_due)))
+    );
+    planner.finished(NODE, IdleEnd::Done);
+    assert!(planner.rested(NODE));
+    for (now, next_wake) in [
+        (T0 + MINUTE_MS, Some(T0 + 60 * MINUTE_MS)),
+        (T0 + 2 * MINUTE_MS, Some(T0 + DAY_MS)),
+        (T0 + 3 * MINUTE_MS, None),
+    ] {
+        assert_eq!(
+            planner.check(NODE, &return_home(), free(), plan(now, next_wake), now),
+            None,
+            "{now}: no second rest and no higher tier in the stretch"
+        );
+    }
+    assert!(planner.rested(NODE));
+    assert_eq!(planner.planned_wake(NODE), None, "no wake owed");
+    assert!(planner.closed().is_empty(), "nothing kept");
+    assert!(!planner.emulator_held_stopped(NODE));
+    assert!(planner.applications_held_closed().is_empty());
+    assert!(planner.owing_wakes().is_empty());
+}
+
+// (b) through the host: a day to X's next task, past every threshold of `auto`, rests X once by
+// the return-home package its game declares, recorded as `auto`'s rest (`instance_idle_action`,
+// `run_idle_action`, `return_home`); nothing is stopped and nothing kept in `host.idle_state`.
+// Later checks, the next task a day away and then none planned, take no claim.
+#[test]
+fn a1_h1_a_rest_runs_once_however_far_the_next_task_and_nothing_is_stopped_or_kept() {
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
+    let x = instance_id();
+    let state = x_state();
+    screens(&state, vec![AWAY, MENU]);
+    let host = start_x(
+        &root,
+        &clock,
+        x,
+        &state,
+        "return_home",
+        Some(packs(root.path(), true)),
+    );
+    let before = head(&host);
+
+    host.check_idle_instances_with_identities_for_test(
+        &x_plan(NOW_UNIX_MS, Some(DAY_MS)),
+        &x_identity(),
+    )
+    .expect("the idle check");
+    assert_eq!(
+        host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "X's rest ended"
+    );
+    assert_eq!(idle_outcomes(&host, x, before), [rest_record()]);
+    assert!(
+        admitted(&host, before, RETURN_HOME),
+        "the rest ran the return-home package the game declares"
+    );
+    assert_eq!(stops(&state), 0, "a rest stops nothing");
+    assert_eq!(
+        kept_rows(&host),
+        Some(Vec::new()),
+        "a rested instance is not kept in host.idle_state"
+    );
+
+    let after_rest = head(&host);
+    for (minutes, gap) in [(1, Some(DAY_MS)), (2, None)] {
+        let now = NOW_UNIX_MS + minutes * MINUTE_MS;
+        clock.set_unix_ms(now);
+        host.check_idle_instances_with_identities_for_test(&x_plan(now, gap), &x_identity())
+            .expect("a later idle check");
+    }
+    assert!(
+        claims_after(&host, x, after_rest).is_empty(),
+        "no second rest and no higher tier in the stretch"
+    );
+    assert_eq!(stops(&state), 0);
+    assert!(
+        host.fatal_error().expect("runtime health").is_none(),
+        "the Runtime goes on"
+    );
+    host.close().expect("close the host");
+}
+
+// (c) The same input under `none` and under `return_home`: what the idle side hands a policy cycle
+// as it starts (the closed instances, those whose emulator is held stopped or whose application is
+// held closed, and the sleepers whose plans take no wake from a gate without a time) is the same,
+// all empty, at the start and after a check that rests X under `return_home` (and takes nothing
+// under `none`). Under `close_app`, which may close the application, X is a sleeper.
+#[test]
+fn a1_h2_the_scheduler_reads_it_as_none() {
+    let inputs_of = |action: &str, ends: u64| {
+        let root = TempDir::new().expect("tempdir");
+        let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
+        let x = instance_id();
+        let state = x_state();
+        screens(&state, vec![AWAY, MENU]);
+        let host = start_x(
+            &root,
+            &clock,
+            x,
+            &state,
+            action,
+            Some(packs(root.path(), true)),
+        );
+        let at_start = host
+            .idle_policy_inputs_for_test()
+            .expect("the cycle's idle inputs at the start");
+        host.check_idle_instances_with_identities_for_test(
+            &x_plan(NOW_UNIX_MS, Some(REST_GAP_MS)),
+            &x_identity(),
+        )
+        .expect("the idle check");
+        assert_eq!(
+            host.await_idle_action_ends_for_test(ends, GATE_WAIT),
+            Some(ends),
+            "{action}: the idle actions ended"
+        );
+        let after = host
+            .idle_policy_inputs_for_test()
+            .expect("the cycle's idle inputs after the check");
+        host.close().expect("close the host");
+        (at_start, after)
+    };
+
+    let (none_start, none_after) = inputs_of("none", 0);
+    let (home_start, home_after) = inputs_of("return_home", 1);
+    assert_eq!(home_start, none_start, "at the start");
+    assert_eq!(home_after, none_after, "after a rest");
+    for inputs in [&home_start, &home_after] {
+        for set in [
+            &inputs.closed,
+            &inputs.held_stopped,
+            &inputs.held_closed,
+            &inputs.sleepers,
+        ] {
+            assert!(set.is_empty(), "{inputs:?}");
+        }
+    }
+    let (close_start, _) = inputs_of("close_app", 0);
+    assert!(close_start.sleepers.contains(X_ALIAS), "{close_start:?}");
+}
+
+// (d) The planner lets relief take no stop of an instance under `return_home`, however free (the
+// same view under `stop_emulator` it does). Through the host, the commit below the relief line for
+// the confirm time: of A (`return_home`) and B (`stop_emulator`), both idle alike, A first by
+// alias, B alone is stopped and nothing is told unavailable; with A and B both under `return_home`,
+// nothing is stopped and `emulator_relief_unavailable` is told once, nothing else.
+#[test]
+fn a1_h3_relief_never_stops_it_and_with_only_it_on_says_unavailable() {
+    let planner = IdlePlanner::default();
+    let at_rest = Some(idle_plan(NOW));
+    assert!(!free().may_stop_emulator(return_home().action));
+    assert!(!planner.may_relieve(A, &return_home(), free(), at_rest, NOW));
+    assert!(planner.may_relieve(
+        A,
+        &idle_keys(IdleAction::StopEmulator),
+        free(),
+        at_rest,
+        NOW
+    ));
+
+    let both = |at: u64| plans(&[(A, idle_plan(at)), (B, idle_plan(at))]);
+    {
+        let root = TempDir::new().expect("tempdir");
+        let (a, b) = (instance_id(), instance_id());
+        let (a_state, b_state) = (x_state(), x_state());
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(4 * GIB);
+        let host = relief_host(
+            &root,
+            &clock,
+            &commit,
+            &[
+                (A, a, &a_state, "return_home"),
+                (B, b, &b_state, "stop_emulator"),
+            ],
+            json!({}),
+        );
+        relieve(&host, &both(NOW));
+        clock.advance(CONFIRM_MS);
+        relieve(&host, &both(NOW + CONFIRM_MS));
+        assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+        assert_eq!(
+            (stops(&a_state), stops(&b_state)),
+            (0, 1),
+            "B's alone, though A comes first by alias"
+        );
+        assert!(relief_records(&host, HostCode::EmulatorReliefUnavailable).is_empty());
+    }
+
+    let root = TempDir::new().expect("tempdir");
+    let (a, b) = (instance_id(), instance_id());
+    let (a_state, b_state) = (x_state(), x_state());
+    let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+    let commit = commit_at(4 * GIB);
+    let host = relief_host(
+        &root,
+        &clock,
+        &commit,
+        &[
+            (A, a, &a_state, "return_home"),
+            (B, b, &b_state, "return_home"),
+        ],
+        json!({}),
+    );
+    relieve(&host, &both(NOW));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + CONFIRM_MS));
+    clock.advance(CONFIRM_MS);
+    relieve(&host, &both(NOW + 2 * CONFIRM_MS));
+    assert_eq!(
+        (stops(&a_state), stops(&b_state)),
+        (0, 0),
+        "nothing stopped"
+    );
+    assert_eq!(
+        relief_records(&host, HostCode::EmulatorReliefUnavailable).len(),
+        1,
+        "one emulator_relief_unavailable"
+    );
+    assert_eq!(relief_count(&host), 1, "nothing else told");
+}
+
+// (e) A game root that declares no return-home package for the server: under `return_home` no
+// package runs, and one `instance_idle_action_unsupported` (`run_idle_action`, `return_home`,
+// `maintenance`) is recorded across two idle stretches of one start, nothing else.
+#[test]
+fn a1_h4_without_a_declared_return_home_package_no_rest_runs_and_one_warning_says_so() {
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
+    let x = instance_id();
+    let state = x_state();
+    screens(&state, vec![AWAY, MENU]);
+    let host = start_x(
+        &root,
+        &clock,
+        x,
+        &state,
+        "return_home",
+        Some(packs(root.path(), false)),
+    );
+    let before = head(&host);
+
+    host.check_idle_instances_with_identities_for_test(
+        &x_plan(NOW_UNIX_MS, Some(REST_GAP_MS)),
+        &x_identity(),
+    )
+    .expect("the first stretch's check");
+    assert_eq!(host.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+
+    // Work holds X (its admission guard, as a keyless observe does), which ends the stretch; a
+    // plan made after it asks for a rest again.
+    let admission = host
+        .instance_admission_for_test(X_ALIAS)
+        .expect("X's admission guard");
+    let worked = NOW_UNIX_MS + MINUTE_MS;
+    clock.set_unix_ms(worked);
+    {
+        let _work = admission.lock().expect("hold X's admission guard");
+        host.check_idle_instances_with_identities_for_test(
+            &x_plan(worked, Some(REST_GAP_MS)),
+            &x_identity(),
+        )
+        .expect("the check during the work");
+    }
+    let settled = worked + MINUTE_MS;
+    clock.set_unix_ms(settled);
+    host.check_idle_instances_with_identities_for_test(
+        &x_plan(settled, Some(REST_GAP_MS)),
+        &x_identity(),
+    )
+    .expect("the second stretch's check");
+    assert_eq!(host.await_idle_action_ends_for_test(2, GATE_WAIT), Some(2));
+
+    let warning = format!(
+        "{} {} return_home maintenance",
+        IdleCode::Unsupported.as_str(),
+        IdleLocation::Action.as_str()
+    );
+    assert_eq!(
+        idle_outcomes(&host, x, before),
+        [warning],
+        "one warning per start and instance, and no rest recorded"
+    );
+    assert!(
+        !admitted(&host, before, LEAD),
+        "no package runs for a rest the game does not declare"
+    );
+    assert_eq!(stops(&state), 0);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+// (g) Each instance's `idle.return_home_min_gap_ms` is `daily`, so the console's `ui` connection
+// sets it: completed, the setting in effect reported; the section's key stays hidden and is
+// refused there (`channel_request_refused` naming it).
+#[test]
+fn a1_h5_the_console_sets_each_instance_s_rest_threshold() {
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
+    let x = instance_id();
+    let state = x_state();
+    let host = start_x(&root, &clock, x, &state, "return_home", None);
+    let own = instance_key(&instance_text(x), RETURN_HOME_MIN_GAP_MS);
+    assert_eq!(ui_tier(&own), UiTier::Daily);
+    assert!(ui_may_set(&own));
+    assert_eq!(ui_tier(RETURN_HOME_MIN_GAP_MS), UiTier::Hidden);
+    assert!(!ui_may_set(RETURN_HOME_MIN_GAP_MS));
+
+    let mut ui = TestClient::connect(&host);
+    let bind = ui.request(RuntimeOperation::BindChannel {
+        channel: RuntimeChannel::Ui,
+        via: None,
+        initiator: None,
+    });
+    assert_eq!(ui.send(&bind).state(), RuntimeReceiptState::Completed);
+    let set = |key: &str| RuntimeOperation::ConfigureSettings {
+        expected_version: None,
+        changes: vec![ConfigSettingChange {
+            key: key.to_owned(),
+            value: Some(json!(900_000)),
+        }],
+    };
+
+    let own_set = ui.request(set(own.as_str()));
+    let receipt = ui.send(&own_set);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert_eq!(receipt.channel(), Some(RuntimeChannel::Ui));
+    let Some(RuntimeResult::SettingsConfigured { settings, .. }) = receipt.result() else {
+        panic!("a settings receipt: {receipt:?}");
+    };
+    assert!(
+        settings
+            .iter()
+            .any(|setting| setting.key == own && setting.value == FactScalar::DurationMs(900_000)),
+        "{settings:?}"
+    );
+
+    let section_set = ui.request(set(RETURN_HOME_MIN_GAP_MS));
+    let refused = ui.send(&section_set);
+    assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
+    assert_eq!(refused.outcome().code().as_str(), "channel_request_refused");
+    assert_eq!(
+        refused.outcome().value("config_key"),
+        Some(&json!(RETURN_HOME_MIN_GAP_MS))
+    );
+    drop(ui);
+    host.close().expect("close the host");
+}

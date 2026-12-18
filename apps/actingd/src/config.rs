@@ -377,7 +377,8 @@ pub(super) struct ActingdConfigFile {
     // before IDLE-1 refuses a file that names the section, because the file denies unknown
     // members; a file that does not name it keeps its revision. Revision 28 (IDLE-2): the value
     // `auto` of `idle.action` and the members `return_home_min_gap_ms` and
-    // `stop_emulator_min_gap_ms`, which a Runtime before IDLE-2 refuses.
+    // `stop_emulator_min_gap_ms`, which a Runtime before IDLE-2 refuses. Revision 57 (Workflow #526
+    // A1): the value `return_home` of `idle.action`, which a Runtime of revision 56 refuses.
     #[serde(default)]
     idle: Option<actingcommand_runtime_config::IdleFile>,
     /// Workflow #392 DA-4b-D (Alice's ruling 69): where the declared safe areas live and the
@@ -1189,7 +1190,8 @@ struct InstanceConfig {
     /// the `idle` section's.
     // Interface anchor `actingd-config` revision 12: a Runtime before IDLE-1 refuses an entry
     // that names it, because the entry denies unknown members. Revision 28 (IDLE-2): the same
-    // for the entry's `idle.action` `auto` and its two new members.
+    // for the entry's `idle.action` `auto` and its two new members; revision 57 (Workflow #526 A1)
+    // for the entry's `idle.action` `return_home`.
     #[serde(default)]
     idle: Option<actingcommand_runtime_config::IdleFile>,
     /// Workflow #392 DA-4b-D: the device model the instance declares
