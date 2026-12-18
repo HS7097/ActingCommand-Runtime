@@ -58,6 +58,11 @@ pub struct LedgerOpenTiming {
     /// rebuild it, fill a gap of records appended without rows, or stop its fill; `None` when the
     /// index was complete or was built for the first time. It never fails the open.
     pub frame_refs: Option<LedgerFrameRefsNote>,
+    /// Workflow #468 S1: what the open did to the run index `ledger_run_facts` when its extent was
+    /// not current, or that its step failed; `None` when the extent ended at the head or the
+    /// tables were created by this open. It never fails the open, and it is no note of
+    /// `ledger_opened`: actingd prints it as its own line.
+    pub run_facts: Option<LedgerRunFactsReset>,
 }
 
 /// #422 LN-7c R (`contracts/ledger-observer.md` §11.7): one warning of the writer open about the
@@ -98,6 +103,47 @@ impl LedgerFrameRefsNote {
             outcome = outcome.caused_by(cause);
         }
         outcome
+    }
+}
+
+/// Workflow #468 S1 (`contracts/ledger-observer.md` §11.9): what the writer open did to the
+/// derived run index. actingd prints it as one line, `actingd ledger_open ` and [`Self::line`];
+/// the start report and the `note` links of `ledger_opened` stay the frame index's alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerRunFactsReset {
+    /// What was found: `verify_ledger_run_facts`, the extent was missing on an existing table,
+    /// past the head or malformed; `write_ledger_run_facts`, it ended before the head (records
+    /// appended without their rows, by an older build or a batch whose index failed). Either way
+    /// the rows were removed and the extent starts after the head. `build_ledger_run_facts`: the
+    /// open's step failed (`cause`), and the index is as it was.
+    pub stage: LedgerLocation,
+    /// The end of the extent found, when there was one.
+    pub sequence: Option<u64>,
+    /// The head the open verified.
+    pub head: u64,
+    /// The failure of the open's step: its code and operation.
+    pub cause: Option<(&'static str, &'static str)>,
+}
+
+impl LedgerRunFactsReset {
+    /// The line's `key=value` tokens: `run_facts=reset stage=<stage> through_sequence=<end or
+    /// none> head_sequence=<head>`, or for a failed step `run_facts=failed stage=<stage>
+    /// cause=<code> cause_operation=<operation> head_sequence=<head>`.
+    pub fn line(&self) -> String {
+        match self.cause {
+            Some((code, operation)) => format!(
+                "run_facts=failed stage={} cause={code} cause_operation={operation} head_sequence={}",
+                self.stage.as_str(),
+                self.head
+            ),
+            None => format!(
+                "run_facts=reset stage={} through_sequence={} head_sequence={}",
+                self.stage.as_str(),
+                self.sequence
+                    .map_or_else(|| "none".to_owned(), |sequence| sequence.to_string()),
+                self.head
+            ),
+        }
     }
 }
 

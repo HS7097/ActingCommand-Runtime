@@ -406,6 +406,8 @@ actingcommand_contract::outcome_locations! {
         BuildLabRelations => "build_lab_relations",
         /// #422 LN-7c R: the writer open's fill of the frame index (its gap and backfill).
         BuildLedgerFrameRefs => "build_ledger_frame_refs",
+        /// Workflow #468 S1: the writer open's step of the run index (its tables and extent).
+        BuildLedgerRunFacts => "build_ledger_run_facts",
         FinishArtifactEviction => "finish_artifact_eviction",
         /// #422 LN-7c Q: the writer keeps the objects of the live frames only, at a cleaner pass
         /// start.
@@ -587,6 +589,8 @@ actingcommand_contract::outcome_locations! {
         /// #422 LN-7c R: the scrub's and `ledger-maintenance verify`'s check of the frame index.
         VerifyLedgerFrameRefs => "verify_ledger_frame_refs",
         VerifyLedgerPrefix => "verify_ledger_prefix",
+        /// Workflow #468 S1: the check of the run index's extent.
+        VerifyLedgerRunFacts => "verify_ledger_run_facts",
         VerifyLedgerViews => "verify_ledger_views",
         VerifyRecoveryEvent => "verify_recovery_event",
         VerifyReleaseLedgerSource => "verify_release_ledger_source",
@@ -600,6 +604,8 @@ actingcommand_contract::outcome_locations! {
         WriteLedgerDump => "write_ledger_dump",
         /// #422 LN-7c R: writing a batch's frame index rows and extent in its transaction.
         WriteLedgerFrameRefs => "write_ledger_frame_refs",
+        /// Workflow #468 S1: writing a batch's run index rows and extent in its transaction.
+        WriteLedgerRunFacts => "write_ledger_run_facts",
         WriteWriterMetadata => "write_writer_metadata",
     }
 }

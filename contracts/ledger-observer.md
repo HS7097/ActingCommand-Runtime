@@ -1134,6 +1134,29 @@ record (114-B is the first writer, 114-C the start, 114-D the read `ScheduleHist
   `not_run_stream/<alias>` for every record. A key whose latest record names it gone has no
   current row. `control` and `summary` have no key. No start reads them before 114-C.
 
+### 11.9 The run index `ledger_run_facts` (Workflow #468 S1)
+
+A derived table of at most one row per record, written in the record's batch transaction under a
+savepoint of its own: a run's `policy.dispatch_intent` (`dispatch`, key the policy task id), its
+main admission (`admitted`, key the `package_label`) and its terminal (`completed`, `failed` or
+`cancelled`, `code` its outcome's code), each with its run and instance, for the records a run
+listing counts (no row for a record of no instance, a task record that is no semantic fact or a
+dispatch intent without a run link or without an instance link). Like §11.7 it has no
+`ledger_view_` name and leaves the four-table count alone, so an older build opens, writes and
+scrubs the root unchanged and no revision is raised. A row counts only inside
+`ledger_run_facts_extent` (`from_sequence..=through_sequence`, read in the same read transaction;
+`1..=0` on a new root, `1..=cutover` after an import), and this slice fills nothing back: the
+writer open resets an extent that is missing, untrusted or behind the head to `head + 1..=head`,
+drops the rows and prints
+`actingd ledger_open run_facts=reset stage=<…> through_sequence=<…> head_sequence=<…>` (not a
+`note` of `ledger_opened`). When that step itself fails, the open goes on with the index as it was
+and prints
+`actingd ledger_open run_facts=failed stage=build_ledger_run_facts cause=<code> cause_operation=<operation> head_sequence=<head>`.
+Which records give a row and what its key is go with the table's name: a change to them takes a
+new table name, never an in-place change, since an older build of the same revision range, rolled
+back to, would go on extending the extent by the old rules and the rows of the two could not be
+told apart. Nothing reads it yet.
+
 ## 12 Start and shutdown order (AO-6; G16 from AO-3)
 
 1. take the owner; open the ledger; verify it (#422 LN-8: the meta row, `MAX(sequence)` and the

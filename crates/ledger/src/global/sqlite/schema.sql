@@ -95,3 +95,25 @@ CREATE TABLE IF NOT EXISTS ledger_frame_refs_extent (
     from_sequence INTEGER NOT NULL,
     through_sequence INTEGER NOT NULL
 ) STRICT;
+-- Workflow #468 S1 (ledger observer §11.9): the run index, at most one row per record (a run's
+-- dispatch intent, its main admission, its terminal), written in the record's batch transaction,
+-- and the sequences whose records' rows are all written (`from_sequence..=through_sequence`). An
+-- older database gets them at its first writer open (`IF NOT EXISTS`), which fills nothing back.
+-- No `ledger_view_*` name.
+CREATE TABLE IF NOT EXISTS ledger_run_facts (
+    sequence INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    instance_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('dispatch', 'admitted', 'completed', 'failed', 'cancelled')),
+    key TEXT,
+    code TEXT,
+    timestamp_unix_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ledger_run_facts_run ON ledger_run_facts(run_id, sequence);
+CREATE INDEX IF NOT EXISTS ledger_run_facts_instance ON ledger_run_facts(instance_id, sequence);
+CREATE INDEX IF NOT EXISTS ledger_run_facts_key ON ledger_run_facts(kind, key, sequence);
+CREATE TABLE IF NOT EXISTS ledger_run_facts_extent (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    from_sequence INTEGER NOT NULL,
+    through_sequence INTEGER NOT NULL
+) STRICT;
