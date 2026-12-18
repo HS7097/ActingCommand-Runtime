@@ -22,6 +22,11 @@
 //!   the rest's key: the claim ends with nothing pressed or recorded, and no rest later in the
 //!   stretch (h7); an iOS handset rests (h8); a stretch given up gets no rest later, the next one
 //!   after work does (h9).
+//! - The rest's own run (fix round 1): wakes nothing, dismisses nothing and holds nothing. Read
+//!   awake, the screen dark since: under `wait` and under `wake` it ends `device_asleep` at its
+//!   start gate, nothing sent, no hold, rested (h10); awake on a keyguard without a credential under
+//!   `dismiss`: it ends `device_locked` likewise (h11); another application in front: its first
+//!   press is refused, nothing pressed, its failure recorded, rested (h12).
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -37,6 +42,7 @@ use actingcommand_contract::{
     DeviceLinkState, InstanceStuckRecovery, RuntimeConfigManifest, RuntimeFactRecord,
     RuntimeFactScope,
 };
+use actingcommand_device::codes::DeviceStateCode;
 use actingcommand_execution_kernel::{DeviceLinkWatchEvent, HandsetEndpoint};
 use actingcommand_runtime_config::{
     AutoGaps, DefaultsFile, IdleAction, IdleConfig, annotate_settable, mechanism_rows,
@@ -451,6 +457,66 @@ impl Phone {
         assert!(self.rested(), "the stretch is given up");
     }
 
+    /// Whether a device-state hold holds the handset.
+    fn held(&self) -> bool {
+        self.host
+            .device_state_hold_for_test(self.id)
+            .expect("the device-state machine")
+            .is_some()
+    }
+
+    /// The codes of the handset's failed runs (`task.failed`) after `after`, in ledger order.
+    fn failed_runs(&self, after: u64) -> Vec<String> {
+        self.host
+            .query_persisted_events_for_test(EventQuery {
+                event_type: Some(EventType::TaskFailed),
+                ..EventQuery::default()
+            })
+            .expect("task.failed records")
+            .iter()
+            .filter(|event| {
+                event.sequence() > after && event.links().instance_id() == Some(&self.id)
+            })
+            .map(|event| {
+                event
+                    .payload()
+                    .outcome()
+                    .map(|outcome| outcome.code().as_str().to_owned())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// A check after `before` took the rest, whose own run then failed with the code `ended`: one
+    /// claim, its run's failure recorded, no input past `inputs`, nothing sent to the device state
+    /// (no wake key, no keyguard dismissed), no hold, no `instance_idle_action`, and the stretch
+    /// rested.
+    fn assert_rest_failed(&self, before: u64, inputs: usize, ended: &str) {
+        assert_eq!(
+            self.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+            Some(1),
+            "the rest ended"
+        );
+        assert_eq!(
+            claims_after(&self.host, self.id, before).len(),
+            1,
+            "the rest's claim"
+        );
+        assert_eq!(self.failed_runs(before), [ended], "the rest's run");
+        assert_eq!(self.inputs(), inputs, "nothing pressed");
+        assert!(
+            self.handset.actions().is_empty(),
+            "nothing sent: {:?}",
+            self.handset.commands()
+        );
+        assert!(!self.held(), "no hold");
+        assert!(
+            idle_outcomes(&self.host, self.id, before).is_empty(),
+            "no rest recorded as carried out"
+        );
+        assert!(self.rested(), "the stretch is rested");
+    }
+
     fn close(self) {
         assert!(
             self.host.fatal_error().expect("runtime health").is_none(),
@@ -715,5 +781,65 @@ fn a2_h9_a_stretch_given_up_is_not_rested_later_and_the_next_one_is() {
         idle_outcomes(&phone.host, phone.id, before),
         [rest_record()]
     );
+    phone.close();
+}
+
+/// h10's handset under the `device_state` section `section`: a sample read its screen awake, then
+/// the screen went dark with no sample since; the check rests it on the reading it has.
+fn dark_since_its_reading_ends_the_rest(section: &Value) {
+    let phone = android("return_home", section);
+    phone.sample();
+    phone.handset.script(|state| state.screen = "Asleep");
+    let inputs = phone.inputs();
+    let before = head(&phone.host);
+    phone.check(NOW_UNIX_MS, Some(DAY_MS));
+    phone.assert_rest_failed(before, inputs, DeviceStateCode::DeviceAsleep.as_str());
+    phone.close();
+}
+
+// h10: the screen went dark after the reading the rest was decided on, under
+// `device_state.screen_asleep` `wait` (the default) and under `wake`: the rest's run meets the dark
+// screen at its start gate and ends `device_asleep` before any press; no wake key reaches the
+// handset, no `asleep` hold enters, and the stretch is rested.
+#[test]
+fn a2_h10_a_screen_dark_since_its_reading_ends_the_rest_with_nothing_sent_or_held() {
+    for section in [json!({}), json!({"screen_asleep": "wake"})] {
+        dark_since_its_reading_ends_the_rest(&section);
+    }
+}
+
+// h11: the screen awake on a keyguard without a credential, under `device_state.keyguard_insecure`
+// `dismiss`: the rest's run ends `device_locked` at its start gate before any press; no keyguard is
+// dismissed, no `locked` hold enters, and the stretch is rested.
+#[test]
+fn a2_h11_a_keyguard_on_an_awake_screen_ends_the_rest_with_nothing_dismissed_or_held() {
+    let phone = android("return_home", &json!({"keyguard_insecure": "dismiss"}));
+    phone.handset.script(|state| state.keyguard_showing = true);
+    phone.sample();
+    let inputs = phone.inputs();
+    let before = head(&phone.host);
+    phone.check(NOW_UNIX_MS, Some(DAY_MS));
+    phone.assert_rest_failed(before, inputs, DeviceStateCode::DeviceLocked.as_str());
+    phone.close();
+}
+
+// h12: another application in front of the handset's own: the rest's run reaches its first press,
+// which the foreground gate refuses (`application_not_foreground`); nothing is pressed or sent to
+// the device state, no hold enters, the run's failure is recorded and the stretch is rested.
+#[test]
+fn a2_h12_another_application_in_front_refuses_the_rests_first_press() {
+    let phone = android("return_home", &json!({}));
+    *phone
+        .state
+        .foreground_script
+        .lock()
+        .expect("foreground script") = Some(Arc::new(|_: usize, _: usize| {
+        Some("neutral.other_application".to_owned())
+    }));
+    phone.sample();
+    let inputs = phone.inputs();
+    let before = head(&phone.host);
+    phone.check(NOW_UNIX_MS, Some(DAY_MS));
+    phone.assert_rest_failed(before, inputs, "application_not_foreground");
     phone.close();
 }

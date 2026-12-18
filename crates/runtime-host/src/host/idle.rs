@@ -184,10 +184,13 @@
 //!   an emulator's instance does, "it may rest" standing for "its emulator running": it is bound,
 //!   no device-link or device-state hold holds it, its stored self-check passes, no fence holds it,
 //!   and an Android handset's screen is known awake (`HostShared::screen_known_awake`), all read
-//!   from memory (`handset_rest`). One that may not as its rest is decided, or again on the rest's
-//!   key, gives the idle stretch up: nothing is sent to it and nothing recorded. A dark screen is
-//!   never a reason to wake it, under either `device_state.screen_asleep`. `close_app`, `auto`
-//!   and `stop_emulator` leave a handset as they did.
+//!   from memory (`handset_rest`, under `return_home` alone; an alias the execution resolves no
+//!   more may not rest). One that may not as its rest is decided, or again on the rest's key,
+//!   gives the idle stretch up: nothing is sent to it and nothing recorded. The rest's own run
+//!   wakes nothing, dismisses no keyguard and holds nothing, under any `device_state` setting
+//!   (`ContainedRunControl`'s idle-rest mark): a screen its start gate finds dark ends it
+//!   `device_asleep`, one on a keyguard `device_locked`, and the stretch counts as rested.
+//!   `close_app`, `auto` and `stop_emulator` leave a handset as they did.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -663,10 +666,12 @@ impl HostShared {
             }
         };
         // Workflow #526 A2: what each handset shows of a rest now, read from memory before the
-        // planner's lock (`handset_rest`); an emulator's instance has no row.
+        // planner's lock (`handset_rest`; read only under `return_home`, the one action that rests
+        // a handset); an emulator's instance has no row.
         let mut handsets = BTreeMap::new();
-        for (instance_id, alias, _, _) in &configured {
-            if let Some(rest) = self.handset_rest(*instance_id, alias)? {
+        for (instance_id, alias, _, config) in &configured {
+            let return_home = matches!(config.action, IdleAction::ReturnHome(_));
+            if let Some(rest) = self.handset_rest(*instance_id, alias, return_home)? {
                 handsets.insert(alias.clone(), rest);
             }
         }
@@ -1459,11 +1464,13 @@ impl HostShared {
     /// handset, its screen is known awake (`HostShared::screen_known_awake`: by convention, or its
     /// latest reading awake and at most `device_state.fact_ttl_ms` old). An iOS handset has neither
     /// a link nor a screen reading. Everything is read from memory: nothing reaches the handset and
-    /// nothing is read from the ledger.
+    /// nothing is read from the ledger. Under another idle action than `return_home`
+    /// (`return_home` false) no handset rests, and nothing is read past whether it is one.
     fn handset_rest(
         &self,
         instance_id: InstanceId,
         alias: &str,
+        return_home: bool,
     ) -> RuntimeHostResult<Option<HandsetRest>> {
         let handset = lock(&self.registered_instances, IdleLocation::Check)?
             .get(&instance_id)
@@ -1473,7 +1480,8 @@ impl HostShared {
         let Some((system, bound)) = handset else {
             return Ok(None);
         };
-        let ready = bound
+        let ready = return_home
+            && bound
             && self.device_link_hold(instance_id)?.is_none()
             && self.device_state_hold(instance_id)?.is_none()
             && self.backend_selfcheck_passed(instance_id)?
@@ -1820,7 +1828,7 @@ impl HostShared {
         // Workflow #526 A2: a handset is read again on the key as its rest was decided; one that
         // may no longer rest gives this idle stretch up: its key released before the planner learns
         // it (as a rest's end), nothing recorded and nothing sent to it.
-        if self.handset_rest(pending.instance_id, alias)? == Some(HandsetRest::Unready) {
+        if self.handset_rest(pending.instance_id, alias, true)? == Some(HandsetRest::Unready) {
             let released = self.release_host_key(&key);
             let kept = self.end_idle_action(|planner| planner.rest_forgone(alias));
             return self

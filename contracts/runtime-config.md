@@ -1561,22 +1561,30 @@ device-state hold holds it, its stored self-check passes, no fence holds it, and
 not taken as awake by convention (ACIPB) has its latest screen reading (a sample's, or a start
 gate's) awake and at most `device_state.fact_ttl_ms` old by the sampler's clock; an iOS handset
 has neither a link nor a screen reading. All of it is read from memory: nothing is sent to the
-handset and nothing read from the ledger. A handset that may not rest at the check that would rest
-it gives this idle stretch up: no rest, no record, and none later in the stretch, however soon it
-could rest again (only work on it starts the next stretch); so does one found unable to rest again
-on the rest's key, its key released. A dark screen is never a reason to wake it, under `wait` or
-`wake`. `close_app`, `auto` and `stop_emulator` take no idle step on a handset (`close_app` is the
-default), only the one `instance_idle_action_unsupported` each gives, as on any instance, when it
-cannot bring the handset back (no startup package; for `stop_emulator` no configured emulator start
-either); `return_home` gives none. A member of a device group of several is refused it as every
-value but `none` (`section_check`, [device-group.md](device-group.md)).
+handset and nothing read from the ledger; a handset whose alias no longer resolves (removed
+meanwhile) may not rest, and this is no error. It is read only under `return_home`. A handset that
+may not rest at the check that would rest it gives this idle stretch up: no rest, no record, and
+none later in the stretch, however soon it could rest again (only work on it starts the next
+stretch); so does one found unable to rest again on the rest's key, its key released. The rest's
+own run wakes nothing, dismisses no keyguard and holds nothing, whatever
+`device_state.screen_asleep` and `device_state.keyguard_insecure` say: its start gate's screen
+check sends nothing, so a screen it finds dark ends the run `device_asleep` and one on a keyguard
+`device_locked`; its check before an input reads only the latest reading, as under `wait`, and one
+not awake ends the run `device_asleep` before the input; none of these enters a hold, and the
+stretch counts as rested, the run's failure recorded as any rest's. `close_app` and `auto` take no
+idle step on a handset (`close_app` is the default; `stop_emulator` cannot be configured on one),
+only the one `instance_idle_action_unsupported` each gives, as on any instance, when the handset
+has no startup package to bring it back; `return_home` gives none. A member of a device group of
+several is refused it as every value but `none` (`section_check`,
+[device-group.md](device-group.md)).
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
 check takes each registered physical instance the configuration names. The action runs once when
 the instance has no lease, no queued request and no keyless work holding its admission guard, no
-scheduling pause holds it (nor a resource fence), its emulator runs, it can be brought back (a
-startup package, and for `stop_emulator` its configured emulator start), and the latest policy
+scheduling pause holds it (nor a resource fence), its emulator runs (a handset alone on its device
+under `return_home`: it may rest, above), it can be brought back (a startup package, and for
+`stop_emulator` its configured emulator start), and the latest policy
 evaluation, one that counts the end of the instance's last run, has no due task for it and no next
 wake closer than `idle.min_gap_ms` (the not-run explanation's due candidates and next wake of the
 instance, the evaluator's own; no other estimate). It does not stop an emulator, or (#486

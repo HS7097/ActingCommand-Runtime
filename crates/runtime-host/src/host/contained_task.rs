@@ -990,6 +990,11 @@ pub(super) struct ContainedRunControl {
     /// Workflow #390 EXEC-3: set once when the host starts the run itself (a startup package,
     /// a recovery ladder rung), whose page-graph application entry runs first (R24).
     host_package: std::sync::OnceLock<()>,
+    /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): set once, before it
+    /// executes, on the idle check's rest (`HostPackageRun::IdleReturnHome`): on a handset its
+    /// start gate and its checks before an input wake nothing, dismiss no keyguard and hold
+    /// nothing (`HostShared::device_state_gate`, `HostShared::device_state_keepalive`).
+    idle_rest: std::sync::OnceLock<()>,
     /// #385 P-k (PERF v1.4.2 §5.3, Tk-10): set once when the run's execution ended with a factor
     /// segment above 1000: the wall time its budget clock did not count, the sum over its
     /// segments of wall × (f − 1000) / f. A policy run is settled on its wall time less this.
@@ -1296,6 +1301,7 @@ impl ContainedRunControl {
             ladder_source: std::sync::OnceLock::new(),
             package_load: std::sync::OnceLock::new(),
             host_package: std::sync::OnceLock::new(),
+            idle_rest: std::sync::OnceLock::new(),
             paced_reduction: std::sync::OnceLock::new(),
             busy_end: std::sync::OnceLock::new(),
             end_phase: std::sync::OnceLock::new(),
@@ -1471,6 +1477,16 @@ impl ContainedRunControl {
     /// the maintenance fact's set-back (`maintenance_hold.rs`).
     pub(super) fn is_host_package(&self) -> bool {
         self.host_package.get().is_some()
+    }
+
+    /// Workflow #526 A2: marks the run as the idle check's rest, before it executes.
+    fn note_idle_rest(&self) {
+        let _ = self.idle_rest.set(());
+    }
+
+    /// Workflow #526 A2: whether the run is the idle check's rest.
+    fn is_idle_rest(&self) -> bool {
+        self.idle_rest.get().is_some()
     }
 
     /// Workflow #463 U1, fix round 2 (rule 6): the Runtime-clock instant (ms) at which a
@@ -6888,6 +6904,7 @@ impl RuntimeContainedTask<'_> {
                 self.instance_alias,
                 self.token,
                 self.connection_id,
+                self.control.is_idle_rest(),
             )?;
             let (success, selection) = self.host.input(
                 self.request,
@@ -10641,6 +10658,10 @@ impl HostShared {
             false,
             true,
         )?;
+        // Workflow #526 A2: the idle check's rest, marked before it executes.
+        if pending.run == startup_package::HostPackageRun::IdleReturnHome {
+            active_run.control.note_idle_rest();
+        }
         let receipt_deadline = self
             .run_receipt_deadline(task_request.response_deadline_ms())
             .map_err(told)?;
@@ -11763,6 +11784,7 @@ impl HostShared {
                     &token,
                     connection_id,
                     store_application_id,
+                    control.is_idle_rest(),
                 )
             })
             // Workflow #373 NAV-5 (§4.4): an entry the page list does not hold is recorded.
