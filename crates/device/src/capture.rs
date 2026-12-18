@@ -61,8 +61,8 @@ pub use acib::{
 };
 pub use inputbridge::InputBridgeSource;
 pub use inputbridge::acipb::{
-    AcipbApplication, AcipbCaptureBackend, AcipbInputBackend, AcipbTouchOpened,
-    acipb_capture_backend, acipb_frame_geometry, acipb_gesture_refusal, open_acipb_touch,
+    AcipbCaptureBackend, AcipbInputBackend, AcipbTouchOpened, acipb_capture_backend,
+    acipb_frame_geometry, acipb_gesture_refusal, open_acipb_touch,
 };
 // Workflow #515 ACIPB-WIRE fix round 1: the gesture the host's admission judges with
 // `acipb_gesture_refusal`.

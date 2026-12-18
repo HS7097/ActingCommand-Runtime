@@ -10,8 +10,10 @@
 //   `command.rejected`; the lease is kept.
 // - t2: listed, the instance's application resumed and the named package's window holding the
 //   focus of the default display (display 0; another display's focus is passed over), the tap is
-//   sent: its input backend was handed the named package, and its intent records the package and
-//   the window's Android user. An ordinary tap after it names none and its intent records none.
+//   sent, and its intent records the package and the window's Android user. An ordinary tap after
+//   it (Workflow #515 FREE-TOUCH: once the instance's application's window holds that focus again)
+//   names none and its intent records none; the input backend took both as plain taps alone, no
+//   package handed to it (Workflow #515 FREE-TOUCH).
 // - t3: the named package's own activity resumed (an activity's dialog) and its window holding the
 //   focus: sent.
 // - t4: the instance's application holding the focus (the dialog gone), a system window's word, no
@@ -214,19 +216,19 @@ impl Fixture {
         self.state.input_count.load(Ordering::Acquire)
     }
 
-    /// The package each input the device's input backend took named, in order.
-    fn named(&self) -> Vec<Option<String>> {
+    /// Workflow #515 FREE-TOUCH: every action the device's input backend took, in order: the
+    /// backend is handed the action alone (no package reaches it any more).
+    fn actions(&self) -> Vec<InputAction> {
         self.state
-            .named_applications
+            .input_actions
             .lock()
-            .expect("named applications")
+            .expect("fake input actions lock")
             .clone()
     }
 
-    /// What reached the device and the ledger so far: the inputs sent, the packages the input
-    /// backend was handed, and the input intents.
-    fn reached(&self) -> (usize, Vec<Option<String>>, usize) {
-        (self.sent(), self.named(), intents(&self.host).len())
+    /// What reached the device and the ledger so far: the inputs sent and the input intents.
+    fn reached(&self) -> (usize, usize) {
+        (self.sent(), intents(&self.host).len())
     }
 
     /// How many times the resumed activity and the window focus were read.
@@ -333,7 +335,8 @@ fn named_tap_t1_an_unlisted_package_is_denied_before_the_foreground_is_read() {
 fn named_tap_t2_the_named_window_in_focus_takes_the_tap_and_its_intent_names_it() {
     let run = fixture(true, Some(&[DIALOG]), GAME, dialog_in_focus());
     let token = lease(&run.host, ALIAS, 5162);
-    let (sent, handed, written) = run.reached();
+    let (sent, written) = run.reached();
+    let taken = run.actions().len();
 
     let receipt = tap(&run.host, &token, Some(DIALOG), 5162);
     assert_eq!(
@@ -342,12 +345,13 @@ fn named_tap_t2_the_named_window_in_focus_takes_the_tap_and_its_intent_names_it(
         "{receipt:?}"
     );
     assert_eq!(run.sent(), sent + 1);
-    assert_eq!(
-        run.named()[handed.len()..],
-        [Some(DIALOG.to_owned())],
-        "the backend binds it"
-    );
 
+    // Workflow #515 FREE-TOUCH: an ordinary tap expects the instance's application, whose window
+    // must hold the focus of the default display: the dialog gone.
+    *run.state.window_focus.lock().expect("window focus") = Some(Ok(vec![
+        application(0, GAME, 0),
+        system_window(2, "NotificationShade"),
+    ]));
     let ordinary = tap(&run.host, &token, None, 5162);
     assert_eq!(
         ordinary.state(),
@@ -355,7 +359,15 @@ fn named_tap_t2_the_named_window_in_focus_takes_the_tap_and_its_intent_names_it(
         "{ordinary:?}"
     );
     assert_eq!(run.sent(), sent + 2);
-    assert_eq!(run.named()[handed.len()..], [Some(DIALOG.to_owned()), None]);
+    // Workflow #515 FREE-TOUCH: the backend took the two plain taps and nothing else.
+    let actions = run.actions();
+    assert_eq!(actions.len(), taken + 2, "{actions:?}");
+    assert!(
+        actions[taken..]
+            .iter()
+            .all(|action| matches!(action, InputAction::Tap { .. })),
+        "{actions:?}"
+    );
 
     let intents = intents(&run.host);
     let [named, plain] = &intents[written..] else {
@@ -386,7 +398,7 @@ fn named_tap_t3_the_named_packages_own_activity_resumed_takes_the_tap() {
         vec![application(0, DIALOG, 0)],
     );
     let token = lease(&run.host, ALIAS, 5163);
-    let (sent, handed, _) = run.reached();
+    let (sent, _) = run.reached();
 
     let receipt = tap(&run.host, &token, Some(DIALOG), 5163);
     assert_eq!(
@@ -395,7 +407,6 @@ fn named_tap_t3_the_named_packages_own_activity_resumed_takes_the_tap() {
         "{receipt:?}"
     );
     assert_eq!(run.sent(), sent + 1);
-    assert_eq!(run.named()[handed.len()..], [Some(DIALOG.to_owned())]);
     run.close();
 }
 

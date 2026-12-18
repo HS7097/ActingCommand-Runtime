@@ -88,14 +88,13 @@ pub(super) struct FakeState {
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #515 FOCUS-READ: what every window focus query of the instance answers while it is
-    // set (each display's focus, or the query's error); unset, the query fails as on a device that
-    // names no display's focus (fix round 1: never an empty read).
+    // set (each display's focus, or the query's error). Workflow #515 FREE-TOUCH: unset, the
+    // window of the application the foreground query reports resumed holds the focus of the
+    // default display (no focus there when none is resumed), so every handset's gate passes as
+    // before the gate read the focus.
     window_focus:
         std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
-    // Workflow #515 NAMED-TAP: the package each input the instance's input backend took named (the
-    // kernel's `name_application` just before it), `None` for an input that named none, in order;
-    // and how many window focus queries of the instance were asked.
-    named_applications: std::sync::Mutex<Vec<Option<String>>>,
+    // Workflow #515 NAMED-TAP: how many window focus queries of the instance were asked.
     window_focus_reads: AtomicUsize,
     // FG-LOST (the coordinator's ruling of 12-11): while set, the guest answers ADB no more: every
     // foreground query and every ADB baseline probe of the instance returns this error, until
@@ -433,16 +432,6 @@ impl InputBackend for FakeBackend {
             .lock()
             .expect("input selection")
             .clone()
-    }
-
-    // Workflow #515 NAMED-TAP: records the package the next input names, as the handset's touch
-    // would bind it.
-    fn name_application(&mut self, package: Option<&str>) {
-        self.state
-            .named_applications
-            .lock()
-            .expect("named applications")
-            .push(package.map(str::to_owned));
     }
 
     fn tap(&mut self, _witness: &actingcommand_contract::FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
@@ -1759,6 +1748,34 @@ fn fake_device_configuration(
 }
 
 impl FakeProvider {
+    /// The package the fake device reports as the resumed activity of `instance_alias`, whose
+    /// assigned application is `assigned`: the scripted foreground (STORE-FG-2), else `assigned`
+    /// unless its Android is down. Workflow #515 FREE-TOUCH: the foreground query and the window
+    /// focus query with no scripted focus read it alike.
+    fn resumed_application(&self, instance_alias: &str, assigned: &str) -> Option<String> {
+        let android_down = self
+            .entries
+            .get(instance_alias)
+            .is_some_and(|entry| entry.state.android_down.load(Ordering::Acquire));
+        // STORE-FG-2: a scripted foreground, from the inputs and application commands so far.
+        let scripted = self.entries.get(instance_alias).and_then(|entry| {
+            let script = entry
+                .state
+                .foreground_script
+                .lock()
+                .expect("foreground script")
+                .clone()?;
+            Some(script(
+                entry.state.input_count.load(Ordering::Acquire),
+                entry.state.application_count.load(Ordering::Acquire),
+            ))
+        });
+        match scripted {
+            Some(foreground) => foreground,
+            None => (!android_down).then(|| assigned.to_owned()),
+        }
+    }
+
     /// The instance as the fake registers it, before #402 HS-2's backends.
     fn resolve_registered(&self, instance_alias: &str) -> Option<ResolvedExecutionInstance> {
         let entry = self.entries.get(instance_alias)?;
@@ -2197,33 +2214,13 @@ impl ExecutionBackendProvider for FakeProvider {
                 .emulator
                 .note(emulator_controller::EmulatorCall::ObserveForeground);
         }
-        let android_down = self
-            .entries
-            .get(instance_alias)
-            .is_some_and(|entry| entry.state.android_down.load(Ordering::Acquire));
-        // STORE-FG-2: a scripted foreground, from the inputs and application commands so far.
-        let scripted = self.entries.get(instance_alias).and_then(|entry| {
-            let script = entry
-                .state
-                .foreground_script
-                .lock()
-                .expect("foreground script")
-                .clone()?;
-            Some(script(
-                entry.state.input_count.load(Ordering::Acquire),
-                entry.state.application_count.load(Ordering::Acquire),
-            ))
-        });
         // Workflow #437 MAPP-2a: the instance's own assigned application (`neutral.application`
         // unless a test names another).
         let assigned = self.entries.get(instance_alias).map_or_else(
             || "neutral.application".to_owned(),
             |entry| entry.state.assigned_application(),
         );
-        let foreground = match scripted {
-            Some(foreground) => foreground,
-            None => (!android_down).then(|| assigned.clone()),
-        };
+        let foreground = self.resumed_application(instance_alias, &assigned);
         // Workflow #515 T3: the fake reaches no Android handset, so neither side carries a user.
         Ok(crate::ForegroundApplicationObservation {
             foreground,
@@ -2234,8 +2231,10 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer
-    // while it is set; unset, the failed read of a device that names no display's focus. Workflow
-    // #515 NAMED-TAP: each query is counted (`window_focus_reads`).
+    // while it is set. Workflow #515 NAMED-TAP: each query is counted (`window_focus_reads`).
+    // Workflow #515 FREE-TOUCH: unset, the window of the application the foreground query reports
+    // resumed (`resumed_application`, user 0) holds the focus of the default display, and no window
+    // does when none is resumed.
     fn observe_window_focus(
         &self,
         instance_alias: &str,
@@ -2246,21 +2245,36 @@ impl ExecutionBackendProvider for FakeProvider {
                 .window_focus_reads
                 .fetch_add(1, Ordering::AcqRel);
         }
-        self.entries
-            .get(instance_alias)
-            .and_then(|entry| {
-                entry
-                    .state
-                    .window_focus
-                    .lock()
-                    .expect("scripted window focus")
-                    .clone()
-            })
-            .unwrap_or_else(|| {
-                Err(DeviceError::fatal(
-                    "synthetic window focus query: no display named its focus",
-                ))
-            })
+        let scripted = self.entries.get(instance_alias).and_then(|entry| {
+            entry
+                .state
+                .window_focus
+                .lock()
+                .expect("scripted window focus")
+                .clone()
+        });
+        if let Some(answer) = scripted {
+            return answer;
+        }
+        let assigned = self.entries.get(instance_alias).map_or_else(
+            || "neutral.application".to_owned(),
+            |entry| entry.state.assigned_application(),
+        );
+        let resumed = self.resumed_application(instance_alias, &assigned);
+        let (focus, user) = match resumed {
+            Some(_) => (
+                actingcommand_contract::WindowFocusKind::Application,
+                Some(0),
+            ),
+            None => (actingcommand_contract::WindowFocusKind::NoFocus, None),
+        };
+        Ok(vec![actingcommand_contract::DisplayFocusView {
+            display_id: actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY,
+            focus,
+            package: resumed,
+            window: None,
+            user,
+        }])
     }
 
     // Workflow #437 MAPP-2a: the instance's assigned application, from memory.

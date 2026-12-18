@@ -58,7 +58,7 @@ pub enum TouchBackendChoice {
     /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): an
     /// Android handset's InputBridge module, an explicit choice of a handset only
     /// ([`Self::allowed_on`]); whether it is used is its handshake's alone. It opens only through
-    /// the Runtime, with its instance's application ([`crate::open_acipb_touch`]).
+    /// the Runtime ([`crate::open_acipb_touch`]).
     Acipb,
 }
 
@@ -625,10 +625,10 @@ pub fn create_touch_backend(config: TouchBackendConfig) -> DeviceResult<Selected
         TouchBackendChoice::NemuIpc => Err(DeviceError::fatal(
             "Nemu input requires its paired ExecutionSession",
         )),
-        // Workflow #515 ACIPB-WIRE: ACIPB binds its instance's application, so only the Runtime's
-        // registration opens it (`open_acipb_touch`).
+        // Workflow #515 ACIPB-WIRE: ACIPB opens by its handshake, whose idle time the Runtime's
+        // registration keeps, so only that registration opens it (`open_acipb_touch`).
         TouchBackendChoice::Acipb => Err(DeviceError::fatal(
-            "ACIPB input opens only through the Runtime, with its instance's application",
+            "ACIPB input opens only through the Runtime's registration",
         )),
         TouchBackendChoice::Auto => select_fixed_priority(requested, factories),
         TouchBackendChoice::AutoFastest => select_fastest(requested, factories),

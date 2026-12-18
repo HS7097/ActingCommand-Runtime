@@ -884,7 +884,7 @@ impl ExecutionBackendEntry {
         };
         let requested = input.requested;
         // Workflow #515 ACIPB-WIRE: an Android handset's touch through ACIPB opens by its
-        // handshake, binding the entry's application under its Android user.
+        // handshake.
         if requested == TouchBackendChoice::Acipb {
             return self.open_acipb_input(input);
         }
@@ -911,11 +911,12 @@ impl ExecutionBackendEntry {
 
     /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): the input
     /// of a bound Android handset through its InputBridge module, opened by its handshake (the
-    /// self-check, then one session's hello, `ping` and `capabilities`), binding the entry's
-    /// `application_id` under its Android user (`android_user_id`, `0` when the entry names none)
-    /// at each gesture. Its failures name their cause (`acipb_problem`) and land on the code it
-    /// names (`RuntimeHostError::execution`). Fix round 1: the idle time its hello gave is kept
-    /// for the host's admission of each gesture ([`Self::acipb_idle_timeout`]).
+    /// self-check, then one session's hello, `ping` and `capabilities`). Workflow #515 FREE-TOUCH:
+    /// a gesture binds no application; the window it presses on is the foreground gate's to check
+    /// (`contracts/application-lifecycle.md`, "The foreground gate"). Its failures name their cause
+    /// (`acipb_problem`) and land on the code it names (`RuntimeHostError::execution`). Fix round
+    /// 1: the idle time its hello gave is kept for the host's admission of each gesture
+    /// ([`Self::acipb_idle_timeout`]).
     fn open_acipb_input(
         &self,
         input: TouchBackendConfig,
@@ -927,11 +928,7 @@ impl ExecutionBackendEntry {
             .unwrap_or_else(|| DeviceSerial::new(input.target.adb_arg(), input.target.label()));
         let source =
             actingcommand_device::InputBridgeSource::new(input.adb_config.adb_path.clone(), serial);
-        let application = actingcommand_device::AcipbApplication {
-            package: self.application_id.clone(),
-            android_user: self.handset_application.user,
-        };
-        let touch = actingcommand_device::open_acipb_touch(source, input.adb_config, application)?;
+        let touch = actingcommand_device::open_acipb_touch(source, input.adb_config)?;
         self.endpoint().acipb_idle_timeout = Some(touch.idle_timeout);
         let mut opened = touch.opened;
         opened.backend = Box::new(DeviceRegistryInputDiagnosticBackend::new(
@@ -2911,11 +2908,6 @@ impl InputBackend for DeviceRegistryInputDiagnosticBackend {
     // Workflow #515 ACIPB-WIRE: the frame the next input rests on reaches the backend it wraps.
     fn rest_on(&mut self, frame: Option<actingcommand_device::InputFrameShape>) {
         self.backend.rest_on(frame);
-    }
-
-    // Workflow #515 NAMED-TAP: the package the next input names reaches the backend it wraps.
-    fn name_application(&mut self, package: Option<&str>) {
-        self.backend.name_application(package);
     }
 
     fn tap(&mut self, witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {

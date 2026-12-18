@@ -269,10 +269,21 @@ input, receipt `denied`, the lease kept):
   user (`named_application`, `ledger` 18), until samples of a clone's dialog settle which user it runs
   under.
 
-A handset whose touch is ACIPB then binds the named package for that one tap
-([device-binding.md](device-binding.md), "The ACIPB backends"); a handset's other touch backends
-have only the host's gate above. A tap that names no package, every other input and the store taps
-above pass the gate byte for byte as before.
+No touch binds the named package (Workflow #515 FREE-TOUCH: an ACIPB handset's touch binds
+nothing, [device-binding.md](device-binding.md), "The ACIPB backends"): the gate above is the whole
+check, whatever the touch.
+
+**The window focus of an Android handset** (Workflow #515 FREE-TOUCH, 0.12.175): every other input
+the gate checks on an Android handset, whatever its touch (a tap that names no package, a long tap,
+a swipe, a drag, a key; a store step's tap too), has, once its resumed activity passed, the window
+holding the focus of the default display read as (d) reads it, and it must be an application's
+window of the package the input expects (the instance's application, or a store step's store),
+compared by its package alone. Another package's window, a system window, no focus (read once: the
+gate's read of the resumed activity has no read again to follow) and no block of that display are
+`application_not_foreground`, a focus read that fails `application_foreground_unknown`, as for (d);
+the detail names the display, the focus read and `expected=` the package; nothing is sent and the
+lease is kept. An emulator, an iOS handset and a fixture read no focus: their inputs pass the gate
+byte for byte as before.
 
 ## The handset start gate (Workflow #398 RD-5b)
 

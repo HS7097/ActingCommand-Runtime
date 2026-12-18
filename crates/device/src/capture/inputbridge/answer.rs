@@ -14,9 +14,8 @@
 //! Workflow #437 InputBridge S1a (the coordinator's rulings of 12-06, 10, 23, 27 and 29), from the
 //! samples of the phones: a failing answer is read by its words alone ([`InputBridgeFailure`]; since
 //! Workflow #515 ACIPB-T1A by the words of protocol version 2, below), never by its text: neither
-//! the `error` text, the `first_error` text nor the
-//! `level` is kept anywhere. A bind's answer reads its `rotation` too ([`InputBridgeBound`]). The
-//! open's self-check reads the policy's, the controlled root's and the touch channel's answers
+//! the `error` text, the `first_error` text nor the `level` is kept anywhere. The open's
+//! self-check reads the policy's, the controlled root's and the touch channel's answers
 //! ([`read_inputbridge_policy_check`], [`read_inputbridge_adb_root_check`],
 //! [`read_inputbridge_touch_check`]). S0's status readers that read no `schema` read as they did;
 //! S1a's gesture and self-check read through the readers of S1a.
@@ -36,19 +35,25 @@
 //! - **The hello** ([`read_inputbridge_hello`]) is the module's own first line: `type` `hello`,
 //!   `ok` true, and whether `supported_protocol_versions` lists 2. The Runtime sends no hello.
 //! - **A request** ([`InputBridgeRequest`]) carries the keys the module takes for its `cmd` and no
-//!   other: `ping` and `capabilities` their `id` and `cmd`; `bind` its `package`; each frame of a
-//!   gesture ([`InputBridgeTouch`]) the `expected_binding_generation` of the binding it presses on
-//!   and the `gesture_id` its gesture's frames share ([`InputBridgeGestureId`]), then its
-//!   `pointer` and `points`; `unbind` its `expected_binding_generation`.
-//! - **An answer** is read by its `id`, `ok`, `code`, `request_disposition`, `connection_state`
-//!   and `binding_generation` alone: `EXECUTED` with `ok` true and `code` `OK` is done, and only
-//!   then are the members of its success read (a bind's binding generation, screen, rotation,
-//!   `bound_package` and `bound_uid`; a touch's contacts still down; a capabilities' screen,
+//!   other: `ping` and `capabilities` their `id` and `cmd`; each frame of a gesture
+//!   ([`InputBridgeTouch`]) the `gesture_id` its gesture's frames share ([`InputBridgeGestureId`]),
+//!   then its `pointer` and `points`.
+//! - **An answer** is read by its `id`, `ok`, `code`, `request_disposition` and
+//!   `connection_state` alone: `EXECUTED` with `ok` true and `code` `OK` is done, and only then are
+//!   the members of its success read (a touch's contacts still down; a capabilities' screen,
 //!   rotation and most contacts); any other disposition with `ok` false is a failure
-//!   ([`InputBridgeFailure`]): its disposition, its connection, its binding generation and the
-//!   word of its `code`, one of the fifteen the module names ([`InputBridgeFailureWord`]) or none
-//!   when it is another. What a failure did is its disposition's, never a prefix of its text. An
-//!   answer under `__v2_init__` is the module's own handshake ([`read_inputbridge_handshake_answer`]).
+//!   ([`InputBridgeFailure`]): its disposition, its connection and the word of its `code`, one of
+//!   the words the module names ([`InputBridgeFailureWord`]) or none when it is another. What a
+//!   failure did is its disposition's, never a prefix of its text. An answer under `__v2_init__`
+//!   is the module's own handshake ([`read_inputbridge_handshake_answer`]).
+//!
+//! Workflow #515 FREE-TOUCH (the module's free touch, which replaced its binding): no request binds
+//! or unbinds anything, and no frame carries a binding's generation; the module's touch is the
+//! writer session's as soon as its handshake is done. An answer is its thirteen members (the
+//! protocol's `id`, `ok`, `code`, `request_disposition`, `session_state`, `connection_state` and
+//! the rest), of which the five above are read; a binding generation, a bound package or user is
+//! none of them and read nowhere. The words are the module's current ones: the three a binding
+//! gave are gone, and a `code` that is one of them is read as none.
 
 use super::command::INPUTBRIDGE_EXIT_MARKER;
 use serde_json::{Map, Value, json};
@@ -74,7 +79,7 @@ pub const INPUTBRIDGE_ADB_ROOT_SCHEMA: &str = "inputbridge-adb-root-status/1";
 /// S1a: the `schema` of `inputbridge-ctl touch status`. ACIPB-T4: another is read all the same, and
 /// said to be another.
 pub const INPUTBRIDGE_TOUCH_SCHEMA: &str = "inputbridge-touch-status/2";
-/// S1a: the highest rotation a bind answers (0 to 3).
+/// S1a: the highest rotation a session's `capabilities` answer (0 to 3).
 const LAST_ROTATION: u8 = 3;
 
 /// Why an answer cannot be read as the guide describes it.
@@ -700,25 +705,18 @@ impl InputBridgeTouch {
 }
 
 /// A request of the session (Workflow #515 ACIPB-T1A: protocol version 2): its `cmd` and the keys
-/// the module takes for it, and no other.
+/// the module takes for it, and no other. Workflow #515 FREE-TOUCH: none binds or unbinds, and no
+/// frame carries a binding's generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputBridgeRequest {
     /// `ping`: the handshake's request, the first of every session.
     Ping,
     /// `capabilities`: the screen and its contacts.
     Capabilities,
-    Bind {
-        package: String,
-    },
-    /// A frame of the gesture `gesture_id`, pressed on the binding of the generation
-    /// `expected_binding_generation`.
+    /// A frame of the gesture `gesture_id`.
     Touch {
-        expected_binding_generation: u64,
         gesture_id: InputBridgeGestureId,
         touch: InputBridgeTouch,
-    },
-    Unbind {
-        expected_binding_generation: u64,
     },
 }
 
@@ -728,9 +726,7 @@ impl InputBridgeRequest {
         match self {
             Self::Ping => "ping",
             Self::Capabilities => "capabilities",
-            Self::Bind { .. } => "bind",
             Self::Touch { touch, .. } => touch.cmd(),
-            Self::Unbind { .. } => "unbind",
         }
     }
 
@@ -740,9 +736,7 @@ impl InputBridgeRequest {
         let (id, cmd) = (id.as_str(), self.cmd());
         let line = match self {
             Self::Ping | Self::Capabilities => json!({"id": id, "cmd": cmd}),
-            Self::Bind { package } => json!({"id": id, "cmd": cmd, "package": package}),
             Self::Touch {
-                expected_binding_generation,
                 gesture_id,
                 touch:
                     InputBridgeTouch::Down { pointer, points }
@@ -750,28 +744,18 @@ impl InputBridgeRequest {
             } => json!({
                 "id": id,
                 "cmd": cmd,
-                "expected_binding_generation": expected_binding_generation,
                 "gesture_id": gesture_id.as_str(),
                 "pointer": pointer.number(),
                 "points": points.json(),
             }),
             Self::Touch {
-                expected_binding_generation,
                 gesture_id,
                 touch: InputBridgeTouch::Move { points } | InputBridgeTouch::Cancel { points },
             } => json!({
                 "id": id,
                 "cmd": cmd,
-                "expected_binding_generation": expected_binding_generation,
                 "gesture_id": gesture_id.as_str(),
                 "points": points.json(),
-            }),
-            Self::Unbind {
-                expected_binding_generation,
-            } => json!({
-                "id": id,
-                "cmd": cmd,
-                "expected_binding_generation": expected_binding_generation,
             }),
         };
         line.to_string()
@@ -835,24 +819,30 @@ impl InputBridgeConnection {
 }
 
 /// Workflow #437 InputBridge S1a: the word a failing answer's `code` holds (the coordinator's
-/// rulings of 12-06, 23). Workflow #515 ACIPB-T1A: the fifteen words of protocol version 2; any
-/// other is no word ([`InputBridgeFailure::word`] `None`), its outcome not known.
+/// rulings of 12-06, 23). Workflow #515 FREE-TOUCH: the seventeen words of the module's current
+/// error matrix; any other is no word ([`InputBridgeFailure::word`] `None`), its outcome not known
+/// (the three a binding gave, `FOCUS_UNAVAILABLE`, `FOCUS_CHANGED` and `STALE_BINDING_GENERATION`,
+/// among them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputBridgeFailureWord {
     /// `BUSY`: another writer holds the phone's one writer seat.
     Busy,
-    /// `FOCUS_UNAVAILABLE`: the package does not own the focused window.
-    FocusUnavailable,
-    /// `FOCUS_CHANGED`: the focused window changed; the binding was retired.
-    FocusChanged,
+    /// `BUSY_USE_RO_SOCKET`: another writer holds the phone's one writer seat (the module points to
+    /// its read-only channel).
+    BusyUseRoSocket,
+    /// `UNKNOWN_COMMAND`: the request's `cmd` is none the module takes.
+    UnknownCommand,
+    /// `REJECTED_L3`: the request's arguments were refused (a point outside the screen, a member
+    /// the module does not take).
+    RejectedL3,
     /// `LAYOUT_OR_DEVICE_CHANGED`: the screen turned, or its size or the touch device changed.
     LayoutOrDeviceChanged,
-    /// `STALE_BINDING_GENERATION`: the request's binding generation is not the binding's.
-    StaleBindingGeneration,
-    /// `REJECTED_L3`: the request's arguments were refused (a point outside the screen).
-    RejectedL3,
+    /// `DISPLAY_NOT_INTERACTIVE`: the display does not take a touch (the screen is off).
+    DisplayNotInteractive,
     /// `CANCELLED`: the gesture was cancelled below the module.
     Cancelled,
+    /// `POLICY_GENERATION_CHANGED`: the module's policy changed during the gesture.
+    PolicyGenerationChanged,
     /// `LOCAL_PRIOR_GESTURE_ABORTED`: an earlier frame of the same gesture failed, so the module's
     /// own client refused this one without sending it.
     LocalPriorGestureAborted,
@@ -860,12 +850,14 @@ pub enum InputBridgeFailureWord {
     DuplicateRequestId,
     /// `PROTOCOL_VIOLATION`: the request broke the protocol.
     ProtocolViolation,
+    /// `READONLY_ENDPOINT_FORBIDS_MUTATION`: a touch was asked of the module's read-only channel.
+    ReadonlyEndpointForbidsMutation,
     /// `REQUEST_LIMIT_EXCEEDED`: the session's requests are past their limit.
     RequestLimitExceeded,
-    /// `CLEANUP_FAILED`: the phone could not clean up after a gesture.
-    CleanupFailed,
     /// `DISPATCH_FAILED`: the phone could not dispatch the touch.
     DispatchFailed,
+    /// `CLEANUP_FAILED`: the phone could not clean up after a gesture.
+    CleanupFailed,
     /// `SESSION_RETIRED`: the session was retired.
     SessionRetired,
     /// `TRANSPORT_UNKNOWN_OUTCOME`: the module's own client lost its transport after the request:
@@ -875,20 +867,22 @@ pub enum InputBridgeFailureWord {
 
 impl InputBridgeFailureWord {
     /// Every word, in declaration order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Busy,
-        Self::FocusUnavailable,
-        Self::FocusChanged,
-        Self::LayoutOrDeviceChanged,
-        Self::StaleBindingGeneration,
+        Self::BusyUseRoSocket,
+        Self::UnknownCommand,
         Self::RejectedL3,
+        Self::LayoutOrDeviceChanged,
+        Self::DisplayNotInteractive,
         Self::Cancelled,
+        Self::PolicyGenerationChanged,
         Self::LocalPriorGestureAborted,
         Self::DuplicateRequestId,
         Self::ProtocolViolation,
+        Self::ReadonlyEndpointForbidsMutation,
         Self::RequestLimitExceeded,
-        Self::CleanupFailed,
         Self::DispatchFailed,
+        Self::CleanupFailed,
         Self::SessionRetired,
         Self::TransportUnknownOutcome,
     ];
@@ -897,18 +891,20 @@ impl InputBridgeFailureWord {
     pub const fn spelling(self) -> &'static str {
         match self {
             Self::Busy => "BUSY",
-            Self::FocusUnavailable => "FOCUS_UNAVAILABLE",
-            Self::FocusChanged => "FOCUS_CHANGED",
-            Self::LayoutOrDeviceChanged => "LAYOUT_OR_DEVICE_CHANGED",
-            Self::StaleBindingGeneration => "STALE_BINDING_GENERATION",
+            Self::BusyUseRoSocket => "BUSY_USE_RO_SOCKET",
+            Self::UnknownCommand => "UNKNOWN_COMMAND",
             Self::RejectedL3 => "REJECTED_L3",
+            Self::LayoutOrDeviceChanged => "LAYOUT_OR_DEVICE_CHANGED",
+            Self::DisplayNotInteractive => "DISPLAY_NOT_INTERACTIVE",
             Self::Cancelled => "CANCELLED",
+            Self::PolicyGenerationChanged => "POLICY_GENERATION_CHANGED",
             Self::LocalPriorGestureAborted => "LOCAL_PRIOR_GESTURE_ABORTED",
             Self::DuplicateRequestId => "DUPLICATE_REQUEST_ID",
             Self::ProtocolViolation => "PROTOCOL_VIOLATION",
+            Self::ReadonlyEndpointForbidsMutation => "READONLY_ENDPOINT_FORBIDS_MUTATION",
             Self::RequestLimitExceeded => "REQUEST_LIMIT_EXCEEDED",
-            Self::CleanupFailed => "CLEANUP_FAILED",
             Self::DispatchFailed => "DISPATCH_FAILED",
+            Self::CleanupFailed => "CLEANUP_FAILED",
             Self::SessionRetired => "SESSION_RETIRED",
             Self::TransportUnknownOutcome => "TRANSPORT_UNKNOWN_OUTCOME",
         }
@@ -921,30 +917,28 @@ impl InputBridgeFailureWord {
             .find(|word| word.spelling() == spelled)
     }
 
-    /// Whether a refusal with it says that the binding no longer holds: the focus is not the
-    /// package's or changed, the layout or the device changed, or the request's generation is not
-    /// the binding's. A new binding may succeed where this one is refused.
-    pub const fn loses_binding(self) -> bool {
-        matches!(
-            self,
-            Self::FocusUnavailable
-                | Self::FocusChanged
-                | Self::LayoutOrDeviceChanged
-                | Self::StaleBindingGeneration
-        )
+    /// Workflow #515 FREE-TOUCH: whether a refusal with it says that another writer holds the
+    /// phone's one writer seat (`BUSY`, `BUSY_USE_RO_SOCKET`).
+    pub const fn seat_taken(self) -> bool {
+        matches!(self, Self::Busy | Self::BusyUseRoSocket)
+    }
+
+    /// Workflow #515 FREE-TOUCH: whether a refusal with it says that the screen the gesture was
+    /// planned on changed: its layout or its touch device (`LAYOUT_OR_DEVICE_CHANGED`).
+    pub const fn changes_layout(self) -> bool {
+        matches!(self, Self::LayoutOrDeviceChanged)
     }
 }
 
-/// S1a: a failing answer as read. Workflow #515 ACIPB-T1A: its disposition, its connection, its
-/// binding generation and the word of its `code` (`None` when it is none of the fifteen: what it
-/// did is not known). Nothing else of the answer is: not its `error` or `first_error` text, not a
-/// word the Runtime does not know.
+/// S1a: a failing answer as read. Workflow #515 ACIPB-T1A: its disposition, its connection and the
+/// word of its `code` (`None` when it is none of the module's words: what it did is not known).
+/// Nothing else of the answer is: not its `error` or `first_error` text, not a word the Runtime
+/// does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeFailure {
     pub word: Option<InputBridgeFailureWord>,
     pub disposition: InputBridgeDisposition,
     pub connection: InputBridgeConnection,
-    pub binding_generation: u64,
 }
 
 /// S1a: a touch the module dispatched, with the contacts it says are still down.
@@ -953,23 +947,10 @@ pub struct InputBridgeDispatch {
     pub active_pointer_count: u32,
 }
 
-/// S1a: a bind's success: the bound application's screen in logical pixels, its width and height,
-/// and its rotation, 0 to 3 (the coordinator's rulings of 12-06, 27). Workflow #515 ACIPB-T1A: and
-/// the binding's generation (positive), the bound application's uid, and whether the package
-/// bound is the one asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InputBridgeBound {
-    pub binding_generation: u64,
-    pub width: u32,
-    pub height: u32,
-    pub rotation: u8,
-    pub bound_uid: u32,
-    pub package_matches: bool,
-}
-
 /// Workflow #515 ACIPB-T1A: the session's `capabilities`: the screen in logical pixels, its width
 /// and height, its rotation, 0 to 3, and the most contacts. Nothing else of the answer is read
-/// (not the touch device's name, its descriptor or its raw ranges).
+/// (not the touch device's name, its descriptor or its raw ranges). Workflow #515 FREE-TOUCH: the
+/// screen a gesture's points are checked against before its press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeCapabilities {
     pub width: u32,
@@ -1005,7 +986,6 @@ fn failure_of(
         "connection_state",
         &InputBridgeConnection::ALL.map(|connection| (connection.spelling(), connection)),
     )?;
-    let binding_generation = whole(object, "binding_generation")?;
     if disposition == InputBridgeDisposition::Executed {
         if !ok {
             return Err(InputBridgeUnreadable::MemberInvalid { member: "ok" });
@@ -1022,7 +1002,6 @@ fn failure_of(
         word: InputBridgeFailureWord::of(code),
         disposition,
         connection,
-        binding_generation,
     }))
 }
 
@@ -1071,7 +1050,7 @@ pub fn read_inputbridge_handshake_answer(
 }
 
 /// ACIPB-T1A: the answer `line` to a request whose success carries nothing the Runtime reads (a
-/// `ping`, an `unbind`) sent under `id`: its `id`, then its failure or its success.
+/// `ping`) sent under `id`: its `id`, then its failure or its success.
 pub fn read_inputbridge_plain_answer(
     line: &[u8],
     id: &InputBridgeRequestId,
@@ -1092,33 +1071,6 @@ pub fn read_inputbridge_capabilities_answer(
             height: dimension(object, "height")?,
             rotation: rotation(object)?,
             max_pointers: whole_u32(object, "max_pointers")?,
-        })
-    })
-}
-
-/// S1a: the answer `line` to the bind of `package` sent under `id`: its `id`, then the failure it
-/// names or the success the samples show: a positive `width` and `height` and `rotation` 0 to 3.
-/// Workflow #515 ACIPB-T1A: and a positive `binding_generation`, `bound_uid`, and whether
-/// `bound_package` is `package` (the gesture presses nothing on another).
-pub fn read_inputbridge_bind_answer(
-    line: &[u8],
-    id: &InputBridgeRequestId,
-    package: &str,
-) -> Result<InputBridgeAnswer<InputBridgeBound>, InputBridgeUnreadable> {
-    answer_of(line, id, |object| {
-        let binding_generation = whole(object, "binding_generation")?;
-        if binding_generation == 0 {
-            return Err(InputBridgeUnreadable::MemberInvalid {
-                member: "binding_generation",
-            });
-        }
-        Ok(InputBridgeBound {
-            binding_generation,
-            width: dimension(object, "width")?,
-            height: dimension(object, "height")?,
-            rotation: rotation(object)?,
-            bound_uid: whole_u32(object, "bound_uid")?,
-            package_matches: text(object, "bound_package")? == package,
         })
     })
 }

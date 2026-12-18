@@ -512,19 +512,27 @@ actingcommand_contract::outcome_vocabulary! {
         WriterBusy => "writer_busy",
         /// The handshake was not done otherwise.
         HandshakeRefused => "handshake_refused",
-        /// The open's `capabilities` gave no screen the Runtime reads.
+        /// The open's `capabilities` gave no screen the Runtime reads. Workflow #515 FREE-TOUCH:
+        /// nor a gesture's session's, which read its screen in a bind's place.
         CapabilitiesUnanswered => "capabilities_unanswered",
-        /// The instance's application does not own the focused window, or lost it.
+        /// The instance's application does not own the focused window, or lost it. No longer
+        /// given since Workflow #515 FREE-TOUCH: no gesture binds; the foreground gate reads the
+        /// focus.
         NotInFront => "not_in_front",
-        /// The bind was refused with another word.
+        /// The bind was refused with another word. No longer given since Workflow #515
+        /// FREE-TOUCH: no gesture binds.
         BindRefused => "bind_refused",
-        /// The bind answered another package than the instance's.
+        /// The bind answered another package than the instance's. No longer given since Workflow
+        /// #515 FREE-TOUCH: no gesture binds.
         BoundOtherPackage => "bound_other_package",
-        /// The bind answered the package under another Android user than the instance's.
+        /// The bind answered the package under another Android user than the instance's. No
+        /// longer given since Workflow #515 FREE-TOUCH: no gesture binds.
         BoundOtherUser => "bound_other_user",
-        /// The bound screen's width, height or rotation is not the frame's the input rests on.
+        /// The width, height or rotation of the screen the session answered (Workflow #515
+        /// FREE-TOUCH: its `capabilities`; a bind's before) is not the frame's the input rests on.
         FrameStale => "frame_stale",
-        /// The binding no longer holds: its layout, its touch device or its generation changed.
+        /// The screen's layout or its touch device changed at the press (Workflow #515 FREE-TOUCH;
+        /// a binding's generation before).
         LayoutChanged => "layout_changed",
         /// The input names no frame the Runtime committed, so nothing is pressed.
         FrameMissing => "frame_missing",

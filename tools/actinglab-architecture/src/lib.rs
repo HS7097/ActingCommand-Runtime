@@ -1599,9 +1599,6 @@ pub const INPUT_BACKEND_READ_ONLY: &[&str] = &[
     // Workflow #515 ACIPB-WIRE: sends nothing to the device; it only keeps the shape of the frame
     // the next input rests on, which that input clears (each input is handed its own, or none).
     "rest_on",
-    // Workflow #515 NAMED-TAP: sends nothing to the device either; it only keeps the package the
-    // next input names, which that input takes (each input is handed its own, or none).
-    "name_application",
 ];
 
 /// Public `Adb` methods outside the write table: the constructor and read-only commands.

@@ -7,15 +7,15 @@
 // fake and no phone is named.
 
 use super::super::acipb::{
-    AcipbApplication, AcipbTouchOpened, acipb_capture_backend, acipb_gesture_refusal,
-    open_acipb_touch,
+    AcipbTouchOpened, acipb_capture_backend, acipb_gesture_refusal, open_acipb_touch,
 };
 use super::super::command::InputBridgeCommand;
 use super::super::frame::INPUTBRIDGE_FRAME_MAGIC;
 use super::super::gesture::InputBridgeGesture;
 use super::{
-    ALIAS, HELLO_AT, PACKAGE, Reply, SERIAL, Script, ScriptedLauncher, Start, bind_line,
-    busy_session, down_line, gesture_session, marker, ping_line, samples, serial, source, up_line,
+    ALIAS, HELLO_AT, Reply, SERIAL, Script, ScriptedLauncher, Start, busy_session,
+    capabilities_line, down_line, gesture_session, marker, ping_line, samples, serial, source,
+    up_line,
 };
 use crate::{
     AcipbLanding, AcipbProblem, AdbConfig, CaptureBackend, CaptureBackendName, CaptureExtent,
@@ -28,11 +28,6 @@ use actingcommand_contract::{
     BackendInputGeometryObservation, BackendObservationStatus, FencedWrite,
 };
 use std::sync::Arc;
-
-/// The capabilities' line the open sends after its handshake's ping.
-fn capabilities_line(id: &str) -> String {
-    format!("{{\"id\":\"{id}\",\"cmd\":\"capabilities\"}}\n")
-}
 
 /// Handset 1's three status answers, each a one-shot child that passes the self-check.
 fn self_check() -> Vec<Script> {
@@ -50,16 +45,10 @@ fn opening() -> Vec<Script> {
     scripts
 }
 
-fn application() -> AcipbApplication {
-    AcipbApplication {
-        package: PACKAGE.to_owned(),
-        android_user: 0,
-    }
-}
-
-/// The touch of `launcher`'s phone opened by its handshake, with its hello's idle time.
+/// The touch of `launcher`'s phone opened by its handshake, with its hello's idle time (Workflow
+/// #515 FREE-TOUCH: given no application, which it binds no more).
 fn open(launcher: &Arc<ScriptedLauncher>) -> DeviceResult<AcipbTouchOpened> {
-    open_acipb_touch(source(launcher), AdbConfig::default(), application())
+    open_acipb_touch(source(launcher), AdbConfig::default())
 }
 
 /// The touch opened, `then` the scripts of its inputs.
@@ -101,7 +90,8 @@ fn witness() -> FencedWrite {
     )
 }
 
-/// The frame the samples' bind answers: 2400 x 1080, turned a quarter (rotation 1).
+/// The frame the samples' `SCREEN` answers (Workflow #515 FREE-TOUCH; the bind's before): 2400 x
+/// 1080, turned a quarter (rotation 1).
 fn frame() -> Option<InputFrameShape> {
     Some(InputFrameShape {
         width: 2400,
@@ -279,9 +269,10 @@ fn acipb_wire_2_a_handshake_not_done_is_the_opens_failure_with_its_cause() {
     }
 }
 
-/// A tap and a swipe each go through one session of their own: the handshake's ping, the bind of
-/// the instance's package, then the gesture's frames (the down, the swipe's moves, the up), each on
-/// the binding's generation and the gesture's id, on the frame the input rests on.
+/// A tap and a swipe each go through one session of their own: the handshake's ping, (Workflow
+/// #515 FREE-TOUCH) the session's `capabilities` in the bind's place, then the gesture's frames
+/// (the down, the swipe's moves, the up), each on the gesture's id and no binding's generation, on
+/// the frame the input rests on.
 #[test]
 fn acipb_wire_3_a_tap_and_a_swipe_each_go_through_one_session() {
     let moves = crate::input::linear_swipe_events((300, 540), (800, 540), 80)
@@ -295,7 +286,7 @@ fn acipb_wire_3_a_tap_and_a_swipe_each_go_through_one_session() {
         launcher.lines(4),
         [
             ping_line("r1"),
-            bind_line("r2"),
+            capabilities_line("r2"),
             down_line("r3", (1200, 540)),
             up_line("r4", (1200, 540)),
         ]
@@ -310,7 +301,7 @@ fn acipb_wire_3_a_tap_and_a_swipe_each_go_through_one_session() {
         lines[..3],
         [
             ping_line("r1"),
-            bind_line("r2"),
+            capabilities_line("r2"),
             down_line("r3", (300, 540))
         ]
     );
@@ -326,31 +317,16 @@ fn acipb_wire_3_a_tap_and_a_swipe_each_go_through_one_session() {
     assert_eq!(launcher.launches(), 6);
 }
 
-/// A bind of another package or of the package under another Android user, a bound screen of
-/// another size or rotation than the frame the input rests on, and an input with no frame press
-/// nothing: no down is written, and the cause lands where the code says (another application in
-/// front, or the frame no longer the screen); without a frame no session starts at all.
+/// Workflow #515 FREE-TOUCH: a screen the session's `capabilities` answer of another size or
+/// rotation than the frame the input rests on, and an input with no frame, press nothing: no down
+/// is written, and the cause lands where the code says (the frame no longer the screen); without a
+/// frame no session starts at all. The `capabilities` refused before the press are
+/// `capabilities_unanswered`, as at the open. Nothing of a package or a user is checked any more.
 #[test]
-fn acipb_wire_4_another_package_user_size_or_rotation_presses_nothing() {
-    let bound = |from: &str, to: &str| {
-        Script::session(vec![Reply::done(&samples::BOUND.replace(from, to))])
-    };
+fn acipb_wire_4_another_size_or_rotation_or_no_frame_presses_nothing() {
     let cases = [
         (
-            bound(
-                "\"bound_package\":\"neutral.application\"",
-                "\"bound_package\":\"neutral.other\"",
-            ),
-            frame(),
-            AcipbProblem::BoundOtherPackage,
-        ),
-        (
-            bound("\"bound_uid\":10288", "\"bound_uid\":1010288"),
-            frame(),
-            AcipbProblem::BoundOtherUser,
-        ),
-        (
-            Script::session(vec![Reply::done(samples::BOUND)]),
+            Script::session(vec![Reply::done(samples::SCREEN)]),
             Some(InputFrameShape {
                 rotation: Some(CaptureRotation::R0),
                 ..frame().expect("a frame")
@@ -358,13 +334,18 @@ fn acipb_wire_4_another_package_user_size_or_rotation_presses_nothing() {
             AcipbProblem::FrameStale,
         ),
         (
-            Script::session(vec![Reply::done(samples::BOUND)]),
+            Script::session(vec![Reply::done(samples::SCREEN)]),
             Some(InputFrameShape {
                 width: 1080,
                 height: 2400,
                 rotation: None,
             }),
             AcipbProblem::FrameStale,
+        ),
+        (
+            Script::session(vec![Reply::done(samples::UNKNOWN_COMMAND)]),
+            frame(),
+            AcipbProblem::CapabilitiesUnanswered,
         ),
     ];
     for (session, rests_on, problem) in cases {
@@ -380,18 +361,10 @@ fn acipb_wire_4_another_package_user_size_or_rotation_presses_nothing() {
         );
         assert_eq!(
             launcher.lines(4),
-            [ping_line("r1"), bind_line("r2")],
+            [ping_line("r1"), capabilities_line("r2")],
             "{problem}: no down"
         );
     }
-    assert_eq!(
-        AcipbProblem::BoundOtherPackage.landing(),
-        AcipbLanding::NotInFront
-    );
-    assert_eq!(
-        AcipbProblem::BoundOtherUser.landing(),
-        AcipbLanding::NotInFront
-    );
     assert_eq!(AcipbProblem::FrameStale.landing(), AcipbLanding::FrameStale);
 
     let (launcher, mut backend) = opened(Vec::new());
@@ -414,7 +387,7 @@ fn acipb_wire_4_another_package_user_size_or_rotation_presses_nothing() {
 #[test]
 fn acipb_wire_5_an_outcome_not_known_is_never_asked_again() {
     let (launcher, mut backend) = opened(vec![Script::session(vec![
-        Reply::done(samples::BOUND),
+        Reply::done(samples::SCREEN),
         Reply::closing(&samples::closing("TRANSPORT_UNKNOWN_OUTCOME"), 4),
     ])]);
     backend.rest_on(frame());
@@ -428,7 +401,7 @@ fn acipb_wire_5_an_outcome_not_known_is_never_asked_again() {
         launcher.lines(4),
         [
             ping_line("r1"),
-            bind_line("r2"),
+            capabilities_line("r2"),
             down_line("r3", (1200, 540))
         ]
     );
@@ -464,8 +437,9 @@ fn acipb_wire_6_the_back_key_alone_no_text_and_a_reset_that_sends_nothing() {
 }
 
 /// A plan whose longest gap between two frames is not under the hello's idle time less one second
-/// (10 s less 1 s: a long tap held 9.5 s) presses nothing, its session closed after the bind
-/// (`plan_unusable`); one held 8 s presses. Fix round 1: the admission's judgement, before any
+/// (10 s less 1 s: a long tap held 9.5 s) presses nothing, its session closed after its
+/// `capabilities` (Workflow #515 FREE-TOUCH; the bind before) (`plan_unusable`); one held 8 s
+/// presses. Fix round 1: the admission's judgement, before any
 /// session, on the idle time the open handed back, refuses the same plan (`plan_unusable`) and a
 /// point outside the frame (`point_outside`), each of the code of an input this touch does not
 /// perform; without an idle time it leaves the gap to the session.
@@ -496,7 +470,7 @@ fn acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing() {
     }
 
     let (launcher, mut backend) = opened(vec![
-        Script::session(vec![Reply::done(samples::BOUND)]),
+        Script::session(vec![Reply::done(samples::SCREEN)]),
         gesture_session(0),
     ]);
     backend.rest_on(frame());
@@ -507,89 +481,15 @@ fn acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing() {
         cause(&error).map(|(problem, _)| problem),
         Some(AcipbProblem::PlanUnusable)
     );
-    assert_eq!(launcher.lines(4), [ping_line("r1"), bind_line("r2")]);
+    assert_eq!(
+        launcher.lines(4),
+        [ping_line("r1"), capabilities_line("r2")]
+    );
     backend.rest_on(frame());
     backend
         .long_tap(&witness(), 1200, 540, 8_000)
         .expect("within the idle time");
     assert_eq!(launcher.lines(5).len(), 4);
-}
-
-/// Workflow #515 NAMED-TAP: the bind line of a gesture that names `package`.
-fn named_bind_line(id: &str, package: &str) -> String {
-    format!("{{\"id\":\"{id}\",\"cmd\":\"bind\",\"package\":\"{package}\"}}\n")
-}
-
-/// Workflow #515 NAMED-TAP (contracts/device-binding.md, "The ACIPB backends"): a tap that names a
-/// package (`name_application`) binds that package for itself alone: its bind line names it, the
-/// package bound is checked and its Android user is not (a window bound under user 10, of a made-up
-/// package, is pressed), and the screen's size and rotation are checked as for every gesture. The
-/// next tap, which names none, binds the instance's application again under its user: the named
-/// package was taken by the tap that named it. A tap that names a package whose bind answers
-/// another package presses nothing (`bound_other_package`).
-#[test]
-fn named_tap_d1_a_named_tap_binds_its_package_for_itself_alone() {
-    const NAMED: &str = "com.example.dialog";
-    let bound_named = samples::BOUND
-        .replace(
-            &format!("\"bound_package\":\"{PACKAGE}\""),
-            &format!("\"bound_package\":\"{NAMED}\""),
-        )
-        .replace("\"bound_uid\":10288", "\"bound_uid\":1010288");
-    let named_session = Script::session(vec![
-        Reply::done(&bound_named),
-        Reply::done(samples::DOWN_DONE),
-        Reply::done(samples::UP_DONE),
-    ]);
-    let (launcher, mut backend) = opened(vec![
-        named_session,
-        gesture_session(0),
-        Script::session(vec![Reply::done(samples::BOUND)]),
-    ]);
-    backend.rest_on(frame());
-    backend.name_application(Some(NAMED));
-    backend
-        .tap(&witness(), 1200, 540)
-        .expect("the named tap, its user not compared");
-    assert_eq!(
-        launcher.lines(4),
-        [
-            ping_line("r1"),
-            named_bind_line("r2", NAMED),
-            down_line("r3", (1200, 540)),
-            up_line("r4", (1200, 540)),
-        ]
-    );
-
-    backend.rest_on(frame());
-    backend
-        .tap(&witness(), 1200, 540)
-        .expect("the instance's own tap");
-    assert_eq!(
-        launcher.lines(5),
-        [
-            ping_line("r1"),
-            bind_line("r2"),
-            down_line("r3", (1200, 540)),
-            up_line("r4", (1200, 540)),
-        ]
-    );
-
-    backend.rest_on(frame());
-    backend.name_application(Some(NAMED));
-    let error = backend
-        .tap(&witness(), 1200, 540)
-        .expect_err("the named package not bound");
-    assert_eq!(
-        cause(&error),
-        Some((AcipbProblem::BoundOtherPackage, handset_label(ALIAS)))
-    );
-    assert_eq!(
-        launcher.lines(6),
-        [ping_line("r1"), named_bind_line("r2", NAMED)],
-        "no down"
-    );
-    assert_eq!(launcher.launches(), 7);
 }
 
 /// A frame of `width` x `height` turned `rotation`, its PNG picture `png`, as the single-frame

@@ -742,7 +742,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "#398 R1 RD-3i: a stream capture backend received no frame encoded after the capture floor (the completion of the last input, or the frame delivered last) within its fresh wait; the step makes no input. Workflow #515 ACIPB-WIRE: also an input of a handset whose touch is ACIPB whose bound screen's width, height or rotation is not the frame's the input rests on, or whose binding no longer held at the press (its layout, its touch device or its generation changed; acipb_problem frame_stale, layout_changed): the frame is no longer the screen, nothing was pressed, and the run ends there (a scheduled rerun starts over on a new frame).",
+      "description": "#398 R1 RD-3i: a stream capture backend received no frame encoded after the capture floor (the completion of the last input, or the frame delivered last) within its fresh wait; the step makes no input. Workflow #515 ACIPB-WIRE: also an input of a handset whose touch is ACIPB whose bound screen's width, height or rotation is not the frame's the input rests on, or whose binding no longer held at the press (its layout, its touch device or its generation changed; acipb_problem frame_stale, layout_changed): the frame is no longer the screen, nothing was pressed, and the run ends there (a scheduled rerun starts over on a new frame). Workflow #515 FREE-TOUCH (0.12.175): the screen is the one its session's capabilities answer, and layout_changed a layout or touch device changed at the press; nothing is bound.",
       "common_causes": "TBD",
       "handling": "TBD"
     },

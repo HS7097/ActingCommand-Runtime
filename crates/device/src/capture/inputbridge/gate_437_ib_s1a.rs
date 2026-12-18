@@ -13,7 +13,9 @@
 // Workflow #515 ACIPB-T1A: the session speaks the module's protocol version 2: its hello, its
 // handshake's ping, its answers and its exits are those of the samples of version 2, each answer
 // under the id of the request it answers; a scripted session's close ends it as the module does,
-// with 2 after a refusal it answered and 0 otherwise.
+// with 2 after a refusal it answered and 0 otherwise. Workflow #515 FREE-TOUCH: the module's touch
+// is free: a gesture's session asks its `capabilities` where it bound, no frame carries a
+// binding's generation, and the answers are the samples as the free touch prints them.
 
 mod samples;
 // Workflow #515 ACIPB-T1A: the gate of the session of protocol version 2 (exec gate map row
@@ -22,14 +24,17 @@ mod gate_515_acipb_t1a;
 // Workflow #515 ACIPB-WIRE: the gate of the touch and capture backends `acipb` (exec gate map row
 // "#515 ACIPB-WIRE"), on this gate's scripted adb.
 mod gate_515_acipb_wire;
+// Workflow #515 FREE-TOUCH: the gate of the module's free touch (exec gate map row "#515
+// FREE-TOUCH"), on this gate's scripted adb.
+mod gate_515_free_touch;
 
 use super::answer::{
-    InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeBound,
+    InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeCapabilities,
     InputBridgeConnection, InputBridgeDispatch, InputBridgeDisposition, InputBridgeFailure,
     InputBridgeFailureWord, InputBridgePolicyState, InputBridgePolicyStatus, InputBridgeRequestId,
     InputBridgeTouchCheck, InputBridgeTouchState, InputBridgeTouchStatus, InputBridgeUnreadable,
-    read_inputbridge_adb_root_check, read_inputbridge_bind_answer, read_inputbridge_policy_check,
-    read_inputbridge_touch_answer, read_inputbridge_touch_check,
+    read_inputbridge_adb_root_check, read_inputbridge_capabilities_answer,
+    read_inputbridge_policy_check, read_inputbridge_touch_answer, read_inputbridge_touch_check,
 };
 use super::check::{InputBridgeCheckProblem, InputBridgeReady, inputbridge_self_check};
 use super::class::{
@@ -59,11 +64,10 @@ use std::time::Duration;
 const SERIAL: &str = "TESTSERIAL4371";
 const ALIAS: &str = "neutral.inputbridge.s1a";
 const ADB: &str = "neutral-adb";
-/// The package the samples' bind answers.
-const PACKAGE: &str = "neutral.application";
 /// What every scripted child writes on its standard error, which nothing may carry on.
 const STDERR: &[u8] = b"NEUTRAL-STDERR-437-S1A";
-/// The frame of the screen the samples' bind answers, and the same turned.
+/// The frame of the screen the samples' `SCREEN` answers (Workflow #515 FREE-TOUCH; the bind's
+/// before), and the same turned.
 const FRAME: InputBridgeFrameSize = InputBridgeFrameSize {
     width: 2400,
     height: 1080,
@@ -86,7 +90,8 @@ const HELLO_AT: Duration = ms(699);
 const ANSWER_AFTER: Duration = ms(12);
 const CLOSE_AFTER: Duration = ms(887);
 const FAILED_END_AFTER: Duration = ms(40);
-/// When the handshake's ping is answered, `HELLO_AT` and `ANSWER_AFTER`: the bind goes then.
+/// When the handshake's ping is answered, `HELLO_AT` and `ANSWER_AFTER`: the `capabilities` go
+/// then (Workflow #515 FREE-TOUCH; the bind before).
 const SHAKEN_AT: Duration = ms(711);
 /// The exits a scripted session's close ends it with, as the module's: after a refusal it
 /// answered, and otherwise.
@@ -241,9 +246,13 @@ impl Script {
     }
 }
 
-/// A session of a gesture done: its bind, its down, `moves` moves and its up each answered done.
+/// A session of a gesture done: its `capabilities` (Workflow #515 FREE-TOUCH: the frame's screen;
+/// its bind before), its down, `moves` moves and its up each answered done.
 fn gesture_session(moves: usize) -> Script {
-    let mut replies = vec![Reply::done(samples::BOUND), Reply::done(samples::DOWN_DONE)];
+    let mut replies = vec![
+        Reply::done(samples::SCREEN),
+        Reply::done(samples::DOWN_DONE),
+    ];
     replies.extend((0..moves).map(|_| Reply::done(samples::MOVE_DONE)));
     replies.push(Reply::done(samples::UP_DONE));
     Script::session(replies)
@@ -641,14 +650,13 @@ fn tap(x: i32, y: i32) -> InputBridgeGesture {
     InputBridgeGesture::Tap { at: (x, y) }
 }
 
-/// One gesture through `source` on `frame`, binding the samples' package, no Android user
-/// expected.
+/// One gesture through `source` on `frame` (Workflow #515 FREE-TOUCH: binding nothing).
 fn gesture_on(
     source: &InputBridgeSource,
     frame: InputBridgeFrameSize,
     gesture: &InputBridgeGesture,
 ) -> InputBridgeGestureEnd {
-    inputbridge_gesture(source, PACKAGE, None, frame, gesture)
+    inputbridge_gesture(source, frame, gesture)
 }
 
 /// One gesture through `launcher`'s scripts on the samples' frame, asking none again.
@@ -662,12 +670,15 @@ fn ping_line(id: &str) -> String {
     format!("{{\"id\":\"{id}\",\"cmd\":\"ping\"}}\n")
 }
 
-fn bind_line(id: &str) -> String {
-    format!("{{\"id\":\"{id}\",\"cmd\":\"bind\",\"package\":\"{PACKAGE}\"}}\n")
+/// Workflow #515 FREE-TOUCH: the `capabilities` line a gesture's session sends in a bind's place
+/// (and the touch's open after its handshake).
+fn capabilities_line(id: &str) -> String {
+    format!("{{\"id\":\"{id}\",\"cmd\":\"capabilities\"}}\n")
 }
 
-/// A frame `cmd` of the gesture `gesture` on the samples' binding generation 1: contact 0 at
-/// `(x, y)` with `pressure`, and its `pointer` when `pointer` is true (a down or an up).
+/// A frame `cmd` of the gesture `gesture`: contact 0 at `(x, y)` with `pressure`, and its
+/// `pointer` when `pointer` is true (a down or an up). Workflow #515 FREE-TOUCH: no binding's
+/// generation.
 fn frame_line(
     id: &str,
     cmd: &str,
@@ -678,7 +689,7 @@ fn frame_line(
 ) -> String {
     let pointer = if pointer { "\"pointer\":0," } else { "" };
     format!(
-        "{{\"id\":\"{id}\",\"cmd\":\"{cmd}\",\"expected_binding_generation\":1,\"gesture_id\":\"{gesture}\",{pointer}\"points\":[{{\"id\":0,\"x\":{x},\"y\":{y},\"pressure\":{pressure}}}]}}\n"
+        "{{\"id\":\"{id}\",\"cmd\":\"{cmd}\",\"gesture_id\":\"{gesture}\",{pointer}\"points\":[{{\"id\":0,\"x\":{x},\"y\":{y},\"pressure\":{pressure}}}]}}\n"
     )
 }
 
@@ -697,11 +708,12 @@ fn up_line(id: &str, point: (i32, i32)) -> String {
 
 /// The frames a gesture of `events` sends from its down, and when, on a session whose handshake
 /// was answered at `SHAKEN_AT` and which answers each request `ANSWER_AFTER` later: the down when
-/// the bind was answered, each later frame at its plan's time after the down's answer, or at once
-/// after the answer before it when that time has passed; the up at the last point reached.
+/// the `capabilities` were answered, each later frame at its plan's time after the down's answer,
+/// or at once after the answer before it when that time has passed; the up at the last point
+/// reached.
 fn planned_lines(events: &[SegmentedSwipeEvent]) -> Vec<(Duration, String)> {
-    let bound_at = SHAKEN_AT + ANSWER_AFTER;
-    let pressed_at = bound_at + ANSWER_AFTER;
+    let screened_at = SHAKEN_AT + ANSWER_AFTER;
+    let pressed_at = screened_at + ANSWER_AFTER;
     let mut lines = Vec::new();
     let mut after = Duration::ZERO;
     let mut answered = pressed_at;
@@ -711,7 +723,7 @@ fn planned_lines(events: &[SegmentedSwipeEvent]) -> Vec<(Duration, String)> {
         let id = format!("r{number}");
         match event {
             SegmentedSwipeEvent::Down(point) => {
-                lines.push((bound_at, down_line(&id, *point)));
+                lines.push((screened_at, down_line(&id, *point)));
                 last = *point;
                 number += 1;
             }
@@ -750,18 +762,16 @@ fn child(problem: InputBridgeChildProblem) -> Option<InputBridgeProblem> {
     Some(InputBridgeProblem::Child(problem))
 }
 
-/// A failing answer read whose connection stays alive: `word` (`None`: none of the fifteen), its
-/// disposition and its binding generation.
+/// A failing answer read whose connection stays alive: `word` (`None`: none of the module's) and
+/// its disposition.
 fn refused(
     word: Option<InputBridgeFailureWord>,
     disposition: InputBridgeDisposition,
-    binding_generation: u64,
 ) -> InputBridgeFailure {
     InputBridgeFailure {
         word,
         disposition,
         connection: InputBridgeConnection::KeepAlive,
-        binding_generation,
     }
 }
 
@@ -772,20 +782,20 @@ fn closed_by(
 ) -> InputBridgeFailure {
     InputBridgeFailure {
         connection: InputBridgeConnection::Closing,
-        ..refused(word, disposition, 0)
+        ..refused(word, disposition)
     }
 }
 
 // ---- the gate ----
 
 /// The coordinator's rulings of 12-06, 4, 9, 27 and 28: a tap is one session: its hello read, then
-/// (Workflow #515 ACIPB-T1A) the handshake's ping, the bind of the application, the down when the
-/// bind was answered, the up 50 ms after the down's answer, each line as pinned here (each id once,
-/// each frame on the binding's generation 1 and the gesture's g1), contact 0 pressing with 1 and
-/// lifting with 0, then its input closed and its exit 0 read; nothing else is sent (no hello, no
-/// status). A long tap holds its press as long as it is given. Both are done, with nothing asked
-/// again, nothing met at the close and nothing left unconfirmed, and no child is ended by the
-/// Runtime.
+/// (Workflow #515 ACIPB-T1A) the handshake's ping, (Workflow #515 FREE-TOUCH) the session's
+/// `capabilities` in the bind's place, the down when they were answered, the up 50 ms after the
+/// down's answer, each line as pinned here (each id once, each frame of the gesture's g1 and no
+/// binding's generation), contact 0 pressing with 1 and lifting with 0, then its input closed and
+/// its exit 0 read; nothing else is sent (no hello, no status). A long tap holds its press as long
+/// as it is given. Both are done, with nothing asked again, nothing met at the close and nothing
+/// left unconfirmed, and no child is ended by the Runtime.
 #[test]
 fn ib_s1a_1_a_tap_and_a_long_tap_send_their_lines_at_their_times_and_are_done() {
     let launcher = ScriptedLauncher::with(vec![gesture_session(0), gesture_session(0)]);
@@ -805,16 +815,12 @@ fn ib_s1a_1_a_tap_and_a_long_tap_send_their_lines_at_their_times_and_are_done() 
             ),
             (
                 ms(711),
-                concat!(
-                    r#"{"id":"r2","cmd":"bind","package":"neutral.application"}"#,
-                    "\n"
-                )
-                .to_owned()
+                concat!(r#"{"id":"r2","cmd":"capabilities"}"#, "\n").to_owned()
             ),
             (
                 ms(723),
                 concat!(
-                    r#"{"id":"r3","cmd":"down","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#,
+                    r#"{"id":"r3","cmd":"down","gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#,
                     "\n"
                 )
                 .to_owned()
@@ -822,7 +828,7 @@ fn ib_s1a_1_a_tap_and_a_long_tap_send_their_lines_at_their_times_and_are_done() 
             (
                 ms(785),
                 concat!(
-                    r#"{"id":"r4","cmd":"up","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":0}]}"#,
+                    r#"{"id":"r4","cmd":"up","gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":0}]}"#,
                     "\n"
                 )
                 .to_owned()
@@ -850,7 +856,7 @@ fn ib_s1a_1_a_tap_and_a_long_tap_send_their_lines_at_their_times_and_are_done() 
         launcher.written(1),
         [
             (ms(699), ping_line("r1")),
-            (ms(711), bind_line("r2")),
+            (ms(711), capabilities_line("r2")),
             (ms(723), down_line("r3", (100, 200))),
             (ms(735) + ms(1_500), up_line("r4", (100, 200))),
         ]
@@ -863,8 +869,9 @@ fn ib_s1a_1_a_tap_and_a_long_tap_send_their_lines_at_their_times_and_are_done() 
 /// and each drag its prepared plan, every move sent at its plan's time after the down's answer
 /// (at once after the answer before it when that time has passed), the up at the last point;
 /// nothing added to the path or the times. The samples' swipe, 300 to 800 in 80 ms, moves 100 px
-/// every 16 ms. Workflow #515 ACIPB-T1A: after the handshake's ping and the bind, every frame
-/// of one gesture under the same gesture id.
+/// every 16 ms. Workflow #515 ACIPB-T1A: after the handshake's ping and the session's screen
+/// (Workflow #515 FREE-TOUCH: its `capabilities`), every frame of one gesture under the same
+/// gesture id.
 #[test]
 fn ib_s1a_2_a_swipe_and_the_three_drags_move_at_their_plans_times() {
     let vertical = prepare_segmented_swipe(SegmentedSwipeAction {
@@ -915,7 +922,10 @@ fn ib_s1a_2_a_swipe_and_the_three_drags_move_at_their_plans_times() {
     let written = launcher.written(0);
     assert_eq!(
         written[..2],
-        [(ms(699), ping_line("r1")), (ms(711), bind_line("r2"))]
+        [
+            (ms(699), ping_line("r1")),
+            (ms(711), capabilities_line("r2"))
+        ]
     );
     assert_eq!(
         written[2..],
@@ -936,7 +946,10 @@ fn ib_s1a_2_a_swipe_and_the_three_drags_move_at_their_plans_times() {
         let written = launcher.written(index + 1);
         assert_eq!(
             written[..2],
-            [(ms(699), ping_line("r1")), (ms(711), bind_line("r2"))]
+            [
+                (ms(699), ping_line("r1")),
+                (ms(711), capabilities_line("r2"))
+            ]
         );
         assert_eq!(
             written[2..],
@@ -956,21 +969,21 @@ fn ib_s1a_2_a_swipe_and_the_three_drags_move_at_their_plans_times() {
 /// cause, the runner's beside: no hello within 3 s (the child ended at 3 s); a child that ended by
 /// itself with no hello, whatever its exit (1 among them: no longer read as another party holding
 /// the session, which the handshake's BUSY tells; not ended by the Runtime), or whose output ended;
-/// a hello of another protocol; a hello whose input is not available; adb not started; a bind
-/// refused with the samples' FOCUS_UNAVAILABLE, its connection kept alive (the session closed, its
-/// exit 2 read as the refusal calls for: nothing met at the close, the child not ended by the
-/// Runtime); a bind refused with a word that closes the connection (the module's end and exit 3
-/// read); a bind answered with a word that is none of the fifteen (an outcome not known, the
-/// session closed); no bind answer within 2 s; a session ended in the bind's place. None sent a
-/// down.
+/// a hello of another protocol; a hello whose input is not available; adb not started; (Workflow
+/// #515 FREE-TOUCH: the session's `capabilities` in the bind's place) the `capabilities` refused
+/// with UNKNOWN_COMMAND, its connection kept alive (the session closed, its exit 2 read as the
+/// refusal calls for: nothing met at the close, the child not ended by the Runtime); refused with
+/// a word that closes the connection (the module's end and exit 3 read); answered with a word that
+/// is none of the module's (an outcome not known, the session closed); no answer within 2 s; a
+/// session ended in the answer's place. None sent a down.
 #[test]
 fn ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause() {
     let other_protocol = samples::HELLO.replace(r"inputbridge\/1", r"inputbridge\/2");
     let unavailable =
         samples::HELLO.replace("\"input_available\":true", "\"input_available\":false");
     let violation = samples::closing("PROTOCOL_VIOLATION");
-    let unknown_word = samples::BIND_FOCUS_UNAVAILABLE.replace(
-        "\"code\":\"FOCUS_UNAVAILABLE\"",
+    let unknown_word = samples::UNKNOWN_COMMAND.replace(
+        "\"code\":\"UNKNOWN_COMMAND\"",
         "\"code\":\"NEUTRAL_UNKNOWN_CODE\"",
     );
     let launcher = ScriptedLauncher::with(vec![
@@ -996,7 +1009,7 @@ fn ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause() {
             line: unavailable,
         }),
         Script::starting(Start::Refused),
-        Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]),
+        Script::session(vec![Reply::done(samples::UNKNOWN_COMMAND)]),
         Script::session(vec![Reply::closing(&violation, 3)]),
         Script::session(vec![Reply::done(&unknown_word)]),
         Script::session(vec![Reply::Silent]),
@@ -1076,7 +1089,7 @@ fn ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause() {
         (
             InputBridgeTouchFailure::answered(
                 before,
-                refused(Some(InputBridgeFailureWord::FocusUnavailable), rejected, 0),
+                refused(Some(InputBridgeFailureWord::UnknownCommand), rejected),
             ),
             None,
             2,
@@ -1090,7 +1103,7 @@ fn ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause() {
             2,
         ),
         (
-            InputBridgeTouchFailure::answered(before, refused(None, rejected, 0)),
+            InputBridgeTouchFailure::answered(before, refused(None, rejected)),
             None,
             2,
         ),
@@ -1128,7 +1141,11 @@ fn ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause() {
         let lines = launcher.lines(index);
         assert_eq!(lines.len(), sent, "case {index}: {lines:?}");
         if sent == 2 {
-            assert_eq!(lines, [ping_line("r1"), bind_line("r2")], "case {index}");
+            assert_eq!(
+                lines,
+                [ping_line("r1"), capabilities_line("r2")],
+                "case {index}"
+            );
         }
     }
     assert_eq!(launcher.launches(), 12);
@@ -1136,23 +1153,24 @@ fn ib_s1a_3_every_end_before_the_down_pressed_nothing_each_its_own_cause() {
 
 /// The coordinator's rulings of 12-06, 24 (the down), and Workflow #515 ACIPB-T1A: the down is
 /// classed by its answer's disposition, never a prefix of its text: REJECTED_NOT_EXECUTED pressed
-/// nothing (REJECTED_L3, a first frame outside the screen; FOCUS_CHANGED, the binding lost);
-/// CANCELLED_CLEANED pressed and lifted (its word kept); a word that is none of the fifteen, even
-/// with CANCELLED_CLEANED, and UNKNOWN (the module's client lost its transport: exit 4) are not
-/// known, as are an answer of another id, no answer within 2 s (the child ended) and a session ended
-/// in the answer's place. A failing answer is read with the end its connection calls for: nothing
-/// met at the close. No word the Runtime does not know is carried.
+/// nothing (REJECTED_L3, a first frame outside the screen; Workflow #515 FREE-TOUCH:
+/// LAYOUT_OR_DEVICE_CHANGED, the layout changed); CANCELLED_CLEANED pressed and lifted (its word
+/// kept); a word that is none of the module's, even with CANCELLED_CLEANED, and UNKNOWN (the
+/// module's client lost its transport: exit 4) are not known, as are an answer of another id, no
+/// answer within 2 s (the child ended) and a session ended in the answer's place. A failing answer
+/// is read with the end its connection calls for: nothing met at the close. No word the Runtime
+/// does not know is carried.
 #[test]
 fn ib_s1a_4_the_down_is_classed_by_its_answers_disposition() {
-    let down = |reply: Reply| Script::session(vec![Reply::done(samples::BOUND), reply]);
-    let unknown_cancelled = samples::MOVE_FOCUS_CHANGED.replace(
-        "\"code\":\"FOCUS_CHANGED\"",
+    let down = |reply: Reply| Script::session(vec![Reply::done(samples::SCREEN), reply]);
+    let unknown_cancelled = samples::MOVE_LAYOUT_CHANGED.replace(
+        "\"code\":\"LAYOUT_OR_DEVICE_CHANGED\"",
         "\"code\":\"NEUTRAL_UNKNOWN_CODE\"",
     );
     let launcher = ScriptedLauncher::with(vec![
         down(Reply::done(samples::DOWN_REJECTED_L3)),
-        down(Reply::done(samples::DOWN_FOCUS_CHANGED)),
-        down(Reply::done(samples::MOVE_FOCUS_CHANGED)),
+        down(Reply::done(samples::DOWN_LAYOUT_CHANGED)),
+        down(Reply::done(samples::MOVE_LAYOUT_CHANGED)),
         down(Reply::done(&unknown_cancelled)),
         down(Reply::closing(
             &samples::closing("TRANSPORT_UNKNOWN_OUTCOME"),
@@ -1174,37 +1192,31 @@ fn ib_s1a_4_the_down_is_classed_by_its_answers_disposition() {
     let answered = |failure| InputBridgeTouchFailure::answered(step, failure);
     let cases = [
         (
-            answered(refused(
-                Some(InputBridgeFailureWord::RejectedL3),
-                rejected,
-                1,
-            )),
+            answered(refused(Some(InputBridgeFailureWord::RejectedL3), rejected)),
             InputBridgeTouchClass::PressedNothing,
             InputBridgeTouchProblem::TouchRejected,
             None,
         ),
         (
             answered(refused(
-                Some(InputBridgeFailureWord::FocusChanged),
+                Some(InputBridgeFailureWord::LayoutOrDeviceChanged),
                 rejected,
-                0,
             )),
             InputBridgeTouchClass::PressedNothing,
-            InputBridgeTouchProblem::BindingLost,
+            InputBridgeTouchProblem::LayoutChanged,
             None,
         ),
         (
             answered(refused(
-                Some(InputBridgeFailureWord::FocusChanged),
+                Some(InputBridgeFailureWord::LayoutOrDeviceChanged),
                 cleaned,
-                0,
             )),
             InputBridgeTouchClass::Lifted,
             InputBridgeTouchProblem::GestureCancelled,
             None,
         ),
         (
-            answered(refused(None, cleaned, 0)),
+            answered(refused(None, cleaned)),
             InputBridgeTouchClass::Unknown,
             InputBridgeTouchProblem::OutcomeUnknown,
             None,
@@ -1265,7 +1277,7 @@ fn ib_s1a_4_the_down_is_classed_by_its_answers_disposition() {
             launcher.lines(index),
             [
                 ping_line("r1"),
-                bind_line("r2"),
+                capabilities_line("r2"),
                 down_line("r3", (1200, 540))
             ],
             "case {index}"
@@ -1275,12 +1287,13 @@ fn ib_s1a_4_the_down_is_classed_by_its_answers_disposition() {
 }
 
 /// The coordinator's rulings of 12-06, 24 (after the down) and 32, and Workflow #515 ACIPB-T1A:
-/// after the down only a frame CANCELLED_CLEANED is known to have lifted: the samples' move whose
-/// application lost its focus, and a move outside the screen during the gesture (REJECTED_L3,
-/// cancelled and cleaned); a move refused and not executed (the module's own refusal of a gesture
-/// whose earlier frame failed, a binding generation stale) is not known, as are an up past its
-/// wait, an up of another id, an up that leaves a contact down and a session that ended during a
-/// long tap's hold (the up not written). Nothing after the failing frame is sent.
+/// after the down only a frame CANCELLED_CLEANED is known to have lifted: (Workflow #515
+/// FREE-TOUCH) a move whose screen's layout changed during the gesture, and a move outside the
+/// screen during the gesture (REJECTED_L3, cancelled and cleaned); a move refused and not executed
+/// (the module's own refusal of a gesture whose earlier frame failed, a layout changed) is not
+/// known, as are an up past its wait, an up of another id, an up that leaves a contact down and a
+/// session that ended during a long tap's hold (the up not written). Nothing after the failing
+/// frame is sent.
 #[test]
 fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted() {
     let swipe = InputBridgeGesture::Swipe {
@@ -1290,7 +1303,7 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
     };
     let moved = |third: Reply| {
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
             Reply::done(samples::MOVE_DONE),
             Reply::done(samples::MOVE_DONE),
@@ -1298,22 +1311,22 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
         ])
     };
     let launcher = ScriptedLauncher::with(vec![
-        moved(Reply::done(samples::MOVE_FOCUS_CHANGED)),
+        moved(Reply::done(samples::MOVE_LAYOUT_CHANGED)),
         moved(Reply::done(&samples::move_rejected_l3())),
         moved(Reply::done(samples::LOCAL_PRIOR_GESTURE_ABORTED)),
-        moved(Reply::done(samples::STALE_BINDING)),
+        moved(Reply::done(samples::DOWN_LAYOUT_CHANGED)),
     ]);
     let step = InputBridgeStep::AfterDown;
     let rejected = InputBridgeDisposition::RejectedNotExecuted;
     let cleaned = InputBridgeDisposition::CancelledCleaned;
     for (index, (failed, class, problem)) in [
         (
-            refused(Some(InputBridgeFailureWord::FocusChanged), cleaned, 0),
+            refused(Some(InputBridgeFailureWord::LayoutOrDeviceChanged), cleaned),
             InputBridgeTouchClass::Lifted,
             InputBridgeTouchProblem::GestureCancelled,
         ),
         (
-            refused(Some(InputBridgeFailureWord::RejectedL3), cleaned, 1),
+            refused(Some(InputBridgeFailureWord::RejectedL3), cleaned),
             InputBridgeTouchClass::Lifted,
             InputBridgeTouchProblem::GestureCancelled,
         ),
@@ -1321,19 +1334,17 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
             refused(
                 Some(InputBridgeFailureWord::LocalPriorGestureAborted),
                 rejected,
-                0,
             ),
             InputBridgeTouchClass::Unknown,
             InputBridgeTouchProblem::TouchRejected,
         ),
         (
             refused(
-                Some(InputBridgeFailureWord::StaleBindingGeneration),
+                Some(InputBridgeFailureWord::LayoutOrDeviceChanged),
                 rejected,
-                1,
             ),
             InputBridgeTouchClass::Unknown,
-            InputBridgeTouchProblem::BindingLost,
+            InputBridgeTouchProblem::LayoutChanged,
         ),
     ]
     .into_iter()
@@ -1349,7 +1360,7 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
             launcher.lines(index),
             [
                 ping_line("r1"),
-                bind_line("r2"),
+                capabilities_line("r2"),
                 down_line("r3", (300, 540)),
                 move_line("r4", (400, 540)),
                 move_line("r5", (500, 540)),
@@ -1361,7 +1372,7 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
 
     let tapped = |up: Reply| {
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
             up,
         ])
@@ -1376,7 +1387,7 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
         }),
         tapped(Reply::done(&still_down)),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::LineThenEnd {
                 after: ANSWER_AFTER,
                 line: samples::DOWN_DONE.to_owned(),
@@ -1448,53 +1459,43 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
 
 /// The coordinator's rulings of 12-06, 25, narrowed by Workflow #515 ACIPB-T1A's fix (the
 /// coordinator's work order of 12-16 on its review: without a new frame nothing is pressed again):
-/// only an ask whose session's transport failed before the binding, no answer of the module read,
-/// is asked again, by a new session that binds again, each started after the last ended: a bind
-/// whose answer did not come within 2 s (the child ended), then a session that ended in the bind
+/// only an ask whose session's transport failed before its screen was read (Workflow #515
+/// FREE-TOUCH: its `capabilities`, in the bind's place), no answer of the module read, is asked
+/// again, by a new session that reads it again, each started after the last ended: `capabilities`
+/// whose answer did not come within 2 s (the child ended), then a session that ended in that
 /// answer's place, then the third done is done, with two records (asks 2 and 3, each the failed
-/// ask's cause); three binds answered under another id (unreadable) end with the third's failure
-/// and no fourth ask. Never asked again, one session each: a bind refused (FOCUS_UNAVAILABLE, kept
-/// alive: the application not in front); a down refused, not executed, because the binding was
-/// lost (FOCUS_CHANGED and STALE_BINDING_GENERATION as the samples give them,
-/// LAYOUT_OR_DEVICE_CHANGED and FOCUS_UNAVAILABLE in the first's place), its one down sent once;
-/// and a hello whose input is not available (the phone sleeps: the layer above holds it, and the
-/// Runtime wakes no phone).
+/// ask's cause); three answered under another id (unreadable) end with the third's failure and no
+/// fourth ask. Never asked again, one session each: the `capabilities` refused (UNKNOWN_COMMAND,
+/// kept alive); a down refused, not executed (LAYOUT_OR_DEVICE_CHANGED as its sample gives it, the
+/// layout changed; DISPLAY_NOT_INTERACTIVE in its place), its one down sent once; and a hello whose
+/// input is not available (the phone sleeps: the layer above holds it, and the Runtime wakes no
+/// phone).
 #[test]
-fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_three() {
+fn ib_s1a_6_only_a_transport_failure_before_the_screen_is_read_is_asked_again_up_to_three() {
     let before = InputBridgeStep::BeforeDown;
     let rejected = InputBridgeDisposition::RejectedNotExecuted;
     let other_id = || {
         Script::session(vec![Reply::Line {
             after: ANSWER_AFTER,
-            line: answer(samples::BOUND, "r9"),
+            line: answer(samples::SCREEN, "r9"),
         }])
     };
-    let focus_changed_as = |word: InputBridgeFailureWord| {
-        samples::DOWN_FOCUS_CHANGED.replace(
-            "\"code\":\"FOCUS_CHANGED\"",
+    let layout_changed_as = |word: InputBridgeFailureWord| {
+        samples::DOWN_LAYOUT_CHANGED.replace(
+            "\"code\":\"LAYOUT_OR_DEVICE_CHANGED\"",
             &format!("\"code\":\"{}\"", word.spelling()),
         )
     };
-    let lost = [
+    let refusals = [
         (
-            samples::DOWN_FOCUS_CHANGED.to_owned(),
-            InputBridgeFailureWord::FocusChanged,
-            0,
-        ),
-        (
-            samples::STALE_BINDING.to_owned(),
-            InputBridgeFailureWord::StaleBindingGeneration,
-            1,
-        ),
-        (
-            focus_changed_as(InputBridgeFailureWord::LayoutOrDeviceChanged),
+            samples::DOWN_LAYOUT_CHANGED.to_owned(),
             InputBridgeFailureWord::LayoutOrDeviceChanged,
-            0,
+            InputBridgeTouchProblem::LayoutChanged,
         ),
         (
-            focus_changed_as(InputBridgeFailureWord::FocusUnavailable),
-            InputBridgeFailureWord::FocusUnavailable,
-            0,
+            layout_changed_as(InputBridgeFailureWord::DisplayNotInteractive),
+            InputBridgeFailureWord::DisplayNotInteractive,
+            InputBridgeTouchProblem::TouchRejected,
         ),
     ];
     let mut scripts = vec![
@@ -1507,13 +1508,11 @@ fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_thr
         other_id(),
         other_id(),
         other_id(),
-        Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]),
+        Script::session(vec![Reply::done(samples::UNKNOWN_COMMAND)]),
     ];
-    scripts.extend(
-        lost.iter().map(|(line, _, _)| {
-            Script::session(vec![Reply::done(samples::BOUND), Reply::done(line)])
-        }),
-    );
+    scripts.extend(refusals.iter().map(|(line, _, _)| {
+        Script::session(vec![Reply::done(samples::SCREEN), Reply::done(line)])
+    }));
     scripts.push(Script::starting(Start::Hello {
         at: HELLO_AT,
         line: samples::HELLO.replace("\"input_available\":true", "\"input_available\":false"),
@@ -1547,7 +1546,10 @@ fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_thr
         ]
     );
     for index in 0..2 {
-        assert_eq!(launcher.lines(index), [ping_line("r1"), bind_line("r2")]);
+        assert_eq!(
+            launcher.lines(index),
+            [ping_line("r1"), capabilities_line("r2")]
+        );
     }
     assert_eq!(launcher.ended_by_runtime(0), Some(ms(2_711)));
     assert_eq!(launcher.ended_by_runtime(1), None);
@@ -1555,7 +1557,7 @@ fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_thr
         launcher.lines(2),
         [
             ping_line("r1"),
-            bind_line("r2"),
+            capabilities_line("r2"),
             down_line("r3", (1200, 540)),
             up_line("r4", (1200, 540)),
         ]
@@ -1576,30 +1578,34 @@ fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_thr
     assert_eq!(launcher.launches(), 6, "no fourth ask");
 
     let end = gesture_on(&source, FRAME, &tap(1200, 540));
+    let expected = InputBridgeTouchFailure::answered(
+        before,
+        refused(Some(InputBridgeFailureWord::UnknownCommand), rejected),
+    );
+    assert_eq!(end.result, Err(expected));
     assert_eq!(
-        end.result,
-        Err(InputBridgeTouchFailure::answered(
-            before,
-            refused(Some(InputBridgeFailureWord::FocusUnavailable), rejected, 0),
-        ))
+        expected.problem,
+        InputBridgeTouchProblem::CapabilitiesRefused
     );
     assert!(end.asked_again.is_empty());
-    assert_eq!(launcher.launches(), 7, "a bind refused is not asked again");
-    assert_eq!(launcher.lines(6), [ping_line("r1"), bind_line("r2")]);
+    assert_eq!(
+        launcher.launches(),
+        7,
+        "capabilities refused are not asked again"
+    );
+    assert_eq!(
+        launcher.lines(6),
+        [ping_line("r1"), capabilities_line("r2")]
+    );
 
-    for (index, (_, word, generation)) in lost.into_iter().enumerate() {
+    for (index, (_, word, problem)) in refusals.into_iter().enumerate() {
         let end = gesture_on(&source, FRAME, &tap(1200, 540));
-        let expected = InputBridgeTouchFailure::answered(
-            InputBridgeStep::Down,
-            refused(Some(word), rejected, generation),
-        );
+        let expected =
+            InputBridgeTouchFailure::answered(InputBridgeStep::Down, refused(Some(word), rejected));
         assert_eq!(end.result, Err(expected), "{word:?}");
         assert_eq!(
             (expected.class, expected.problem),
-            (
-                InputBridgeTouchClass::PressedNothing,
-                InputBridgeTouchProblem::BindingLost
-            ),
+            (InputBridgeTouchClass::PressedNothing, problem),
             "{word:?}"
         );
         assert!(end.asked_again.is_empty(), "{word:?}");
@@ -1608,7 +1614,7 @@ fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_thr
             launcher.lines(7 + index),
             [
                 ping_line("r1"),
-                bind_line("r2"),
+                capabilities_line("r2"),
                 down_line("r3", (1200, 540))
             ],
             "{word:?}: its one down sent once"
@@ -1627,7 +1633,7 @@ fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_thr
     assert!(end.asked_again.is_empty());
     assert_eq!(
         launcher.launches(),
-        12,
+        10,
         "a sleeping phone is not asked again"
     );
     assert!(launcher.each_after_the_last_ended());
@@ -1635,16 +1641,17 @@ fn ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_thr
 
 /// The coordinator's rulings of 12-06, 25 and 30, and Workflow #515 ACIPB-T1A: not asked again: no
 /// hello in time, a child that ended by itself with no hello, a hello that cannot be read, a hello
-/// whose input is not available, REJECTED_L3 at the bind or the down, a bind refused with a word
-/// that closes the connection, a frame of another size, a point outside the frame (no session at
-/// all), a down cancelled, an up past its wait, and a bind past its wait whose child's end could
-/// not be confirmed. A gesture that has used more than its bound (10 s: the hello's, the
-/// handshake's, the bind's and the close's waits) when an ask fails asks no more: two asks whose
-/// hello came at 2.5 s, whose ping was answered 1.9 s later and whose bind was not, use 6.4 s each,
-/// so the second (12.8 s in all) is the last.
+/// whose input is not available, REJECTED_L3 at the session's `capabilities` (Workflow #515
+/// FREE-TOUCH: in the bind's place) or the down, the `capabilities` refused with a word that closes
+/// the connection, a frame of another size, a point outside the frame (no session at all), a down
+/// cancelled, an up past its wait, and `capabilities` past their wait whose child's end could not
+/// be confirmed. A gesture that has used more than its bound (10 s: the hello's, the handshake's,
+/// the `capabilities`' and the close's waits) when an ask fails asks no more: two asks whose hello
+/// came at 2.5 s, whose ping was answered 1.9 s later and whose `capabilities` were not, use 6.4 s
+/// each, so the second (12.8 s in all) is the last.
 #[test]
 fn ib_s1a_7_some_asks_are_never_asked_again_and_none_past_the_gestures_time() {
-    let bound_then = |second: Reply| Script::session(vec![Reply::done(samples::BOUND), second]);
+    let screened_then = |second: Reply| Script::session(vec![Reply::done(samples::SCREEN), second]);
     let launcher = ScriptedLauncher::with(vec![
         Script::starting(Start::Silent),
         Script::starting(Start::End {
@@ -1664,11 +1671,11 @@ fn ib_s1a_7_some_asks_are_never_asked_again_and_none_past_the_gestures_time() {
             &samples::closing("PROTOCOL_VIOLATION"),
             3,
         )]),
-        bound_then(Reply::done(samples::DOWN_REJECTED_L3)),
-        Script::session(vec![Reply::done(samples::BOUND)]),
-        bound_then(Reply::done(samples::MOVE_FOCUS_CHANGED)),
+        screened_then(Reply::done(samples::DOWN_REJECTED_L3)),
+        Script::session(vec![Reply::done(samples::SCREEN)]),
+        screened_then(Reply::done(samples::MOVE_LAYOUT_CHANGED)),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
             Reply::Silent,
         ]),
@@ -1682,13 +1689,13 @@ fn ib_s1a_7_some_asks_are_never_asked_again_and_none_past_the_gestures_time() {
     .into_iter()
     .enumerate()
     {
-        let end = inputbridge_gesture(&phone, PACKAGE, None, frame, &tap(540, 1000));
+        let end = inputbridge_gesture(&phone, frame, &tap(540, 1000));
         assert!(end.result.is_err(), "case {index}");
         assert!(end.asked_again.is_empty(), "case {index}");
         launches += 1;
         assert_eq!(launcher.launches(), launches, "case {index}");
     }
-    // The last: a bind past its wait whose child could not be ended.
+    // The last: `capabilities` past their wait whose child could not be ended.
     let state = launcher.state(10);
     assert_eq!(lock(&state).end_failed_at, Some(ms(2_711)));
 
@@ -1816,39 +1823,37 @@ fn ib_s1a_8_each_wait_is_bounded_and_the_close_changes_no_result() {
     assert_eq!(launcher.launches(), 4);
 }
 
-/// The coordinator's rulings of 12-06, 5 and 27, and Workflow #515 ACIPB-T1A: a bind answers its
-/// binding's generation (positive), the bound screen's size, its rotation, 0 to 3, the bound uid
-/// and whether the package bound is the one asked for; another rotation, or none, and a generation
-/// 0 are unreadable; a bound screen of another size than the frame's sends no down (`FrameStale`,
+/// The coordinator's rulings of 12-06, 5 and 27, and Workflow #515 FREE-TOUCH (the session's
+/// `capabilities` in the bind's place): the `capabilities` answer the screen's size, its rotation,
+/// 0 to 3, and the most contacts, nothing of a package or a user; another rotation, or none, and a
+/// width 0 are unreadable; a screen of another size than the frame's sends no down (`FrameStale`,
 /// the session closed, not ended); a point outside the frame starts no session, the last pixel
 /// inside it does.
 #[test]
-fn ib_s1a_9_the_bound_screen_is_the_frames_and_every_point_lies_in_it() {
+fn ib_s1a_9_the_sessions_screen_is_the_frames_and_every_point_lies_in_it() {
     let id = InputBridgeRequestId::numbered(2);
-    let bound = answer(samples::BOUND, "r2");
-    let sampled = InputBridgeBound {
-        binding_generation: 1,
+    let screen = answer(samples::SCREEN, "r2");
+    let sampled = InputBridgeCapabilities {
         width: 2400,
         height: 1080,
         rotation: 1,
-        bound_uid: 10_288,
-        package_matches: true,
+        max_pointers: 10,
     };
     assert_eq!(
-        read_inputbridge_bind_answer(bound.as_bytes(), &id, PACKAGE),
+        read_inputbridge_capabilities_answer(screen.as_bytes(), &id),
         Ok(InputBridgeAnswer::Done(sampled))
     );
     for (rotation, read) in [
         (
             "\"rotation\":0",
-            Ok(InputBridgeAnswer::Done(InputBridgeBound {
+            Ok(InputBridgeAnswer::Done(InputBridgeCapabilities {
                 rotation: 0,
                 ..sampled
             })),
         ),
         (
             "\"rotation\":3",
-            Ok(InputBridgeAnswer::Done(InputBridgeBound {
+            Ok(InputBridgeAnswer::Done(InputBridgeCapabilities {
                 rotation: 3,
                 ..sampled
             })),
@@ -1866,35 +1871,23 @@ fn ib_s1a_9_the_bound_screen_is_the_frames_and_every_point_lies_in_it() {
             Err(InputBridgeUnreadable::MemberMissing { member: "rotation" }),
         ),
     ] {
-        let line = bound.replace("\"rotation\":1", rotation);
+        let line = screen.replace("\"rotation\":1", rotation);
         assert_eq!(
-            read_inputbridge_bind_answer(line.as_bytes(), &id, PACKAGE),
+            read_inputbridge_capabilities_answer(line.as_bytes(), &id),
             read,
             "{rotation}"
         );
     }
     assert_eq!(
-        read_inputbridge_bind_answer(
-            bound
-                .replace("\"binding_generation\":1", "\"binding_generation\":0")
-                .as_bytes(),
-            &id,
-            PACKAGE
+        read_inputbridge_capabilities_answer(
+            screen.replace("\"width\":2400", "\"width\":0").as_bytes(),
+            &id
         ),
-        Err(InputBridgeUnreadable::MemberInvalid {
-            member: "binding_generation"
-        })
-    );
-    assert_eq!(
-        read_inputbridge_bind_answer(bound.as_bytes(), &id, "neutral.other"),
-        Ok(InputBridgeAnswer::Done(InputBridgeBound {
-            package_matches: false,
-            ..sampled
-        }))
+        Err(InputBridgeUnreadable::MemberInvalid { member: "width" })
     );
 
     let launcher = ScriptedLauncher::with(vec![
-        Script::session(vec![Reply::done(samples::BOUND)]),
+        Script::session(vec![Reply::done(samples::SCREEN)]),
         gesture_session(0),
     ]);
     let source = source(&launcher);
@@ -1908,7 +1901,10 @@ fn ib_s1a_9_the_bound_screen_is_the_frames_and_every_point_lies_in_it() {
         ))
     );
     assert_eq!(end.closing, None);
-    assert_eq!(launcher.lines(0), [ping_line("r1"), bind_line("r2")]);
+    assert_eq!(
+        launcher.lines(0),
+        [ping_line("r1"), capabilities_line("r2")]
+    );
     assert_eq!(launcher.ended_by_runtime(0), None);
 
     for gesture in [
@@ -1940,13 +1936,13 @@ fn ib_s1a_9_the_bound_screen_is_the_frames_and_every_point_lies_in_it() {
 }
 
 /// The coordinator's rulings of 12-06, 10 and 23, and Workflow #515 ACIPB-T1A: a failing answer is
-/// read by its `code`, its disposition, its connection and its binding generation alone: each
-/// sample's words; a cancellation is its disposition's (CANCELLED_CLEANED), whatever its `code`
-/// and whatever its text says (a prefix L1_CANCELLED in it changes nothing); each of the fifteen
-/// words read as itself, any other `code` (an old word among them) as none; an answer without a
-/// `code` or with one that is no text, of another `id` or none, of another disposition or
-/// connection word, without a binding generation, or whose `ok` disagrees with its disposition, is
-/// unreadable.
+/// read by its `code`, its disposition and its connection alone (Workflow #515 FREE-TOUCH: its
+/// thirteen members carry no binding's generation): each sample's words; a cancellation is its
+/// disposition's (CANCELLED_CLEANED), whatever its `code` and whatever its text says (a prefix
+/// L1_CANCELLED in it changes nothing); each of the module's seventeen words read as itself, any
+/// other `code` as none (an old word among them, the three a binding gave too); an answer without
+/// a `code` or with one that is no text, of another `id` or none, of another disposition or
+/// connection word, or whose `ok` disagrees with its disposition, is unreadable.
 #[test]
 fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connection() {
     let id = InputBridgeRequestId::numbered(3);
@@ -1960,35 +1956,33 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
     for (sample, words) in [
         (
             samples::DOWN_REJECTED_L3.to_owned(),
-            refused(Some(InputBridgeFailureWord::RejectedL3), rejected, 1),
+            refused(Some(InputBridgeFailureWord::RejectedL3), rejected),
         ),
         (
             samples::move_rejected_l3(),
-            refused(Some(InputBridgeFailureWord::RejectedL3), cleaned, 1),
+            refused(Some(InputBridgeFailureWord::RejectedL3), cleaned),
         ),
         (
-            samples::DOWN_FOCUS_CHANGED.to_owned(),
-            refused(Some(InputBridgeFailureWord::FocusChanged), rejected, 0),
+            samples::DOWN_LAYOUT_CHANGED.to_owned(),
+            refused(
+                Some(InputBridgeFailureWord::LayoutOrDeviceChanged),
+                rejected,
+            ),
         ),
         (
-            samples::MOVE_FOCUS_CHANGED.to_owned(),
-            refused(Some(InputBridgeFailureWord::FocusChanged), cleaned, 0),
+            samples::MOVE_LAYOUT_CHANGED.to_owned(),
+            refused(Some(InputBridgeFailureWord::LayoutOrDeviceChanged), cleaned),
         ),
         (
             samples::LOCAL_PRIOR_GESTURE_ABORTED.to_owned(),
             refused(
                 Some(InputBridgeFailureWord::LocalPriorGestureAborted),
                 rejected,
-                0,
             ),
         ),
         (
-            samples::STALE_BINDING.to_owned(),
-            refused(
-                Some(InputBridgeFailureWord::StaleBindingGeneration),
-                rejected,
-                1,
-            ),
+            samples::UNKNOWN_COMMAND.to_owned(),
+            refused(Some(InputBridgeFailureWord::UnknownCommand), rejected),
         ),
         (
             samples::closing("TRANSPORT_UNKNOWN_OUTCOME"),
@@ -2007,25 +2001,22 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
         }))
     );
     assert_eq!(
-        read_inputbridge_bind_answer(
-            under(samples::BIND_FOCUS_UNAVAILABLE).as_bytes(),
-            &id,
-            PACKAGE
-        ),
+        read_inputbridge_capabilities_answer(under(samples::UNKNOWN_COMMAND).as_bytes(), &id),
         Ok(InputBridgeAnswer::Failed(refused(
-            Some(InputBridgeFailureWord::FocusUnavailable),
-            rejected,
-            0
+            Some(InputBridgeFailureWord::UnknownCommand),
+            rejected
         )))
     );
 
-    let cancelled =
-        samples::MOVE_FOCUS_CHANGED.replace("\"code\":\"FOCUS_CHANGED\"", "\"code\":\"CANCELLED\"");
-    let prefixed = cancelled.replace(
-        "\"error\":\"FOCUS_CHANGED\"",
-        "\"error\":\"L1_CANCELLED: FOCUS_CHANGED\"",
+    let cancelled = samples::MOVE_LAYOUT_CHANGED.replace(
+        "\"code\":\"LAYOUT_OR_DEVICE_CHANGED\"",
+        "\"code\":\"CANCELLED\"",
     );
-    let cancelled_words = refused(Some(InputBridgeFailureWord::Cancelled), cleaned, 0);
+    let prefixed = cancelled.replace(
+        "\"error\":\"LAYOUT_OR_DEVICE_CHANGED\"",
+        "\"error\":\"L1_CANCELLED: LAYOUT_OR_DEVICE_CHANGED\"",
+    );
+    let cancelled_words = refused(Some(InputBridgeFailureWord::Cancelled), cleaned);
     assert_eq!(read(&under(&cancelled)), failed(cancelled_words));
     assert_eq!(read(&under(&prefixed)), failed(cancelled_words));
     assert_eq!(
@@ -2033,11 +2024,7 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
             "\"CANCELLED_CLEANED\"",
             "\"REJECTED_NOT_EXECUTED\""
         ))),
-        failed(refused(
-            Some(InputBridgeFailureWord::Cancelled),
-            rejected,
-            0
-        ))
+        failed(refused(Some(InputBridgeFailureWord::Cancelled), rejected))
     );
 
     let with_code = |code: &str| {
@@ -2049,7 +2036,7 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
     for word in InputBridgeFailureWord::ALL {
         assert_eq!(
             read(&with_code(word.spelling())),
-            failed(refused(Some(word), rejected, 1)),
+            failed(refused(Some(word), rejected)),
             "{word:?}"
         );
         assert_eq!(InputBridgeFailureWord::of(word.spelling()), Some(word));
@@ -2058,18 +2045,20 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
         InputBridgeFailureWord::ALL.map(InputBridgeFailureWord::spelling),
         [
             "BUSY",
-            "FOCUS_UNAVAILABLE",
-            "FOCUS_CHANGED",
-            "LAYOUT_OR_DEVICE_CHANGED",
-            "STALE_BINDING_GENERATION",
+            "BUSY_USE_RO_SOCKET",
+            "UNKNOWN_COMMAND",
             "REJECTED_L3",
+            "LAYOUT_OR_DEVICE_CHANGED",
+            "DISPLAY_NOT_INTERACTIVE",
             "CANCELLED",
+            "POLICY_GENERATION_CHANGED",
             "LOCAL_PRIOR_GESTURE_ABORTED",
             "DUPLICATE_REQUEST_ID",
             "PROTOCOL_VIOLATION",
+            "READONLY_ENDPOINT_FORBIDS_MUTATION",
             "REQUEST_LIMIT_EXCEEDED",
-            "CLEANUP_FAILED",
             "DISPATCH_FAILED",
+            "CLEANUP_FAILED",
             "SESSION_RETIRED",
             "TRANSPORT_UNKNOWN_OUTCOME",
         ]
@@ -2078,12 +2067,15 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
         "NEUTRAL_UNKNOWN_CODE",
         "rejected_l3",
         "REQUEST_FAILED",
+        "FOCUS_UNAVAILABLE",
+        "FOCUS_CHANGED",
+        "STALE_BINDING_GENERATION",
         "OK",
         "",
     ] {
         assert_eq!(
             read(&with_code(code)),
-            failed(refused(None, rejected, 1)),
+            failed(refused(None, rejected)),
             "{code}"
         );
     }
@@ -2116,12 +2108,6 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
             },
         ),
         (
-            under(&sample.replace("\"binding_generation\":1,", "")),
-            InputBridgeUnreadable::MemberMissing {
-                member: "binding_generation",
-            },
-        ),
-        (
             under(&sample.replace("\"ok\":false", "\"ok\":true")),
             InputBridgeUnreadable::MemberInvalid { member: "ok" },
         ),
@@ -2130,7 +2116,7 @@ fn ib_s1a_10_a_failing_answer_is_read_by_its_code_its_disposition_and_its_connec
             InputBridgeUnreadable::MemberInvalid { member: "ok" },
         ),
         (
-            under(&samples::DOWN_DONE.replace("\"code\":\"OK\"", "\"code\":\"FOCUS_CHANGED\"")),
+            under(&samples::DOWN_DONE.replace("\"code\":\"OK\"", "\"code\":\"CANCELLED\"")),
             InputBridgeUnreadable::WordUnknown { member: "code" },
         ),
     ] {
@@ -2159,30 +2145,29 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
         "NEUTRAL-STDERR-437-S1A",
         "Try again",
         "neutral_touch",
+        "Unknown command",
+        "Display layout changed",
     ];
-    let unknown_word = samples::BIND_FOCUS_UNAVAILABLE
+    let unknown_word = samples::UNKNOWN_COMMAND
         .replace(
-            "\"code\":\"FOCUS_UNAVAILABLE\"",
+            "\"code\":\"UNKNOWN_COMMAND\"",
             "\"code\":\"NEUTRAL_UNKNOWN_CODE\"",
         )
-        .replace(
-            "Target package does not own the focused window",
-            "NEUTRAL-ERROR-TEXT",
-        );
+        .replace("Unknown command", "NEUTRAL-ERROR-TEXT");
     let launcher = ScriptedLauncher::with(vec![
         Script::session(vec![Reply::End {
             after: ms(30),
             exit: 1,
         }]),
-        Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]),
+        Script::session(vec![Reply::done(samples::UNKNOWN_COMMAND)]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_REJECTED_L3),
         ]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
-            Reply::done(samples::MOVE_FOCUS_CHANGED),
+            Reply::done(samples::MOVE_LAYOUT_CHANGED),
         ]),
         Script::session(vec![Reply::done(&unknown_word)]),
         Script {
@@ -2206,10 +2191,10 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
         to: (800, 540),
         duration_ms: 80,
     };
-    // A session ended in the bind's place, then a bind refused (one ask again: Workflow #515
-    // ACIPB-T1A's fix asks again only the session's transport), a down refused, a move cancelled,
-    // a bind answered with a word not known, a child that ended with its standard error, and a
-    // busy handshake.
+    // A session ended in the `capabilities`' place (Workflow #515 FREE-TOUCH; the bind's before),
+    // then the `capabilities` refused (one ask again: Workflow #515 ACIPB-T1A's fix asks again
+    // only the session's transport), a down refused, a move cancelled, the `capabilities` answered
+    // with a word not known, a child that ended with its standard error, and a busy handshake.
     let mut seen = Vec::new();
     for gesture in [
         tap(1200, 540),
@@ -2226,13 +2211,12 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
     seen.push(format!("{:?}", inputbridge_self_check(&source)));
     let id = InputBridgeRequestId::numbered(1);
     for sample in [
-        samples::BIND_FOCUS_UNAVAILABLE.to_owned(),
-        samples::DOWN_FOCUS_CHANGED.to_owned(),
-        samples::MOVE_FOCUS_CHANGED.to_owned(),
+        samples::UNKNOWN_COMMAND.to_owned(),
+        samples::DOWN_LAYOUT_CHANGED.to_owned(),
+        samples::MOVE_LAYOUT_CHANGED.to_owned(),
         samples::LOCAL_PRIOR_GESTURE_ABORTED.to_owned(),
         samples::DOWN_REJECTED_L3.to_owned(),
-        samples::STALE_BINDING.to_owned(),
-        samples::BOUND.to_owned(),
+        samples::SCREEN.to_owned(),
         unknown_word,
     ] {
         let line = answer(&sample, "r1");
@@ -2242,7 +2226,7 @@ fn ib_s1a_11_no_text_of_the_device_reaches_any_results_debug() {
         ));
         seen.push(format!(
             "{:?}",
-            read_inputbridge_bind_answer(line.as_bytes(), &id, PACKAGE)
+            read_inputbridge_capabilities_answer(line.as_bytes(), &id)
         ));
     }
     for text in texts {

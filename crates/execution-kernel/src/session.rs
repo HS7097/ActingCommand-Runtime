@@ -350,8 +350,6 @@ enum SessionCommand {
     Input {
         action: PreparedInputAction,
         frame: Option<InputFrameReference>,
-        /// Workflow #515 NAMED-TAP: the package of the window a plain tap is for, when it names one.
-        named: Option<String>,
         check: Option<Arc<dyn InputOperationCheck>>,
         step: Arc<FencedWrite>,
         response: SyncSender<ExecutionKernelResult<ExecutionInputOutcome>>,
@@ -609,16 +607,13 @@ impl ExecutionSession {
         action: PreparedInputAction,
         step: Arc<FencedWrite>,
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
-        self.input_prepared_in_frame(action, None, None, None, step)
+        self.input_prepared_in_frame(action, None, None, step)
     }
 
-    /// Workflow #515 NAMED-TAP: `named` is the package of the window a plain tap is for, handed to
-    /// the input backend just before this one input (`InputBackend::name_application`).
     pub(crate) fn input_prepared_in_frame(
         &self,
         action: PreparedInputAction,
         frame: Option<InputFrameReference>,
-        named: Option<String>,
         check: Option<Arc<dyn InputOperationCheck>>,
         step: Arc<FencedWrite>,
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
@@ -635,7 +630,6 @@ impl ExecutionSession {
             .send(SessionCommand::Input {
                 action,
                 frame,
-                named,
                 check,
                 step,
                 response,
@@ -1172,7 +1166,6 @@ fn run_session(
             SessionCommand::Input {
                 action,
                 frame,
-                named,
                 check,
                 step,
                 response,
@@ -1184,7 +1177,6 @@ fn run_session(
                     action,
                     frame,
                     frame.and_then(|reference| input_frames.committed(reference)),
-                    named.as_deref(),
                     check,
                     &step,
                 );
@@ -1881,7 +1873,6 @@ fn execute_input(
     action: PreparedInputAction,
     frame: Option<InputFrameReference>,
     committed_frame: Option<&InputFrameContext>,
-    named: Option<&str>,
     check: Option<Arc<dyn InputOperationCheck>>,
     witness: &FencedWrite,
 ) -> ExecutionKernelResult<ExecutionInputOutcome> {
@@ -1959,9 +1950,6 @@ fn execute_input(
                 .and_then(|reference| committed_frame.filter(|value| value.reference == reference))
                 .map(|committed| committed.shape()),
         );
-        // Workflow #515 NAMED-TAP: the package this input names, or none; a backend that binds the
-        // window it presses on (ACIPB) binds it for this input alone, every other ignores it.
-        backend.name_application(named);
         let recovery = backend.take_adb_recovery();
         let started = Instant::now();
         let executed = execute_action(backend, witness, &action, context.as_ref());
