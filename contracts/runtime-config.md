@@ -1556,8 +1556,10 @@ before. An instance idle after another action whose action becomes `return_home`
 (the switch); a start that cannot read what the action left restores nothing closed for it. It
 takes effect where the idle check acts at all, on an instance whose emulator the Runtime reads
 running; an instance with no emulator reading (a handset) takes no idle step under it, as under
-`close_app` and `auto`. A member of a device group of several is refused it as every value but
-`none` (`section_check`, [device-group.md](device-group.md)).
+`close_app` and `auto`, with one difference: on such an instance with no startup package
+configured, those two first give one `instance_idle_action_unsupported` (`member`
+`startup_package`), `return_home` none. A member of a device group of several is refused it as
+every value but `none` (`section_check`, [device-group.md](device-group.md)).
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
@@ -3177,7 +3179,7 @@ changes nothing ([lab-two-entries.md](lab-two-entries.md) §2.3 step 5).
 | `instance.<instance id>.scheduling.blackout` | daily | yes | the instance's own quiet times |
 | `instance.<instance id>.start_emulator` | daily | yes (Workflow #429 R-3, since 0.12.39; a discovery-bound instance only) | whether the Runtime starts and watches the instance's emulator automatically (the daemon start, the emulator watch's restart, IDLE-1's wake); `daily`, not `advanced`, which holds its eight |
 | `instance.<instance id>.idle.action` | daily | yes | what an idle instance does |
-| `instance.<instance id>.idle.return_home_min_gap_ms` | daily | yes (Workflow #526 A1, since `actingd-config` 57; a tier is no wire shape) | how long an instance has no task before it rests at home (`auto`'s rest, `return_home`'s only step); the section's key stays `hidden` |
+| `instance.<instance id>.idle.return_home_min_gap_ms` | daily | yes (Workflow #526 A1) | how long an instance has no task before it rests at home (`auto`'s rest, `return_home`'s only step); the section's key stays `hidden` |
 | `emulator_host.next_start` | daily | yes (FGBG-1) | the desktop the emulator host program's next start belongs on, `foreground` or `background`; it moves nothing at once ("The `emulator_host` section") |
 | `mumu_root` | advanced | no | the MuMu root; the file changes it |
 | `frame_retention_evidence_max_age_days` | advanced | yes | the age of unconfirmed evidence frames |

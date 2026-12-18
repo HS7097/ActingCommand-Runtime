@@ -390,7 +390,7 @@ fn x_woken_row_of(action: &str, at: u64) -> BTreeMap<String, FactScalar> {
 /// Review N-1: the instance rows of every `host.idle_state` the host's own start recorded (#405
 /// N-2: under its start anchor), in order (the start's restore first). Read from the ledger, so a
 /// check of the lease sweep that took a wake before the test's own check changes nothing here.
-fn kept_history(host: &RuntimeHost) -> Vec<Vec<BTreeMap<String, FactScalar>>> {
+pub(super) fn kept_history(host: &RuntimeHost) -> Vec<Vec<BTreeMap<String, FactScalar>>> {
     let (anchor, _) = kept_record(host).expect("the host keeps its state");
     let writer = FactScalar::Integer(anchor);
     all_events(host)

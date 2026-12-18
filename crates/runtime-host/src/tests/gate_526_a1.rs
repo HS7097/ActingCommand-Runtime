@@ -21,24 +21,34 @@
 //!   `instance_idle_action_unsupported` (`return_home`, `maintenance`) across two stretches.
 //! - (g) The console's `ui` connection sets an instance's `idle.return_home_min_gap_ms`, now
 //!   `daily`; the section's key stays hidden and is refused there.
+//! - A restart into `return_home` of an instance its first start kept closed under `stop_emulator`:
+//!   its kept row is restored, the restart's first check wakes it at once for the switch
+//!   (`idle_wake_cause` `action_changed`), not at its planned wake, and the wake's configured start
+//!   starts its emulator.
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run.
 
+use super::emulator_controller::stopped_state;
 use super::gate_369_s6c::{GATE_WAIT, claims_after, connectivity, head};
 use super::gate_373_nav3a::{AWAY, LEAD, MENU, RETURN_HOME, screens};
 use super::gate_503_memr::{
     A, B, CONFIRM_MS, GIB, NOW, commit_at, idle_plan, plans, relief_count, relief_host,
     relief_records, relieve,
 };
-use super::gate_idle1p::{NOW_UNIX_MS, X_ALIAS, kept_rows, stops, x_state};
+use super::gate_idle1p::{
+    NOW_UNIX_MS, WAKE_UNIX_MS, X_ALIAS, emulator_starts, kept_history, kept_rows, no_plan, stops,
+    x_plan_at, x_row, x_state,
+};
 use super::gate_idle2_auto_host::{admitted, idle_outcomes, packs, rest_record, x_identity};
+use super::instance_workers::{all_events, phases};
 use super::*;
-use crate::codes::{HostCode, IdleCode, IdleLocation};
+use crate::codes::{HostCode, IdleCode, IdleLocation, IdleWakeCause};
 use crate::host::ui_gate::ui_may_set;
 use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView};
 use actingcommand_contract::{
     ConfigSettingChange, FactScalar, InstanceStuckRecovery, RuntimeChannel, RuntimeConfigManifest,
+    RuntimeLifecyclePhase,
 };
 use actingcommand_host_metrics::NetworkConnectivity;
 use actingcommand_runtime_config::idle::RETURN_HOME_MIN_GAP_MS;
@@ -580,4 +590,124 @@ fn a1_h5_the_console_sets_each_instance_s_rest_threshold() {
     );
     drop(ui);
     host.close().expect("close the host");
+}
+
+/// How the configured emulator start a wake queued ends (one report line each).
+const START_ENDS: [HostCode; 4] = [
+    HostCode::EmulatorAutostartStarted,
+    HostCode::EmulatorAutostartPreparationFailed,
+    HostCode::EmulatorAutostartFailed,
+    HostCode::EmulatorAutostartSkipped,
+];
+
+/// X's `instance_idle_action` records after `after`, in order: each one's `operation`,
+/// `idle_action` and `idle_wake_cause` (when it has one).
+fn idle_wakes(host: &RuntimeHost, x: InstanceId, after: u64) -> Vec<String> {
+    let events = all_events(host);
+    phases(&events)
+        .into_iter()
+        .filter(|(event, _)| event.sequence() > after && event.links().instance_id() == Some(&x))
+        .filter_map(|(_, phase)| match phase {
+            RuntimeLifecyclePhase::DeviceStateObserved { outcome }
+                if outcome.is(IdleCode::Taken) =>
+            {
+                let text = |key: &str| {
+                    outcome
+                        .value(key)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                Some(
+                    [
+                        text("operation"),
+                        text("idle_action"),
+                        text("idle_wake_cause"),
+                    ]
+                    .join(" ")
+                    .trim_end()
+                    .to_owned(),
+                )
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// The review's first note: X kept closed by its first start under `stop_emulator` (a gap of 4 h),
+// then a restart into `return_home` well before X's planned wake, X's emulator stopped as the
+// action left it. The restart restores X's kept row; its first check (the lease sweep's may be the
+// one that takes it), before any plan, wakes X at once for the switch (`instance_idle_action`
+// `queue_idle_wake`, `stop_emulator`, `idle_wake_cause` `action_changed`), not at the planned wake;
+// and the wake's configured start reads X's emulator stopped and starts it.
+#[test]
+fn a1_h6_a_restart_into_return_home_wakes_an_instance_kept_closed_at_once() {
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
+    let x = instance_id();
+    // The first start: a gap of 4 h stops X's emulator (an unscripted Stop is confirmed).
+    let state = x_state();
+    let first = start_x(&root, &clock, x, &state, "stop_emulator", None);
+    first
+        .check_idle_instances_for_test(&x_plan_at(NOW_UNIX_MS))
+        .expect("the idle check");
+    assert_eq!(first.await_idle_action_ends_for_test(1, GATE_WAIT), Some(1));
+    assert_eq!(stops(&state), 1, "stop_emulator stopped X's emulator");
+    assert_eq!(
+        kept_rows(&first),
+        Some(vec![x_row(Some(WAKE_UNIX_MS))]),
+        "X is kept closed with its wake"
+    );
+    let closed = head(&first);
+    first.close().expect("close the first host");
+
+    // The restart into `return_home`, well before the wake. X's emulator is stopped (no port, an
+    // open on its pending endpoint refused); the wake's configured start reads it so.
+    let restarted_at = NOW_UNIX_MS + 30 * MINUTE_MS;
+    clock.set_unix_ms(restarted_at);
+    let state = x_state();
+    state.emulator.rebind(None);
+    state.refuse_pending_opens.store(true, Ordering::Release);
+    state.emulator.script_read(stopped_state());
+    let host = start_x(&root, &clock, x, &state, "return_home", None);
+    assert_eq!(
+        kept_history(&host)[0],
+        vec![x_row(Some(WAKE_UNIX_MS))],
+        "the restart restores X's kept row"
+    );
+
+    host.check_idle_instances_for_test(&no_plan())
+        .expect("the restart's first check");
+    assert_eq!(
+        idle_wakes(&host, x, closed),
+        [format!(
+            "{} stop_emulator {}",
+            IdleLocation::Wake.as_str(),
+            IdleWakeCause::ActionChanged.as_str()
+        )],
+        "one wake at the restart's first check, for the switch, not at the planned wake"
+    );
+    let lines = host
+        .emulator_autostart_reports()
+        .await_lines_for_test(
+            |lines| {
+                lines
+                    .iter()
+                    .any(|line| START_ENDS.iter().any(|code| line.is(*code)))
+            },
+            GATE_WAIT,
+        )
+        .expect("the wake's configured start ended");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.is(HostCode::EmulatorAutostartStarted)),
+        "the wake's configured start started X's emulator: {lines:?}"
+    );
+    assert_eq!(emulator_starts(&state), 1, "one Start");
+    assert!(
+        host.fatal_error().expect("runtime health").is_none(),
+        "the Runtime goes on"
+    );
+    host.close().expect("close the restarted host");
 }

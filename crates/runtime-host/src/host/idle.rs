@@ -2195,15 +2195,16 @@ impl HostShared {
     /// effect, `idle_settings`); fix round 1, the idle plan may stop its emulator
     /// (`IdleView::may_stop_emulator` of its configured action on the view's own members,
     /// `wakeable_view`: `stop_emulator`, or `auto` allowing that tier, with a startup package and
-    /// its `start_emulator` on in effect; never `none` or `close_app`); no fence lies on it; and
-    /// (the coordinator's fifth condition) the planner holds it in a phase relief's hand-off takes
-    /// as it is (`IdlePlanner::takes_relief_hand_off`: active or rested, or woken after
-    /// `stop_emulator`). The planner's lock is taken here as the rung's owed startup run takes it
-    /// under the same guard (`keep_startup_package`). While the ladder holds the key the planner's
-    /// phase of the instance can only go from failed or rested to active (an idle check that finds
-    /// it in use; relief, an idle action and a wake's claim need the key or a free instance); what
-    /// can change between the look before the Stop and the hand-off is the configuration (a
-    /// person's instruction) and a fence, which the hand-off's own look sees.
+    /// its `start_emulator` on in effect; never `none` or `close_app`, nor (Workflow #526 A1)
+    /// `return_home`); no fence lies on it; and (the coordinator's fifth condition) the planner
+    /// holds it in a phase relief's hand-off takes as it is (`IdlePlanner::takes_relief_hand_off`:
+    /// active or rested, or woken after `stop_emulator`). The planner's lock is taken here as the
+    /// rung's owed startup run takes it under the same guard (`keep_startup_package`). While the
+    /// ladder holds the key the planner's phase of the instance can only go from failed or rested
+    /// to active (an idle check that finds it in use; relief, an idle action and a wake's claim
+    /// need the key or a free instance); what can change between the look before the Stop and the
+    /// hand-off is the configuration (a person's instruction) and a fence, which the hand-off's
+    /// own look sees.
     fn rung_wake_config(
         &self,
         instance_id: InstanceId,
