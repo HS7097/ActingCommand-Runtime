@@ -6,8 +6,9 @@
 //!
 //! - **The rows.** [`run_fact`] is a pure function of a record: at most one row, naming the run and
 //!   the instance its links name, a kind, a key and a code.
-//!   - `policy.dispatch_intent` linked to a run and an instance: `dispatch`, the key its policy
-//!     task id;
+//!   - `policy.dispatch_intent` linked to a run: `dispatch`, the key its policy task id; its
+//!     instance when it links one, none otherwise (Workflow #468 S2c: a policy task's runs are
+//!     found by the run link alone, so a reader never narrows by a dispatch row's instance);
 //!   - a run's main admission (the semantic `package_admitted`, `task.requested`): `admitted`, the
 //!     key its `package_label`;
 //!   - a run's terminal (the semantic `terminal_committed`, `task.completed`, `task.failed` or
@@ -15,7 +16,7 @@
 //!     run status's `failure_code`), none for a run that succeeded.
 //!
 //!   A task record gives its row only as a run listing lists it: a semantic fact that links an
-//!   instance and its run's whole identity (request, correlation, task, run). A record of no
+//!   instance and its run's whole identity (request, correlation, task, run). A task record of no
 //!   instance (a Lab debug run's), a task record that is no semantic fact and a dispatch intent
 //!   without a run link give none, and neither do the entry layers (the preflight, the way home,
 //!   the interrupts).
@@ -98,8 +99,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// The tables and their indexes, as `schema.sql` declares them for a new root; the writer open of
-/// an older root creates them (`IF NOT EXISTS`).
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS ledger_run_facts (sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL, instance_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('dispatch', 'admitted', 'completed', 'failed', 'cancelled')), key TEXT, code TEXT, timestamp_unix_ms INTEGER NOT NULL) STRICT; CREATE INDEX IF NOT EXISTS ledger_run_facts_run ON ledger_run_facts(run_id, sequence); CREATE INDEX IF NOT EXISTS ledger_run_facts_instance ON ledger_run_facts(instance_id, sequence); CREATE INDEX IF NOT EXISTS ledger_run_facts_key ON ledger_run_facts(kind, key, sequence); CREATE TABLE IF NOT EXISTS ledger_run_facts_extent (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), from_sequence INTEGER NOT NULL, through_sequence INTEGER NOT NULL) STRICT;";
+/// an older root creates them (`IF NOT EXISTS`). Only a `dispatch` row may be of no instance
+/// (Workflow #468 S2c).
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS ledger_run_facts (sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL, instance_id TEXT, kind TEXT NOT NULL CHECK (kind IN ('dispatch', 'admitted', 'completed', 'failed', 'cancelled')), key TEXT, code TEXT, timestamp_unix_ms INTEGER NOT NULL, CHECK (kind = 'dispatch' OR instance_id IS NOT NULL)) STRICT; CREATE INDEX IF NOT EXISTS ledger_run_facts_run ON ledger_run_facts(run_id, sequence); CREATE INDEX IF NOT EXISTS ledger_run_facts_instance ON ledger_run_facts(instance_id, sequence); CREATE INDEX IF NOT EXISTS ledger_run_facts_key ON ledger_run_facts(kind, key, sequence); CREATE TABLE IF NOT EXISTS ledger_run_facts_extent (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), from_sequence INTEGER NOT NULL, through_sequence INTEGER NOT NULL) STRICT;";
 
 // Kinds.
 const DISPATCH: &str = "dispatch";
@@ -195,9 +197,10 @@ pub(super) const CHECK_STATEMENTS: [&str; 1] = [SELECT_FACTS];
 /// One row of `ledger_run_facts` without its sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RunFactRow {
-    /// The canonical texts of the run and the instance the record links.
+    /// The canonical texts of the run and the instance the record links; none for a dispatch
+    /// intent that links no instance (Workflow #468 S2c), never for another kind.
     pub(super) run_id: String,
-    pub(super) instance_id: String,
+    pub(super) instance_id: Option<String>,
     /// `dispatch`, `admitted`, `completed`, `failed` or `cancelled`.
     pub(super) kind: &'static str,
     /// A dispatch intent's policy task id, an admission's `package_label`; none for a terminal.
@@ -246,12 +249,18 @@ pub(super) fn run_fact<E: LedgerEventRead>(event: &E) -> GlobalLedgerResult<Opti
         }
         _ => return Ok(None),
     };
-    let (Some(run), Some(instance)) = (links.run_id(), links.instance_id()) else {
+    let Some(run) = links.run_id() else {
         return Ok(None);
     };
+    // Workflow #468 S2c: a dispatch intent needs only its run link, as a policy task's runs are
+    // found by it alone; an admission and a terminal need their instance too.
+    let instance = links.instance_id();
+    if instance.is_none() && kind != DISPATCH {
+        return Ok(None);
+    }
     Ok(Some(RunFactRow {
         run_id: views::key(run)?,
-        instance_id: views::key(instance)?,
+        instance_id: instance.map(views::key).transpose()?,
         kind,
         key,
         code,
@@ -274,7 +283,7 @@ fn fact_values(sequence: u64, fact: &RunFactRow) -> SqlRow {
     vec![
         integer(sequence),
         SqlValue::Text(fact.run_id.clone()),
-        SqlValue::Text(fact.instance_id.clone()),
+        optional_text(fact.instance_id.as_deref()),
         SqlValue::Text(fact.kind.to_owned()),
         optional_text(fact.key.as_deref()),
         optional_text(fact.code.as_ref().map(CodeStr::as_str)),

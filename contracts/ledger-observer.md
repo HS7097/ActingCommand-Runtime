@@ -1134,14 +1134,16 @@ record (114-B is the first writer, 114-C the start, 114-D the read `ScheduleHist
   `not_run_stream/<alias>` for every record. A key whose latest record names it gone has no
   current row. `control` and `summary` have no key. No start reads them before 114-C.
 
-### 11.9 The run index `ledger_run_facts` (Workflow #468 S1, S2a, S2b)
+### 11.9 The run index `ledger_run_facts` (Workflow #468 S1, S2a, S2b, S2c)
 
 A derived table of at most one row per record, written in the record's batch transaction under a
 savepoint of its own: a run's `policy.dispatch_intent` (`dispatch`, key the policy task id), its
 main admission (`admitted`, key the `package_label`) and its terminal (`completed`, `failed` or
 `cancelled`, `code` its outcome's code), each with its run and instance, for the records a run
-listing counts (no row for a record of no instance, a task record that is no semantic fact or a
-dispatch intent without a run link or without an instance link). Like §11.7 it has no
+listing counts (no row for a task record of no instance, a task record that is no semantic fact
+or a dispatch intent without a run link). A dispatch intent needs only its run link (S2c): its
+row's `instance_id` is null when it links no instance (only a `dispatch` row may be), and a reader
+never narrows a run by a dispatch row's instance. Like §11.7 it has no
 `ledger_view_` name and leaves the four-table count alone, so an older build opens, writes and
 scrubs the root unchanged and no revision is raised. A row counts only inside
 `ledger_run_facts_extent` (`from_sequence..=through_sequence`, read in the same read transaction;
@@ -1234,7 +1236,8 @@ before the batch.
 Which records give a row and what its key is go with the table's name: a change to them takes a
 new table name, never an in-place change, since an older build of the same revision range, rolled
 back to, would go on extending the extent by the old rules and the rows of the two could not be
-told apart. Nothing reads it yet.
+told apart (S2c's change was made in place only because no release had written the table yet).
+Nothing reads it yet.
 
 ## 12 Start and shutdown order (AO-6; G16 from AO-3)
 
