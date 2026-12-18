@@ -59,9 +59,10 @@ pub struct LedgerOpenTiming {
     /// index was complete or was built for the first time. It never fails the open.
     pub frame_refs: Option<LedgerFrameRefsNote>,
     /// Workflow #468 S1: what the open did to the run index `ledger_run_facts` when its extent was
-    /// not current, or that its step failed; `None` when the extent ended at the head or the
-    /// tables were created by this open. It never fails the open, and it is no note of
-    /// `ledger_opened`: actingd prints it as its own line.
+    /// untrusted, or that its step failed; `None` when the extent was kept (S2a: also one behind
+    /// the head, whose gap the writer's background fill fills) or the tables were created by this
+    /// open. It never fails the open, and it is no note of `ledger_opened`: actingd prints it as
+    /// its own line.
     pub run_facts: Option<LedgerRunFactsReset>,
 }
 
@@ -112,10 +113,10 @@ impl LedgerFrameRefsNote {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LedgerRunFactsReset {
     /// What was found: `verify_ledger_run_facts`, the extent was missing on an existing table,
-    /// past the head or malformed; `write_ledger_run_facts`, it ended before the head (records
-    /// appended without their rows, by an older build or a batch whose index failed). Either way
-    /// the rows were removed and the extent starts after the head. `build_ledger_run_facts`: the
-    /// open's step failed (`cause`), and the index is as it was.
+    /// past the head or malformed, so the rows were removed and the extent starts after the head
+    /// (Workflow #468 S2a: the writer's background fill fills it back; an extent that only ends
+    /// before the head is kept, without a line). `build_ledger_run_facts`: the open's step failed
+    /// (`cause`), and the index is as it was.
     pub stage: LedgerLocation,
     /// The end of the extent found, when there was one.
     pub sequence: Option<u64>,

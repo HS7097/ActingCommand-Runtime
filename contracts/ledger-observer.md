@@ -1134,7 +1134,7 @@ record (114-B is the first writer, 114-C the start, 114-D the read `ScheduleHist
   `not_run_stream/<alias>` for every record. A key whose latest record names it gone has no
   current row. `control` and `summary` have no key. No start reads them before 114-C.
 
-### 11.9 The run index `ledger_run_facts` (Workflow #468 S1)
+### 11.9 The run index `ledger_run_facts` (Workflow #468 S1, S2a)
 
 A derived table of at most one row per record, written in the record's batch transaction under a
 savepoint of its own: a run's `policy.dispatch_intent` (`dispatch`, key the policy task id), its
@@ -1145,13 +1145,56 @@ dispatch intent without a run link or without an instance link). Like §11.7 it 
 `ledger_view_` name and leaves the four-table count alone, so an older build opens, writes and
 scrubs the root unchanged and no revision is raised. A row counts only inside
 `ledger_run_facts_extent` (`from_sequence..=through_sequence`, read in the same read transaction;
-`1..=0` on a new root, `1..=cutover` after an import), and this slice fills nothing back: the
-writer open resets an extent that is missing, untrusted or behind the head to `head + 1..=head`,
-drops the rows and prints
-`actingd ledger_open run_facts=reset stage=<…> through_sequence=<…> head_sequence=<…>` (not a
-`note` of `ledger_opened`). When that step itself fails, the open goes on with the index as it was
-and prints
-`actingd ledger_open run_facts=failed stage=build_ledger_run_facts cause=<code> cause_operation=<operation> head_sequence=<head>`.
+`1..=0` on a new root, `1..=cutover` after an import); a batch extends it only when it ends right
+before the batch.
+
+- **The open** reads no record. An extent that fits (`1 <= from <= through + 1`, `through <=
+  head`) is kept as it is, also when it ends before the head (records an older build appended,
+  batches whose index failed): its rows are right, and the gap is the fill's. An untrusted one
+  (past the head, malformed, or missing on a table that exists) is reset to `head + 1..=head` with
+  every row removed, and the open prints
+  `actingd ledger_open run_facts=reset stage=verify_ledger_run_facts through_sequence=<…> head_sequence=<…>`
+  (not a `note` of `ledger_opened`); tables the open creates start so too, without a line. When
+  that step itself fails, the open goes on with the index as it was and prints
+  `actingd ledger_open run_facts=failed stage=build_ledger_run_facts cause=<code> cause_operation=<operation> head_sequence=<head>`.
+- **The fill** (`ledger_run_facts_fill`): a background thread of the Runtime's writer (one with a
+  scrub), started once the writer open is done. On a read-only connection of its own it selects a
+  page of the records that can give a row (the event type index with a sequence bound, at most
+  `ledger_observer.history_page_rows`), reads and authenticates each, and writes the page's rows
+  with its end of the extent moved in one short transaction on the writer's shared connection,
+  which reads no record. It fills the gap above the extent up to the head first, then the records
+  below it down to 1. The gap is closed only when, in that write transaction, the head equals the
+  new `through_sequence`; from then on the batches extend the extent. Its pace is
+  `ledger_observer.scrub_rows_per_second` in records looked at, read after each page; it does not
+  wait for the scrub. It prints
+  `actingd ledger run_facts=building from_sequence=<…> through_sequence=<…> head_sequence=<…>`
+  when it starts work and `actingd ledger run_facts=complete head_sequence=<…>` once the extent is
+  `1..=head`; a start whose index is complete prints neither. The close raises its stop first and
+  it stops within one page; the close joins it after the writer, within what is left of
+  `ledger_observer.close_timeout_ms`, so the two wait one bound in all. A fill still waiting for
+  the writer's shared connection then (a writer whose commit does not end) is left behind: once it
+  has the connection it sees the stop and writes nothing.
+- **A batch that could not write its rows** where the extent ended right before it commits as
+  always. The failure waits for the batch's commit: once the batch committed, the writer hands the
+  first failure since the extent stopped to actingd, one line a stop:
+  `actingd ledger run_facts=stalled cause=<code> cause_operation=<operation> through_sequence=<…>`;
+  the failure of an attempt whose commit failed is dropped (a retry is an attempt of its own).
+  Either way the fill is woken and fills the gap at once. Only a page's write, under the shared
+  connection, finds the extent at the head again, from when the next stop is a new line.
+- **What the fill cannot do** (a read, a record's authentication or row, a page's write) is a
+  non-fatal finding, `ledger_index_mismatch` of `ledger_run_facts_fill` with `cause=<code>
+  cause_operation=<operation>` (and the record's `sequence=`) in its detail, in the line of a frame
+  index finding (§11.7); so is a fill whose thread does not start (`writer_spawn_failed` of
+  `ledger_run_facts_fill`) or ends in a panic (`writer_panicked` of `ledger_run_facts_fill`, and
+  the index waits for the next open). Each cause (code and operation) is said once in each
+  direction, up to the head and down to 1, and again once that direction has written a page since;
+  nothing is latched and no run fails. A failed read (`ledger_sqlite_failed`, also the read of a
+  record's predecessor hash in its authentication) or write is tried again after one page's pace,
+  then twice the wait before, up to `ledger_observer.scrub_pass_interval_ms`. A record that does
+  not decode, verify, match its projection or give its row stops the fill right before it, in that
+  direction, until the next open (the damage is the scrub's to report); so does an untrusted
+  extent, in both.
+
 Which records give a row and what its key is go with the table's name: a change to them takes a
 new table name, never an in-place change, since an older build of the same revision range, rolled
 back to, would go on extending the extent by the old rules and the rows of the two could not be

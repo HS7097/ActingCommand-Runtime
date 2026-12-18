@@ -1643,6 +1643,22 @@ impl FatalState {
         if self.ledger_index_reported.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.hand_ledger_index_finding(finding);
+    }
+
+    /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): hands a non-fatal finding of the
+    /// ledger's run index fill to the daemon's log the way a frame index finding goes, each one
+    /// the ledger hands out (it says each cause once). Nothing is latched.
+    pub(crate) fn report_run_facts_finding(
+        &self,
+        finding: &actingcommand_ledger::GlobalLedgerError,
+    ) {
+        self.hand_ledger_index_finding(finding);
+    }
+
+    /// A ledger index finding's code and operation, and the developer text `operation=<operation>
+    /// <detail>`, to the daemon's log.
+    fn hand_ledger_index_finding(&self, finding: &actingcommand_ledger::GlobalLedgerError) {
         let (Some(reporter), Some(code)) = (self.reporter.as_ref(), Code::relayed(finding.code()))
         else {
             return;

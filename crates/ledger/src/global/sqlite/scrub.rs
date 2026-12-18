@@ -116,6 +116,26 @@ impl LedgerScrubPolicy {
         self.clock = clock;
         self
     }
+
+    /// Workflow #468 S2a: the rate the run index's background fill starts at
+    /// (`scrub_rows_per_second`).
+    pub(super) fn rows_per_second(&self) -> u64 {
+        self.rows_per_second
+    }
+
+    /// Workflow #468 S2a: the longest wait of the run index's fill before it tries a failed page
+    /// again (`scrub_pass_interval_ms`).
+    pub(super) fn pass_interval_ms(&self) -> u64 {
+        self.pass_interval_ms
+    }
+}
+
+/// Workflow #468 S2a: a clock of the process for another paced thread of the writer (the run
+/// index's fill), its own milliseconds since now.
+pub(super) fn process_clock() -> Arc<dyn LedgerScrubClock> {
+    Arc::new(ProcessScrubClock {
+        origin: Instant::now(),
+    })
 }
 
 /// LN-9: the scrub's time in milliseconds and its waits. The Runtime's is the process's monotonic
@@ -131,6 +151,9 @@ pub trait LedgerScrubClock: Send + Sync {
     fn chunk_read(&self) {}
     /// Called once, when the scrub's thread ends.
     fn ended(&self) {}
+    /// Workflow #468 S2a: the run index's fill is about to take the writer's shared connection,
+    /// which it waits for behind a batch in progress.
+    fn shared_connection(&self) {}
 }
 
 /// LN-9: the stop of one scrub, which the ledger's close raises.
@@ -140,14 +163,14 @@ pub struct LedgerScrubStop {
 }
 
 impl LedgerScrubStop {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             raised: Mutex::new(false),
             changed: Condvar::new(),
         }
     }
 
-    fn raise(&self) {
+    pub(super) fn raise(&self) {
         *lock(&self.raised) = true;
         self.changed.notify_all();
     }
@@ -568,6 +591,9 @@ struct Stepping {
     ended: bool,
     /// Every due time the scrub waited for, in order.
     waits: Vec<u64>,
+    /// Workflow #468 S2a: the times the run index's fill went to take the writer's shared
+    /// connection.
+    shared_connection_takes: usize,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -626,6 +652,23 @@ impl SteppingScrubClock {
     pub fn has_ended(&self) -> bool {
         lock(&self.state).ended
     }
+
+    /// Workflow #468 S2a: how many times the run index's fill went to take the writer's shared
+    /// connection.
+    pub fn shared_connection_takes(&self) -> usize {
+        lock(&self.state).shared_connection_takes
+    }
+
+    /// Workflow #468 S2a: waits at most `wait` until the run index's fill went to take the
+    /// writer's shared connection `takes` times; whether it has.
+    pub fn wait_shared_connection(&self, takes: usize, wait: Duration) -> bool {
+        let state = lock(&self.state);
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, wait, |state| state.shared_connection_takes < takes)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.shared_connection_takes >= takes
+    }
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -679,6 +722,11 @@ impl LedgerScrubClock for SteppingScrubClock {
 
     fn ended(&self) {
         lock(&self.state).ended = true;
+        self.changed.notify_all();
+    }
+
+    fn shared_connection(&self) {
+        lock(&self.state).shared_connection_takes += 1;
         self.changed.notify_all();
     }
 }

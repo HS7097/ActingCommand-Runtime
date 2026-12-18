@@ -62,6 +62,8 @@ pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::scrub::SteppingScrubClock;
 pub use sqlite::scrub::{LedgerScrubClock, LedgerScrubPolicy, LedgerScrubStop};
+// Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
+pub use sqlite::run_facts::{LedgerRunFactsLine, LedgerRunFactsReport};
 // #422 LN-7c Q (final-query §1): the frame cleaner's ledger query.
 pub use sqlite::frame_query::{
     DiagnosticAnswer, DiagnosticQueryAction, EvidenceCovers, EvidenceTarget, FrameChanges,
@@ -1001,6 +1003,9 @@ pub struct GlobalLedgerConfig {
     /// reads on its own connection (the formal writer's); the writer has a scrub with both.
     scrub: Option<LedgerScrubPolicy>,
     scrub_database: Option<Arc<actingcommand_runtime_database::RuntimeDatabase>>,
+    /// Workflow #468 S2a: what the writer's batches and the run index's background fill share; a
+    /// writer with a scrub has it, set by the open.
+    run_facts: Option<Arc<sqlite::run_facts::RunFactsShared>>,
     /// #422 QR-1: the reader threads of the Runtime writer's pool (a writer with a failure plan
     /// and its database), `1..=8`; 2 unless set.
     reader_threads: usize,
@@ -1065,6 +1070,7 @@ impl GlobalLedgerConfig {
             lab_relations_reads: None,
             scrub: None,
             scrub_database: None,
+            run_facts: None,
             reader_threads: reader_pool::DEFAULT_READER_THREADS,
             lab_relations_timeout: None,
         }
@@ -1664,6 +1670,9 @@ pub struct GlobalLedger {
     writer_work: Arc<WriterWork>,
     /// LN-9 (#422, LEAN-L §6): the paced background scrub; only the Runtime's writer has one.
     scrub: Option<sqlite::scrub::ScrubThread>,
+    /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): the run index's background fill,
+    /// at the scrub's pace; a writer with a scrub has one.
+    run_facts: Option<sqlite::run_facts::RunFactsThread>,
     /// #422 LN-7c Q: the database the frame cleaner's queries read on their own connection (a
     /// formal writer's), and how often a query looks at its stop inside a statement
     /// (`ledger_observer.read_check_vm_steps`).
@@ -2292,7 +2301,8 @@ impl GlobalLedger {
 
     /// LN-9: the scrub's rate from its next chunk on (`ledger_observer.scrub_rows_per_second`,
     /// settable), `1..=100000`; any other value is `invalid_ledger_config`. A ledger without a
-    /// scrub has no rate to change.
+    /// scrub has no rate to change. Workflow #468 S2a: the run index's background fill takes the
+    /// same rate from its next page on, in records looked at.
     pub fn set_scrub_rows_per_second(&self, rows_per_second: u64) -> GlobalLedgerResult<()> {
         if !sqlite::scrub::valid_rate(rows_per_second) {
             return Err(sqlite::scrub::invalid_config());
@@ -2300,7 +2310,23 @@ impl GlobalLedger {
         if let Some(scrub) = &self.scrub {
             scrub.set_rows_per_second(rows_per_second);
         }
+        if let Some(run_facts) = &self.run_facts {
+            run_facts.set_rows_per_second(rows_per_second);
+        }
         Ok(())
+    }
+
+    /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): what the run index's background
+    /// fill and the writer handed out since the previous call, oldest first: the lines
+    /// `run_facts=building`, `run_facts=complete` and `run_facts=stalled` (one a stop of the
+    /// extent, once its batch committed), and the fill's non-fatal findings, each cause once in
+    /// each direction. actingd prints each; nothing is latched. Empty for a ledger without the
+    /// fill (no scrub). Does not enqueue a writer command.
+    pub fn take_run_facts_reports(&self) -> Vec<LedgerRunFactsReport> {
+        self.run_facts
+            .as_ref()
+            .map(sqlite::run_facts::RunFactsThread::take_reports)
+            .unwrap_or_default()
     }
 
     /// #422 LN-7c Q (final-query §1.2): a frame query on its own read-only connection to this
@@ -2459,7 +2485,10 @@ impl GlobalLedger {
         SqliteLedgerReadOnly::open(config, database, verifier)
     }
 
-    fn open_with_store<S, F>(config: GlobalLedgerConfig, open_store: F) -> GlobalLedgerResult<Self>
+    fn open_with_store<S, F>(
+        mut config: GlobalLedgerConfig,
+        open_store: F,
+    ) -> GlobalLedgerResult<Self>
     where
         S: LedgerStore,
         F: FnOnce(GlobalLedgerConfig) -> GlobalLedgerResult<S>,
@@ -2471,6 +2500,16 @@ impl GlobalLedger {
         let history_page_rows = config.history_page_rows;
         // LN-9 (#422): the writer's scrub, with the database it reads.
         let scrub = config.scrub.clone().zip(config.scrub_database.clone());
+        // Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): a writer with a scrub fills
+        // its run index in the background, at the scrub's pace; the store's batches tell the fill
+        // where the index stopped.
+        let run_facts = scrub.as_ref().map(|(policy, database)| {
+            (
+                sqlite::run_facts::RunFactsShared::new(policy, database.root()),
+                Arc::clone(database),
+            )
+        });
+        config.run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
         // #422 LN-7c Q: a formal writer's frame queries read the same database.
         let frame_query_database = config.scrub_database.clone();
         let read_check_vm_steps = config.read_check_vm_steps;
@@ -2639,6 +2678,11 @@ impl GlobalLedger {
                         return Err(error.with_close_result(probe.and(closed).and(spill)));
                     }
                 };
+                // Workflow #468 S2a: the run index's fill starts last, once the writer open is
+                // done; it never fails the open (a thread that does not start is its finding).
+                let run_facts = run_facts.map(|(shared, database)| {
+                    sqlite::run_facts::RunFactsThread::start(shared, database, history_page_rows)
+                });
                 Ok(Self {
                     history_page_rows,
                     sender: Some(sender),
@@ -2653,6 +2697,7 @@ impl GlobalLedger {
                     clock,
                     writer_work,
                     scrub,
+                    run_facts,
                     frame_query_database,
                     read_check_vm_steps,
                     reader_pool,
@@ -3422,6 +3467,14 @@ impl GlobalLedger {
         if let Some(mut pool) = self.reader_pool.take() {
             pool.close();
         }
+        // Workflow #468 S2a: the run index's fill is told to stop here; it stops within one page
+        // and writes no more. It is joined after the writer, within what is left of the close
+        // bound from here, so that the close waits one bound in all.
+        let run_facts = self.run_facts.take().map(|run_facts| {
+            run_facts.stop();
+            let started_ms = self.close_timeout.map(|_| (self.clock)());
+            (run_facts, started_ms)
+        });
         // LN-9 (#422): the scrub stops first, within one chunk, so it never holds the close.
         let scrub = self
             .scrub
@@ -3432,6 +3485,12 @@ impl GlobalLedger {
         self.queue.begin_close();
         let probe = self.probe.take().map_or(Ok(()), WriteProbe::finish);
         let writer = self.shutdown_writer();
+        // Workflow #468 S2a: a fill still waiting for the writer's shared connection once the
+        // bound is spent (a writer whose commit did not end) is left behind; once it has the
+        // connection it sees the stop and writes nothing.
+        if let Some((run_facts, started_ms)) = run_facts {
+            run_facts.join(self.close_left(started_ms));
+        }
         // Workflow #383 AO-2: the spill thread stops after the writer drained the queue; then
         // the queue lets go of the writer's queue and wakes any waiter of the barrier.
         let spill = self
@@ -3533,6 +3592,14 @@ impl GlobalLedger {
             )
         })?;
         deferred_result.and(response_result).and(join_result)
+    }
+
+    /// Workflow #468 S2a: what is left of the close bound on the writer's clock since
+    /// `started_ms`; none without a bound (the close waits as long as it takes).
+    fn close_left(&self, started_ms: Option<u64>) -> Option<Duration> {
+        let bound = self.close_timeout?;
+        let spent = started_ms.map_or(0, |started_ms| (self.clock)().saturating_sub(started_ms));
+        Some(bound.saturating_sub(Duration::from_millis(spent)))
     }
 
     /// #411 A51 (R4): polls `ready` every `CLOSE_POLL` until it answers, without a bound when
