@@ -46,7 +46,7 @@ use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::LedgerEventRead;
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
-use actingcommand_contract::outcome::Location;
+use actingcommand_contract::outcome::{CodeStr, Location};
 use actingcommand_contract::{
     EventPayload, PolicyPayload, TaskOutcome, TaskPayload, TaskRunIdentity, TaskSemanticFact,
 };
@@ -72,6 +72,8 @@ const READ_EXTENT: &str =
 const MOVE_EXTENT: &str = "UPDATE ledger_run_facts_extent SET through_sequence=?1 WHERE singleton=1 AND through_sequence=?2";
 const INSERT_EXTENT: &str = "INSERT INTO ledger_run_facts_extent (singleton,from_sequence,through_sequence) VALUES (1,?1,?2)";
 const DELETE_EXTENT: &str = "DELETE FROM ledger_run_facts_extent WHERE singleton=1";
+// The reset's: no WHERE, so SQLite clears the table's pages instead of deleting row by row.
+const DELETE_ALL: &str = "DELETE FROM ledger_run_facts";
 const DELETE_BELOW: &str = "DELETE FROM ledger_run_facts WHERE sequence<?1";
 const DELETE_ABOVE: &str = "DELETE FROM ledger_run_facts WHERE sequence>?1";
 const EXTENT_TABLE: &str =
@@ -79,12 +81,13 @@ const EXTENT_TABLE: &str =
 
 /// Tests: every statement of the index, for the plan check.
 #[cfg(test)]
-pub(super) const STATEMENTS: [&str; 8] = [
+pub(super) const STATEMENTS: [&str; 9] = [
     INSERT_FACT,
     READ_EXTENT,
     MOVE_EXTENT,
     INSERT_EXTENT,
     DELETE_EXTENT,
+    DELETE_ALL,
     DELETE_BELOW,
     DELETE_ABOVE,
     EXTENT_TABLE,
@@ -100,8 +103,9 @@ pub(super) struct RunFactRow {
     pub(super) kind: &'static str,
     /// A dispatch intent's policy task id, an admission's `package_label`; none for a terminal.
     pub(super) key: Option<String>,
-    /// A terminal's outcome code; none otherwise, and for a run that succeeded.
-    pub(super) code: Option<String>,
+    /// A terminal's outcome code; none otherwise, and for a run that succeeded. It becomes text
+    /// only in the statement that writes the row.
+    pub(super) code: Option<CodeStr>,
     /// The record's own time: for showing and narrowing only, never what drives a statement.
     pub(super) timestamp_unix_ms: u64,
 }
@@ -136,9 +140,7 @@ pub(super) fn run_fact<E: LedgerEventRead>(event: &E) -> GlobalLedgerResult<Opti
                         TaskOutcome::Cancelled => CANCELLED,
                     },
                     None,
-                    outcome
-                        .as_ref()
-                        .map(|outcome| outcome.code().as_str().to_owned()),
+                    outcome.as_ref().map(|outcome| outcome.code().clone()),
                 ),
                 _ => return Ok(None),
             }
@@ -184,7 +186,7 @@ fn insert_fact(
             SqlValue::Text(fact.instance_id.clone()),
             SqlValue::Text(fact.kind.to_owned()),
             optional_text(fact.key.as_deref()),
-            optional_text(fact.code.as_deref()),
+            optional_text(fact.code.as_ref().map(CodeStr::as_str)),
             integer(fact.timestamp_unix_ms),
         ]))
         .map_err(|error| sql_error(error, operation))?;
@@ -399,9 +401,13 @@ fn settle_extent(
                     cause: None,
                 });
             }
-            connection
-                .execute(DELETE_EXTENT, [])
-                .map_err(|error| sql_error(error, operation))?;
+            // Every row at once, as the frame index's reset: a delete with no WHERE is SQLite's
+            // truncation, where a range would remove each row and its index entries one by one.
+            for sql in [DELETE_ALL, DELETE_EXTENT] {
+                connection
+                    .execute(sql, [])
+                    .map_err(|error| sql_error(error, operation))?;
+            }
             let top = increment_sequence(head)?;
             insert_extent(connection, top, head)?;
             (top, head)

@@ -18,7 +18,11 @@
 //   (the four-table count, the stored views, the classification, the source head's read);
 // - (f) a new root starts with the extent `1..=0`; a segment import writes each imported record's
 //   row and the extent `1..=cutover`, and the writer goes on from it;
-// - (g) every statement of the index passes the plan rule (`plan_check`).
+// - (g) every statement of the index passes the plan rule (`plan_check`), and the reset's delete
+//   of every row reads none (SQLite's truncation);
+// - (h) when the open's own step fails (here the extent row cannot be deleted), the open goes on,
+//   its timing reports the failed step with its code and operation in one line, and the extent
+//   and the rows are as they were (the reset's delete of every row is taken back with the rest).
 //
 // Real formal SQLite roots; fixed timestamps, no clock, no sleep.
 
@@ -27,7 +31,7 @@ use super::run_facts::{LedgerRunFactsSkipGate, RunFactRow, STATEMENTS, run_fact}
 use super::*;
 use crate::global::{GlobalLedger, LedgerMaintenance, Sha256SecretFingerprinter};
 use crate::{SyntheticInstance, SyntheticLedgerSpec, write_synthetic_ledger};
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_contract::{
     AuditInput, EffectDisposition, EventAction, EventActor, EventDraft, EventLinksDraft,
     EventOrigin, EventPayloadDraft, EventSeverity, EventSource, IdentifierIssuer, IssuedInstanceId,
@@ -82,7 +86,17 @@ fn canonical<T: serde::Serialize>(id: &T) -> String {
     }
 }
 
-/// One stored row of the run index.
+/// The code `spelling` names, by the catalog this build embeds.
+fn registered(spelling: &'static str) -> Code {
+    Code::relayed(spelling).expect("a registered code")
+}
+
+/// A stored code's text, read back as a received code.
+fn received(text: String) -> CodeStr {
+    serde_json::from_value(serde_json::Value::String(text)).expect("a code's text")
+}
+
+/// One stored row of the run index; its code read back as a received code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IndexRow {
     sequence: u64,
@@ -90,7 +104,7 @@ struct IndexRow {
     instance: String,
     kind: String,
     key: Option<String>,
-    code: Option<String>,
+    code: Option<CodeStr>,
     at: u64,
 }
 
@@ -125,7 +139,7 @@ fn rows(database: &RuntimeDatabase) -> Vec<IndexRow> {
                 instance: stored.get(2)?,
                 kind: stored.get(3)?,
                 key: stored.get(4)?,
-                code: stored.get(5)?,
+                code: stored.get::<_, Option<String>>(5)?.map(received),
                 at: decode(stored.get(6)?),
             })
         })
@@ -230,12 +244,12 @@ fn admitted(package: &str) -> TaskSemanticFact {
 
 /// A run's terminal ending as `task_result`, with the outcome of `code` when it failed or was
 /// cancelled.
-fn terminal(task_result: TaskOutcome, code: Option<&str>) -> TaskSemanticFact {
+fn terminal(task_result: TaskOutcome, code: Option<Code>) -> TaskSemanticFact {
     TaskSemanticFact::TerminalCommitted {
         task_result,
         final_page: None,
         executed_steps: Some(0),
-        outcome: code.map(Outcome::relayed),
+        outcome: code.map(|code| Outcome::relayed(code.as_str())),
         failure_severe: false,
         scheduling_disposition: None,
         task_timing: None,
@@ -361,14 +375,14 @@ impl<'a> Records<'a> {
     }
 }
 
-fn row(sequence: u64, run: &Run, kind: &str, key: Option<&str>, code: Option<&str>) -> IndexRow {
+fn row(sequence: u64, run: &Run, kind: &str, key: Option<&str>, code: Option<Code>) -> IndexRow {
     IndexRow {
         sequence,
         run: run.run.clone(),
         instance: run.instance.clone(),
         kind: kind.to_owned(),
         key: key.map(str::to_owned),
-        code: code.map(str::to_owned),
+        code: code.map(CodeStr::from),
         at: AT_MS,
     }
 }
@@ -409,11 +423,11 @@ fn s1_a_each_kind_of_record_gives_its_row_and_the_others_none() {
     let completed = records.semantic(done.links.clone(), terminal(TaskOutcome::Success, None));
     let failure = records.semantic(
         failed.links.clone(),
-        terminal(TaskOutcome::Failure, Some(FAILED_CODE)),
+        terminal(TaskOutcome::Failure, Some(registered(FAILED_CODE))),
     );
     let cancel = records.semantic(
         cancelled.links.clone(),
-        terminal(TaskOutcome::Cancelled, Some(CANCELLED_CODE)),
+        terminal(TaskOutcome::Cancelled, Some(registered(CANCELLED_CODE))),
     );
     // A run of no instance (a Lab debug run's admission and terminal): no row.
     records.semantic(lab.links.clone(), admitted("neutral.lab"));
@@ -457,14 +471,14 @@ fn s1_a_each_kind_of_record_gives_its_row_and_the_others_none() {
             &failed,
             "failed",
             None,
-            Some(FAILED_CODE),
+            Some(registered(FAILED_CODE)),
         ),
         row(
             cancel.sequence(),
             &cancelled,
             "cancelled",
             None,
-            Some(CANCELLED_CODE),
+            Some(registered(CANCELLED_CODE)),
         ),
     ];
     assert_eq!(
@@ -535,8 +549,8 @@ fn s1_b_after_several_batches_the_rows_are_each_records_rows_and_the_extent_reac
             run.links,
             match index % 3 {
                 0 => terminal(TaskOutcome::Success, None),
-                1 => terminal(TaskOutcome::Failure, Some(FAILED_CODE)),
-                _ => terminal(TaskOutcome::Cancelled, Some(CANCELLED_CODE)),
+                1 => terminal(TaskOutcome::Failure, Some(registered(FAILED_CODE))),
+                _ => terminal(TaskOutcome::Cancelled, Some(registered(CANCELLED_CODE))),
             },
         ));
     }
@@ -906,8 +920,13 @@ fn s1_g_every_statement_of_the_run_index_passes_the_plan_rule() {
     for sql in STATEMENTS {
         let check = check_plan(sql);
         assert!(check.violations.is_empty(), "{sql}: {check:?}");
-        // A statement that selects rows of the index finds them by its key.
-        if sql.contains("FROM ledger_run_facts") || sql.starts_with("UPDATE ledger_run_facts") {
+        if sql.starts_with("DELETE") && !sql.contains("WHERE") {
+            // The reset's delete of every row reads none: SQLite clears the table's pages.
+            assert!(check.plan.is_empty(), "{sql}: {check:?}");
+        } else if sql.contains("FROM ledger_run_facts")
+            || sql.starts_with("UPDATE ledger_run_facts")
+        {
+            // A statement that selects rows of the index finds them by its key.
             assert!(
                 check
                     .plan
@@ -917,4 +936,60 @@ fn s1_g_every_statement_of_the_run_index_passes_the_plan_rule() {
             );
         }
     }
+}
+
+#[test]
+fn s1_h_a_failed_open_step_keeps_the_index_as_it_was_and_reports_the_failure_in_one_line() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger);
+    let instance = records.instance();
+    let before = records.whole_run(instance, PACKAGE);
+    let kept = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+
+    // Records an older build appended leave the extent behind the head: the next open resets it.
+    let gate = LedgerRunFactsSkipGate::arm(dir.path()).expect("the skip gate");
+    let (older, _) = reopen(&database);
+    Records::new(&older).whole_run(instance, "neutral.older");
+    older.close().expect("close the older writer");
+    drop(gate);
+    let stored = rows(&database);
+    assert_eq!(stored, derived(&before));
+    assert!(!stored.is_empty(), "rows the reset would remove");
+    assert_eq!(
+        extent(&database),
+        Some((1, kept)),
+        "the extent behind the head"
+    );
+
+    // The reset cannot delete the extent row, which it deletes after every row of the index.
+    doctor(
+        &database,
+        "CREATE TRIGGER gate_468_s1_keep BEFORE DELETE ON ledger_run_facts_extent BEGIN SELECT RAISE(ABORT, 'gate-468-s1-fixture'); END;",
+    );
+    let (ledger, timing) = reopen(&database);
+    let reopened = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+    assert!(reopened > kept, "the open went on past the extent");
+    let reported = timing.run_facts.expect("the open's step reports");
+    assert_eq!(
+        (reported.stage, reported.sequence, reported.cause),
+        (
+            LedgerLocation::BuildLedgerRunFacts,
+            None,
+            Some(("ledger_sqlite_failed", "build_ledger_run_facts")),
+        ),
+        "the failed step, with its code and operation"
+    );
+    assert_eq!(
+        reset_line(&timing),
+        Some(format!(
+            "run_facts=failed stage=build_ledger_run_facts cause=ledger_sqlite_failed cause_operation=build_ledger_run_facts head_sequence={reopened}"
+        )),
+        "one line names the failed step"
+    );
+    // The step's transaction is taken back whole, the delete of every row with it.
+    assert_eq!(rows(&database), stored, "the rows stay");
+    assert_eq!(extent(&database), Some((1, kept)), "the extent stays");
 }
