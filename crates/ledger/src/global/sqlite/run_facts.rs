@@ -52,6 +52,18 @@
 //!   record that does not decode, verify, match its projection or give its row stops its
 //!   direction. Nothing it meets fails a run, the writer or the process. The close stops it within
 //!   one page and joins it after the writer, within what is left of the close bound.
+//! - **The checks** (S2b). The scrub, in each chunk's own read transaction after it authenticated
+//!   the chunk's records, reads the head and the extent and compares the rows [`run_fact`] gives
+//!   the records inside the extent with the table's rows of that range ([`check_chunk`]). A row
+//!   missing, one too many or one not the same, or an extent it cannot read or trust, is a
+//!   non-fatal finding (`ledger_index_mismatch` of `verify_ledger_run_facts`), at most one a pass,
+//!   handed to actingd through the fill's reports ([`RunFactsShared::scrub_found`]). The scrub
+//!   writes nothing here: it hands the reset to the fill and wakes it. At its next step the fill
+//!   resets the index as the open resets an untrusted extent, in one short transaction on the
+//!   writer's shared connection that reads the head, drops a page it read before, and fills from
+//!   the head down again; so does an extent the fill itself cannot trust. `ledger-maintenance
+//!   verify --full` compares the rows inside the extent its snapshot holds ([`verify_stored`]) and
+//!   fails on a difference; it resets nothing.
 //!
 //! Nothing reads the rows yet. No name starts with `ledger_view_`, and the table count stays at the
 //! four ledger tables, so an older build opens, writes and scrubs the database unchanged.
@@ -116,6 +128,11 @@ const READ_HEAD: &str = "SELECT head_sequence FROM ledger_meta WHERE singleton=1
 const MOVE_FROM: &str =
     "UPDATE ledger_run_facts_extent SET from_sequence=?1 WHERE singleton=1 AND from_sequence=?2";
 
+// Workflow #468 S2b: the rows of a range of sequences (`low < sequence <= high`) by the table's
+// key, in the column order of `INSERT_FACT`, for the scrub's check of a chunk and
+// `ledger-maintenance verify --full`'s.
+const SELECT_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,key,code,timestamp_unix_ms FROM ledger_run_facts WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence";
+
 /// Workflow #468 S2a: the record types whose records can give a row ([`run_fact`]); the fill
 /// selects only them.
 const RUN_FACT_TYPES: [EventType; 5] = [
@@ -167,6 +184,10 @@ pub(super) fn fill_statements() -> Vec<String> {
     statements.extend(record_statements("?,?,?"));
     statements
 }
+
+/// Tests (Workflow #468 S2b): the statement the checks add, for the plan check.
+#[cfg(test)]
+pub(super) const CHECK_STATEMENTS: [&str; 1] = [SELECT_FACTS];
 
 /// One row of `ledger_run_facts` without its sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,6 +265,20 @@ fn integer(value: u64) -> SqlValue {
     SqlValue::Integer(encode(value))
 }
 
+/// The row of the record at `sequence` as the table stores it, in the column order of
+/// `INSERT_FACT` and `SELECT_FACTS`: what the writer writes and the checks (S2b) expect.
+fn fact_values(sequence: u64, fact: &RunFactRow) -> SqlRow {
+    vec![
+        integer(sequence),
+        SqlValue::Text(fact.run_id.clone()),
+        SqlValue::Text(fact.instance_id.clone()),
+        SqlValue::Text(fact.kind.to_owned()),
+        optional_text(fact.key.as_deref()),
+        optional_text(fact.code.as_ref().map(CodeStr::as_str)),
+        integer(fact.timestamp_unix_ms),
+    ]
+}
+
 /// The row of one record, in its batch's transaction.
 fn insert_fact(
     connection: &Connection,
@@ -255,15 +290,7 @@ fn insert_fact(
         .prepare_cached(INSERT_FACT)
         .map_err(|error| sql_error(error, operation))?;
     let changed = statement
-        .execute(params_from_iter([
-            integer(sequence),
-            SqlValue::Text(fact.run_id.clone()),
-            SqlValue::Text(fact.instance_id.clone()),
-            SqlValue::Text(fact.kind.to_owned()),
-            optional_text(fact.key.as_deref()),
-            optional_text(fact.code.as_ref().map(CodeStr::as_str)),
-            integer(fact.timestamp_unix_ms),
-        ]))
+        .execute(params_from_iter(fact_values(sequence, fact)))
         .map_err(|error| sql_error(error, operation))?;
     if changed != 1 {
         return Err(failure(
@@ -486,16 +513,7 @@ fn settle_extent(
                     cause: None,
                 });
             }
-            // Every row at once, as the frame index's reset: a delete with no WHERE is SQLite's
-            // truncation, where a range would remove each row and its index entries one by one.
-            for sql in [DELETE_ALL, DELETE_EXTENT] {
-                connection
-                    .execute(sql, [])
-                    .map_err(|error| sql_error(error, operation))?;
-            }
-            let top = increment_sequence(head)?;
-            insert_extent(connection, top, head)?;
-            (top, head)
+            clear_index(connection, head, operation)?
         }
     };
     // Rows outside the extent are never trusted; each statement is one range of the table's key.
@@ -505,6 +523,26 @@ fn settle_extent(
             .map_err(|error| sql_error(error, operation))?;
     }
     Ok(())
+}
+
+/// The reset, in the caller's transaction: every row goes and the extent becomes `head +
+/// 1..=head`, which covers no record (the open's reset of an untrusted extent; Workflow #468 S2b:
+/// the fill's). A failed delete is `operation`'s.
+fn clear_index(
+    connection: &Connection,
+    head: u64,
+    operation: Location,
+) -> GlobalLedgerResult<(u64, u64)> {
+    // Every row at once, as the frame index's reset: a delete with no WHERE is SQLite's
+    // truncation, where a range would remove each row and its index entries one by one.
+    for sql in [DELETE_ALL, DELETE_EXTENT] {
+        connection
+            .execute(sql, [])
+            .map_err(|error| sql_error(error, operation))?;
+    }
+    let top = increment_sequence(head)?;
+    insert_extent(connection, top, head)?;
+    Ok((top, head))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -563,8 +601,10 @@ pub enum LedgerRunFactsReport {
     /// direction has written a page): `ledger_index_mismatch` of `ledger_run_facts_fill` with
     /// `cause=<code> cause_operation=<operation>` (and the record's `sequence=` when a record
     /// stopped it) in its detail; `writer_spawn_failed` or `writer_panicked` of
-    /// `ledger_run_facts_fill` when its thread did not start or ended in a panic. Nothing is
-    /// latched.
+    /// `ledger_run_facts_fill` when its thread did not start or ended in a panic. Workflow #468
+    /// S2b: also the scrub's finding about the index, at most one a pass: `ledger_index_mismatch`
+    /// of `verify_ledger_run_facts` with the first sequence that differs (or the extent),
+    /// `after_sequence=` and `phase=scrub` in its detail. Nothing is latched.
     Finding(GlobalLedgerError),
 }
 
@@ -592,6 +632,8 @@ struct FillState {
     staged: Option<LedgerRunFactsLine>,
     /// The stall line of the extent's current stop is out.
     announced: bool,
+    /// Workflow #468 S2b: the scrub found the index wrong: the fill resets it at its next step.
+    reset: bool,
     /// The lines and findings for actingd, oldest first.
     reports: Vec<LedgerRunFactsReport>,
     /// The ledger closes: the fill's wait ends.
@@ -603,10 +645,11 @@ struct FillState {
     ended: bool,
 }
 
-/// Tests: the fill has nothing to do (it waits for a stall), or its thread ended.
+/// Tests: the fill has nothing to do (it waits for a stall, and no reset is asked for), or its
+/// thread ended.
 #[cfg(test)]
 fn settled(state: &FillState) -> bool {
-    (state.idle && !state.pending) || state.ended
+    (state.idle && !state.pending && !state.reset) || state.ended
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -661,18 +704,43 @@ impl RunFactsShared {
         lock(&self.state).reports.push(report);
     }
 
+    /// Workflow #468 S2b: the scrub found the index wrong (`finding`, non-fatal). The finding goes
+    /// to actingd with the fill's reports; a fill whose thread runs is asked to reset the index
+    /// and woken when it waits for a stall. The scrub takes nothing else here, and never the
+    /// writer's shared connection. A fill that is not there (it did not start, or it panicked)
+    /// leaves the index as it is, until the next open.
+    pub(super) fn scrub_found(&self, finding: GlobalLedgerError) {
+        let mut state = lock(&self.state);
+        state.reports.push(LedgerRunFactsReport::Finding(finding));
+        if !state.ended {
+            state.reset = true;
+            self.changed.notify_all();
+        }
+    }
+
     /// Whether a batch could not write its rows since the last call.
     fn take_pending(&self) -> bool {
         std::mem::take(&mut lock(&self.state).pending)
     }
 
-    /// The extent ends at the head again, as a page's write found under the writer's shared
-    /// connection, where no batch commits: the next stop is a new stall line.
+    /// Workflow #468 S2b: whether the scrub asked for a reset since the last call.
+    fn take_reset(&self) -> bool {
+        std::mem::take(&mut lock(&self.state).reset)
+    }
+
+    /// Workflow #468 S2b: whether the scrub asked for a reset the fill has not taken yet.
+    fn reset_asked(&self) -> bool {
+        lock(&self.state).reset
+    }
+
+    /// The extent ends at the head again, as a page's write (or S2b's reset) found under the
+    /// writer's shared connection, where no batch commits: the next stop is a new stall line.
     fn caught_up(&self) {
         lock(&self.state).announced = false;
     }
 
-    /// Waits until a batch could not write its rows or the ledger closes; whether to go on.
+    /// Waits until a batch could not write its rows, the scrub asks for a reset (S2b) or the
+    /// ledger closes; whether to go on.
     fn wait_for_stall(&self) -> bool {
         let mut state = lock(&self.state);
         #[cfg(test)]
@@ -680,7 +748,7 @@ impl RunFactsShared {
             state.idle = true;
             self.changed.notify_all();
         }
-        while !state.pending && !state.closed {
+        while !state.pending && !state.reset && !state.closed {
             state = self
                 .changed
                 .wait(state)
@@ -840,6 +908,7 @@ fn run(shared: &RunFactsShared, database: &RuntimeDatabase, page_rows: usize) {
         working: false,
         direction: None,
         reported: BTreeSet::new(),
+        reset_due: false,
     }
     .run();
 }
@@ -873,8 +942,8 @@ struct Page {
 
 /// What one snapshot of the fill's connection says to do.
 enum Plan {
-    /// The extent cannot be trusted (missing, malformed or past the head): nothing is filled until
-    /// the next open.
+    /// The extent cannot be trusted (missing, malformed or past the head): a finding, and the
+    /// fill resets the index at once (Workflow #468 S2b).
     Untrusted(GlobalLedgerError),
     /// Nothing to fill: `complete` when the extent is `1..=head`.
     Idle { complete: bool, head: u64 },
@@ -909,6 +978,9 @@ struct Fill<'a> {
     /// one, or both). A page written in a direction clears that direction's causes and those of
     /// none.
     reported: BTreeSet<(&'static str, &'static str, Option<Direction>)>,
+    /// Workflow #468 S2b: the index is to be reset before the next page (the scrub asked, or the
+    /// fill found its extent untrusted); it stays due while the reset fails.
+    reset_due: bool,
 }
 
 impl Fill<'_> {
@@ -973,6 +1045,18 @@ impl Fill<'_> {
     fn step(&mut self) -> GlobalLedgerResult<Option<u64>> {
         let operation = LedgerLocation::LedgerRunFactsFill.location();
         self.direction = None;
+        // Workflow #468 S2b: the index is reset first (a failed reset is a failed write, tried
+        // again), and a new building line is said for what is filled after it.
+        if self.shared.take_reset() {
+            self.reset_due = true;
+        }
+        if self.reset_due {
+            if !reset(self.shared, self.database)? {
+                return Ok(Some(0));
+            }
+            self.reset_due = false;
+            self.working = false;
+        }
         // A batch could not write its rows: the writer holds the shared connection through its
         // commit, so once the fill has had it, the snapshot below shows that batch.
         if self.shared.take_pending() {
@@ -995,18 +1079,16 @@ impl Fill<'_> {
         let planned = planned?;
         self.connection = Some(connection);
         match planned {
+            // Workflow #468 S2b: its finding, then the reset the scrub's finding asks for, at the
+            // next step.
             Plan::Untrusted(error) => {
-                self.blocked = Blocked {
-                    up: true,
-                    down: true,
-                };
-                self.working = false;
                 self.found(&error, None);
-                Ok(None)
+                self.reset_due = true;
+                Ok(Some(0))
             }
             Plan::Idle { complete, head } => {
                 // A stall line out is not cleared here, by a snapshot a batch may have failed
-                // after; only a page's write clears it (`write_page`).
+                // after; only a page's write clears it (`write_page`), or a reset (S2b).
                 if complete && self.working {
                     self.shared
                         .report(LedgerRunFactsReport::Line(LedgerRunFactsLine::Complete {
@@ -1129,7 +1211,7 @@ fn plan_in(
     page_rows: usize,
     chosen: &mut Option<Direction>,
 ) -> GlobalLedgerResult<Plan> {
-    let head = read_head(read)?;
+    let head = read_head(read, LedgerLocation::LedgerRunFactsFill.location())?;
     let (from, through) = match read_extent(read) {
         Ok(Some(extent)) if extent_fits(extent, head) => extent,
         Ok(stored) => return Ok(Plan::Untrusted(untrusted_extent(stored, head))),
@@ -1185,21 +1267,16 @@ fn untrusted_extent(stored: Option<(u64, u64)>, head: u64) -> GlobalLedgerError 
     )
 }
 
-/// The head of the meta row.
-fn read_head(connection: &Connection) -> GlobalLedgerResult<u64> {
+/// The head of the meta row; a row not of that shape is `ledger_meta_mismatch` of `operation`
+/// (the fill's, or the scrub's check, S2b).
+fn read_head(connection: &Connection, operation: Location) -> GlobalLedgerResult<u64> {
     let rows = read_rows_bound(connection, READ_HEAD, &[], None, &mut 0, false)?;
     match rows.as_slice() {
         [row] => match row.as_slice() {
             [SqlValue::Integer(head)] => Ok(decode(*head)),
-            _ => Err(failure(
-                LedgerCode::LedgerMetaMismatch.code(),
-                LedgerLocation::LedgerRunFactsFill.location(),
-            )),
+            _ => Err(failure(LedgerCode::LedgerMetaMismatch.code(), operation)),
         },
-        _ => Err(failure(
-            LedgerCode::LedgerMetaMismatch.code(),
-            LedgerLocation::LedgerRunFactsFill.location(),
-        )),
+        _ => Err(failure(LedgerCode::LedgerMetaMismatch.code(), operation)),
     }
 }
 
@@ -1368,7 +1445,9 @@ fn by_sequence(rows: Vec<SqlRow>) -> BTreeMap<u64, Vec<SqlRow>> {
 /// The head and the extent it leaves are read in it, so whether the gap above the extent is closed
 /// is decided where no batch can commit after the head it read; so is the stall line out cleared
 /// there, before the connection is let go. `None`: the stop was raised while the fill waited for
-/// the connection, and nothing is written.
+/// the connection, or (Workflow #468 S2b) the scrub asked for a reset since the page was read:
+/// nothing is written, and the next step resets the index, so the page never goes into the
+/// extent the reset leaves.
 fn write_page(
     shared: &RunFactsShared,
     database: &RuntimeDatabase,
@@ -1376,7 +1455,7 @@ fn write_page(
 ) -> GlobalLedgerResult<Option<Settled>> {
     let operation = LedgerLocation::LedgerRunFactsFill.location();
     let mut connection = shared_connection(shared, database)?;
-    if shared.stop.is_raised() {
+    if shared.stop.is_raised() || shared.reset_asked() {
         return Ok(None);
     }
     let transaction = connection
@@ -1402,7 +1481,7 @@ fn write_page(
                 format!("table=ledger_run_facts_extent {column}={}", page.old),
             ));
         }
-        let head = read_head(&transaction)?;
+        let head = read_head(&transaction, operation)?;
         let Some((from, through)) = read_extent(&transaction)? else {
             return Err(mismatch(
                 operation,
@@ -1436,6 +1515,40 @@ fn write_page(
     }
 }
 
+/// Workflow #468 S2b: the fill's reset of the index, as the open resets an untrusted extent: in one
+/// short transaction on the writer's shared connection, in which the head is read, every row goes
+/// and the extent becomes `head + 1..=head`; from there the fill fills down and the batches extend
+/// it upwards. The extent then ends at the head, as a page's write that caught up leaves it, so
+/// the next stop is a new stall line. `false`: the stop was raised while the fill waited for the
+/// connection, and nothing is written.
+fn reset(shared: &RunFactsShared, database: &RuntimeDatabase) -> GlobalLedgerResult<bool> {
+    let operation = LedgerLocation::LedgerRunFactsFill.location();
+    let mut connection = shared_connection(shared, database)?;
+    if shared.stop.is_raised() {
+        return Ok(false);
+    }
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| sql_error(error, operation))?;
+    let cleared = read_head(&transaction, operation)
+        .and_then(|head| clear_index(&transaction, head, operation));
+    match cleared {
+        Ok(_) => {
+            transaction
+                .commit()
+                .map_err(|error| sql_error(error, operation))?;
+            shared.caught_up();
+            drop(connection);
+            Ok(true)
+        }
+        Err(error) => Err(error.with_close_result(
+            transaction
+                .rollback()
+                .map_err(|error| sql_error(error, operation)),
+        )),
+    }
+}
+
 /// The writer's shared connection, which the fill waits for behind a batch in progress.
 fn shared_connection<'a>(
     shared: &RunFactsShared,
@@ -1445,6 +1558,188 @@ fn shared_connection<'a>(
     database
         .connection(LedgerLocation::LedgerRunFactsFill.location())
         .map_err(GlobalLedgerError::from)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Workflow #468 S2b: the checks of the scrub and of `ledger-maintenance verify --full`.
+
+/// A record the scrub authenticated whose row it derived, or whose derivation failed: its
+/// sequence and [`run_fact`]'s answer (records that give no row are not kept).
+pub(super) type DerivedFact = (u64, GlobalLedgerResult<RunFactRow>);
+
+/// The scrub, in the read transaction of one chunk, after it authenticated the records `after <
+/// sequence <= read`, whose rows `derived` holds, ascending. In the same transaction it reads the
+/// head and the extent, which must fit the head (the fill and the batches move the extent all the
+/// time, so the extent a pass read at its start would be old); then the table's rows of the
+/// records inside the extent, read by its key with both bounds, must be the rows `derived` gives
+/// those records. Records outside the extent are not compared. A row missing, one too many or one
+/// not the same, or an extent it cannot read or trust, is `ledger_index_mismatch` of
+/// `verify_ledger_run_facts` with the first sequence that differs, or the extent, in its detail.
+pub(super) fn check_chunk(
+    connection: &Connection,
+    (after, read): (u64, u64),
+    derived: &[DerivedFact],
+) -> GlobalLedgerResult<()> {
+    let head = read_head(connection, LedgerLocation::VerifyLedgerRunFacts.location())?;
+    let (from, through) = match read_extent(connection)? {
+        Some(extent) if extent_fits(extent, head) => extent,
+        stored => return Err(untrusted_extent(stored, head)),
+    };
+    let low = after.max(from.saturating_sub(1));
+    let high = read.min(through);
+    if low >= high {
+        return Ok(());
+    }
+    let mut expected = Vec::new();
+    for (sequence, fact) in derived {
+        if low < *sequence && *sequence <= high {
+            let fact = fact.as_ref().map_err(|error| underived(*sequence, error))?;
+            expected.push(fact_values(*sequence, fact));
+        }
+    }
+    compare(&expected, &stored_rows(connection, low, high)?)
+}
+
+/// The stored rows of the records `low < sequence <= high`, ascending, by the table's key.
+fn stored_rows(connection: &Connection, low: u64, high: u64) -> GlobalLedgerResult<Vec<SqlRow>> {
+    read_rows_bound(
+        connection,
+        SELECT_FACTS,
+        &[integer(low), integer(high)],
+        None,
+        &mut 0,
+        false,
+    )
+}
+
+/// A stored row's sequence, when its first column holds one.
+fn sequence_of(row: &[SqlValue]) -> Option<u64> {
+    match row.first() {
+        Some(SqlValue::Integer(sequence)) => Some(decode(*sequence)),
+        _ => None,
+    }
+}
+
+/// The rows `expected` (as the table stores them, ascending) equal `stored`; otherwise
+/// `ledger_index_mismatch` of `verify_ledger_run_facts` naming the first sequence that differs: a
+/// row missing, one too many or one not the same.
+fn compare(expected: &[SqlRow], stored: &[SqlRow]) -> GlobalLedgerResult<()> {
+    let mut wanted = expected.iter();
+    let mut found = stored.iter();
+    loop {
+        match (wanted.next(), found.next()) {
+            (None, None) => return Ok(()),
+            (Some(want), Some(row)) if want == row => {}
+            (want, row) => {
+                let first = want
+                    .into_iter()
+                    .chain(row)
+                    .filter_map(|differing| sequence_of(differing.as_slice()))
+                    .min();
+                return Err(mismatch(
+                    LedgerLocation::VerifyLedgerRunFacts.location(),
+                    match first {
+                        Some(sequence) => format!("table=ledger_run_facts sequence={sequence}"),
+                        None => "table=ledger_run_facts".to_owned(),
+                    },
+                ));
+            }
+        }
+    }
+}
+
+/// A record inside the extent whose row cannot be derived: no batch or page moves the extent over
+/// such a record, so its row cannot be right.
+fn underived(sequence: u64, error: &GlobalLedgerError) -> GlobalLedgerError {
+    mismatch(
+        LedgerLocation::VerifyLedgerRunFacts.location(),
+        format!(
+            "table=ledger_run_facts sequence={sequence} cause={} cause_operation={}",
+            error.code(),
+            error.operation()
+        ),
+    )
+}
+
+/// The scrub's non-fatal finding about the run index from what [`check_chunk`] returned for the
+/// chunk after `after`: `ledger_index_mismatch` of `verify_ledger_run_facts`, its detail what and
+/// where (and the cause's code and operation when it is another failure), `after_sequence=<after>`
+/// and `phase=scrub`.
+pub(super) fn scrub_finding(error: &GlobalLedgerError, after: u64) -> GlobalLedgerError {
+    let mut detail = if error.code() == LedgerCode::LedgerIndexMismatch.as_str() {
+        error
+            .detail()
+            .unwrap_or("table=ledger_run_facts")
+            .to_owned()
+    } else {
+        let mut cause = format!(
+            "table=ledger_run_facts cause={} cause_operation={}",
+            error.code(),
+            error.operation()
+        );
+        if let Some(cause_detail) = error.detail() {
+            cause.push_str(&format!("; {cause_detail}"));
+        }
+        cause
+    };
+    detail.push_str(&format!("; after_sequence={after}; phase=scrub"));
+    GlobalLedgerError::request(
+        LedgerCode::LedgerIndexMismatch.code(),
+        LedgerLocation::VerifyLedgerRunFacts.location(),
+    )
+    .with_detail(detail)
+}
+
+/// What `ledger-maintenance verify --full` read of the run index in its snapshot: the extent and
+/// the rows inside it.
+pub(super) struct StoredRunFacts {
+    extent: (u64, u64),
+    rows: Vec<SqlRow>,
+}
+
+/// The extent and the rows inside it, in the caller's read transaction; `None` for a root without
+/// the extent table or without its row, which is not checked.
+pub(super) fn read_stored(connection: &Connection) -> GlobalLedgerResult<Option<StoredRunFacts>> {
+    let operation = LedgerLocation::VerifyLedgerRunFacts.location();
+    let tables: i64 = connection
+        .query_row(EXTENT_TABLE, [], |row| row.get(0))
+        .map_err(|error| sql_error(error, operation))?;
+    if tables == 0 {
+        return Ok(None);
+    }
+    let Some(extent) = read_extent(connection)? else {
+        return Ok(None);
+    };
+    Ok(Some(StoredRunFacts {
+        extent,
+        rows: stored_rows(connection, extent.0.saturating_sub(1), extent.1)?,
+    }))
+}
+
+/// `ledger-maintenance verify --full`: the extent fits the head of `events` (the whole verified
+/// ledger), and the rows inside it are the rows [`run_fact`] gives its records. A difference is
+/// `ledger_index_mismatch` of `verify_ledger_run_facts` with the first sequence that differs. The
+/// tool writes nothing: the Runtime's fill resets the index.
+pub(super) fn verify_stored(
+    events: &[PersistedEvent],
+    stored: &StoredRunFacts,
+) -> GlobalLedgerResult<()> {
+    let head = events.last().map_or(0, PersistedEvent::sequence);
+    if !extent_fits(stored.extent, head) {
+        return Err(untrusted_extent(Some(stored.extent), head));
+    }
+    let (from, through) = stored.extent;
+    let mut expected = Vec::new();
+    for event in events {
+        let sequence = event.sequence();
+        if !(from..=through).contains(&sequence) {
+            continue;
+        }
+        if let Some(fact) = run_fact(event).map_err(|error| underived(sequence, &error))? {
+            expected.push(fact_values(sequence, &fact));
+        }
+    }
+    compare(&expected, &stored.rows)
 }
 
 /// The fill's clock: the process's.

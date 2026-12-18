@@ -32,6 +32,19 @@
 //!   untrusted (`frame_refs::mark_untrusted`, one statement on the shared connection, the scrub's
 //!   only write), stops checking the index for the rest of the pass and goes on with the chain;
 //!   the next writer open rebuilds the index by its backfill.
+//! - **The run index** (Workflow #468 S2b, `contracts/ledger-observer.md` §11.9). In the same read
+//!   transaction, after a chunk authenticated its records, the chunk reads the head and the extent
+//!   of `ledger_run_facts` (the batches and the run index's fill move it all the time, so it is
+//!   read anew in each chunk) and compares the rows of the records inside it with the ones
+//!   `run_facts::run_fact`, the writer's own derivation, gives them (`run_facts::check_chunk`).
+//!   Records outside the extent are not compared. A difference, or an extent it cannot read or
+//!   trust, is a non-fatal finding (`ledger_index_mismatch` of `verify_ledger_run_facts`, its
+//!   sequence, `after_sequence=` and `phase=scrub` in its detail), handed with a reset to the run
+//!   index's fill (`RunFactsShared::scrub_found`): the finding goes to actingd with the fill's
+//!   reports, and the fill resets and rebuilds the index. The scrub writes nothing to the run
+//!   index and never waits for the writer's shared connection while it holds its read
+//!   transaction. It stops checking the run index for the rest of the pass (one finding a pass at
+//!   most) and goes on with the chain.
 //! - **A finding** is the failure a full verification (`ledger-maintenance verify --full`, and the open
 //!   before LN-8) gives for the same damage, with its code and operation (`ledger_record_mismatch`,
 //!   `ledger_index_mismatch`, `sequence_discontinuity`, `ledger_meta_mismatch`, ...;
@@ -45,6 +58,7 @@
 //! Nothing the scrub keeps grows with the ledger: its position is the last row it read and that
 //! row's hash.
 
+use super::run_facts::{self, DerivedFact, RunFactsShared};
 use super::{
     RowReader, append_detail, authenticated_head, decode, failure, frame_refs, read_rows,
     refuse_unsupported_format, sql_error, views,
@@ -219,6 +233,9 @@ struct ScrubShared {
     finding: Mutex<Option<GlobalLedgerError>>,
     /// #422 LN-7c R: the first non-fatal finding of the derived frame index.
     frame_refs_finding: Mutex<Option<GlobalLedgerError>>,
+    /// Workflow #468 S2b: the run index's fill, which takes the scrub's findings about the run
+    /// index and resets it.
+    run_facts: Option<Arc<RunFactsShared>>,
     /// The interrupt of the pass's connection while a pass runs.
     interrupt: Mutex<Option<InterruptHandle>>,
     clock: Arc<dyn LedgerScrubClock>,
@@ -231,15 +248,19 @@ pub(in crate::global) struct ScrubThread {
 }
 
 impl ScrubThread {
+    /// Workflow #468 S2b: `run_facts` is the writer's run index fill, which takes what the scrub
+    /// finds wrong with the run index.
     pub(in crate::global) fn start(
         database: Arc<RuntimeDatabase>,
         policy: LedgerScrubPolicy,
+        run_facts: Option<Arc<RunFactsShared>>,
     ) -> GlobalLedgerResult<Self> {
         let shared = Arc::new(ScrubShared {
             stop: LedgerScrubStop::new(),
             rows_per_second: AtomicU64::new(policy.rows_per_second),
             finding: Mutex::new(None),
             frame_refs_finding: Mutex::new(None),
+            run_facts,
             interrupt: Mutex::new(None),
             clock: policy.clock,
         });
@@ -374,6 +395,8 @@ struct ScrubCursor {
     frame_refs: Option<(u64, u64)>,
     /// The extent could not be read at the pass's start.
     frame_refs_error: Option<GlobalLedgerError>,
+    /// Workflow #468 S2b: the pass still checks the run index (no finding about it yet).
+    run_facts: bool,
 }
 
 /// One pass on `connection`; returns early, without a finding, once the stop is raised.
@@ -464,12 +487,13 @@ fn begin(database: &RuntimeDatabase, connection: &Connection) -> GlobalLedgerRes
         last: None,
         frame_refs,
         frame_refs_error,
+        run_facts: true,
     })
 }
 
 /// The next rows of the pass, at most `chunk_rows`, each authenticated on its own and chained to
-/// the row before it, and the frame index rows of those inside its extent (#422 LN-7c R); returns
-/// how many were read.
+/// the row before it, and the frame index rows of those inside its extent (#422 LN-7c R) and the
+/// run index rows of those inside its extent (Workflow #468 S2b); returns how many were read.
 fn chunk(
     shared: &ScrubShared,
     database: &RuntimeDatabase,
@@ -484,6 +508,9 @@ fn chunk(
     let extent = cursor.frame_refs;
     let mut expected = Vec::new();
     let mut derived = None;
+    // Workflow #468 S2b: the run index rows the records give, by the writer's derivation.
+    let check_run_facts = cursor.run_facts && shared.run_facts.is_some();
+    let mut facts: Vec<DerivedFact> = Vec::new();
     let mut reader = RowReader::new(database, connection, None);
     reader.last = cursor.last.take();
     let read = reader.read_chunks(
@@ -499,6 +526,9 @@ fn chunk(
                         derived.get_or_insert(error);
                     }
                 }
+            }
+            if check_run_facts && let Some(fact) = run_facts::run_fact(&event).transpose() {
+                facts.push((event.sequence(), fact));
             }
             Ok(!shared.stop.is_raised())
         },
@@ -520,9 +550,31 @@ fn chunk(
             cursor.frame_refs = None;
         }
     }
+    // Workflow #468 S2b: the run index's rows of the chunk inside its extent, both read in this
+    // transaction; a difference is a non-fatal finding, and the run index is not checked again
+    // in this pass.
+    if check_run_facts
+        && !shared.stop.is_raised()
+        && let Err(error) = run_facts::check_chunk(connection, (after, read), &facts)
+    {
+        run_facts_found(shared, &error, after);
+        cursor.run_facts = false;
+    }
     cursor.last = reader.last.take();
     cursor.read = read;
     Ok(read - after)
+}
+
+/// Workflow #468 S2b: what the scrub found wrong with the run index goes to its fill, which says
+/// it with its reports and resets the index; the scrub writes nothing to it and takes no lock but
+/// the fill's own. A failure met after the stop was raised is the stop's and is not a finding.
+fn run_facts_found(shared: &ScrubShared, error: &GlobalLedgerError, after: u64) {
+    if shared.stop.is_raised() {
+        return;
+    }
+    if let Some(fill) = &shared.run_facts {
+        fill.scrub_found(run_facts::scrub_finding(error, after));
+    }
 }
 
 /// #422 LN-7c R: what the scrub found wrong with the derived frame index (a difference, an extent

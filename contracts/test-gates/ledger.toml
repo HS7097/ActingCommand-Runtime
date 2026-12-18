@@ -1168,3 +1168,21 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::gate_468_s2a::s2a_o_a_finding_is_said_once_per_cause_in_each_direction_and_again_after_a_page_written",
 ]
 incident = ["#468 S2a"]
+
+# Workflow #468 S2b (contracts/ledger-observer.md section 11.9; no interface range moves, no configuration key, no code or location): the scrub compares the run index inside its extent and the run index's fill resets it after a finding, on stepping clocks of their own. A right index gives a whole pass no finding and the fill no reset; a row changed (two, in two chunks), deleted or added inside the extent is one non-fatal finding a pass (ledger_index_mismatch of verify_ledger_run_facts) naming the first sequence, its chunk's start and phase=scrub, the scrub writes nothing to the index and its pass goes to its end with no fatal finding, and the fill resets the index after the head at its next step and fills it back while the writer appends and its batches extend the extent, the lines being the finding, building, complete; a page the fill holds when the scrub finds is dropped, never written into the reset extent; a reset whose statement fails is one finding of the fill, taken back whole and tried again after a wait that doubles, and the index is filled back once the fault is gone; records outside the extent are not compared; ledger-maintenance verify --full passes a right index, fails on a changed row with its sequence and writes nothing, and passes a root without the run index's tables; the statement the checks add reads by the table's key with both bounds under the plan rule; an extent the scrub cannot read is one finding a pass and the fill resets the index; an extent the fill itself cannot trust is its own finding and it resets the index at once
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_a_a_right_index_gives_no_finding_and_no_reset",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_b_a_changed_row_is_one_finding_and_the_fill_resets_and_fills_the_index_back",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_b_a_deleted_row_is_one_finding_and_the_fill_resets_and_fills_the_index_back",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_b_an_extra_row_is_one_finding_and_the_fill_resets_and_fills_the_index_back",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_c_the_page_the_fill_holds_when_the_scrub_finds_is_not_written_into_the_reset_extent",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_d_a_reset_that_fails_is_one_finding_and_is_tried_again_until_it_goes_through",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_e_records_outside_the_extent_are_not_compared",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_f_verify_full_compares_the_rows_inside_the_extent_and_writes_nothing",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_g_the_statement_the_checks_add_passes_the_plan_rule",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_h_an_extent_the_scrub_cannot_read_is_one_finding_and_the_fill_resets_the_index",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_i_an_extent_the_fill_cannot_trust_is_its_finding_and_it_resets_the_index_at_once",
+]
+incident = ["#468 S2b"]

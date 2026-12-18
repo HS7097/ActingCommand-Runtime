@@ -71,15 +71,15 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const GATE_WAIT: Duration = Duration::from_secs(60);
+pub(super) const GATE_WAIT: Duration = Duration::from_secs(60);
 /// The fill's pages (`history_page_rows`) and rate (`scrub_rows_per_second`): a full page every
 /// `PAGE_MS` of the fill's clock.
-const PAGE_ROWS: usize = 8;
-const PAGE: u64 = 8;
-const ROWS_PER_SECOND: u64 = 4;
-const PAGE_MS: u64 = 2_000;
+pub(super) const PAGE_ROWS: usize = 8;
+pub(super) const PAGE: u64 = 8;
+pub(super) const ROWS_PER_SECOND: u64 = 4;
+pub(super) const PAGE_MS: u64 = 2_000;
 /// The scrub's pass interval: the longest wait before the fill tries a failed page again.
-const PASS_INTERVAL_MS: u64 = 3_600_000;
+pub(super) const PASS_INTERVAL_MS: u64 = 3_600_000;
 /// The whole runs of an older root: three records of each give a row, so the fill reads many
 /// pages.
 const RUNS: usize = 40;
@@ -110,7 +110,7 @@ fn start(
 }
 
 /// A start as [`start`], with the write `policy` and what `plan` adds to the failure plan.
-fn start_with(
+pub(super) fn start_with(
     database: &Arc<RuntimeDatabase>,
     fill: &Arc<SteppingScrubClock>,
     policy: LedgerWritePolicy,
@@ -144,21 +144,21 @@ fn start_with(
 }
 
 /// The run index fill of the Runtime's writer.
-fn fill_of(ledger: &GlobalLedger) -> &RunFactsThread {
+pub(super) fn fill_of(ledger: &GlobalLedger) -> &RunFactsThread {
     ledger.run_facts.as_ref().expect("the run index fill")
 }
 
 /// The fill has nothing left to do: it waits for a stall.
-fn settled(ledger: &GlobalLedger) -> bool {
+pub(super) fn settled(ledger: &GlobalLedger) -> bool {
     fill_of(ledger).wait_settled(GATE_WAIT)
 }
 
 /// What the fill and the writer handed out since the last call.
-fn said(ledger: &GlobalLedger) -> Vec<LedgerRunFactsReport> {
+pub(super) fn said(ledger: &GlobalLedger) -> Vec<LedgerRunFactsReport> {
     ledger.take_run_facts_reports()
 }
 
-fn building(from: u64, through: u64, head: u64) -> LedgerRunFactsReport {
+pub(super) fn building(from: u64, through: u64, head: u64) -> LedgerRunFactsReport {
     LedgerRunFactsReport::Line(LedgerRunFactsLine::Building {
         from,
         through,
@@ -166,12 +166,12 @@ fn building(from: u64, through: u64, head: u64) -> LedgerRunFactsReport {
     })
 }
 
-fn complete(head: u64) -> LedgerRunFactsReport {
+pub(super) fn complete(head: u64) -> LedgerRunFactsReport {
     LedgerRunFactsReport::Line(LedgerRunFactsLine::Complete { head })
 }
 
 /// The finding `report` is.
-fn finding(report: &LedgerRunFactsReport) -> &GlobalLedgerError {
+pub(super) fn finding(report: &LedgerRunFactsReport) -> &GlobalLedgerError {
     match report {
         LedgerRunFactsReport::Finding(finding) => finding,
         other => panic!("a finding: {other:?}"),
@@ -227,7 +227,7 @@ fn ordinary_capture() -> CaptureItem {
     }
 }
 
-fn head_of(ledger: &GlobalLedger) -> u64 {
+pub(super) fn head_of(ledger: &GlobalLedger) -> u64 {
     ledger.latest_sequence().expect("head")
 }
 
@@ -249,7 +249,7 @@ fn older_root(dir: &Path) -> Arc<RuntimeDatabase> {
 }
 
 /// An older build's root: those records, and no run index tables at all.
-fn without_run_index(dir: &Path) -> Arc<RuntimeDatabase> {
+pub(super) fn without_run_index(dir: &Path) -> Arc<RuntimeDatabase> {
     let database = older_root(dir);
     doctor(
         &database,
