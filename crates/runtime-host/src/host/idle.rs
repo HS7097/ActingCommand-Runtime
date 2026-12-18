@@ -180,6 +180,17 @@
 //!   task is or with none. It closes and stops nothing, so an instance under it is no sleeper of
 //!   the policy (`idle_sleepers_for_policy`, as `none`), relief and the ladder rung never stop its
 //!   emulator, and a start that cannot read what the action left restores nothing closed for it.
+//! - **A handset** (Workflow #526 A2): a handset alone on its device rests under `return_home` as
+//!   an emulator's instance does, "it may rest" standing for "its emulator running": it is bound,
+//!   no device-link or device-state hold holds it, its stored self-check passes, no fence holds it,
+//!   and an Android handset's screen is known awake (`HostShared::screen_known_awake`), all read
+//!   from memory (`handset_rest`, under `return_home` alone; an alias the execution resolves no
+//!   more may not rest). One that may not as its rest is decided, or again on the rest's key,
+//!   gives the idle stretch up: nothing is sent to it and nothing recorded. The rest's own run
+//!   wakes nothing, dismisses no keyguard and holds nothing, under any `device_state` setting
+//!   (`ContainedRunControl`'s idle-rest mark): a screen its start gate finds dark ends it
+//!   `device_asleep`, one on a keyguard `device_locked`, and the stretch counts as rested.
+//!   `close_app`, `auto` and `stop_emulator` leave a handset as they did.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -192,8 +203,9 @@ use super::startup_package::{HostPackageRun, PendingStartupPackage};
 use super::*;
 use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation, IdleWakeCause, ReliefCause};
 use crate::idle_action::{
-    FailedStopHold, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep, IdleView, KeptIdle,
-    KeptState, REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork, WithheldStop,
+    FailedStopHold, HandsetRest, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep,
+    IdleView, KeptIdle, KeptState, REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork,
+    WithheldStop,
 };
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::Outcome;
@@ -653,6 +665,16 @@ impl HostShared {
                 read(&*lock(policy, IdleLocation::Check)?)
             }
         };
+        // Workflow #526 A2: what each handset shows of a rest now, read from memory before the
+        // planner's lock (`handset_rest`; read only under `return_home`, the one action that rests
+        // a handset); an emulator's instance has no row.
+        let mut handsets = BTreeMap::new();
+        for (instance_id, alias, _, config) in &configured {
+            let return_home = matches!(config.action, IdleAction::ReturnHome(_));
+            if let Some(rest) = self.handset_rest(*instance_id, alias, return_home)? {
+                handsets.insert(alias.clone(), rest);
+            }
+        }
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
         let mut planner = lock(&self.idle, IdleLocation::Check)?;
         for (instance_id, alias, emulator_on, config) in configured {
@@ -672,6 +694,7 @@ impl HostShared {
             let view = IdleView {
                 latest_admission,
                 paused: view.paused || self.person_wait_holds(instance_id)?,
+                handset: handsets.get(&alias).copied(),
                 ..view
             };
             let plan = plans.map_or(latest_plan, |given| given.get(&alias).copied());
@@ -1434,6 +1457,44 @@ impl HostShared {
         })
     }
 
+    /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): what the handset
+    /// `instance_id` (`alias`) shows of a rest now; none for an instance that is no handset. It may
+    /// rest when it is bound, no device-link or device-state hold holds it (either withdraws its
+    /// availability), its stored self-check passes and no resource fence holds it, and, an Android
+    /// handset, its screen is known awake (`HostShared::screen_known_awake`: by convention, or its
+    /// latest reading awake and at most `device_state.fact_ttl_ms` old). An iOS handset has neither
+    /// a link nor a screen reading. Everything is read from memory: nothing reaches the handset and
+    /// nothing is read from the ledger. Under another idle action than `return_home`
+    /// (`return_home` false) no handset rests, and nothing is read past whether it is one.
+    fn handset_rest(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        return_home: bool,
+    ) -> RuntimeHostResult<Option<HandsetRest>> {
+        let handset = lock(&self.registered_instances, IdleLocation::Check)?
+            .get(&instance_id)
+            .and_then(RegisteredInstance::bound_adb_endpoint)
+            .and_then(ResolvedAdbEndpoint::handset)
+            .map(|handset| (handset.system(), handset.is_bound()));
+        let Some((system, bound)) = handset else {
+            return Ok(None);
+        };
+        let ready = return_home
+            && bound
+            && self.device_link_hold(instance_id)?.is_none()
+            && self.device_state_hold(instance_id)?.is_none()
+            && self.backend_selfcheck_passed(instance_id)?
+            && !self.resource_fenced(instance_id)?
+            && (matches!(system, actingcommand_contract::DeviceSystem::Ios)
+                || self.screen_known_awake(instance_id, alias)?);
+        Ok(Some(if ready {
+            HandsetRest::Ready
+        } else {
+            HandsetRest::Unready
+        }))
+    }
+
     /// Queues the action's emulator-control claim (normal priority, the scheduler's default
     /// TTL); its worker runs the action once the key is granted.
     fn request_idle_action(&self, pending: PendingIdleAction) -> RuntimeHostResult<()> {
@@ -1729,8 +1790,9 @@ impl HostShared {
     /// IDLE-2: a granted rest's claim on its instance's worker. On the key the instance is checked
     /// once more as for an action (a pause, a blackout, a fence or a queued request that came
     /// meanwhile leaves it alone, and it is active again; IDLE-3, so does a latest plan that no
-    /// longer allows the rest, `idle_step_stands`). Then the return-home package its game's
-    /// standard pack declares for its server (`bundle.json`'s maintenance entry whose `uses`
+    /// longer allows the rest, `idle_step_stands`; Workflow #526 A2: a handset that may no longer
+    /// rest, `handset_rest`, gives its idle stretch up instead). Then the return-home package its
+    /// game's standard pack declares for its server (`bundle.json`'s maintenance entry whose `uses`
     /// holds `return_home`, read as the ladder and the prerequisite chain read it) runs once on
     /// the claim's key as a host run of its own, its response deadline `within_ms`. Its end,
     /// whatever it is, makes the instance rested for this idle stretch (no wake, no retry), and
@@ -1747,6 +1809,8 @@ impl HostShared {
         within_ms: u64,
         mut key: HostKey,
     ) -> RuntimeHostResult<()> {
+        #[cfg(test)]
+        self.idle_rest_on_key_for_test();
         let alias = pending.instance_alias.as_str();
         let gate = self.routine_gate(pending.instance_id)?;
         let paused = gate.routine_held() || gate.blackout();
@@ -1757,6 +1821,16 @@ impl HostShared {
         if paused || queued || outdated || self.fatal.is_shutdown_requested() {
             let kept = self.end_idle_action(|planner| planner.abandoned(alias));
             let released = self.release_host_key(&key);
+            return self
+                .contain_idle_ends(pending.instance_id, released, kept, None)
+                .unwrap_or(Ok(()));
+        }
+        // Workflow #526 A2: a handset is read again on the key as its rest was decided; one that
+        // may no longer rest gives this idle stretch up: its key released before the planner learns
+        // it (as a rest's end), nothing recorded and nothing sent to it.
+        if self.handset_rest(pending.instance_id, alias, true)? == Some(HandsetRest::Unready) {
+            let released = self.release_host_key(&key);
+            let kept = self.end_idle_action(|planner| planner.rest_forgone(alias));
             return self
                 .contain_idle_ends(pending.instance_id, released, kept, None)
                 .unwrap_or(Ok(()));
@@ -2617,6 +2691,20 @@ impl HostShared {
         }
     }
 
+    /// Workflow #526 A2, test only: runs, once, the hook a test set for the moment a rest holds its
+    /// key, before it is checked there again.
+    #[cfg(test)]
+    fn idle_rest_on_key_for_test(&self) {
+        let hook = self
+            .idle_rest_on_key_hook_for_test
+            .lock()
+            .ok()
+            .and_then(|mut hook| hook.take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
     /// Test only: the number of idle actions whose worker ended, once it reaches `ended`,
     /// waiting at most `wait`; `None` when it did not in time.
     #[cfg(test)]
@@ -2740,6 +2828,24 @@ impl RuntimeHost {
             IdleLocation::Action,
         )? = Some(hook);
         Ok(())
+    }
+
+    /// Workflow #526 A2, tests: runs `hook` once, on the instance's worker, when the next rest holds
+    /// its key and before it is checked there again.
+    pub(crate) fn run_on_idle_rest_key_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(IdleLocation::Action)?;
+        *lock(&shared.idle_rest_on_key_hook_for_test, IdleLocation::Action)? = Some(hook);
+        Ok(())
+    }
+
+    /// Workflow #526 A2, tests: whether `alias` rested in its current idle stretch: its rest
+    /// carried out, or given up as it was decided or on its key.
+    pub(crate) fn idle_rested_for_test(&self, alias: &str) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        Ok(lock(&shared.idle, IdleLocation::Check)?.rested(alias))
     }
 
     /// IDLE-1, tests: the number of idle actions whose worker ended, once it reaches `ended`,

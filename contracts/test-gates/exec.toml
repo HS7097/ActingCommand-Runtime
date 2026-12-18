@@ -140,6 +140,18 @@ tests = [
 ]
 incident = ["#407 PERF-READ"]
 
+# Vision models, first come first served (no interface range moves): the requests for one model are served in the order they came, OCR and NN alike; a request that comes while another caller sends request after request is served before that caller's next one; a request whose deadline passes in the line ends with the timeout it ended with before and leaves its place, the ones ahead of it and behind it served in their order, every request counted and an inference for each one served; a holder that panics hands the model to the request behind it (the engine's own panic retires the engine, a panic in the model's load poisons the lock, each as before the line); a model with a request waiting in its line is not unloaded for another
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::provider::tests::a_model_serves_its_requests_in_the_order_they_came",
+    "actingcommand-execution-kernel::lib::provider::tests::a_request_that_comes_during_a_burst_is_served_before_the_bursts_next_request",
+    "actingcommand-execution-kernel::lib::provider::tests::a_request_that_times_out_in_the_line_leaves_it_and_the_next_is_served",
+    "actingcommand-execution-kernel::lib::provider::tests::a_holder_that_panics_hands_the_model_to_the_request_behind_it",
+    "actingcommand-execution-kernel::lib::provider::tests::a_model_with_a_request_in_its_line_is_not_unloaded_for_another",
+]
+incident = []
+
 # Template match
 [[gate]]
 key = "16"

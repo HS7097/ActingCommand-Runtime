@@ -2204,6 +2204,7 @@ impl LabOperationRuntime<'_> {
             self.instance_alias,
             self.token,
             self.connection_id,
+            false,
         )?;
         let (returned, input_failure) = match self.host.input(
             self.request,
