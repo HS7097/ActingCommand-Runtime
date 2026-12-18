@@ -9,6 +9,43 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.176
+
+预发布。一个接口变了：`actingd-config` 到 57。两件：空闲动作多一档「只回主页歇着、不关」（`return_home`），这一版在模拟器上的应用起作用；账本库多一张随写维护的运行索引，这一版还没有读者。
+
+### 装之前要知道的
+
+- **`return_home` 要 `actingd-config` 57。** 更早的版本载入写了它的配置会拒。退回更早的版本以前，先把 `idle.action` 改回原来的值。
+- **`ledger` 没有抬修订。** 运行索引是两张派生表（`ledger_run_facts`、`ledger_run_facts_extent`），更早的版本照常打开、写、巡检同一个状态根，退回去不用做任何事；再升回来，落下的那一段由后台补齐。
+- **第一次用这一版打开已有的状态根，索引在后台回填。** 打开时不读任何记录、不挡启动；先补到账本头，再从新往旧，按巡检的节拍（`scrub_rows_per_second`），不加配置键。回填期间写入照常。
+- **手机上的应用这一版还不歇。** 手机实例写了 `return_home` 能载入，但空闲时什么都不做；一台设备几个应用（设备组）的成员照旧只收 `none`。
+
+### 改动
+
+- **空闲动作 `return_home`**（`actingd-config` 57）。`idle.action` 和实例条目的 `idle.action` 多一个值：离下一件活不少于 `idle.return_home_min_gap_ms`（或者没有下一件活）时，用声明的回主页包把应用带回主页，每段空闲一次；不关应用、不停模拟器，所以不欠唤醒。不够这个间隔什么都不做。它就是 `auto` 的第一档单独拿出来。
+  - 没有声明回主页包的实例，给一次 `instance_idle_action_unsupported`（`idle_action` 是 `return_home`）。
+  - 本来按别的动作歇着（关了应用或停了模拟器）的实例，动作改成 `return_home` 时马上被唤醒。
+- **账本库的运行索引 `ledger_run_facts`**（不抬 `ledger`）。每一批记录的同一个事务里，给这几种记录各写一行：一趟运行的派发意图（记策略任务号）、主包的准入（记包名）、终局（成功、失败、取消，失败记结果码）。派发意图只要求运行链接，实例可以为空。
+  - 某一批的索引没写成，这一批记录照常提交；写入方报一行 `run_facts=stalled`（带第一次失败的码和操作），后台马上补。
+  - 巡检顺着认证过的记录逐块比对索引行，离线的 `verify --full` 也比。发现不一致是不致命的提示，由后台线程清空重建；读库失败不算索引坏。
+  - 这一版没有任何查询读它；按包、按任务查运行的请求随后面的版本出。
+
+### 已知的，这一版没改
+
+- 手机上的应用空闲时还不会回主页歇着。
+- 索引重置是在写入方的连接上整表清空：行数到百万级时，那一刻的一批写入要等不到一秒到几秒。
+
+### 接口
+
+`actingd-config` [5, 57]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 18]、`runtime-client` [18, 31]、`package` [3, 51]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。只有 `actingd-config` 变了，其余和 v0.12.175 一样。
+
+- `actingd-config` 57：`idle.action` 和实例条目的 `idle.action` 多一个值 `return_home`。
+
+### 新的结果码
+
+- 没有新的码。新位置名四个，都在账本库：`build_ledger_run_facts`（写入方打开时建表、核覆盖范围的那一步）、`verify_ledger_run_facts`（核覆盖范围那一行）、`write_ledger_run_facts`（随批写索引行）、`ledger_run_facts_fill`（后台补齐）。
+- 已有的码多一种用法：`instance_idle_action`、`instance_idle_action_unsupported` 的 `idle_action` 可以是 `return_home`。
+
 ## v0.12.175
 
 预发布。四个接口变了：`actingd-config` 到 56、`ledger` 到 18（单向）、`runtime-client` 到 31、`package` 到 51。四件：能读一台设备前面是什么；安卓手机上可以点名去点别的包的窗口（比如压在游戏上的系统框）；操作自己的固定框和点能声明显示锚；安卓手机的触控改说输入桥的新协议，哪个窗口在前面改由 Runtime 的前台门来读。
