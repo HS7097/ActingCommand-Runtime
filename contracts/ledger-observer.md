@@ -1192,9 +1192,10 @@ before the batch.
   record's predecessor hash in its authentication) or write is tried again after one page's pace,
   then twice the wait before, up to `ledger_observer.scrub_pass_interval_ms`. A record that does
   not decode, verify, match its projection or give its row stops the fill right before it, in that
-  direction, until the next open (the damage is the scrub's to report). An extent the fill reads
-  untrusted (missing, malformed or past the head) is its finding (`cause=ledger_index_mismatch
-  cause_operation=verify_ledger_run_facts`), and the fill resets the index at once, below (S2b).
+  direction, until the next open or the next reset (below; the damage is the scrub's to report).
+  An extent the fill reads untrusted (missing, malformed or past the head) is its finding
+  (`cause=ledger_index_mismatch cause_operation=verify_ledger_run_facts`), and the fill resets the
+  index at once, below (S2b).
 - **Checked** (S2b) by the scrub (§15, LN-9): after a chunk authenticated its records, in the
   chunk's own read transaction, it reads the head and the extent (the batches and the fill move
   the extent all the time, so a pass reads it anew in each chunk) and compares the rows the
@@ -1202,18 +1203,25 @@ before the batch.
   read by the table's key with both bounds. Records outside the extent are not compared. A row
   missing, one too many or one not the same, or an extent it cannot read or trust, is a non-fatal
   finding, `ledger_index_mismatch` of `verify_ledger_run_facts` with `table=ledger_run_facts
-  sequence=<the first that differs>` (or the extent's state) and `after_sequence=<chunk start>;
+  sequence=<the first that differs>` (or the extent's state; for a record inside the extent whose
+  row cannot be derived, `table=ledger_run_facts sequence=<n> cause=<code>
+  cause_operation=<operation>`; for a failure of another code, `table=ledger_run_facts
+  cause=<code> cause_operation=<operation>` and its own detail) and `after_sequence=<chunk start>;
   phase=scrub` in its detail, handed to actingd through the fill's reports in the line of a fill
   finding, at most one a pass: the scrub stops comparing the run index for the rest of the pass and
   goes on with the chain. It is never latched and no run fails. The scrub writes nothing to the
-  index and never waits for the writer's shared connection while it holds its read transaction: it
-  hands the reset to the fill and wakes it.
+  run index and, for it, never waits for the writer's shared connection while it holds its read
+  transaction: it hands the reset to the fill and wakes it (the frame index's mark in the same
+  chunk, §11.7, is as before). A read of the database that fails in the comparison
+  (`ledger_sqlite_failed`) says nothing about the index, as for the fill: its finding is said the
+  same way, but no reset is asked for, and the next pass compares again.
 - **The reset** (S2b): at its next step the fill, on the writer's shared connection and in one
   short transaction, removes every row and sets the extent to `head + 1..=head`, the head read in
   that transaction, as the open resets an untrusted extent; a page it read before is dropped, never
   written into the new extent. Then it fills from the head down as always (a new
   `run_facts=building` line, then `run_facts=complete`), while the batches extend the extent
-  upwards. A reset that fails is a fill finding (`cause=<code> cause_operation=ledger_run_facts_fill`)
+  upwards; a direction a record had stopped is walked again, and that record stops it again with
+  its finding. A reset that fails is a fill finding (`cause=<code> cause_operation=<operation>`)
   and is tried again as a failed page is. A fill whose thread did not start or ended in a panic
   leaves the index as it is until the next open; the scrub's finding is said all the same.
 - **`ledger-maintenance verify --full`** (S2b) reads the extent and the rows inside it in its
@@ -1531,7 +1539,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   the same way (#422 LN-7c R: except a finding about the derived frame index, which is non-fatal,
   §11.7; Workflow #468 S2b: and one about the run index, compared inside the extent each chunk
   reads in its own transaction, non-fatal too, at most one a pass, said through the run index
-  fill's reports, after which the fill resets the index, §11.9). The scrub stops at its finding,
+  fill's reports, after which the fill resets the index unless a read of the database failed,
+  §11.9). The scrub stops at its finding,
   and the host's health check (`GlobalLedger::scrub_finding`) latches it as a Global failure
   ([runtime-outcomes.md](runtime-outcomes.md), "Failure scope"), so the Runtime stops with the code
   a start gave for the same damage before LN-8. The scrub keeps nothing that grows with the

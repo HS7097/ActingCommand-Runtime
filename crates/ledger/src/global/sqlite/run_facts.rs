@@ -50,18 +50,21 @@
 //!   cause in each direction, and again once that direction has written a page. A read that
 //!   fails, also the read of a record's predecessor in its authentication, is tried again; only a
 //!   record that does not decode, verify, match its projection or give its row stops its
-//!   direction. Nothing it meets fails a run, the writer or the process. The close stops it within
-//!   one page and joins it after the writer, within what is left of the close bound.
+//!   direction, until the next open or the next reset (S2b). Nothing it meets fails a run, the
+//!   writer or the process. The close stops it within one page and joins it after the writer,
+//!   within what is left of the close bound.
 //! - **The checks** (S2b). The scrub, in each chunk's own read transaction after it authenticated
 //!   the chunk's records, reads the head and the extent and compares the rows [`run_fact`] gives
 //!   the records inside the extent with the table's rows of that range ([`check_chunk`]). A row
 //!   missing, one too many or one not the same, or an extent it cannot read or trust, is a
 //!   non-fatal finding (`ledger_index_mismatch` of `verify_ledger_run_facts`), at most one a pass,
 //!   handed to actingd through the fill's reports ([`RunFactsShared::scrub_found`]). The scrub
-//!   writes nothing here: it hands the reset to the fill and wakes it. At its next step the fill
-//!   resets the index as the open resets an untrusted extent, in one short transaction on the
-//!   writer's shared connection that reads the head, drops a page it read before, and fills from
-//!   the head down again; so does an extent the fill itself cannot trust. `ledger-maintenance
+//!   writes nothing here: it hands the reset to the fill and wakes it. A read of the database that
+//!   failed in the check (`ledger_sqlite_failed`) is a finding too, but asks for no reset: the
+//!   next pass checks again. At its next step the fill resets the index as the open resets an
+//!   untrusted extent, in one short transaction on the writer's shared connection that reads the
+//!   head, drops a page it read before, and fills from the head down again, also in a direction a
+//!   record had stopped; so does an extent the fill itself cannot trust. `ledger-maintenance
 //!   verify --full` compares the rows inside the extent its snapshot holds ([`verify_stored`]) and
 //!   fails on a difference; it resets nothing.
 //!
@@ -705,14 +708,16 @@ impl RunFactsShared {
     }
 
     /// Workflow #468 S2b: the scrub found the index wrong (`finding`, non-fatal). The finding goes
-    /// to actingd with the fill's reports; a fill whose thread runs is asked to reset the index
-    /// and woken when it waits for a stall. The scrub takes nothing else here, and never the
-    /// writer's shared connection. A fill that is not there (it did not start, or it panicked)
-    /// leaves the index as it is, until the next open.
-    pub(super) fn scrub_found(&self, finding: GlobalLedgerError) {
+    /// to actingd with the fill's reports; with `reset`, a fill whose thread runs is asked to
+    /// reset the index and woken when it waits for a stall. Without it (a read of the database
+    /// failed, which says nothing about the index) the index stays as it is and the next pass
+    /// checks again. The scrub takes nothing else here, and never the writer's shared connection.
+    /// A fill that is not there (it did not start, or it panicked) leaves the index as it is,
+    /// until the next open.
+    pub(super) fn scrub_found(&self, finding: GlobalLedgerError, reset: bool) {
         let mut state = lock(&self.state);
         state.reports.push(LedgerRunFactsReport::Finding(finding));
-        if !state.ended {
+        if reset && !state.ended {
             state.reset = true;
             self.changed.notify_all();
         }
@@ -921,7 +926,8 @@ enum Direction {
     Down,
 }
 
-/// The directions a record that failed stopped until the next open.
+/// The directions a record that failed stopped until the next open, or the next reset (Workflow
+/// #468 S2b), which fills from the head down again.
 #[derive(Clone, Copy, Default)]
 struct Blocked {
     up: bool,
@@ -1046,7 +1052,9 @@ impl Fill<'_> {
         let operation = LedgerLocation::LedgerRunFactsFill.location();
         self.direction = None;
         // Workflow #468 S2b: the index is reset first (a failed reset is a failed write, tried
-        // again), and a new building line is said for what is filled after it.
+        // again), and a new building line is said for what is filled after it. It is filled from
+        // the head down again, also in a direction a record had stopped: that record stops it
+        // again, with its finding.
         if self.shared.take_reset() {
             self.reset_due = true;
         }
@@ -1056,6 +1064,7 @@ impl Fill<'_> {
             }
             self.reset_due = false;
             self.working = false;
+            self.blocked = Blocked::default();
         }
         // A batch could not write its rows: the writer holds the shared connection through its
         // commit, so once the fill has had it, the snapshot below shows that batch.
@@ -1412,6 +1421,8 @@ fn derive(
                     LedgerLocation::VerifySqliteRelations.location(),
                 ));
             }
+            #[cfg(test)]
+            underivable(database.root(), sequence)?;
             run_fact(&event)
         })();
         match derived {
@@ -1575,11 +1586,15 @@ pub(super) type DerivedFact = (u64, GlobalLedgerResult<RunFactRow>);
 /// those records. Records outside the extent are not compared. A row missing, one too many or one
 /// not the same, or an extent it cannot read or trust, is `ledger_index_mismatch` of
 /// `verify_ledger_run_facts` with the first sequence that differs, or the extent, in its detail.
+/// A read of the database that fails is its `ledger_sqlite_failed`, which says nothing about the
+/// index. `root` is the state root's (tests: a read fault armed there).
 pub(super) fn check_chunk(
+    root: &Path,
     connection: &Connection,
     (after, read): (u64, u64),
     derived: &[DerivedFact],
 ) -> GlobalLedgerResult<()> {
+    check_fault(root)?;
     let head = read_head(connection, LedgerLocation::VerifyLedgerRunFacts.location())?;
     let (from, through) = match read_extent(connection)? {
         Some(extent) if extent_fits(extent, head) => extent,
@@ -1903,5 +1918,120 @@ impl LedgerRunFactsReadFaultGate {
 impl Drop for LedgerRunFactsReadFaultGate {
     fn drop(&mut self) {
         lock(read_faults()).retain(|(armed, _)| *armed != self.root);
+    }
+}
+
+/// Workflow #468 S2b, tests: the roots whose scrub meets failed reads in its checks of the run
+/// index, with how many are left.
+#[cfg(test)]
+fn check_faults() -> &'static ReadFaults {
+    static FAULTS: std::sync::OnceLock<ReadFaults> = std::sync::OnceLock::new();
+    FAULTS.get_or_init(Default::default)
+}
+
+/// Tests: the scrub's check of a chunk of `root` fails as a read of the database does on an I/O
+/// error, while a gate armed there has failures left.
+#[cfg(test)]
+fn check_fault(root: &Path) -> GlobalLedgerResult<()> {
+    let mut faults = lock(check_faults());
+    let Some(left) = faults
+        .iter_mut()
+        .find_map(|(armed, left)| (armed.as_path() == root && *left > 0).then_some(left))
+    else {
+        return Ok(());
+    };
+    *left -= 1;
+    Err(sql_error(
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+            None,
+        ),
+        LedgerLocation::ReadSqliteRow.location(),
+    ))
+}
+
+#[cfg(not(test))]
+fn check_fault(_root: &Path) -> GlobalLedgerResult<()> {
+    Ok(())
+}
+
+/// Workflow #468 S2b, tests: while armed for a state root, the next `failures` checks of a chunk
+/// the scrub of a writer there makes of the run index meet a failed read of the database
+/// (`ledger_sqlite_failed` of `read_sqlite_row`), as a read of the head, the extent or the rows
+/// would on an I/O error.
+#[cfg(test)]
+pub(crate) struct LedgerRunFactsCheckFaultGate {
+    root: std::path::PathBuf,
+}
+
+#[cfg(test)]
+impl LedgerRunFactsCheckFaultGate {
+    /// Arms the gate for `state_root`, an existing directory.
+    pub(crate) fn arm(state_root: &Path, failures: usize) -> std::io::Result<Self> {
+        let root = state_root.canonicalize()?;
+        lock(check_faults()).push((root.clone(), failures));
+        Ok(Self { root })
+    }
+}
+
+#[cfg(test)]
+impl Drop for LedgerRunFactsCheckFaultGate {
+    fn drop(&mut self) {
+        lock(check_faults()).retain(|(armed, _)| *armed != self.root);
+    }
+}
+
+/// Workflow #468 S2b, tests: the records, by state root and sequence, whose row the run index fill
+/// cannot derive.
+#[cfg(test)]
+type Underivable = Mutex<Vec<(std::path::PathBuf, u64)>>;
+
+#[cfg(test)]
+fn underivable_records() -> &'static Underivable {
+    static RECORDS: std::sync::OnceLock<Underivable> = std::sync::OnceLock::new();
+    RECORDS.get_or_init(Default::default)
+}
+
+/// Tests: the fill of `root` cannot derive the row of the record at `sequence` while a gate is
+/// armed for it, as [`run_fact`] fails for an identifier without a canonical text.
+#[cfg(test)]
+fn underivable(root: &Path, sequence: u64) -> GlobalLedgerResult<()> {
+    if lock(underivable_records())
+        .iter()
+        .any(|(armed, at)| armed.as_path() == root && *at == sequence)
+    {
+        return Err(failure(
+            LedgerCode::InvalidEventQueryValue.code(),
+            LedgerLocation::EncodeLedgerQuery.location(),
+        ));
+    }
+    Ok(())
+}
+
+/// Workflow #468 S2b, tests: while armed for a state root, the run index fill of a writer there
+/// cannot derive the row of the record at `sequence`, which its authentication (and the scrub's)
+/// passes: it fails as [`run_fact`] does for an identifier that has no canonical text, which no
+/// record the writer appends has.
+#[cfg(test)]
+pub(crate) struct LedgerRunFactsUnderivableGate {
+    root: std::path::PathBuf,
+    sequence: u64,
+}
+
+#[cfg(test)]
+impl LedgerRunFactsUnderivableGate {
+    /// Arms the gate for `state_root`, an existing directory.
+    pub(crate) fn arm(state_root: &Path, sequence: u64) -> std::io::Result<Self> {
+        let root = state_root.canonicalize()?;
+        lock(underivable_records()).push((root.clone(), sequence));
+        Ok(Self { root, sequence })
+    }
+}
+
+#[cfg(test)]
+impl Drop for LedgerRunFactsUnderivableGate {
+    fn drop(&mut self) {
+        lock(underivable_records())
+            .retain(|(armed, at)| *armed != self.root || *at != self.sequence);
     }
 }

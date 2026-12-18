@@ -41,8 +41,9 @@
 //!   trust, is a non-fatal finding (`ledger_index_mismatch` of `verify_ledger_run_facts`, its
 //!   sequence, `after_sequence=` and `phase=scrub` in its detail), handed with a reset to the run
 //!   index's fill (`RunFactsShared::scrub_found`): the finding goes to actingd with the fill's
-//!   reports, and the fill resets and rebuilds the index. The scrub writes nothing to the run
-//!   index and never waits for the writer's shared connection while it holds its read
+//!   reports, and the fill resets and rebuilds the index (not after a read of the database that
+//!   failed, `ledger_sqlite_failed`: the next pass checks again). The scrub writes nothing to the
+//!   run index and never waits for the writer's shared connection for it while it holds its read
 //!   transaction. It stops checking the run index for the rest of the pass (one finding a pass at
 //!   most) and goes on with the chain.
 //! - **A finding** is the failure a full verification (`ledger-maintenance verify --full`, and the open
@@ -555,7 +556,8 @@ fn chunk(
     // in this pass.
     if check_run_facts
         && !shared.stop.is_raised()
-        && let Err(error) = run_facts::check_chunk(connection, (after, read), &facts)
+        && let Err(error) =
+            run_facts::check_chunk(database.root(), connection, (after, read), &facts)
     {
         run_facts_found(shared, &error, after);
         cursor.run_facts = false;
@@ -567,13 +569,16 @@ fn chunk(
 
 /// Workflow #468 S2b: what the scrub found wrong with the run index goes to its fill, which says
 /// it with its reports and resets the index; the scrub writes nothing to it and takes no lock but
-/// the fill's own. A failure met after the stop was raised is the stop's and is not a finding.
+/// the fill's own. A read of the database that failed (`ledger_sqlite_failed`) says nothing about
+/// the index, as the fill reads it: it is said, the index is not reset, and the next pass checks
+/// again. A failure met after the stop was raised is the stop's and is not a finding.
 fn run_facts_found(shared: &ScrubShared, error: &GlobalLedgerError, after: u64) {
     if shared.stop.is_raised() {
         return;
     }
     if let Some(fill) = &shared.run_facts {
-        fill.scrub_found(run_facts::scrub_finding(error, after));
+        let reset = error.code() != LedgerCode::LedgerSqliteFailed.as_str();
+        fill.scrub_found(run_facts::scrub_finding(error, after), reset);
     }
 }
 

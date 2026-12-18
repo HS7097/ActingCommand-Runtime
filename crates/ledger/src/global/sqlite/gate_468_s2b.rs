@@ -20,7 +20,17 @@
 // - (h) an extent the scrub cannot read (its row gone) is one finding a pass, and the fill resets
 //   the index;
 // - (i) an extent the fill itself cannot trust (past the head) is its own finding, and it resets
-//   the index at once instead of stopping until the next open.
+//   the index at once instead of stopping until the next open;
+// - (j) each chunk reads the extent anew: the scrub held inside its first chunk while the fill
+//   resets the index and fills two pages, the rest of the pass finds nothing, and the only finding
+//   is the fill's own;
+// - (k) a read of the database that fails in the check is one finding with its cause, the fill
+//   does not reset, the index stays as it was and the chain's pass goes to its end; the next pass
+//   compares again;
+// - (l) a direction a record stopped (one whose row cannot be derived, through a test gate, as no
+//   record the writer appends can be) is walked again after a reset: the fill fills down to the
+//   record again, which stops it and is said again;
+// - (m) `verify --full` does not compare a root whose extent table has no row, and passes it.
 //
 // Real formal SQLite roots; fixed timestamps. The fill and the scrub run on stepping clocks of
 // their own that the test drives, so no wait follows the wall clock. `GATE_WAIT` only bounds a
@@ -34,7 +44,9 @@ use super::gate_468_s2a::{
     fill_of, finding, head_of, said, settled, start_with, without_run_index,
 };
 use super::plan_check::check_plan;
-use super::run_facts::CHECK_STATEMENTS;
+use super::run_facts::{
+    CHECK_STATEMENTS, LedgerRunFactsCheckFaultGate, LedgerRunFactsUnderivableGate,
+};
 use super::*;
 use crate::global::{
     GlobalLedger, LedgerMaintenance, LedgerRunFactsReport, LedgerScrubClock, LedgerScrubPolicy,
@@ -136,6 +148,19 @@ fn full_verify(database: &RuntimeDatabase) -> GlobalLedgerResult<Vec<PersistedEv
         .map(|(events, _)| events);
     maintenance.close().expect("close the maintenance owner");
     verified
+}
+
+/// Whether `report` is the fill's non-fatal finding of the record at `sequence`, whose row the
+/// underivable gate keeps it from deriving.
+fn stopped_at(report: &LedgerRunFactsReport, sequence: u64) -> bool {
+    let failed = finding(report);
+    (failed.code(), failed.operation(), failed.is_fatal())
+        == ("ledger_index_mismatch", "ledger_run_facts_fill", false)
+        && failed.detail().is_some_and(|detail| {
+            detail.contains(&format!(
+                "sequence={sequence} cause=invalid_event_query_value cause_operation=encode_ledger_query"
+            ))
+        })
 }
 
 /// (b): on a complete index, `sql` makes the rows inside the extent differ, first at `sequence`.
@@ -592,4 +617,232 @@ fn s2b_i_an_extent_the_fill_cannot_trust_is_its_finding_and_it_resets_the_index_
     ledger.close().expect("close the writer");
     assert_eq!(rows(&database), derived(&verified_records(&database)));
     assert_eq!(extent(&database), Some((1, head)));
+}
+
+#[test]
+fn s2b_j_each_chunk_reads_the_extent_anew_so_a_reset_inside_the_pass_is_no_finding() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, runs) = complete_root(dir.path(), RUNS);
+    let fill = SteppingScrubClock::new();
+    let scrub = SteppingScrubClock::new();
+    let ledger = start(&database, &fill, &scrub);
+    let head = head_of(&ledger);
+    assert_eq!(extent(&database), Some((1, head)), "a complete index");
+
+    // The scrub compares its first chunk with the complete index and is held inside it.
+    scrub.hold_chunks(true);
+    scrub.run_until(PASS_INTERVAL_MS - 1);
+    assert!(
+        scrub.wait_held(GATE_WAIT),
+        "the scrub is inside its first chunk"
+    );
+
+    // The extent goes past the head: the fill's own snapshot finds it, and the fill resets the
+    // index and fills two pages down from the head.
+    doctor(
+        &database,
+        &format!(
+            "UPDATE ledger_run_facts_extent SET through_sequence={}",
+            encode(head + 5)
+        ),
+    );
+    fill.run_until(PAGE_MS);
+    assert!(fill.wait_idle(GATE_WAIT), "parked before its third page");
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    let failed = finding(&reports[0]);
+    assert_eq!(
+        (failed.code(), failed.operation(), failed.is_fatal()),
+        ("ledger_index_mismatch", "ledger_run_facts_fill", false)
+    );
+    assert!(
+        failed.detail().is_some_and(|detail| detail
+            .contains("cause=ledger_index_mismatch cause_operation=verify_ledger_run_facts")),
+        "{failed:?}"
+    );
+    assert_eq!(reports[1], building(head + 1, head, head));
+    let (from, through) = extent(&database).expect("the extent");
+    assert_eq!(through, head);
+    // Rows the reset removed lie in chunks after the first, below the new extent: compared by the
+    // extent the pass read at its start (`1..=head`) they would be missing.
+    assert!(
+        derived(runs.iter().flatten())
+            .iter()
+            .any(|row| CHUNK < row.sequence && row.sequence < from),
+        "removed rows below the extent after the first chunk: {from}"
+    );
+
+    // The rest of the pass reads the extent the fill left, chunk by chunk: no finding of the scrub.
+    scrub.hold_chunks(false);
+    scrub_pass(&ledger, &scrub);
+    assert!(said(&ledger).is_empty(), "no finding of the scrub");
+
+    // The fill goes on to the first record.
+    fill.run_until(u64::MAX);
+    assert!(settled(&ledger), "the fill is done");
+    assert_eq!(said(&ledger), vec![complete(head)]);
+    ledger.close().expect("close the writer");
+    assert_eq!(rows(&database), derived(&verified_records(&database)));
+    assert_eq!(extent(&database), Some((1, head)));
+}
+
+#[test]
+fn s2b_k_a_read_that_fails_in_the_check_asks_no_reset_and_the_next_pass_compares() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, runs) = complete_root(dir.path(), RUNS);
+    let fill = SteppingScrubClock::new();
+    let scrub = SteppingScrubClock::new();
+    let ledger = start(&database, &fill, &scrub);
+    let head = head_of(&ledger);
+    fill.run_until(u64::MAX);
+    assert!(settled(&ledger), "a complete index: the fill waits");
+    assert!(said(&ledger).is_empty(), "a complete index says nothing");
+    let takes = fill.shared_connection_takes();
+    let before = (rows(&database), extent(&database));
+    assert_eq!(before.1, Some((1, head)));
+
+    // The check of the pass's first chunk meets a failed read of the database: one finding with
+    // its cause, and the chain's pass goes to its end.
+    let fault = LedgerRunFactsCheckFaultGate::arm(dir.path(), 1).expect("the check's read fault");
+    scrub_pass(&ledger, &scrub);
+    drop(fault);
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 1, "one finding: {reports:?}");
+    let detail = scrub_detail(&reports[0]);
+    assert!(
+        detail.starts_with(
+            "table=ledger_run_facts cause=ledger_sqlite_failed cause_operation=read_sqlite_row"
+        ) && detail.ends_with("; after_sequence=0; phase=scrub"),
+        "{detail}"
+    );
+
+    // No reset: the fill was not asked, never took the writer's shared connection, and the index
+    // is as it was.
+    assert!(settled(&ledger), "the fill still waits");
+    assert_eq!(
+        fill.shared_connection_takes(),
+        takes,
+        "no reset: the fill never took the writer's shared connection"
+    );
+    assert!(said(&ledger).is_empty(), "no line of the fill");
+    assert_eq!((rows(&database), extent(&database)), before);
+
+    // The next pass compares again: a row changed since is its finding, and the fill resets the
+    // index and fills it back.
+    let wrong = runs[RUNS / 2][1].sequence();
+    doctor(&database, &changed_key(wrong));
+    scrub.run_until(2 * PASS_INTERVAL_MS - 1);
+    assert!(scrub.wait_idle(GATE_WAIT), "the next pass ends");
+    assert_eq!(
+        scrub.waits().last(),
+        Some(&(2 * PASS_INTERVAL_MS)),
+        "the next pass went to its end and waits for the one after it"
+    );
+    assert!(ledger.scrub_finding().is_none(), "no fatal finding");
+    assert!(settled(&ledger), "the fill is done");
+    let mut reports = said(&ledger);
+    assert_eq!(reports.len(), 3, "{reports:?}");
+    assert_eq!(
+        scrub_detail(&reports[0]),
+        format!(
+            "table=ledger_run_facts sequence={wrong}; after_sequence={}; phase=scrub",
+            chunk_after(wrong)
+        )
+    );
+    assert_eq!(
+        reports.split_off(1),
+        vec![building(head + 1, head, head), complete(head)]
+    );
+    ledger.close().expect("close the writer");
+    assert_eq!(rows(&database), derived(&verified_records(&database)));
+    assert_eq!(extent(&database), Some((1, head)));
+}
+
+#[test]
+fn s2b_l_a_reset_fills_down_again_to_the_record_that_stopped_that_direction_and_says_it_again() {
+    let dir = tempfile::tempdir().expect("state root");
+    let database = without_run_index(dir.path());
+    // A record in the middle whose row the fill cannot derive, though it passes its
+    // authentication, so the scrub's chain goes over it.
+    let given = derived(&verified_records(&database));
+    let stopping = given[given.len() / 2].sequence;
+    let gate = LedgerRunFactsUnderivableGate::arm(dir.path(), stopping)
+        .expect("the record without its row");
+    let fill = SteppingScrubClock::new();
+    let scrub = SteppingScrubClock::new();
+    let ledger = start(&database, &fill, &scrub);
+    let head = head_of(&ledger);
+
+    // Down from the head, the record stops the fill right above it.
+    fill.run_until(u64::MAX);
+    assert!(settled(&ledger), "the fill has nothing more it can do");
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert_eq!(reports[0], building(head + 1, head, head));
+    assert!(stopped_at(&reports[1], stopping), "{reports:?}");
+    assert_eq!(extent(&database), Some((stopping + 1, head)));
+
+    // A row inside the extent differs: the scrub's pass finds it.
+    let wrong = given
+        .iter()
+        .rev()
+        .find(|row| row.kind == "admitted")
+        .map(|row| row.sequence)
+        .expect("an admission's row");
+    assert!(stopping < wrong, "inside the extent");
+    doctor(&database, &changed_key(wrong));
+    scrub_pass(&ledger, &scrub);
+
+    // The fill resets the index and fills it down from the head again, to the record, which
+    // stops it again and is said again.
+    assert!(settled(&ledger), "the fill has nothing more it can do");
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 3, "{reports:?}");
+    assert_eq!(
+        scrub_detail(&reports[0]),
+        format!(
+            "table=ledger_run_facts sequence={wrong}; after_sequence={}; phase=scrub",
+            chunk_after(wrong)
+        )
+    );
+    assert_eq!(reports[1], building(head + 1, head, head));
+    assert!(stopped_at(&reports[2], stopping), "{reports:?}");
+    assert_eq!(
+        extent(&database),
+        Some((stopping + 1, head)),
+        "filled down to the record again"
+    );
+    ledger
+        .check_writer_health()
+        .expect("the writer never failed");
+    assert!(ledger.scrub_finding().is_none(), "nothing latched");
+    ledger.close().expect("close the writer");
+    drop(gate);
+    let records = verified_records(&database);
+    assert_eq!(
+        rows(&database),
+        derived(records.iter().filter(|event| event.sequence() > stopping)),
+        "every row above the record, none at or below it"
+    );
+}
+
+#[test]
+fn s2b_m_verify_full_does_not_compare_a_root_whose_extent_table_has_no_row() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, runs) = complete_root(dir.path(), 3);
+    // The extent row is gone, and a row differs: nothing is compared.
+    doctor(
+        &database,
+        &format!(
+            "DELETE FROM ledger_run_facts_extent; {}",
+            changed_key(runs[1][1].sequence())
+        ),
+    );
+    let doctored = rows(&database);
+    full_verify(&database).expect("a root whose extent table has no row passes");
+    assert_eq!(
+        (rows(&database), extent(&database)),
+        (doctored, None),
+        "the tool writes nothing"
+    );
 }
