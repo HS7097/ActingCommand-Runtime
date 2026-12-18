@@ -27,20 +27,36 @@
 //!   batch writes its rows and moves `through_sequence` to its last sequence, under a savepoint of
 //!   its own, only when the extent ends right before the batch. Otherwise, or when a statement of
 //!   the index fails, the savepoint takes the batch's rows back, the extent stays and the batch
-//!   commits as always: the appender gets no error, no run fails and nothing is held.
-//! - **At the writer open** the tables a root lacks are created. An extent that is missing on an
-//!   existing table, untrusted (past the head, malformed) or behind the head is reset to
-//!   `head + 1..=head`, and every row goes. Nothing is filled back here: the backfill reads far
-//!   more records than the frame index's, and the open's deadline also bounds the steps after it,
-//!   so a later slice fills it in the background. The open never fails for the index; what it
-//!   reset is one line of actingd ([`LedgerRunFactsReset`]).
+//!   commits as always: the appender gets no error, no run fails and nothing is held. S2a: the
+//!   first failure since the extent stopped is one line for actingd (`run_facts=stalled`), and
+//!   every one wakes the background fill.
+//! - **At the writer open** (S2a) no record is read. The tables a root lacks are created. An
+//!   extent that fits is kept as it is, also when it ends before the head: its rows are right, and
+//!   the gap is the fill's. One that is untrusted (past the head, malformed, or missing on a table
+//!   that exists) is reset to `head + 1..=head` and every row goes, with one line of actingd
+//!   ([`LedgerRunFactsReset`]); so is a table this open created, without a line. The open never
+//!   fails for the index.
+//! - **The background fill** (S2a, [`RunFactsThread`]): a thread of the Runtime's writer (one with
+//!   a scrub), started once the writer open is done. On a read-only connection of its own it
+//!   selects a page of the records that can give a row (the event type index with a sequence
+//!   bound, at most `ledger_observer.history_page_rows`), reads and authenticates each, and writes
+//!   the page's rows with its end of the extent moved in one short transaction on the writer's
+//!   shared connection, in which no record is read. It fills the gap above the extent up to the
+//!   head first, then the records below it down to 1. Whether the gap is closed is decided in that
+//!   write transaction only: the head read there must equal the new `through_sequence`, and from
+//!   then on the batches extend the extent themselves. Its pace is the scrub's rate, in records
+//!   looked at, read after each page. What it cannot do is a non-fatal finding, said once per
+//!   cause; nothing it meets fails a run, the writer or the process. The close stops it within one
+//!   page.
 //!
 //! Nothing reads the rows yet. No name starts with `ledger_view_`, and the table count stays at the
 //! four ledger tables, so an older build opens, writes and scrubs the database unchanged.
 
 use super::super::retention::LedgerRunFactsReset;
+use super::scrub::{LedgerScrubClock, LedgerScrubPolicy, LedgerScrubStop, process_clock};
 use super::{
-    decode, encode, failure, increment_sequence, optional_text, read_rows_bound, sql_error, views,
+    ARTIFACT_COLUMNS, EVENT_COLUMNS, LINK_COLUMNS, RowReader, SqlRow, decode, encode, failure,
+    increment_sequence, optional_text, read_rows_bound, sql_error, views,
 };
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
@@ -48,11 +64,19 @@ use crate::fact::LedgerEventRead;
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::outcome::{CodeStr, Location};
 use actingcommand_contract::{
-    EventPayload, PolicyPayload, TaskOutcome, TaskPayload, TaskRunIdentity, TaskSemanticFact,
+    EventPayload, EventType, PolicyPayload, TaskOutcome, TaskPayload, TaskRunIdentity,
+    TaskSemanticFact,
 };
 use actingcommand_runtime_database::RuntimeDatabase;
-use rusqlite::{Connection, TransactionBehavior, params_from_iter, types::Value as SqlValue};
+use rusqlite::{
+    Connection, InterruptHandle, TransactionBehavior, params_from_iter, types::Value as SqlValue,
+};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 /// The tables and their indexes, as `schema.sql` declares them for a new root; the writer open of
 /// an older root creates them (`IF NOT EXISTS`).
@@ -79,6 +103,25 @@ const DELETE_ABOVE: &str = "DELETE FROM ledger_run_facts WHERE sequence>?1";
 const EXTENT_TABLE: &str =
     "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='ledger_run_facts_extent'";
 
+// Workflow #468 S2a: the fill's statements. A page of the records that can give a row, up from
+// the extent's end or down from its start, by the event type index with a sequence bound; the
+// head; the extent's start moved down.
+const SELECT_UP: &str = "SELECT sequence FROM ledger_events INDEXED BY ledger_view_index_type_v1 WHERE event_type=?1 AND sequence>?2 AND sequence<=?3 ORDER BY sequence LIMIT ?4";
+const SELECT_DOWN: &str = "SELECT sequence FROM ledger_events INDEXED BY ledger_view_index_type_v1 WHERE event_type=?1 AND sequence>=?2 AND sequence<?3 ORDER BY sequence DESC LIMIT ?4";
+const READ_HEAD: &str = "SELECT head_sequence FROM ledger_meta WHERE singleton=1";
+const MOVE_FROM: &str =
+    "UPDATE ledger_run_facts_extent SET from_sequence=?1 WHERE singleton=1 AND from_sequence=?2";
+
+/// Workflow #468 S2a: the record types whose records can give a row ([`run_fact`]); the fill
+/// selects only them.
+const RUN_FACT_TYPES: [EventType; 5] = [
+    EventType::PolicyDispatchIntent,
+    EventType::TaskRequested,
+    EventType::TaskCompleted,
+    EventType::TaskFailed,
+    EventType::TaskCancelled,
+];
+
 /// Tests: every statement of the index, for the plan check.
 #[cfg(test)]
 pub(super) const STATEMENTS: [&str; 9] = [
@@ -92,6 +135,34 @@ pub(super) const STATEMENTS: [&str; 9] = [
     DELETE_ABOVE,
     EXTENT_TABLE,
 ];
+
+/// Workflow #468 S2a: the fill's reads of a page's records, link rows and artifact rows by
+/// sequence; `placeholders` is `?,?,…`, one per record.
+fn record_statements(placeholders: &str) -> [String; 3] {
+    [
+        format!(
+            "SELECT {EVENT_COLUMNS} FROM ledger_events WHERE sequence IN ({placeholders}) ORDER BY sequence"
+        ),
+        format!(
+            "SELECT {LINK_COLUMNS} FROM ledger_links WHERE sequence IN ({placeholders}) ORDER BY sequence"
+        ),
+        format!(
+            "SELECT {ARTIFACT_COLUMNS} FROM ledger_artifacts WHERE sequence IN ({placeholders}) ORDER BY sequence,ordinal"
+        ),
+    ]
+}
+
+/// Tests (Workflow #468 S2a): every statement the fill adds, for the plan check; a page of three
+/// records reads its records, links and artifacts.
+#[cfg(test)]
+pub(super) fn fill_statements() -> Vec<String> {
+    let mut statements = [SELECT_UP, SELECT_DOWN, READ_HEAD, MOVE_FROM]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    statements.extend(record_statements("?,?,?"));
+    statements
+}
 
 /// One row of `ledger_run_facts` without its sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,14 +307,18 @@ pub(super) fn insert_extent(
 /// The rows of a batch (consecutive records) in its transaction, and the extent moved from the
 /// sequence before the batch to its last, when the extent ends right before the batch. Otherwise,
 /// or when a statement of the index or the row of a record fails, the batch's rows are not written
-/// (the savepoint takes back what was written), the extent stays and the batch goes on; this slice
-/// fills no gap (the next writer open resets the extent). Only a savepoint that cannot be taken
-/// back (the batch's own transaction is gone, as on a full disk) returns its error, which the
-/// batch's commit would meet anyway.
+/// (the savepoint takes back what was written), the extent stays and the batch goes on. Only a
+/// savepoint that cannot be taken back (the batch's own transaction is gone, as on a full disk)
+/// returns its error, which the batch's commit would meet anyway.
+///
+/// Workflow #468 S2a: `fill`, the Runtime writer's background fill, learns of every batch that
+/// could not write its rows where the extent ended right before it (or could not tell, its extent
+/// unreadable); the first since the extent stopped is its `run_facts=stalled` line.
 pub(super) fn write_batch(
     database: &RuntimeDatabase,
     connection: &Connection,
     events: &[PersistedEvent],
+    fill: Option<&RunFactsShared>,
 ) -> GlobalLedgerResult<()> {
     let (Some(first), Some(last)) = (events.first(), events.last()) else {
         return Ok(());
@@ -253,14 +328,21 @@ pub(super) fn write_batch(
     }
     let before = first.sequence().saturating_sub(1);
     // The extent must end right before the batch; any other state of the index leaves it be.
-    if !matches!(read_extent(connection), Ok(Some((_, through))) if through == before) {
-        return Ok(());
+    match read_extent(connection) {
+        Ok(Some((_, through))) if through == before => {}
+        Ok(_) => return Ok(()),
+        Err(error) => {
+            if let Some(fill) = fill {
+                fill.stalled(&error, None);
+            }
+            return Ok(());
+        }
     }
     let operation = LedgerLocation::WriteLedgerRunFacts.location();
-    if connection
-        .execute_batch("SAVEPOINT ledger_run_facts")
-        .is_err()
-    {
+    if let Err(error) = connection.execute_batch("SAVEPOINT ledger_run_facts") {
+        if let Some(fill) = fill {
+            fill.stalled(&sql_error(error, operation), Some(before));
+        }
         return Ok(());
     }
     let written = (|| -> GlobalLedgerResult<()> {
@@ -281,14 +363,17 @@ pub(super) fn write_batch(
         }
         Ok(())
     })();
-    let closed = if written.is_ok() {
-        "RELEASE ledger_run_facts"
-    } else {
-        "ROLLBACK TO ledger_run_facts; RELEASE ledger_run_facts"
+    let closed = match &written {
+        Ok(()) => "RELEASE ledger_run_facts",
+        Err(_) => "ROLLBACK TO ledger_run_facts; RELEASE ledger_run_facts",
     };
     connection
         .execute_batch(closed)
-        .map_err(|error| sql_error(error, operation))
+        .map_err(|error| sql_error(error, operation))?;
+    if let (Err(error), Some(fill)) = (&written, fill) {
+        fill.stalled(error, Some(before));
+    }
+    Ok(())
 }
 
 /// The extent row, when there is one (`from_sequence`, `through_sequence`).
@@ -321,11 +406,12 @@ fn extent_fits((from, through): (u64, u64), head: u64) -> bool {
 /// appended; `head` is the head the open verified. It never fails: it returns what it reset, or
 /// the failure that stopped it, for actingd's one line ([`LedgerRunFactsReset`]).
 ///
-/// It creates the tables a root lacks. An extent that ends at the head is kept, and only rows
-/// outside it are removed. Any other extent (behind the head, past it, malformed, or missing on a
+/// It creates the tables a root lacks and reads no record. An extent that fits is kept, also
+/// when it ends before the head (Workflow #468 S2a: the background fill fills the gap), and only
+/// rows outside it are removed. An untrusted extent (past the head, malformed, or missing on a
 /// table that exists) is reset to `head + 1..=head` and every row goes; so is a table this open
-/// created, without a line. Nothing is filled back. A failure leaves the index as it was: a batch
-/// writes its rows only after an extent that ends right before it.
+/// created, without a line. A failure leaves the index as it was: a batch writes its rows only
+/// after an extent that ends right before it.
 pub(super) fn complete(database: &RuntimeDatabase, head: u64) -> Option<LedgerRunFactsReset> {
     let mut found = None;
     match open_index(database, head, &mut found) {
@@ -377,22 +463,16 @@ fn settle_extent(
 ) -> GlobalLedgerResult<()> {
     let operation = LedgerLocation::BuildLedgerRunFacts.location();
     let (from, through) = match read_extent(connection) {
-        Ok(Some(extent)) if extent_fits(extent, head) && extent.1 == head => extent,
+        // Workflow #468 S2a: kept, also behind the head (records an older build appended, or
+        // batches whose index failed): its rows are right, and the background fill fills the gap.
+        Ok(Some(extent)) if extent_fits(extent, head) => extent,
         stored => {
-            // Behind the head (records an older build appended, or batches whose index failed),
-            // untrusted (past the head, malformed) or missing on a table that exists: the rows
+            // Untrusted (past the head, malformed) or missing on a table that exists: the rows
             // go, and the index starts after the head. A table this open created starts so too,
             // without a line.
-            let stage = match &stored {
-                Ok(Some(extent)) if extent_fits(*extent, head) => {
-                    Some(LedgerLocation::WriteLedgerRunFacts)
-                }
-                Ok(None) if !existed => None,
-                _ => Some(LedgerLocation::VerifyLedgerRunFacts),
-            };
-            if let Some(stage) = stage {
+            if existed || !matches!(stored, Ok(None)) {
                 *found = Some(LedgerRunFactsReset {
-                    stage,
+                    stage: LedgerLocation::VerifyLedgerRunFacts,
                     sequence: match &stored {
                         Ok(Some((_, through))) => Some(*through),
                         _ => None,
@@ -420,6 +500,946 @@ fn settle_extent(
             .map_err(|error| sql_error(error, operation))?;
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Workflow #468 S2a: the background fill.
+
+/// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): one line of actingd about the run
+/// index, `actingd ledger ` and [`Self::line`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerRunFactsLine {
+    /// The fill started work: the extent (`from_sequence`, `through_sequence`) and the head its
+    /// first page saw.
+    Building { from: u64, through: u64, head: u64 },
+    /// The fill brought the extent to `1..=head`.
+    Complete { head: u64 },
+    /// A batch could not write its rows where the extent ended right before it: the failure's code
+    /// and operation, and where the extent stopped (`None`: the extent could not be read). One
+    /// line a stop, not one a batch.
+    Stalled {
+        cause: (&'static str, &'static str),
+        through: Option<u64>,
+    },
+}
+
+impl LedgerRunFactsLine {
+    /// The line's `key=value` tokens: `run_facts=building from_sequence=<…> through_sequence=<…>
+    /// head_sequence=<…>`, `run_facts=complete head_sequence=<…>`, or `run_facts=stalled
+    /// cause=<code> cause_operation=<operation> through_sequence=<… or none>`.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Building {
+                from,
+                through,
+                head,
+            } => format!(
+                "run_facts=building from_sequence={from} through_sequence={through} head_sequence={head}"
+            ),
+            Self::Complete { head } => format!("run_facts=complete head_sequence={head}"),
+            Self::Stalled {
+                cause: (failed, at),
+                through,
+            } => format!(
+                "run_facts=stalled cause={failed} cause_operation={at} through_sequence={}",
+                through.map_or_else(|| "none".to_owned(), |through| through.to_string())
+            ),
+        }
+    }
+}
+
+/// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): what the run index's fill and the
+/// writer hand to actingd, in order (`GlobalLedger::take_run_facts_reports`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LedgerRunFactsReport {
+    /// A line of its own.
+    Line(LedgerRunFactsLine),
+    /// A non-fatal finding of the fill, said once per cause: `ledger_index_mismatch` of
+    /// `ledger_run_facts_fill` with `cause=<code> cause_operation=<operation>` (and the record's
+    /// `sequence=` when a record stopped it) in its detail; `writer_spawn_failed` or
+    /// `writer_panicked` of `ledger_run_facts_fill` when its thread did not start or ended in a
+    /// panic. Nothing is latched.
+    Finding(GlobalLedgerError),
+}
+
+/// What the fill's thread, the writer's batches and the ledger share.
+pub(in crate::global) struct RunFactsShared {
+    stop: LedgerScrubStop,
+    /// `ledger_observer.scrub_rows_per_second` in effect: the fill's pace, in records looked at.
+    rows_per_second: AtomicU64,
+    /// The longest wait before a failed page is tried again (`scrub_pass_interval_ms`).
+    retry_cap_ms: u64,
+    clock: Arc<dyn LedgerScrubClock>,
+    /// The interrupt of the fill's read connection while a page reads.
+    interrupt: Mutex<Option<InterruptHandle>>,
+    /// The records the fill has looked at since it started.
+    examined: AtomicU64,
+    state: Mutex<FillState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct FillState {
+    /// A batch could not write its rows since the fill last looked: the extent may have stopped.
+    pending: bool,
+    /// The stall line of the extent's current stop is out.
+    announced: bool,
+    /// The lines and findings for actingd, oldest first.
+    reports: Vec<LedgerRunFactsReport>,
+    /// The ledger closes: the fill's wait ends.
+    closed: bool,
+    /// Tests: the fill waits for a stall, with nothing else to do.
+    #[cfg(test)]
+    idle: bool,
+    /// The fill's thread ended (or never started).
+    ended: bool,
+}
+
+/// Tests: the fill has nothing to do (it waits for a stall), or its thread ended.
+#[cfg(test)]
+fn settled(state: &FillState) -> bool {
+    (state.idle && !state.pending) || state.ended
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl RunFactsShared {
+    /// The fill of the writer of `root` with the scrub `policy`'s rate and pass interval, on a
+    /// clock of its own (never the scrub's).
+    pub(in crate::global) fn new(policy: &LedgerScrubPolicy, root: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            stop: LedgerScrubStop::new(),
+            rows_per_second: AtomicU64::new(policy.rows_per_second()),
+            retry_cap_ms: policy.pass_interval_ms(),
+            clock: fill_clock(root),
+            interrupt: Mutex::new(None),
+            examined: AtomicU64::new(0),
+            state: Mutex::new(FillState::default()),
+            changed: Condvar::new(),
+        })
+    }
+
+    /// The writer: a batch could not write its rows (`cause`) where the extent ended at `through`
+    /// (`None`: the extent could not be read). The first since the extent stopped is a stall line;
+    /// every one wakes the fill.
+    fn stalled(&self, cause: &GlobalLedgerError, through: Option<u64>) {
+        let mut state = lock(&self.state);
+        state.pending = true;
+        if !state.announced {
+            state.announced = true;
+            state
+                .reports
+                .push(LedgerRunFactsReport::Line(LedgerRunFactsLine::Stalled {
+                    cause: (cause.code(), cause.operation()),
+                    through,
+                }));
+        }
+        self.changed.notify_all();
+    }
+
+    fn report(&self, report: LedgerRunFactsReport) {
+        lock(&self.state).reports.push(report);
+    }
+
+    /// Whether a batch could not write its rows since the last call.
+    fn take_pending(&self) -> bool {
+        std::mem::take(&mut lock(&self.state).pending)
+    }
+
+    /// The extent ends at the head again: the next stop is a new stall line. Whether a stall line
+    /// was out.
+    fn caught_up(&self) -> bool {
+        std::mem::take(&mut lock(&self.state).announced)
+    }
+
+    /// Waits until a batch could not write its rows or the ledger closes; whether to go on.
+    fn wait_for_stall(&self) -> bool {
+        let mut state = lock(&self.state);
+        #[cfg(test)]
+        {
+            state.idle = true;
+            self.changed.notify_all();
+        }
+        while !state.pending && !state.closed {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        #[cfg(test)]
+        {
+            state.idle = false;
+        }
+        !state.closed
+    }
+
+    fn close(&self) {
+        lock(&self.state).closed = true;
+        self.changed.notify_all();
+    }
+
+    /// The fill's thread ended, or never started.
+    fn ended(&self) {
+        lock(&self.state).ended = true;
+        self.changed.notify_all();
+    }
+}
+
+/// Workflow #468 S2a: the run index's background fill, which starts and stops with the Runtime's
+/// writer (`global.rs`).
+pub(in crate::global) struct RunFactsThread {
+    shared: Arc<RunFactsShared>,
+    /// `None` when the thread did not start (its finding is in the reports).
+    thread: Option<JoinHandle<()>>,
+}
+
+impl RunFactsThread {
+    /// Starts the fill of `database` in pages of `page_rows` records
+    /// (`ledger_observer.history_page_rows`). It never fails: a thread that does not start is a
+    /// finding.
+    pub(in crate::global) fn start(
+        shared: Arc<RunFactsShared>,
+        database: Arc<RuntimeDatabase>,
+        page_rows: usize,
+    ) -> Self {
+        let fill = Arc::clone(&shared);
+        let spawned = thread::Builder::new()
+            .name("actingcommand-ledger-run-facts".to_owned())
+            .spawn(move || run(&fill, &database, page_rows.max(1)));
+        let thread = match spawned {
+            Ok(thread) => Some(thread),
+            Err(error) => {
+                shared.report(LedgerRunFactsReport::Finding(
+                    GlobalLedgerError::request(
+                        LedgerCode::WriterSpawnFailed.code(),
+                        LedgerLocation::LedgerRunFactsFill.location(),
+                    )
+                    .with_detail(error.to_string()),
+                ));
+                shared.ended();
+                None
+            }
+        };
+        Self { shared, thread }
+    }
+
+    /// The lines and findings since the previous call, oldest first.
+    pub(in crate::global) fn take_reports(&self) -> Vec<LedgerRunFactsReport> {
+        std::mem::take(&mut lock(&self.shared.state).reports)
+    }
+
+    /// The rate from the next page on.
+    pub(in crate::global) fn set_rows_per_second(&self, rows_per_second: u64) {
+        self.shared
+            .rows_per_second
+            .store(rows_per_second, Ordering::Relaxed);
+    }
+
+    /// Raises the stop, ends the fill's waits, interrupts its read in progress and joins the
+    /// thread: the fill stops within one page and writes nothing after it. A panic of the fill was
+    /// its finding already, so the close goes on. With `bound` (the ledger's close bound) the close
+    /// waits at most that long: a fill still waiting for the writer's shared connection (a writer
+    /// whose commit does not end) is left behind, and once it has the connection it stops without
+    /// writing.
+    pub(in crate::global) fn finish(self, bound: Option<Duration>) {
+        let shared = &self.shared;
+        shared.stop.raise();
+        shared.clock.wake();
+        shared.close();
+        if let Some(interrupt) = lock(&shared.interrupt).as_ref() {
+            interrupt.interrupt();
+        }
+        let Some(thread) = self.thread else {
+            return;
+        };
+        if let Some(bound) = bound {
+            let state = lock(&shared.state);
+            let (state, _) = shared
+                .changed
+                .wait_timeout_while(state, bound, |state| !state.ended)
+                .unwrap_or_else(PoisonError::into_inner);
+            if !state.ended {
+                return;
+            }
+        }
+        let _panicked = thread.join();
+    }
+
+    /// Tests: the records the fill has looked at.
+    #[cfg(test)]
+    pub(in crate::global) fn examined(&self) -> u64 {
+        self.shared.examined.load(Ordering::Relaxed)
+    }
+
+    /// Tests: waits at most `wait` until the fill has nothing to do (it waits for a stall) or its
+    /// thread ended; whether it has.
+    #[cfg(test)]
+    pub(in crate::global) fn wait_settled(&self, wait: Duration) -> bool {
+        let state = lock(&self.shared.state);
+        let (state, _) = self
+            .shared
+            .changed
+            .wait_timeout_while(state, wait, |state| !settled(state))
+            .unwrap_or_else(PoisonError::into_inner);
+        settled(&state)
+    }
+}
+
+/// The end of the fill's thread, also when it unwinds from a panic: the panic is a finding
+/// (`writer_panicked` of `ledger_run_facts_fill`), and the clock learns that the thread ended.
+struct FillEnd<'a>(&'a RunFactsShared);
+
+impl Drop for FillEnd<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0
+                .report(LedgerRunFactsReport::Finding(GlobalLedgerError::request(
+                    LedgerCode::WriterPanicked.code(),
+                    LedgerLocation::LedgerRunFactsFill.location(),
+                )));
+        }
+        self.0.ended();
+        self.0.clock.ended();
+    }
+}
+
+fn run(shared: &RunFactsShared, database: &RuntimeDatabase, page_rows: usize) {
+    let _end = FillEnd(shared);
+    Fill {
+        shared,
+        database,
+        page_rows,
+        connection: None,
+        blocked: Blocked::default(),
+        working: false,
+        reported: BTreeSet::new(),
+    }
+    .run();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    /// The gap above the extent, from its end up to the head.
+    Up,
+    /// The records below the extent, from its start down to 1.
+    Down,
+}
+
+/// The directions a record that failed stopped until the next open.
+#[derive(Clone, Copy, Default)]
+struct Blocked {
+    up: bool,
+    down: bool,
+}
+
+/// One page: the end of the extent it moves (`through_sequence` up, `from_sequence` down) from
+/// `old` to `new`, the rows of the records it read before any that failed, the records it read,
+/// and the record that stopped it with its failure.
+struct Page {
+    direction: Direction,
+    old: u64,
+    new: u64,
+    rows: Vec<(u64, RunFactRow)>,
+    examined: u64,
+    stopped: Option<(u64, GlobalLedgerError)>,
+}
+
+/// What one snapshot of the fill's connection says to do.
+enum Plan {
+    /// The extent cannot be trusted (missing, malformed or past the head): nothing is filled until
+    /// the next open.
+    Untrusted(GlobalLedgerError),
+    /// Nothing to fill: `complete` when the extent is `1..=head`, `caught_up` when it ends at the
+    /// head.
+    Idle {
+        complete: bool,
+        caught_up: bool,
+        head: u64,
+    },
+    /// A page to write, with the extent and the head of the snapshot.
+    Page {
+        page: Page,
+        extent: (u64, u64),
+        head: u64,
+    },
+}
+
+/// The extent and the head a page's write transaction left.
+struct Settled {
+    from: u64,
+    through: u64,
+    head: u64,
+}
+
+/// The fill's thread state.
+struct Fill<'a> {
+    shared: &'a RunFactsShared,
+    database: &'a RuntimeDatabase,
+    page_rows: usize,
+    /// The read-only connection, kept from page to page; a failed read drops it.
+    connection: Option<Connection>,
+    blocked: Blocked,
+    /// A building line is out and no complete line since.
+    working: bool,
+    /// The causes already said (code, operation).
+    reported: BTreeSet<(&'static str, &'static str)>,
+}
+
+impl Fill<'_> {
+    /// Pages until the stop. A page starts no earlier than the one before plus the records it
+    /// looked at, at the rate in effect after it; with nothing to do the fill waits for a stall;
+    /// a failed page is tried again after a wait that doubles up to the cap. A failure met after
+    /// the stop was raised is the stop's (its read was interrupted) and is not a finding.
+    fn run(&mut self) {
+        let shared = self.shared;
+        let clock = &*shared.clock;
+        let mut due = clock.now_ms();
+        let mut retry = None;
+        loop {
+            clock.wait_until(due, &shared.stop);
+            if shared.stop.is_raised() {
+                return;
+            }
+            let started = clock.now_ms();
+            match self.step() {
+                Ok(Some(examined)) => {
+                    retry = None;
+                    let rate = shared.rows_per_second.load(Ordering::Relaxed).max(1);
+                    due = started.saturating_add(examined.saturating_mul(1_000).div_ceil(rate));
+                }
+                Ok(None) => {
+                    retry = None;
+                    if !shared.wait_for_stall() {
+                        return;
+                    }
+                    due = clock.now_ms();
+                }
+                Err(error) => {
+                    if shared.stop.is_raised() {
+                        return;
+                    }
+                    self.connection = None;
+                    self.found(&error, None);
+                    let wait = self.retry_wait(retry);
+                    retry = Some(wait);
+                    due = started.saturating_add(wait);
+                }
+            }
+        }
+    }
+
+    /// The wait before a failed page is tried again: one page's pace at the rate in effect, then
+    /// twice the wait before, at most `scrub_pass_interval_ms`, at least 1 ms.
+    fn retry_wait(&self, last: Option<u64>) -> u64 {
+        let rate = self.shared.rows_per_second.load(Ordering::Relaxed).max(1);
+        let first = u64::try_from(self.page_rows)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(1_000)
+            .div_ceil(rate);
+        last.map_or(first, |last| last.saturating_mul(2))
+            .min(self.shared.retry_cap_ms)
+            .max(1)
+    }
+
+    /// One page, if there is one: the records it looked at; `None` when there is nothing to do. An
+    /// error is a read or a write that failed (tried again); a record that fails stops its
+    /// direction, with its finding.
+    fn step(&mut self) -> GlobalLedgerResult<Option<u64>> {
+        let operation = LedgerLocation::LedgerRunFactsFill.location();
+        // A batch could not write its rows: the writer holds the shared connection through its
+        // commit, so once the fill has had it, the snapshot below shows that batch.
+        if self.shared.take_pending() {
+            drop(self.database.connection(operation)?);
+        }
+        let mut connection = match self.connection.take() {
+            Some(connection) => connection,
+            None => self.database.read_snapshot_connection(operation)?,
+        };
+        *lock(&self.shared.interrupt) = Some(connection.get_interrupt_handle());
+        let planned = plan(
+            self.shared,
+            self.database,
+            &mut connection,
+            self.blocked,
+            self.page_rows,
+        );
+        *lock(&self.shared.interrupt) = None;
+        let planned = planned?;
+        self.connection = Some(connection);
+        match planned {
+            Plan::Untrusted(error) => {
+                self.blocked = Blocked {
+                    up: true,
+                    down: true,
+                };
+                self.working = false;
+                self.found(&error, None);
+                Ok(None)
+            }
+            Plan::Idle {
+                complete,
+                caught_up,
+                head,
+            } => {
+                let announced = caught_up && self.shared.caught_up();
+                if complete && (announced || self.working) {
+                    self.shared
+                        .report(LedgerRunFactsReport::Line(LedgerRunFactsLine::Complete {
+                            head,
+                        }));
+                }
+                self.working = false;
+                Ok(None)
+            }
+            Plan::Page {
+                page,
+                extent: (from, through),
+                head,
+            } => {
+                if !self.working {
+                    self.working = true;
+                    self.shared
+                        .report(LedgerRunFactsReport::Line(LedgerRunFactsLine::Building {
+                            from,
+                            through,
+                            head,
+                        }));
+                }
+                if self.shared.stop.is_raised() {
+                    return Ok(Some(0));
+                }
+                if page.new != page.old || !page.rows.is_empty() {
+                    let Some(settled) = write_page(self.database, &self.shared.stop, &page)? else {
+                        return Ok(Some(0));
+                    };
+                    if settled.through == settled.head {
+                        self.shared.caught_up();
+                    }
+                    if settled.from == 1 && settled.through == settled.head {
+                        self.working = false;
+                        self.shared.report(LedgerRunFactsReport::Line(
+                            LedgerRunFactsLine::Complete { head: settled.head },
+                        ));
+                    }
+                }
+                if let Some((sequence, error)) = &page.stopped {
+                    match page.direction {
+                        Direction::Up => self.blocked.up = true,
+                        Direction::Down => self.blocked.down = true,
+                    }
+                    self.found(error, Some(*sequence));
+                }
+                self.shared
+                    .examined
+                    .fetch_add(page.examined, Ordering::Relaxed);
+                Ok(Some(page.examined))
+            }
+        }
+    }
+
+    /// A failure of the fill, said once per cause (its code and operation).
+    fn found(&mut self, cause: &GlobalLedgerError, sequence: Option<u64>) {
+        if self.reported.insert((cause.code(), cause.operation())) {
+            self.shared
+                .report(LedgerRunFactsReport::Finding(fill_finding(cause, sequence)));
+        }
+    }
+}
+
+/// The fill's non-fatal finding about `cause` (at the record `sequence`, when a record failed):
+/// `ledger_index_mismatch` of `ledger_run_facts_fill`.
+fn fill_finding(cause: &GlobalLedgerError, sequence: Option<u64>) -> GlobalLedgerError {
+    let mut detail = "table=ledger_run_facts".to_owned();
+    if let Some(sequence) = sequence {
+        detail.push_str(&format!(" sequence={sequence}"));
+    }
+    detail.push_str(&format!(
+        " cause={} cause_operation={}",
+        cause.code(),
+        cause.operation()
+    ));
+    if let Some(cause_detail) = cause.detail() {
+        detail.push_str(&format!("; {cause_detail}"));
+    }
+    detail.push_str("; phase=run_facts_fill");
+    GlobalLedgerError::request(
+        LedgerCode::LedgerIndexMismatch.code(),
+        LedgerLocation::LedgerRunFactsFill.location(),
+    )
+    .with_detail(detail)
+}
+
+/// One snapshot of the fill's own connection, in one read transaction: the head, the extent, and
+/// the next page with its records read, authenticated and derived.
+fn plan(
+    shared: &RunFactsShared,
+    database: &RuntimeDatabase,
+    connection: &mut Connection,
+    blocked: Blocked,
+    page_rows: usize,
+) -> GlobalLedgerResult<Plan> {
+    let read = connection
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteSnapshot.location()))?;
+    let planned = plan_in(shared, database, &read, blocked, page_rows)?;
+    read.commit()
+        .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location()))?;
+    Ok(planned)
+}
+
+/// [`plan`] in its read transaction: the gap above the extent first, then the records below it.
+fn plan_in(
+    shared: &RunFactsShared,
+    database: &RuntimeDatabase,
+    read: &Connection,
+    blocked: Blocked,
+    page_rows: usize,
+) -> GlobalLedgerResult<Plan> {
+    let head = read_head(read)?;
+    let (from, through) = match read_extent(read) {
+        Ok(Some(extent)) if extent_fits(extent, head) => extent,
+        Ok(stored) => return Ok(Plan::Untrusted(untrusted_extent(stored, head))),
+        Err(error) if error.code() == LedgerCode::LedgerIndexMismatch.as_str() => {
+            return Ok(Plan::Untrusted(error));
+        }
+        Err(error) => return Err(error),
+    };
+    let (direction, range, old) = if through < head && !blocked.up {
+        (Direction::Up, (through, head), through)
+    } else if from > 1 && !blocked.down {
+        (Direction::Down, (1, from), from)
+    } else {
+        return Ok(Plan::Idle {
+            complete: from == 1 && through == head,
+            caught_up: through == head,
+            head,
+        });
+    };
+    let (sequences, bound) = select_page(read, direction, range, page_rows)?;
+    let (rows, stopped) = derive(database, read, &sequences, direction)?;
+    shared.clock.chunk_read();
+    // A record that failed: the extent stops right before it.
+    let new = match (&stopped, direction) {
+        (Some((sequence, _)), Direction::Up) => sequence.saturating_sub(1),
+        (Some((sequence, _)), Direction::Down) => sequence.saturating_add(1),
+        (None, _) => bound,
+    };
+    Ok(Plan::Page {
+        page: Page {
+            direction,
+            old,
+            new,
+            rows,
+            examined: u64::try_from(sequences.len()).unwrap_or(u64::MAX),
+            stopped,
+        },
+        extent: (from, through),
+        head,
+    })
+}
+
+/// `ledger_index_mismatch` of `verify_ledger_run_facts` for the extent `stored` at `head`.
+fn untrusted_extent(stored: Option<(u64, u64)>, head: u64) -> GlobalLedgerError {
+    mismatch(
+        LedgerLocation::VerifyLedgerRunFacts.location(),
+        match stored {
+            Some((from, through)) => format!(
+                "table=ledger_run_facts_extent from_sequence={from} through_sequence={through} head_sequence={head}"
+            ),
+            None => format!("table=ledger_run_facts_extent extent=none head_sequence={head}"),
+        },
+    )
+}
+
+/// The head of the meta row.
+fn read_head(connection: &Connection) -> GlobalLedgerResult<u64> {
+    let rows = read_rows_bound(connection, READ_HEAD, &[], None, &mut 0, false)?;
+    match rows.as_slice() {
+        [row] => match row.as_slice() {
+            [SqlValue::Integer(head)] => Ok(decode(*head)),
+            _ => Err(failure(
+                LedgerCode::LedgerMetaMismatch.code(),
+                LedgerLocation::LedgerRunFactsFill.location(),
+            )),
+        },
+        _ => Err(failure(
+            LedgerCode::LedgerMetaMismatch.code(),
+            LedgerLocation::LedgerRunFactsFill.location(),
+        )),
+    }
+}
+
+/// The records of one page that can give a row, ascending, and the bound the page covers to: up
+/// (`low < sequence <= high`), the highest sequence it covers (`high` when the range has no more
+/// such records); down (`low <= sequence < high`), the lowest (`low` likewise). Each type is read
+/// in the type index with a sequence bound, ordered and limited there; the page is the first
+/// `rows` of their union, so every such record between the range's start and the bound is in it.
+fn select_page(
+    connection: &Connection,
+    direction: Direction,
+    (low, high): (u64, u64),
+    rows: usize,
+) -> GlobalLedgerResult<(Vec<u64>, u64)> {
+    let sql = match direction {
+        Direction::Up => SELECT_UP,
+        Direction::Down => SELECT_DOWN,
+    };
+    let limit = SqlValue::Integer(i64::try_from(rows).unwrap_or(i64::MAX));
+    let mut selected = Vec::new();
+    for event_type in RUN_FACT_TYPES {
+        let values = [
+            SqlValue::Text(views::key(event_type)?),
+            integer(low),
+            integer(high),
+            limit.clone(),
+        ];
+        for row in read_rows_bound(connection, sql, &values, None, &mut 0, false)? {
+            let [SqlValue::Integer(sequence)] = row.as_slice() else {
+                return Err(failure(
+                    LedgerCode::InvalidEventInteger.code(),
+                    LedgerLocation::LedgerRunFactsFill.location(),
+                ));
+            };
+            selected.push(decode(*sequence));
+        }
+    }
+    let end = match direction {
+        Direction::Up => {
+            selected.sort_unstable();
+            high
+        }
+        Direction::Down => {
+            selected.sort_unstable_by(|left, right| right.cmp(left));
+            low
+        }
+    };
+    let bound = if selected.len() >= rows {
+        selected.truncate(rows);
+        selected.last().copied().unwrap_or(end)
+    } else {
+        end
+    };
+    selected.sort_unstable();
+    Ok((selected, bound))
+}
+
+/// A page's rows, in the direction's order, and the record that stopped it with its failure.
+type Derived = (Vec<(u64, RunFactRow)>, Option<(u64, GlobalLedgerError)>);
+
+/// The rows of the records `sequences` (ascending), each read and authenticated on its own with
+/// its link and artifact rows, as a history page reads them, in the direction's order up to the
+/// first that fails (its authentication, its link or artifact rows, or its row). An error is a
+/// read that failed.
+fn derive(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    sequences: &[u64],
+    direction: Direction,
+) -> GlobalLedgerResult<Derived> {
+    let mut rows = Vec::new();
+    if sequences.is_empty() {
+        return Ok((rows, None));
+    }
+    let values = sequences
+        .iter()
+        .map(|sequence| integer(*sequence))
+        .collect::<Vec<_>>();
+    let placeholders = vec!["?"; values.len()].join(",");
+    let [records_sql, links_sql, artifacts_sql] = record_statements(&placeholders);
+    let mut reader = RowReader::new(database, connection, None);
+    let mut records = by_sequence(read_rows_bound(
+        connection,
+        &records_sql,
+        &values,
+        None,
+        &mut reader.bytes,
+        true,
+    )?);
+    let mut links = by_sequence(read_rows_bound(
+        connection,
+        &links_sql,
+        &values,
+        None,
+        &mut reader.bytes,
+        false,
+    )?);
+    let mut artifacts = by_sequence(read_rows_bound(
+        connection,
+        &artifacts_sql,
+        &values,
+        None,
+        &mut reader.bytes,
+        false,
+    )?);
+    let order = match direction {
+        Direction::Up => sequences.to_vec(),
+        Direction::Down => sequences.iter().rev().copied().collect(),
+    };
+    for (index, sequence) in order.into_iter().enumerate() {
+        let derived = (|| -> GlobalLedgerResult<Option<RunFactRow>> {
+            let Some(row) = records
+                .remove(&sequence)
+                .and_then(|mut stored| stored.pop())
+            else {
+                return Err(failure(
+                    LedgerCode::LedgerRecordMissing.code(),
+                    LedgerLocation::LedgerRunFactsFill.location(),
+                ));
+            };
+            let (event, expected_links, expected_artifacts) =
+                reader.authenticate(row, index + 1)?;
+            let stored_links = links.remove(&sequence).unwrap_or_default();
+            let stored_artifacts = artifacts.remove(&sequence).unwrap_or_default();
+            if stored_links.as_slice() != std::slice::from_ref(&expected_links)
+                || stored_artifacts != expected_artifacts
+            {
+                return Err(failure(
+                    LedgerCode::LedgerIndexMismatch.code(),
+                    LedgerLocation::VerifySqliteRelations.location(),
+                ));
+            }
+            run_fact(&event)
+        })();
+        match derived {
+            Ok(Some(fact)) => rows.push((sequence, fact)),
+            Ok(None) => {}
+            Err(error) => return Ok((rows, Some((sequence, error)))),
+        }
+    }
+    Ok((rows, None))
+}
+
+/// Rows by the sequence in their first column; a row without one is left out (its record then
+/// reads as missing or mismatched).
+fn by_sequence(rows: Vec<SqlRow>) -> BTreeMap<u64, Vec<SqlRow>> {
+    let mut grouped: BTreeMap<u64, Vec<SqlRow>> = BTreeMap::new();
+    for row in rows {
+        if let Some(SqlValue::Integer(sequence)) = row.first() {
+            grouped.entry(decode(*sequence)).or_default().push(row);
+        }
+    }
+    grouped
+}
+
+/// A page's rows and its end of the extent moved from `old` to `new`, in one short transaction on
+/// the writer's shared connection, in which no record is read: no batch commits while it runs.
+/// The head and the extent it leaves are read in it, so whether the gap above the extent is closed
+/// is decided where no batch can commit after the head it read. `None`: the stop was raised while
+/// the fill waited for the connection, and nothing is written.
+fn write_page(
+    database: &RuntimeDatabase,
+    stop: &LedgerScrubStop,
+    page: &Page,
+) -> GlobalLedgerResult<Option<Settled>> {
+    let operation = LedgerLocation::LedgerRunFactsFill.location();
+    let mut connection = database.connection(operation)?;
+    if stop.is_raised() {
+        return Ok(None);
+    }
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| sql_error(error, operation))?;
+    let written = (|| -> GlobalLedgerResult<Settled> {
+        for (sequence, fact) in &page.rows {
+            insert_fact(&transaction, *sequence, fact)?;
+        }
+        let (sql, column) = match page.direction {
+            Direction::Up => (MOVE_EXTENT, "through_sequence"),
+            Direction::Down => (MOVE_FROM, "from_sequence"),
+        };
+        let changed = transaction
+            .execute(
+                sql,
+                params_from_iter([integer(page.new), integer(page.old)]),
+            )
+            .map_err(|error| sql_error(error, operation))?;
+        if changed != 1 {
+            return Err(mismatch(
+                operation,
+                format!("table=ledger_run_facts_extent {column}={}", page.old),
+            ));
+        }
+        let head = read_head(&transaction)?;
+        let Some((from, through)) = read_extent(&transaction)? else {
+            return Err(mismatch(
+                operation,
+                "table=ledger_run_facts_extent".to_owned(),
+            ));
+        };
+        Ok(Settled {
+            from,
+            through,
+            head,
+        })
+    })();
+    match written {
+        Ok(settled) => {
+            transaction
+                .commit()
+                .map_err(|error| sql_error(error, operation))?;
+            Ok(Some(settled))
+        }
+        Err(error) => Err(error.with_close_result(
+            transaction
+                .rollback()
+                .map_err(|error| sql_error(error, operation)),
+        )),
+    }
+}
+
+/// The fill's clock: the process's.
+#[cfg(not(test))]
+fn fill_clock(_root: &Path) -> Arc<dyn LedgerScrubClock> {
+    process_clock()
+}
+
+/// Tests: the clock a gate armed for `root` names, else the process's.
+#[cfg(test)]
+fn fill_clock(root: &Path) -> Arc<dyn LedgerScrubClock> {
+    lock(gated_clocks())
+        .iter()
+        .find(|(gated, _)| gated == root)
+        .map(|(_, clock)| Arc::clone(clock))
+        .unwrap_or_else(process_clock)
+}
+
+/// Tests: the roots whose fill runs on a clock of the test's, with that clock.
+#[cfg(test)]
+type GatedClocks = Mutex<Vec<(std::path::PathBuf, Arc<dyn LedgerScrubClock>)>>;
+
+#[cfg(test)]
+fn gated_clocks() -> &'static GatedClocks {
+    static CLOCKS: std::sync::OnceLock<GatedClocks> = std::sync::OnceLock::new();
+    CLOCKS.get_or_init(Default::default)
+}
+
+/// Tests: while armed for a state root, the run index fill of a writer opened there runs on the
+/// test's clock (a `SteppingScrubClock` of its own, never the scrub's).
+#[cfg(test)]
+pub(crate) struct LedgerRunFactsClockGate {
+    root: std::path::PathBuf,
+}
+
+#[cfg(test)]
+impl LedgerRunFactsClockGate {
+    /// Arms the gate for `state_root`, an existing directory.
+    pub(crate) fn arm(
+        state_root: &Path,
+        clock: Arc<dyn LedgerScrubClock>,
+    ) -> std::io::Result<Self> {
+        let root = state_root.canonicalize()?;
+        lock(gated_clocks()).push((root.clone(), clock));
+        Ok(Self { root })
+    }
+}
+
+#[cfg(test)]
+impl Drop for LedgerRunFactsClockGate {
+    fn drop(&mut self) {
+        lock(gated_clocks()).retain(|(gated, _)| *gated != self.root);
+    }
 }
 
 /// Tests: the roots whose writers write no run index, as an older build's writer does.

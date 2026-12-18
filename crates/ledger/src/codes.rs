@@ -442,6 +442,9 @@ actingcommand_contract::outcome_locations! {
         LedgerWriteRetry => "ledger_write_retry",
         /// #422 LN-9: the paced background scrub of the whole chain on its own connection.
         LedgerScrub => "ledger_scrub",
+        /// Workflow #468 S2a: the run index's background fill (the gap above its extent, then the
+        /// records below it) on its own read connection, each page written on the shared one.
+        LedgerRunFactsFill => "ledger_run_facts_fill",
         ListSegments => "list_segments",
         LocateReadOnlyCorruptTail => "locate_read_only_corrupt_tail",
         LockWriterWithoutMetadataWrite => "lock_writer_without_metadata_write",

@@ -179,8 +179,9 @@ impl<'a> SyntheticAppender<'a> {
             )?;
             // #422 LN-7c R: the batch's frame index rows and extent, as the writer's batch.
             super::frame_refs::write_batch(self.database, &transaction, events)?;
-            // Workflow #468 S1: and its run index rows and extent, as the writer's batch.
-            super::run_facts::write_batch(self.database, &transaction, events)
+            // Workflow #468 S1: and its run index rows and extent, as the writer's batch (S2a: with
+            // no fill to tell, as an offline writer's).
+            super::run_facts::write_batch(self.database, &transaction, events, None)
         })();
         if let Err(error) = written {
             let rolled_back = transaction

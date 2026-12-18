@@ -9,20 +9,23 @@
 // - (b) after several batches of the writer, and of the synthetic appender (many records a
 //   batch), the rows are exactly the rows each record gives, and the extent is `1..=head`;
 // - (c) a batch whose index statement fails commits, without its row; the extent stays and the
-//   appender gets its record; a normal batch after it leaves the extent before the gap (nothing
-//   fills it in this slice), and the next open resets it with its line;
-// - (d) records an older build appended (the skip gate) make the next open reset the extent after
-//   the head, remove the old rows and say so in one line; batches then write as before; an extent
-//   past the head, or missing on an existing table, is reset the same way;
+//   appender gets its record; a normal batch after it leaves the extent before the gap, and the
+//   next open (an offline writer's, which has no background fill) keeps the extent and its rows
+//   without a line (S2a: the Runtime writer's fill fills the gap, `gate_468_s2a`);
+// - (d) records an older build appended (the skip gate) leave the extent behind the head, which
+//   the next open keeps with its rows and without a line (S2a); an extent past the head, or
+//   missing on an existing table, is untrusted: the open resets it after the head, removes every
+//   row and says so in one line;
 // - (e) a root with the run index reads the same to an older build's checks as one without it
 //   (the four-table count, the stored views, the classification, the source head's read);
 // - (f) a new root starts with the extent `1..=0`; a segment import writes each imported record's
 //   row and the extent `1..=cutover`, and the writer goes on from it;
 // - (g) every statement of the index passes the plan rule (`plan_check`), and the reset's delete
 //   of every row reads none (SQLite's truncation);
-// - (h) when the open's own step fails (here the extent row cannot be deleted), the open goes on,
-//   its timing reports the failed step with its code and operation in one line, and the extent
-//   and the rows are as they were (the reset's delete of every row is taken back with the rest).
+// - (h) when the open's own step fails (here the reset of an untrusted extent cannot delete the
+//   extent row), the open goes on, its timing reports the failed step with its code and operation
+//   in one line, and the extent and the rows are as they were (the reset's delete of every row is
+//   taken back with the rest).
 //
 // Real formal SQLite roots; fixed timestamps, no clock, no sleep.
 
@@ -46,13 +49,13 @@ use std::sync::MutexGuard;
 use tempfile::TempDir;
 
 // The State key, the writers' owner id and the synthetic instance: neutral fixture words.
-const STATE_KEY: &[u8] = b"gate-468-s1-fixture";
-const OWNER: &str = "gate-468-s1-fixture";
+pub(super) const STATE_KEY: &[u8] = b"gate-468-s1-fixture";
+pub(super) const OWNER: &str = "gate-468-s1-fixture";
 const INSTANCE_ID: &str = "\"instance_000000000000000000000000000000b1\"";
-const AT_MS: u64 = 1_752_147_200_000;
+pub(super) const AT_MS: u64 = 1_752_147_200_000;
 // A policy task id and the main packages of the fixture's runs.
-const POLICY_TASK: &str = "neutral.daily.collect";
-const PACKAGE: &str = "neutral.main";
+pub(super) const POLICY_TASK: &str = "neutral.daily.collect";
+pub(super) const PACKAGE: &str = "neutral.main";
 // Registered codes of a failed and a cancelled terminal.
 const FAILED_CODE: &str = "capture_failed";
 const CANCELLED_CODE: &str = "contained_task_cancelled";
@@ -65,14 +68,14 @@ fn fingerprinter() -> Sha256SecretFingerprinter {
 }
 
 // The database's one connection; held only while a statement runs, never across an open.
-fn connection(database: &RuntimeDatabase) -> MutexGuard<'_, Connection> {
+pub(super) fn connection(database: &RuntimeDatabase) -> MutexGuard<'_, Connection> {
     database
         .connection(DatabaseLocation::OpenExistingDatabase.location())
         .expect("the shared connection")
 }
 
 /// Changes the root through the shared connection, between commits.
-fn doctor(database: &RuntimeDatabase, sql: &str) {
+pub(super) fn doctor(database: &RuntimeDatabase, sql: &str) {
     connection(database)
         .execute_batch(sql)
         .expect("doctor the fixture");
@@ -98,14 +101,14 @@ fn received(text: String) -> CodeStr {
 
 /// One stored row of the run index; its code read back as a received code.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct IndexRow {
-    sequence: u64,
-    run: String,
-    instance: String,
-    kind: String,
-    key: Option<String>,
-    code: Option<CodeStr>,
-    at: u64,
+pub(super) struct IndexRow {
+    pub(super) sequence: u64,
+    pub(super) run: String,
+    pub(super) instance: String,
+    pub(super) kind: String,
+    pub(super) key: Option<String>,
+    pub(super) code: Option<CodeStr>,
+    pub(super) at: u64,
 }
 
 impl IndexRow {
@@ -124,7 +127,7 @@ impl IndexRow {
 }
 
 /// Every row of the run index, by sequence.
-fn rows(database: &RuntimeDatabase) -> Vec<IndexRow> {
+pub(super) fn rows(database: &RuntimeDatabase) -> Vec<IndexRow> {
     let connection = connection(database);
     let mut statement = connection
         .prepare(
@@ -149,7 +152,7 @@ fn rows(database: &RuntimeDatabase) -> Vec<IndexRow> {
 }
 
 /// The extent row (`from_sequence`, `through_sequence`), when there is one.
-fn extent(database: &RuntimeDatabase) -> Option<(u64, u64)> {
+pub(super) fn extent(database: &RuntimeDatabase) -> Option<(u64, u64)> {
     let connection = connection(database);
     let mut statement = connection
         .prepare("SELECT from_sequence,through_sequence FROM ledger_run_facts_extent")
@@ -166,7 +169,7 @@ fn extent(database: &RuntimeDatabase) -> Option<(u64, u64)> {
 }
 
 /// The rows each of `events` gives, by [`run_fact`].
-fn derived<'a>(events: impl IntoIterator<Item = &'a PersistedEvent>) -> Vec<IndexRow> {
+pub(super) fn derived<'a>(events: impl IntoIterator<Item = &'a PersistedEvent>) -> Vec<IndexRow> {
     events
         .into_iter()
         .filter_map(|event| {
@@ -178,7 +181,7 @@ fn derived<'a>(events: impl IntoIterator<Item = &'a PersistedEvent>) -> Vec<Inde
 }
 
 /// A formal root as acsetup leaves it, and its writer.
-fn formal_root(root: &Path) -> (Arc<RuntimeDatabase>, GlobalLedger) {
+pub(super) fn formal_root(root: &Path) -> (Arc<RuntimeDatabase>, GlobalLedger) {
     let database =
         Arc::new(RuntimeStateStore::open_database(root, STATE_KEY).expect("State database"));
     let limits = MaintenanceLimits::default();
@@ -195,7 +198,7 @@ fn formal_root(root: &Path) -> (Arc<RuntimeDatabase>, GlobalLedger) {
 }
 
 /// The writer of an existing formal root, opened anew as a start opens it, and the open's timings.
-fn reopen(database: &Arc<RuntimeDatabase>) -> (GlobalLedger, LedgerOpenTiming) {
+pub(super) fn reopen(database: &Arc<RuntimeDatabase>) -> (GlobalLedger, LedgerOpenTiming) {
     let limits = MaintenanceLimits::default();
     let mut timing = LedgerOpenTiming::default();
     let ledger = LedgerMaintenance::acquire(
@@ -211,7 +214,7 @@ fn reopen(database: &Arc<RuntimeDatabase>) -> (GlobalLedger, LedgerOpenTiming) {
 }
 
 /// actingd's line about the run index after an open (`actingd ledger_open <line>`), if any.
-fn reset_line(timing: &LedgerOpenTiming) -> Option<String> {
+pub(super) fn reset_line(timing: &LedgerOpenTiming) -> Option<String> {
     timing.run_facts.map(|reset| reset.line())
 }
 
@@ -266,14 +269,14 @@ struct Run {
 }
 
 /// The records of the fixtures, appended to `ledger`.
-struct Records<'a> {
+pub(super) struct Records<'a> {
     ledger: &'a GlobalLedger,
     ids: IdentifierIssuer,
     decisions: Cell<u64>,
 }
 
 impl<'a> Records<'a> {
-    fn new(ledger: &'a GlobalLedger) -> Self {
+    pub(super) fn new(ledger: &'a GlobalLedger) -> Self {
         Self {
             ledger,
             ids: IdentifierIssuer::new().expect("identifier issuer"),
@@ -281,7 +284,7 @@ impl<'a> Records<'a> {
         }
     }
 
-    fn instance(&self) -> IssuedInstanceId {
+    pub(super) fn instance(&self) -> IssuedInstanceId {
         self.ids.mint_instance_id().expect("instance")
     }
 
@@ -364,7 +367,11 @@ impl<'a> Records<'a> {
 
     /// A whole run on `instance`: its dispatch intent, its admission of `package`, its start and
     /// its terminal.
-    fn whole_run(&self, instance: IssuedInstanceId, package: &str) -> Vec<PersistedEvent> {
+    pub(super) fn whole_run(
+        &self,
+        instance: IssuedInstanceId,
+        package: &str,
+    ) -> Vec<PersistedEvent> {
         let run = self.run(Some(instance));
         vec![
             self.dispatch(run.links.clone(), POLICY_TASK),
@@ -513,7 +520,7 @@ fn synthetic_root() -> (TempDir, Arc<RuntimeDatabase>, u64) {
 }
 
 /// Every record of the closed root, as `ledger-maintenance verify --full` reads them.
-fn verified_records(database: &RuntimeDatabase) -> Vec<PersistedEvent> {
+pub(super) fn verified_records(database: &RuntimeDatabase) -> Vec<PersistedEvent> {
     let limits = MaintenanceLimits::default();
     let maintenance = LedgerMaintenance::acquire(
         database.root(),
@@ -623,7 +630,7 @@ fn s1_c_a_failed_index_statement_leaves_the_batch_committed_without_rows_and_the
     assert_eq!(extent(&database), Some((1, kept)), "the extent stays");
 
     // A normal batch after it commits without its row: the extent stays before the gap, which
-    // nothing fills in this slice.
+    // this writer (no failure plan, so no background fill) does not fill.
     doctor(&database, "DROP TRIGGER gate_468_s1_refuse");
     let second = records.run(Some(instance));
     let after = records.dispatch(second.links, POLICY_TASK);
@@ -637,23 +644,19 @@ fn s1_c_a_failed_index_statement_leaves_the_batch_committed_without_rows_and_the
     );
     ledger.close().expect("close the writer");
 
-    // The next open resets the extent after the head, with its line, and the rows go.
+    // S2a: the next open keeps the extent behind the head and its rows, without a line; the gap
+    // is the Runtime writer's background fill's.
     let (ledger, timing) = reopen(&database);
     let reopened = ledger.latest_sequence().expect("head");
     ledger.close().expect("close the writer");
-    assert_eq!(
-        reset_line(&timing),
-        Some(format!(
-            "run_facts=reset stage=write_ledger_run_facts through_sequence={kept} head_sequence={reopened}"
-        )),
-        "one line names the extent behind the head"
-    );
-    assert!(rows(&database).is_empty(), "the rows are removed");
-    assert_eq!(extent(&database), Some((reopened + 1, reopened)));
+    assert!(reopened > kept, "the gap is still there");
+    assert_eq!(reset_line(&timing), None, "a kept extent says nothing");
+    assert_eq!(rows(&database), derived(&written), "the rows are kept");
+    assert_eq!(extent(&database), Some((1, kept)), "the extent is kept");
 }
 
 #[test]
-fn s1_d_records_an_older_build_appended_reset_the_extent_at_the_next_open() {
+fn s1_d_an_extent_behind_the_head_is_kept_and_an_untrusted_one_reset_at_the_next_open() {
     let dir = tempfile::tempdir().expect("state root");
     let (database, ledger) = formal_root(dir.path());
     let records = Records::new(&ledger);
@@ -681,28 +684,23 @@ fn s1_d_records_an_older_build_appended_reset_the_extent_at_the_next_open() {
     );
     assert_eq!(extent(&database), Some((1, kept)), "the extent stays");
 
-    // The next open resets the extent after the head, removes every row and says so once.
+    // S2a: the next open keeps the extent behind the head and its rows, and says nothing; a batch
+    // after it writes no row while the gap is open (this writer has no background fill).
     let (ledger, timing) = reopen(&database);
     let reopened = ledger.latest_sequence().expect("head");
     assert!(reopened >= head);
-    assert_eq!(
-        reset_line(&timing),
-        Some(format!(
-            "run_facts=reset stage=write_ledger_run_facts through_sequence={kept} head_sequence={reopened}"
-        )),
-        "one line names the extent behind the head"
-    );
-    assert!(rows(&database).is_empty(), "the old rows are removed");
-    assert_eq!(extent(&database), Some((reopened + 1, reopened)));
-
-    // Then every batch writes its rows as before.
-    let after = Records::new(&ledger).whole_run(instance, "neutral.after");
+    assert_eq!(reset_line(&timing), None, "a kept extent says nothing");
+    assert_eq!(rows(&database), derived(&before), "the rows are kept");
+    assert_eq!(extent(&database), Some((1, kept)), "the extent is kept");
+    Records::new(&ledger).whole_run(instance, "neutral.after");
     let latest = ledger.latest_sequence().expect("head");
     ledger.close().expect("close the writer");
-    assert_eq!(rows(&database), derived(&after), "the rows after the reset");
-    assert_eq!(extent(&database), Some((reopened + 1, latest)));
+    assert!(latest > reopened);
+    assert_eq!(rows(&database), derived(&before), "no row past the gap");
+    assert_eq!(extent(&database), Some((1, kept)));
 
-    // An extent past the head is untrusted: reset the same way, with its line.
+    // An extent past the head is untrusted: the open resets it after the head, removes every row
+    // and says so in one line.
     doctor(
         &database,
         &format!(
@@ -948,19 +946,29 @@ fn s1_h_a_failed_open_step_keeps_the_index_as_it_was_and_reports_the_failure_in_
     let kept = ledger.latest_sequence().expect("head");
     ledger.close().expect("close the writer");
 
-    // Records an older build appended leave the extent behind the head: the next open resets it.
+    // Records an older build appended, then an extent past the head: untrusted, so the next open
+    // resets it (S2a: one only behind the head is kept).
     let gate = LedgerRunFactsSkipGate::arm(dir.path()).expect("the skip gate");
     let (older, _) = reopen(&database);
     Records::new(&older).whole_run(instance, "neutral.older");
+    let head = older.latest_sequence().expect("head");
     older.close().expect("close the older writer");
     drop(gate);
+    let past = head + 5;
+    doctor(
+        &database,
+        &format!(
+            "UPDATE ledger_run_facts_extent SET through_sequence={}",
+            encode(past)
+        ),
+    );
     let stored = rows(&database);
     assert_eq!(stored, derived(&before));
     assert!(!stored.is_empty(), "rows the reset would remove");
     assert_eq!(
         extent(&database),
-        Some((1, kept)),
-        "the extent behind the head"
+        Some((1, past)),
+        "the extent past the head"
     );
 
     // The reset cannot delete the extent row, which it deletes after every row of the index.
@@ -991,5 +999,5 @@ fn s1_h_a_failed_open_step_keeps_the_index_as_it_was_and_reports_the_failure_in_
     );
     // The step's transaction is taken back whole, the delete of every row with it.
     assert_eq!(rows(&database), stored, "the rows stay");
-    assert_eq!(extent(&database), Some((1, kept)), "the extent stays");
+    assert_eq!(extent(&database), Some((1, past)), "the extent stays");
 }

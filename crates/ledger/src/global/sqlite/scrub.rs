@@ -116,6 +116,26 @@ impl LedgerScrubPolicy {
         self.clock = clock;
         self
     }
+
+    /// Workflow #468 S2a: the rate the run index's background fill starts at
+    /// (`scrub_rows_per_second`).
+    pub(super) fn rows_per_second(&self) -> u64 {
+        self.rows_per_second
+    }
+
+    /// Workflow #468 S2a: the longest wait of the run index's fill before it tries a failed page
+    /// again (`scrub_pass_interval_ms`).
+    pub(super) fn pass_interval_ms(&self) -> u64 {
+        self.pass_interval_ms
+    }
+}
+
+/// Workflow #468 S2a: a clock of the process for another paced thread of the writer (the run
+/// index's fill), its own milliseconds since now.
+pub(super) fn process_clock() -> Arc<dyn LedgerScrubClock> {
+    Arc::new(ProcessScrubClock {
+        origin: Instant::now(),
+    })
 }
 
 /// LN-9: the scrub's time in milliseconds and its waits. The Runtime's is the process's monotonic
@@ -140,14 +160,14 @@ pub struct LedgerScrubStop {
 }
 
 impl LedgerScrubStop {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             raised: Mutex::new(false),
             changed: Condvar::new(),
         }
     }
 
-    fn raise(&self) {
+    pub(super) fn raise(&self) {
         *lock(&self.raised) = true;
         self.changed.notify_all();
     }

@@ -685,9 +685,10 @@ pub(super) fn open_formal(
         // warning goes to `ledger_opened`.
         timing.frame_refs =
             frame_refs::complete(&database, head, Some(deadline), config.history_page_rows);
-        // Workflow #468 S1 (ledger-observer.md §11.9): the run index's tables and extent, with no
-        // backfill (it would spend the deadline the steps below share); it never fails the open,
-        // and what it reset is actingd's own line, not a note of `ledger_opened`.
+        // Workflow #468 S1, S2a (ledger-observer.md §11.9): the run index's tables and extent,
+        // reading no record (the gap and the backfill are the writer's background fill's, so they
+        // never spend the deadline the steps below share); it never fails the open, and what it
+        // reset is actingd's own line, not a note of `ledger_opened`.
         timing.run_facts = run_facts::complete(&database, head);
         let meta_has_marker = {
             let connection =
@@ -710,6 +711,7 @@ pub(super) fn open_formal(
             head_hash,
             marker,
             meta_has_marker,
+            run_facts: config.run_facts.clone(),
         };
         // LN-7 (#422): the retention state is read by type and by index; LN-8d: within the
         // open's deadline, in pages of `ledger_observer.history_page_rows` rows.
@@ -1042,6 +1044,9 @@ pub(super) struct SqliteStorage {
     /// Whether `ledger_meta` has `migration_record`, inspected once at open: the column
     /// set cannot change while this writer holds the writer lock.
     meta_has_marker: bool,
+    /// Workflow #468 S2a: the run index's background fill, which a batch that could not write its
+    /// rows tells (the Runtime's writer, one with a scrub).
+    run_facts: Option<Arc<run_facts::RunFactsShared>>,
 }
 
 impl From<RuntimeDatabaseError> for GlobalLedgerError {
@@ -1133,6 +1138,7 @@ impl SqliteLedgerStore {
             head_hash,
             marker: SqliteMarker::candidate(),
             meta_has_marker,
+            run_facts: None,
         };
         // LN-5 (#422): the records are dropped; LN-7: the retention state is read by type and by
         // index, not from them.
@@ -1432,8 +1438,13 @@ impl SqliteStorage {
             // #422 LN-7c R (final-query.md §3.1): the batch's frame index rows and extent.
             frame_refs::write_batch(&self.database, &transaction, batch.events)?;
             // Workflow #468 S1 (ledger-observer.md §11.9): its run index rows and extent, under a
-            // savepoint of their own.
-            run_facts::write_batch(&self.database, &transaction, batch.events)?;
+            // savepoint of their own; S2a: a batch that could not write them tells the fill.
+            run_facts::write_batch(
+                &self.database,
+                &transaction,
+                batch.events,
+                self.run_facts.as_deref(),
+            )?;
             if let (Some(work), Some(event)) = (work, batch.events.first()) {
                 work.apply(&self.database.borrow_transaction(&transaction), event)
                     .map_err(GlobalLedgerError::work_failure)?;
@@ -6138,3 +6149,9 @@ mod gate_485_start1;
 #[cfg(test)]
 #[path = "sqlite/gate_468_s1.rs"]
 mod gate_468_s1;
+
+// Workflow #468 S2a: the run index's background fill (the gap, the backfill, a stalled batch,
+// a record that fails, the close, the pace) and the plans of its statements.
+#[cfg(test)]
+#[path = "sqlite/gate_468_s2a.rs"]
+mod gate_468_s2a;

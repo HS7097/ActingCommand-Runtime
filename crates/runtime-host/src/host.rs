@@ -3597,6 +3597,9 @@ impl RuntimeHost {
         if let Some(finding) = shared.ledger.scrub_frame_refs_finding() {
             shared.fatal.report_ledger_index_finding(&finding);
         }
+        // Workflow #468 S2a (ledger-observer.md §11.9): the run index's background fill and the
+        // writer's stalled batches: lines of their own and non-fatal findings; nothing is latched.
+        shared.report_ledger_run_facts();
         // #422 QR-1 fix 1 (review L-6): a reader of the ledger's pool that ended, and the writer
         // reading the pages once no reader is left, are warnings, said once; nothing is latched.
         shared.report_ledger_reader_pool_findings();

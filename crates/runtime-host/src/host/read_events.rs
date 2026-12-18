@@ -39,6 +39,23 @@ impl HostShared {
         }
     }
 
+    /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): what the ledger's run index fill
+    /// and its writer handed out, in order: a line of its own for each (`actingd ledger
+    /// run_facts=building|complete|stalled …`), and each non-fatal finding of the fill in the line
+    /// of a ledger index finding. Nothing is latched: the Runtime keeps running.
+    pub(super) fn report_ledger_run_facts(&self) {
+        for report in self.ledger.take_run_facts_reports() {
+            match report {
+                actingcommand_ledger::LedgerRunFactsReport::Line(line) => {
+                    println!("actingd ledger {}", line.line());
+                }
+                actingcommand_ledger::LedgerRunFactsReport::Finding(finding) => {
+                    self.fatal.report_run_facts_finding(&finding);
+                }
+            }
+        }
+    }
+
     fn report_ledger_reader_pool_finding(
         &self,
         what: &str,

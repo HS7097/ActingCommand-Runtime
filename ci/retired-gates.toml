@@ -4122,3 +4122,10 @@ test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_5
 ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 3: the path that handed the named package to the device layer goes, no reader being left)"
 reason = "Removed: its whole point was the bind line of a tap that names a package, and the package bound checked without its user, which went with the bind and InputBackend::name_application."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t2_the_named_window_in_focus_takes_the_tap_and_its_intent_names_it, in the host.toml row of Workflow #515 NAMED-TAP: the named tap is still sent and its intent names the package and the focus user, its backend taking the plain tap alone."
+
+[[retired]]
+fragment = "ledger"
+test = "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_d_records_an_older_build_appended_reset_the_extent_at_the_next_open"
+ruling = "Workflow #468 S2a (the coordinator's work order of 12-19, item 4: the open keeps an extent that fits, also behind the head, and resets only an untrusted one)"
+reason = "Renamed: the name said records an older build appended reset the extent at the next open, while since S2a the open keeps that extent and its rows; the test keeps the untrusted extent's reset and checks the kept one."
+covered_by = "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_d_an_extent_behind_the_head_is_kept_and_an_untrusted_one_reset_at_the_next_open, in the ledger.toml row of Workflow #468 S1; the background fill of the gap in actingcommand-ledger::lib::global::sqlite::gate_468_s2a::s2a_d_a_gap_an_older_build_left_is_kept_at_the_open_and_filled_by_the_fill."
