@@ -34,12 +34,13 @@ use actingcommand_vision_ffi::{
     VisionFfiErrorCode, VisionFfiResult, VisionFrame, VisionFrameView, VisionModelListing,
     VisionModelLoader, VisionPixelFormat, VisionRect, next_ocr_session_id,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 const MAX_MODEL_REF_BYTES: usize = 4_096;
@@ -198,7 +199,8 @@ struct ModelSlot<E: ?Sized, S> {
     admitted_sha256: Option<String>,
     /// The content identity established by the first hash of the model's files.
     verified_sha256: OnceLock<String>,
-    cell: Mutex<SlotCell<E>>,
+    /// Handed to the model's requests in the order they came (`ModelLock`).
+    cell: ModelLock<SlotCell<E>>,
     last_used: AtomicU64,
     /// #407 PERF-READ: a leaf lock, never held across a load or an inference.
     stats: Mutex<ModelStats>,
@@ -216,7 +218,7 @@ impl<E: ?Sized, S> ModelSlot<E, S> {
             spec: None,
             admitted_sha256: Some(identity.model_sha256().to_string()),
             verified_sha256,
-            cell: Mutex::new(SlotCell {
+            cell: ModelLock::new(SlotCell {
                 engine: Some(engine),
                 retired: None,
                 session_id: None,
@@ -237,7 +239,7 @@ impl<E: ?Sized, S> ModelSlot<E, S> {
             spec: Some(spec),
             admitted_sha256: None,
             verified_sha256: OnceLock::new(),
-            cell: Mutex::new(SlotCell {
+            cell: ModelLock::new(SlotCell {
                 engine: None,
                 retired: None,
                 session_id: None,
@@ -786,8 +788,8 @@ impl VisionFfiProvider {
         *loaded = loaded.saturating_sub(1);
     }
 
-    /// Unloads the idle loaded model used least recently; a model whose lock is held is in use
-    /// and never chosen.
+    /// Unloads the idle loaded model used least recently; a model whose lock is held, or that has
+    /// a request waiting in its line, is in use and never chosen.
     fn evict_idle_model(&self) -> bool {
         let mut victim: Option<(u64, bool, &str)> = None;
         for (name, slot) in &self.ocr {
@@ -814,13 +816,13 @@ impl VisionFfiProvider {
 
 /// When the slot holds a loaded, idle engine: its last use.
 fn idle_since<E: ?Sized, S>(slot: &ModelSlot<E, S>) -> Option<u64> {
-    let cell = slot.cell.try_lock().ok()?;
+    let cell = slot.cell.try_idle()?;
     (cell.counted && cell.engine.is_some()).then(|| slot.last_used.load(Ordering::Relaxed))
 }
 
 fn unload_if_idle<E: ?Sized, S>(slot: &ModelSlot<E, S>) -> bool {
-    match slot.cell.try_lock() {
-        Ok(mut cell) if cell.counted && cell.engine.is_some() => {
+    match slot.cell.try_idle() {
+        Some(mut cell) if cell.counted && cell.engine.is_some() => {
             cell.engine = None;
             cell.counted = false;
             slot.note_unloaded();
@@ -1133,36 +1135,148 @@ fn deadline_after(
         })
 }
 
+/// One model's lock, handed to the model's requests in the order they came (first come, first
+/// served), OCR and NN alike. A request takes the next place in the model's line and sleeps until
+/// it is at the front and nobody holds the model; one whose deadline passes first leaves its
+/// place, so it never holds up the requests behind it. The holder hands the model on when its
+/// guard drops, however it ends: it returns, fails, or unwinds from a panic (a panic while the
+/// value is held poisons the value's own mutex, as before).
+struct ModelLock<T> {
+    line: Mutex<ModelLine>,
+    /// Signalled when the model is handed back with a request in the line.
+    turn: Condvar,
+    /// Taken only by whoever holds the turn, so never waited for.
+    value: Mutex<T>,
+}
+
+/// One model's line: the next ticket to hand out, the tickets of the requests that wait, in the
+/// order they came, and whether the model is held (by a request, or by the eviction's look).
+#[derive(Default)]
+struct ModelLine {
+    next_ticket: u64,
+    waiting: VecDeque<u64>,
+    held: bool,
+}
+
+impl<T> ModelLock<T> {
+    fn new(value: T) -> Self {
+        Self {
+            line: Mutex::new(ModelLine::default()),
+            turn: Condvar::new(),
+            value: Mutex::new(value),
+        }
+    }
+
+    /// The line: a leaf lock, never held across a load, an inference or another lock's wait.
+    fn line(&self) -> MutexGuard<'_, ModelLine> {
+        self.line.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The model, at once, when nobody holds it and no request waits for it. A model with a
+    /// request in its line is in use, also between a hand-back and that request's waking, so the
+    /// eviction never takes it from the line.
+    fn try_idle(&self) -> Option<ModelGuard<'_, T>> {
+        {
+            let mut line = self.line();
+            if line.held || !line.waiting.is_empty() {
+                return None;
+            }
+            line.held = true;
+        }
+        let turn = ModelTurn { lock: self };
+        let value = self.value.try_lock().ok()?;
+        Some(ModelGuard { value, _turn: turn })
+    }
+
+    /// The holder is done: the request at the front of the line may take the model.
+    fn hand_back(&self) {
+        let waiting = {
+            let mut line = self.line();
+            line.held = false;
+            !line.waiting.is_empty()
+        };
+        if waiting {
+            self.turn.notify_all();
+        }
+    }
+}
+
+/// A held turn of one model's line; dropping it hands the model back.
+struct ModelTurn<'a, T> {
+    lock: &'a ModelLock<T>,
+}
+
+impl<T> Drop for ModelTurn<'_, T> {
+    fn drop(&mut self) {
+        self.lock.hand_back();
+    }
+}
+
+/// One model's value, held in its turn. The value's guard drops before the turn, so the request
+/// handed the model next finds the value free.
+struct ModelGuard<'a, T> {
+    value: MutexGuard<'a, T>,
+    _turn: ModelTurn<'a, T>,
+}
+
+impl<T> Deref for ModelGuard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> DerefMut for ModelGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+}
+
 /// Takes one model's lock, waiting at most until the request's deadline (Workflow #360: every
-/// path, page gates included, waits under the target's own `timeout_ms`).
+/// path, page gates included, waits under the target's own `timeout_ms`). The request takes the
+/// next place in the model's line and sleeps until it is at the front and the model is free; one
+/// whose deadline passes first leaves its place and ends with the timeout below.
 fn lock_until<'a, T>(
-    mutex: &'a Mutex<T>,
+    lock: &'a ModelLock<T>,
     deadline: Instant,
     capability: &str,
     model_ref: &str,
-) -> Result<MutexGuard<'a, T>, VisionProviderError> {
-    loop {
-        match mutex.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(TryLockError::Poisoned(_)) => {
-                return Err(VisionProviderError::new(
-                    VisionProviderErrorCode::Internal,
-                    format!("{capability} engine mutex is poisoned"),
-                ));
-            }
-            Err(TryLockError::WouldBlock) => {
-                if Instant::now() >= deadline {
-                    return Err(VisionProviderError::new(
-                        VisionProviderErrorCode::Timeout,
-                        format!(
-                            "{capability} model '{model_ref}' was held by another request beyond this target's timeout_ms"
-                        ),
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
+) -> Result<ModelGuard<'a, T>, VisionProviderError> {
+    let mut line = lock.line();
+    let ticket = line.next_ticket;
+    line.next_ticket = ticket.wrapping_add(1);
+    line.waiting.push_back(ticket);
+    while line.held || line.waiting.front() != Some(&ticket) {
+        let now = Instant::now();
+        if now >= deadline {
+            // Never the front of a free model, which takes it above: the request that is handed
+            // the model next was or will be woken by the hand-back.
+            line.waiting.retain(|&waiting| waiting != ticket);
+            return Err(VisionProviderError::new(
+                VisionProviderErrorCode::Timeout,
+                format!(
+                    "{capability} model '{model_ref}' was held by another request beyond this target's timeout_ms"
+                ),
+            ));
         }
+        line = lock
+            .turn
+            .wait_timeout(line, deadline.saturating_duration_since(now))
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
     }
+    line.waiting.pop_front();
+    line.held = true;
+    drop(line);
+    let turn = ModelTurn { lock };
+    let value = lock.value.lock().map_err(|_| {
+        VisionProviderError::new(
+            VisionProviderErrorCode::Internal,
+            format!("{capability} engine mutex is poisoned"),
+        )
+    })?;
+    Ok(ModelGuard { value, _turn: turn })
 }
 
 fn invalid_folder(model_ref: &str, reason: &str) -> VisionProviderError {
@@ -2336,6 +2450,7 @@ mod tests {
         VisionModelFamily,
     };
     use serde_json::json;
+    use std::sync::mpsc;
 
     #[test]
     fn vision_model_identity_rejects_host_paths_and_noncanonical_hashes() {
@@ -3145,6 +3260,428 @@ mod tests {
                 VisionFfiErrorCode::Timeout,
                 "fixture",
                 "injected timeout",
+            ))
+        }
+    }
+
+    /// The model of the line tests below: one built OCR engine, or one model folder.
+    const LINE_MODEL: &str = "PP-OCRv6_medium";
+
+    /// A deadline no request of the line tests below reaches: each ends by its turn, not by time.
+    const UNREACHED_MS: u64 = 600_000;
+
+    /// A bound only a broken line reaches: the line tests wait for arrivals and calls, never for
+    /// time, and fail here instead of hanging.
+    const STUCK: Duration = Duration::from_secs(60);
+
+    /// Requests for one model are served in the order they came: with the model held, three
+    /// requests join its line one after another, and once the holder hands it back the engine
+    /// serves them in that order.
+    #[test]
+    fn a_model_serves_its_requests_in_the_order_they_came() {
+        let (gate, control) = new_gate();
+        let provider = gated_provider(gate);
+        let lock = &provider.ocr[LINE_MODEL].cell;
+        let shared = &provider;
+        std::thread::scope(move |scope| {
+            let holder = scope.spawn(move || read_as(shared, LINE_MODEL, "holder", UNREACHED_MS));
+            assert_eq!(control.next_call(), "holder");
+            let mut waiting = Vec::new();
+            for (arrivals, tag) in [(2, "first"), (3, "second"), (4, "third")] {
+                waiting.push(scope.spawn(move || read_as(shared, LINE_MODEL, tag, UNREACHED_MS)));
+                await_arrivals(lock, arrivals);
+            }
+
+            control.release(Step::Finish);
+            let mut served = Vec::new();
+            for _ in 0..waiting.len() {
+                served.push(control.next_call());
+                control.release(Step::Finish);
+            }
+
+            assert_eq!(served, ["first", "second", "third"]);
+            holder
+                .join()
+                .expect("the holder returns")
+                .expect("the holder's read");
+            for request in waiting {
+                request
+                    .join()
+                    .expect("a waiting request returns")
+                    .expect("its read, in its turn");
+            }
+        });
+    }
+
+    /// A request that comes while another caller sends request after request (a selection's
+    /// projection, a readings thread) is served before that caller's next request: the caller's
+    /// next request joins the line behind it, however soon it comes.
+    #[test]
+    fn a_request_that_comes_during_a_burst_is_served_before_the_bursts_next_request() {
+        const BURST: usize = 12;
+        let (gate, control) = new_gate();
+        let provider = gated_provider(gate);
+        let lock = &provider.ocr[LINE_MODEL].cell;
+        let shared = &provider;
+        std::thread::scope(move |scope| {
+            let burst = scope.spawn(move || {
+                (0..BURST)
+                    .map(|_| read_as(shared, LINE_MODEL, "burst", UNREACHED_MS))
+                    .collect::<Vec<_>>()
+            });
+            let mut served = vec![control.next_call()];
+            let single = scope.spawn(move || read_as(shared, LINE_MODEL, "single", UNREACHED_MS));
+            await_arrivals(lock, 2);
+
+            control.release(Step::Finish);
+            for _ in 0..BURST {
+                served.push(control.next_call());
+                control.release(Step::Finish);
+            }
+
+            let mut expected = vec!["burst", "single"];
+            expected.extend(std::iter::repeat_n("burst", BURST - 1));
+            assert_eq!(served, expected);
+            for read in burst.join().expect("the burst returns") {
+                read.expect("each read of the burst");
+            }
+            single
+                .join()
+                .expect("the single request returns")
+                .expect("its read");
+        });
+    }
+
+    /// A request whose deadline passes while it waits ends with the sentence it ended with before
+    /// the line and leaves its place by itself: the request ahead of it and the one behind it are
+    /// served in their order. The model's account means what it meant: every request counted, an
+    /// inference for each one served.
+    #[test]
+    fn a_request_that_times_out_in_the_line_leaves_it_and_the_next_is_served() {
+        const SHORT_MS: u64 = 200;
+        let (gate, control) = new_gate();
+        let provider = gated_provider(gate);
+        let lock = &provider.ocr[LINE_MODEL].cell;
+        let shared = &provider;
+        std::thread::scope(move |scope| {
+            let holder = scope.spawn(move || read_as(shared, LINE_MODEL, "holder", UNREACHED_MS));
+            assert_eq!(control.next_call(), "holder");
+            let first = scope.spawn(move || read_as(shared, LINE_MODEL, "first", UNREACHED_MS));
+            await_arrivals(lock, 2);
+            let middle = scope.spawn(move || read_as(shared, LINE_MODEL, "middle", SHORT_MS));
+            await_arrivals(lock, 3);
+            let last = scope.spawn(move || read_as(shared, LINE_MODEL, "last", UNREACHED_MS));
+            await_arrivals(lock, 4);
+
+            // The holder keeps the model until the middle request has ended.
+            let error = middle
+                .join()
+                .expect("the middle request returns")
+                .expect_err("its deadline passes in the line");
+            assert_eq!(error.code(), VisionProviderErrorCode::Timeout);
+            assert_eq!(
+                error.message(),
+                "OCR model 'PP-OCRv6_medium' was held by another request beyond this target's timeout_ms"
+            );
+            assert_eq!(
+                lock.line().waiting,
+                [1, 3],
+                "its place left the line; the others kept theirs"
+            );
+
+            control.release(Step::Finish);
+            let mut served = Vec::new();
+            for _ in 0..2 {
+                served.push(control.next_call());
+                control.release(Step::Finish);
+            }
+            assert_eq!(served, ["first", "last"]);
+            for request in [holder, first, last] {
+                request
+                    .join()
+                    .expect("a request returns")
+                    .expect("its read");
+            }
+        });
+        let timings = provider.model_timings();
+        assert_eq!(
+            (timings[0].requests, timings[0].inferences),
+            (4, 3),
+            "the request that timed out is counted, with no inference"
+        );
+    }
+
+    /// A holder that panics hands the model to the request waiting behind it, which ends at once,
+    /// as it would have before the line, never by its deadline. The engine's own panic is caught
+    /// where the engine is called and retires the engine: the next request is handed the model and
+    /// ends with the retired engine's sentence. A panic outside that guard (here, in the model's
+    /// load) unwinds with the model held and poisons its lock: the next request is handed the
+    /// model and ends with the poisoned lock's sentence.
+    #[test]
+    fn a_holder_that_panics_hands_the_model_to_the_request_behind_it() {
+        let (gate, control) = new_gate();
+        let provider = gated_provider(gate);
+        let lock = &provider.ocr[LINE_MODEL].cell;
+        let shared = &provider;
+        std::thread::scope(move |scope| {
+            let holder = scope.spawn(move || read_as(shared, LINE_MODEL, "holder", UNREACHED_MS));
+            assert_eq!(control.next_call(), "holder");
+            let next = scope.spawn(move || read_as(shared, LINE_MODEL, "next", UNREACHED_MS));
+            await_arrivals(lock, 2);
+
+            control.release(Step::Panic);
+            let error = holder
+                .join()
+                .expect("the engine's panic is caught")
+                .expect_err("the engine panicked");
+            assert_eq!(error.code(), VisionProviderErrorCode::Internal);
+            let error = next
+                .join()
+                .expect("the next request returns")
+                .expect_err("the engine is retired");
+            assert_eq!(error.code(), VisionProviderErrorCode::Unavailable);
+            assert_eq!(
+                error.message(),
+                "OCR engine was retired after a provider panic"
+            );
+        });
+
+        let (gate, control) = new_gate();
+        let provider = VisionFfiProvider::from_listing(
+            ocr_listing(&[LINE_MODEL]),
+            Arc::new(PanickingLoader {
+                gate: Mutex::new(gate),
+            }),
+        )
+        .expect("provider");
+        let lock = &provider.ocr[LINE_MODEL].cell;
+        let shared = &provider;
+        std::thread::scope(move |scope| {
+            let holder = scope.spawn(move || read_as(shared, LINE_MODEL, "holder", UNREACHED_MS));
+            assert_eq!(control.next_call(), "load");
+            let next = scope.spawn(move || read_as(shared, LINE_MODEL, "next", UNREACHED_MS));
+            await_arrivals(lock, 2);
+
+            control.release(Step::Panic);
+            assert!(
+                holder.join().is_err(),
+                "the holder unwinds from its load's panic"
+            );
+            let error = next
+                .join()
+                .expect("the next request returns")
+                .expect_err("the model's lock is poisoned");
+            assert_eq!(error.code(), VisionProviderErrorCode::Internal);
+            assert_eq!(error.message(), "OCR engine mutex is poisoned");
+        });
+    }
+
+    /// A model with a request waiting in its line is in use, also in the moment between a
+    /// hand-back and that request's waking, which the test holds still with a waiting place in the
+    /// line: with every place among the loaded models taken, a new model's load unloads the least
+    /// recently used model whose line is empty, never the one with a request waiting.
+    #[test]
+    fn a_model_with_a_request_in_its_line_is_not_unloaded_for_another() {
+        let models: Vec<String> = (0..=MAX_LOADED_VISION_MODELS)
+            .map(|index| format!("model-{index}"))
+            .collect();
+        let refs: Vec<&str> = models.iter().map(String::as_str).collect();
+        let on_cpu =
+            OcrExecutionStatus::new(OcrModelExecution::as_requested(OnnxExecutionProvider::Cpu));
+        let loader = Arc::new(ScriptedOcrLoader {
+            loads: Mutex::new(std::iter::repeat_n(Some(on_cpu), refs.len()).collect()),
+        });
+        let provider =
+            VisionFfiProvider::from_listing(ocr_listing(&refs), loader).expect("provider");
+        let (newest, older) = refs.split_last().expect("models");
+        for model_ref in older {
+            read_as(&provider, model_ref, "", UNREACHED_MS).expect("a load and a read");
+        }
+
+        // The least recently used model was handed back to a request that has not woken yet.
+        provider.ocr[refs[0]]
+            .cell
+            .line()
+            .waiting
+            .push_back(u64::MAX);
+        read_as(&provider, newest, "", UNREACHED_MS).expect("the newest model's load and read");
+
+        let in_memory: Vec<String> = provider
+            .loaded_models()
+            .into_iter()
+            .map(|model| model.model_ref)
+            .collect();
+        let mut expected = vec![refs[0]];
+        expected.extend_from_slice(&refs[2..]);
+        assert_eq!(
+            in_memory, expected,
+            "the least recently used model with an empty line made room"
+        );
+    }
+
+    /// An OCR read of `model_ref` whose one language, `tag`, names the request to a gated call.
+    fn read_as(
+        provider: &VisionFfiProvider,
+        model_ref: &str,
+        tag: &str,
+        timeout_ms: u64,
+    ) -> Result<OcrProviderResult, VisionProviderError> {
+        let languages = [tag.to_owned()];
+        RecognitionVisionProvider::read_text(
+            provider,
+            OcrProviderRequest {
+                languages: &languages,
+                timeout_ms,
+                model_ref,
+                ..ocr_request()
+            },
+        )
+    }
+
+    /// Returns once `count` requests have taken a place in the model's line since it was made (the
+    /// ones served or gone since included). It yields, never sleeps: the line tests pin the order
+    /// the requests come in, not times.
+    fn await_arrivals<T>(lock: &ModelLock<T>, count: u64) {
+        let started = Instant::now();
+        while lock.line().next_ticket < count {
+            assert!(
+                started.elapsed() < STUCK,
+                "{count} requests never came to the line"
+            );
+            std::thread::yield_now();
+        }
+    }
+
+    /// The OCR model folders named `model_refs`.
+    fn ocr_listing(model_refs: &[&str]) -> VisionModelListing {
+        VisionModelListing {
+            ocr: model_refs
+                .iter()
+                .map(|&model_ref| OcrModelSpec {
+                    model_ref: model_ref.to_owned(),
+                    layout: OcrModelLayout::Flat,
+                    detector_path: None,
+                    recognizer_path: PathBuf::from("rec.onnx"),
+                    dictionary_path: PathBuf::from("keys.txt"),
+                    description: VisionModelDescription::default_for(VisionModelFamily::PpocrCtc),
+                    description_sha256: "e".repeat(64),
+                })
+                .collect(),
+            nn: Vec::new(),
+            invalid: Vec::new(),
+        }
+    }
+
+    /// A provider over one built OCR engine, each call of which waits at `gate`.
+    fn gated_provider(gate: Gate) -> VisionFfiProvider {
+        VisionFfiProvider::new(
+            Some((Box::new(GatedOcrEngine { gate }), identity(LINE_MODEL, 'a'))),
+            None,
+        )
+        .expect("provider")
+    }
+
+    /// What a gated call does once the test lets it go on.
+    enum Step {
+        Finish,
+        Panic,
+    }
+
+    /// The fixture's side of a gate: each call names itself on `entered`, then waits for the
+    /// test's step on `steps`, so the test decides when the holder hands the model on, and how.
+    struct Gate {
+        entered: mpsc::Sender<String>,
+        steps: mpsc::Receiver<Step>,
+    }
+
+    impl Gate {
+        fn pass(&self, name: String) -> Step {
+            self.entered.send(name).expect("the test watches the gate");
+            self.steps
+                .recv()
+                .expect("the test sends each call at the gate its step")
+        }
+    }
+
+    /// The test's side of a gate.
+    struct GateControl {
+        entered: mpsc::Receiver<String>,
+        steps: mpsc::Sender<Step>,
+    }
+
+    impl GateControl {
+        /// The name of the next call at the gate; only a broken line keeps it away.
+        fn next_call(&self) -> String {
+            self.entered
+                .recv_timeout(STUCK)
+                .expect("a call comes to the gate")
+        }
+
+        /// Lets the call at the gate go on with `step`.
+        fn release(&self, step: Step) {
+            self.steps.send(step).expect("the gated call waits");
+        }
+    }
+
+    fn new_gate() -> (Gate, GateControl) {
+        let (entered, entered_by_test) = mpsc::channel();
+        let (steps_by_test, steps) = mpsc::channel();
+        (
+            Gate { entered, steps },
+            GateControl {
+                entered: entered_by_test,
+                steps: steps_by_test,
+            },
+        )
+    }
+
+    /// An OCR engine each call of which waits at its gate, named by its request's one language.
+    struct GatedOcrEngine {
+        gate: Gate,
+    }
+
+    impl OcrEngine for GatedOcrEngine {
+        fn read_text(
+            &mut self,
+            request: OcrInferenceRequest,
+        ) -> actingcommand_vision_ffi::VisionFfiResult<OcrInferenceResult> {
+            match self.gate.pass(request.languages.concat()) {
+                Step::Finish => Ok(attested_result(request)),
+                Step::Panic => panic!("fixture engine panic"),
+            }
+        }
+    }
+
+    /// A loader whose OCR load waits at its gate, named `load`, then panics whatever the step.
+    struct PanickingLoader {
+        gate: Mutex<Gate>,
+    }
+
+    impl VisionModelLoader for PanickingLoader {
+        fn load_ocr(
+            &self,
+            _model: &OcrModelSpec,
+            _expected_model_sha256: &str,
+            _session_id: &OcrSessionId,
+            _wait_deadline: Instant,
+        ) -> VisionFfiResult<OcrModelLoad> {
+            self.gate
+                .lock()
+                .expect("the loader's gate")
+                .pass("load".to_owned());
+            panic!("fixture load panic")
+        }
+
+        fn load_nn(
+            &self,
+            _model: &NnModelSpec,
+            _expected_model_sha256: &str,
+            _wait_deadline: Instant,
+        ) -> VisionFfiResult<NnModelLoad> {
+            Err(VisionFfiError::fatal_with_code(
+                VisionFfiErrorCode::ProviderUnavailable,
+                "fixture",
+                "no NN model in this fixture",
             ))
         }
     }
