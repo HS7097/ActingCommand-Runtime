@@ -4129,3 +4129,10 @@ test = "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_d_records_an_
 ruling = "Workflow #468 S2a (the coordinator's work order of 12-19, item 4: the open keeps an extent that fits, also behind the head, and resets only an untrusted one)"
 reason = "Renamed: the name said records an older build appended reset the extent at the next open, while since S2a the open keeps that extent and its rows; the test keeps the untrusted extent's reset and checks the kept one."
 covered_by = "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_d_an_extent_behind_the_head_is_kept_and_an_untrusted_one_reset_at_the_next_open, in the ledger.toml row of Workflow #468 S1; the background fill of the gap in actingcommand-ledger::lib::global::sqlite::gate_468_s2a::s2a_d_a_gap_an_older_build_left_is_kept_at_the_open_and_filled_by_the_fill."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-config::lib::gate_526_a1::a1_c2_a_device_group_member_is_refused_return_home_and_a_lone_instance_takes_it"
+ruling = "Workflow #526 A3a (the coordinator's work order of 12-19, item 1: a member of a device group of several may name return_home, actingd-config 58; the old gate that pinned its refusal is retired)"
+reason = "Removed: its whole point was the refusal of return_home on a member of a device group of several, which A3a lifts; the idle check now rests such a device by its member in front. close_app, auto and stop_emulator stay refused there."
+covered_by = "actingcommand-runtime-config::lib::gate_526_a3a::a3a_c1_a_member_takes_return_home_in_the_file_and_through_an_instruction for return_home on a member, and a3a_c2_a_member_is_refused_close_app, a3a_c3_a_member_is_refused_auto and a3a_c4_a_member_is_refused_stop_emulator for the refusals that stay, in the host.toml row of Workflow #526 A3a; an instance in no group taking return_home stays in actingcommand-runtime-config::lib::gate_526_a1::a1_c1_return_home_parses_and_revision_56_s_vocabulary_refuses_it."

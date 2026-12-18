@@ -2154,6 +2154,8 @@ fn ord1c_t13_an_emulator_restart_by_a_rung_forgets_the_devices_front() {
 /// reads, and A registers with its emulator running (emulator-controlled from the start), without
 /// which the idle check takes no step on A. Fix round 3: so A is a device self-checked policy
 /// instance, whose start preparation takes the clock's millisecond ([`Parts::start_host`]).
+/// Workflow #526 A3a: the idle check of a device of several reads every member's plan together
+/// (none while a member has none), so B's plan is handed too, its next work as far as A's.
 #[test]
 fn ord1c_t14_the_idle_action_closing_the_member_in_front_forgets_it() {
     let bench = Bench::start(Spec {
@@ -2168,15 +2170,13 @@ fn ord1c_t14_the_idle_action_closing_the_member_in_front_forgets_it() {
     );
     assert_eq!(bench.front(B).as_deref(), Some(A));
     bench.clock().set_unix_ms(T0);
-    let plans = BTreeMap::from([(
-        A.to_owned(),
-        IdlePlan {
-            evaluated_at_unix_ms: T0,
-            due_now: false,
-            next_wake_unix_ms: Some(T0 + IDLE_GAP_MS),
-            reading_due_unix_ms: None,
-        },
-    )]);
+    let far = IdlePlan {
+        evaluated_at_unix_ms: T0,
+        due_now: false,
+        next_wake_unix_ms: Some(T0 + IDLE_GAP_MS),
+        reading_due_unix_ms: None,
+    };
+    let plans = BTreeMap::from([(A.to_owned(), far), (B.to_owned(), far)]);
     let identities =
         BTreeMap::from([(A.to_owned(), (IDLE_GAME.to_owned(), IDLE_SERVER.to_owned()))]);
     bench

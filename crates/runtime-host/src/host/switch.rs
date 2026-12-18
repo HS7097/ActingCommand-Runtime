@@ -1737,6 +1737,19 @@ impl RuntimeHost {
             .map(|instance| instance.instance_alias.clone()))
     }
 
+    /// Workflow #526 A3a, tests: notes `alias`, a member of a device group of several, in front of
+    /// its device, as its switch does when its steps end with the member's application in front
+    /// (`HostShared::note_front`).
+    pub(crate) fn note_device_front_for_test(&self, alias: &str) -> RuntimeHostResult<()> {
+        let location = crate::codes::test_spellings::TestLocation::QueueOrderForTest;
+        let shared = self.shared_ref(location)?;
+        let member = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.note_front(member, true)
+    }
+
     /// Workflow #437 ORD-1c fix round 1: the next switch's steps run and then end with a
     /// Runtime-level failure (`HostShared::take_switch_steps_failure_for_test`), as a failure of
     /// their own records would.

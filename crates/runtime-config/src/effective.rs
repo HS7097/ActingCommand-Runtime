@@ -1018,11 +1018,13 @@ impl EffectiveConfig {
     /// device-level action the first slice does not make group-aware that the instance whose
     /// registry id is `instance_id` turns on with the values in effect, with the key whose value
     /// turns it on; `None` when it turns none on. In order: `start_emulator` `true` (the
-    /// instance's key); an `idle.action` in effect other than `none` (the instance's own key, or
-    /// the section's `idle.action` when the instance takes it); a ladder profile in effect whose
-    /// rungs hold `emulator_restart`: the instance's own `recovery_ladder_profile` (its key),
-    /// else its kind's profile (`recovery_ladder.kind_profiles`), else the section's
-    /// `recovery_ladder.rungs`.
+    /// instance's key); an `idle.action` in effect that closes or stops something (the instance's
+    /// own key, or the section's `idle.action` when the instance takes it; Workflow #526 A3a,
+    /// `actingd-config` revision 58: every value but `none` and `return_home`,
+    /// [`idle::NEVER_CLOSING_TOKENS`], since the idle check rests a device of several by its member
+    /// in front); a ladder profile in effect whose rungs hold `emulator_restart`: the instance's
+    /// own `recovery_ladder_profile` (its key), else its kind's profile
+    /// (`recovery_ladder.kind_profiles`), else the section's `recovery_ladder.rungs`.
     pub fn device_action_in_effect(
         &self,
         instance_id: &str,
@@ -1043,8 +1045,11 @@ impl EffectiveConfig {
             Some((value, _)) => (Some(value.clone()), idle_key),
             None => (self.value_or_shipped(idle::ACTION), idle::ACTION.to_owned()),
         };
-        let none = FactScalar::String(device_group::IDLE_ACTION_NONE.to_owned());
-        if action.as_ref() != Some(&none) {
+        let never_closing = matches!(
+            &action,
+            Some(FactScalar::String(word)) if idle::NEVER_CLOSING_TOKENS.contains(&word.as_str())
+        );
+        if !never_closing {
             return Ok(Some((DeviceAction::IdleAction, action_key)));
         }
         let ladder = self.recovery_ladder(context)?;

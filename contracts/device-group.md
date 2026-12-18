@@ -120,7 +120,7 @@ the private binding file binds it to.
 | No member is a fixture entry | `fixture_backend` | `fixture_member` |
 | Every member has its own `application_id` under its own Android user: Workflow #515 T3, two members of one `application_id` are refused only when their `android_user_id` (`0` when an entry names none) is the same too. The kill and the foreground gate tell members apart by package name and, on an Android handset, by its Android user ("Identity on the device") | `application_id` | `application_shared` |
 | Every member declares a `startup_package`. The switch reaches the member's home only through it ("The switch before a run") | `startup_package` | `startup_package_missing` |
-| No member turns on a device-level action that slice 1 does not make group-aware ("Device-level actions"): `start_emulator` `true`; an `idle.action` in effect other than `none` (the defaults file's `close_app` included, so a member names `none`); a ladder profile in effect whose rungs hold `emulator_restart`. The profile in effect is the member's `recovery_ladder_profile`, else its kind's profile, else the section's `rungs` ([emulator-control.md](emulator-control.md), "Ladder profiles"). An emulator names no profile by default and climbs the section's `rungs`, which hold that rung, so a member names a profile without it: the neutrally named profile MAPP-1 adds to the defaults file's `recovery_ladder.profiles` (a value of that existing key, with no `emulator_restart`; its name is MAPP-1's), or the defaults file's `handset` (`return_home`, `application_restart`). Under the default `rules.start_beyond_profile` `exhaust`, a trigger that starts beyond it (`navigation_exhausted`, start rung 3) ends `exhausted`, as on a handset | `start_emulator`, `idle.action`, `recovery_ladder_profile` | `device_action_unsupported` |
+| No member turns on a device-level action that slice 1 does not make group-aware ("Device-level actions"): `start_emulator` `true`; an `idle.action` in effect other than `none` and (Workflow #526 A3a, `actingd-config` revision 58) `return_home` (the defaults file's `close_app` included, so a member names `none` or `return_home`); a ladder profile in effect whose rungs hold `emulator_restart`. The profile in effect is the member's `recovery_ladder_profile`, else its kind's profile, else the section's `rungs` ([emulator-control.md](emulator-control.md), "Ladder profiles"). An emulator names no profile by default and climbs the section's `rungs`, which hold that rung, so a member names a profile without it: the neutrally named profile MAPP-1 adds to the defaults file's `recovery_ladder.profiles` (a value of that existing key, with no `emulator_restart`; its name is MAPP-1's), or the defaults file's `handset` (`return_home`, `application_restart`). Under the default `rules.start_beyond_profile` `exhaust`, a trigger that starts beyond it (`navigation_exhausted`, start rung 3) ends `exhausted`, as on a handset | `start_emulator`, `idle.action`, `recovery_ladder_profile` | `device_action_unsupported` |
 
 A member's setting that conflicts with its group is refused, never overridden: the file is
 corrected by a person (fail loud).
@@ -146,7 +146,8 @@ group of several is refused by the whole-instance check: `config_value_invalid` 
 `config_value_problem` `section_check` on the key ([runtime-config.md](runtime-config.md),
 "`ConfigureSettings`"). The keys are `instance.<id>.start_emulator`, `instance.<id>.idle.action`,
 the section's `idle.action` where a member takes it, `instance.<id>.recovery_ladder_profile`, and
-the `recovery_ladder` profile a member climbs by.
+the `recovery_ladder` profile a member climbs by. Since Workflow #526 A3a an instruction of
+`return_home` on either `idle.action` key passes, as one of `none` does.
 
 **Undeclared sharing.** Today nothing refuses two entries on one device. The registry refuses only
 a duplicate alias and a duplicate instance id (`crates/runtime-host/src/provider.rs:1161-1186`).
@@ -1118,7 +1119,9 @@ fact, a snapshot or a decision identity, and an instance alone on its device nev
   (`front_after_own_application_effect`, `host/switch.rs`, called by `control_application` in
   `host/contained_task.rs`): the member's own application is then in front or started, as after
   its switch. A policy cycle reads it as it builds the device map (`policy_device_groups`,
-  `host/policy_dispatch.rs`) and names the member in front by its alias.
+  `host/policy_dispatch.rs`) and names the member in front by its alias. Workflow #526 A3a: the
+  idle check reads it to take the one member whose rest is the device's ("Device-level actions",
+  row 3); with none in front nothing rests.
 - **Who forgets it** (register §1.373, fix round 1; the coordinator's ruling). One remover,
   `forget_front` (`host/switch.rs`), called in one line where what is in front changes without a
   switch's result. It forgets the device's entry whoever it names (*device*) or only while it
@@ -1172,6 +1175,9 @@ one startup run more; no task waits without end, since a waiting task's wait sti
 its limit. The other way round, a stop command that failed and the emulator restart rung when it
 returns before its Stop forget a member whose application may still be in front: that costs at
 most one switch made early. A device with none in front orders every member's pairs as waiting.
+Workflow #526 A3a: the idle rest of a stale entry's member presses nothing on another member's
+application: its first input meets the foreground gate (`application_not_foreground`), its failure
+is recorded as a rest's, and the device's idle stretch counts as rested.
 Past a limit nothing is written: no record, no held-set rule, no code.
 
 **A device of one.** The host names only devices of several, so on a host without one the map is
@@ -1214,7 +1220,7 @@ lists each action, where it is today, and what slice 1 does in a group of severa
 |---|---|---|---|
 | 1 | Configured start at daemon start (`start_emulator`) | `InstanceConfig::start_emulator`, config.rs:1118-1122; `resolve_emulator_autostart`, `enqueue_emulator_autostart`, `crates/runtime-host/src/host/emulator_autostart.rs:264`, `:350`; [emulator-control.md](emulator-control.md), "Configured start at daemon start" | **Refused**: `start_emulator` `true` (`device_action_unsupported`), and the instruction by `section_check` |
 | 2 | Emulator watch: status read, restart, binding recognition | `crates/runtime-host/src/host/emulator_watch.rs:1-40`; `request_watch_autostart`, `request_watch_recognition`, emulator_autostart.rs:536, :575; "Emulator watch" | The status read stays per member (read-only, under the device's guard). A restart never happens, because it needs `start_emulator` (row 1). A recognition stays per member, on the device's key |
-| 3 | Idle action (`close_app`, `stop_emulator`, `auto`) and its wake | `crates/runtime-host/src/host/idle.rs:1-125` (`idle_close_app` :1451, `idle_stop_emulator` :1623); [runtime-config.md](runtime-config.md), "The `idle` section" | **Refused**: `idle.action` in effect other than `none`. A `close_app` wake runs the member's startup package ahead of the device's pick, and a stop stops every member's device |
+| 3 | Idle action (`close_app`, `stop_emulator`, `auto`) and its wake | `crates/runtime-host/src/host/idle.rs:1-125` (`idle_close_app` :1451, `idle_stop_emulator` :1623); [runtime-config.md](runtime-config.md), "The `idle` section" | **Refused**: `idle.action` in effect other than `none` and (Workflow #526 A3a, `actingd-config` revision 58) `return_home`. A `close_app` wake runs the member's startup package ahead of the device's pick, and a stop stops every member's device. **`return_home` by device** (A3a): the device rests at the home of the member the Runtime holds in front ("The member in front"), by that member's own action and on every member's plan read together (any member's work due or closer than the rest's threshold, or a plan that does not count a member's last run, keeps it from resting; the rest's next due time is the device's earliest); nothing rests while none is known in front or a member is fenced or held by a player, the member in front's own pause holds it, another member's pause does not, and every other member's work waits in the device's queue while the rest holds the key |
 | 4 | Ladder rung `emulator_restart` | [emulator-control.md](emulator-control.md), "Rungs" and "Ladder profiles"; `crates/runtime-host/src/host/recovery_ladder.rs` | **Refused**: a profile in effect whose rungs hold it. The rungs `return_home` and `application_restart` stay per member on the device's key; before the latter stops and starts the member's own application, it stops the member in front, or every other member with the front unknown (MAPP-2b, "The switch before a run") |
 | 5 | Operator emulator control (the Lab's `emu start`, `emu stop`, `emu restart`, on the command line and through MCP, and the console) | [emulator-control.md](emulator-control.md), "Operation and origin gate", "The operator's claim and the fence" (`ClaimKind::EmulatorControl`) | **Refused** before any device step with `device_group_action_refused` (registered by MAPP-1b; error, ladder class `none`, owner `runtime-host`; values `alias`, `operation` `control_emulator_instance`), before its intent. It would rebind and refresh only the asking member (`rebind_discovered_endpoint`, [device-binding.md](device-binding.md), "Backends") and leave the other members' endpoints and device facts as they were |
 | 6 | Device binding: the handset's private file, and the discovery binding | `apps/actingd/src/config/device_binding.rs`; provider_startup.rs:105-141; `bound_alias`, `crates/runtime-host/src/host/instance_discovery.rs:171-194` | **Handsets** were refused (`handset_member`) until Workflow #479 G1 (0.12.115), which binds one handset device to several members through the private binding file ("The configuration form"); the refusal of every group of several stands but for a group of handsets bound to one iOS device (G7, 0.12.116) or one Android device (#437 AG-1, 0.12.135). Discovery-bound members resolve the same index. The discovery answer and the startup record name one `bound_alias` per index (instance_discovery.rs takes the lowest instance id; provider_startup.rs keeps the last deferred entry). Slice 1 names the group's first member in alias order in both; the console slice decides how the others are shown |
@@ -1242,7 +1248,8 @@ session.
 
 **The limits of slice 1 on a device with several members.** The Runtime does not start, stop or
 restart that device's emulator (rows 1, 2 and 5); it does not close the application or the
-emulator when the device is idle (row 3); and it does not restart the emulator after a major
+emulator when the device is idle (row 3; since Workflow #526 A3a it rests the device at the home of
+its member in front); and it does not restart the emulator after a major
 failure (row 4). A person restarts it by hand in the emulator manager. These are limits of slice
 1, not of the design: the later slice "device-level actions by device" ("Later slices") lifts
 them, and it comes before the first real use of a group of several.
@@ -1277,7 +1284,8 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
   without a restart and every later one restarts the Runtime once. A stop between the restart
   path's two swaps keeps every start from succeeding until `op resume` or `undo`, as for an iOS
   device ([device-binding.md](device-binding.md), "The private binding file").
-- Unchanged: a member still names `idle.action` `none`; two members' sessions never coexist (the
+- Unchanged: a member still names `idle.action` `none`, or since Workflow #526 A3a `return_home`
+  (row 3: the device rests by its member in front); two members' sessions never coexist (the
   device's lock and lease, row 7); the application's start and stop, the foreground read and the
   ladder are a member's as before. adb's raw text names the shared serial under the label of the
   member bound last ([device-binding.md](device-binding.md), "Identity, label and fingerprint").
@@ -1632,7 +1640,8 @@ of a device group of several:
   per device:
   - one configured start and one watch restart per group;
   - the idle action per device: close the application in front, and stop the emulator only when no
-    member has work soon;
+    member has work soon (Workflow #526 A3a built the rest at the home of the member in front,
+    `return_home`, row 3; closing and stopping stay for this slice);
   - the emulator restart rung and the operator's control, with every member rebound and its facts
     refreshed;
   - the invalidation fanned out to every member;

@@ -137,6 +137,16 @@
 //! later in the stretch, and only work on it starts the next one. So does one found unable to rest
 //! again on the rest's key ([`IdlePlanner::rest_forgone`]).
 //!
+//! Workflow #526 A3a (`actingd-config` revision 58): a member of a device group of several, whose
+//! members may name `none` or `return_home`. The device rests by its member in front alone
+//! ([`IdleView::member`], [`MemberRest`]): the member the host holds in front of the device, by its
+//! own action, on the plans of every member of the device read as one ([`device_plan`]), so that
+//! any member's work due, closer than the threshold or not counted yet keeps the device from
+//! resting, and the rest's next due time is the device's earliest. Every other member, and every
+//! member while none is known in front or a member of the device is fenced or held by a player,
+//! takes no step and keeps its stretch as it is; work on any member ends every member's stretch,
+//! since the device's lease, queue and admission guard are one ([`IdleView::in_use`]).
+//!
 //! #486 ASLEEP-1 (0.12.77; register §1.497): an instance whose emulator its idle action stops or
 //! holds stopped ([`IdlePlanner::emulators_held_stopped`]) is asleep when nothing but that stop
 //! withdrew its availability (`HostShared::asleep_for_policy`); the evaluation judges it as if it
@@ -246,6 +256,21 @@ pub(crate) struct IdleView {
     /// on it), with whether it may rest now; none: an emulator's instance. Only `return_home` acts
     /// on a handset.
     pub(crate) handset: Option<HandsetRest>,
+    /// Workflow #526 A3a: the instance is a member of a device group of several, with whether the
+    /// device's rest is its own to take now; none: an instance alone on its device.
+    pub(crate) member: Option<MemberRest>,
+}
+
+/// Workflow #526 A3a (`contracts/device-group.md`, "Device-level actions", row 3): whether the
+/// device's rest is a member's own to take now, as the host reads it from memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemberRest {
+    /// The member the host holds in front of its device, while no member of the device is fenced
+    /// or held by a player: it rests by its own action, on its device's plan ([`device_plan`]).
+    InFront,
+    /// Any other member, or every member while none is known in front or a member of the device is
+    /// fenced or held by a player: no step, and its stretch is kept as it is.
+    Withheld,
 }
 
 /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): whether a handset may
@@ -441,6 +466,56 @@ impl IdlePlan {
                 .reading_due_unix_ms
                 .is_some_and(|at| at <= self.evaluated_at_unix_ms)
     }
+
+    /// Workflow #526 A3a: this plan and `other`, another member's of the same device, read as one
+    /// ([`device_plan`]): the earlier evaluation, a task due when either's is, the earlier next wake
+    /// and the earlier reading, a reading due at its own evaluation staying due at the earlier one.
+    fn joined(self, other: Self) -> Self {
+        let evaluated_at_unix_ms = self.evaluated_at_unix_ms.min(other.evaluated_at_unix_ms);
+        let reading = |plan: Self| {
+            plan.reading_due_unix_ms.map(|at| {
+                if at <= plan.evaluated_at_unix_ms {
+                    evaluated_at_unix_ms
+                } else {
+                    at
+                }
+            })
+        };
+        Self {
+            evaluated_at_unix_ms,
+            due_now: self.due_now || other.due_now,
+            next_wake_unix_ms: earlier(self.next_wake_unix_ms, other.next_wake_unix_ms),
+            reading_due_unix_ms: earlier(reading(self), reading(other)),
+        }
+    }
+}
+
+/// Workflow #526 A3a: the earlier of two times, either of which may be none.
+fn earlier(one: Option<u64>, other: Option<u64>) -> Option<u64> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one.min(other)),
+        (at, None) | (None, at) => at,
+    }
+}
+
+/// Workflow #526 A3a (`contracts/device-group.md`, "Device-level actions", row 3): the plans of
+/// the members of one device read as one, each member's `(plan, run_uncounted)` as the idle check
+/// reads them of one instance ([`IdlePlan`], [`IdleView::run_uncounted`]), so that the device rests
+/// only when no member has work: no plan when any member has none yet (nothing is known of its
+/// work); otherwise the earliest evaluation, a task due when any member's is, the earliest next
+/// wake (the rest's next due time) and the earliest reading ([`IdlePlan::joined`]); and uncounted
+/// when any member's plan does not count the end of its last run. One member's plan and flag come
+/// back as they are, so an instance alone on its device reads as before.
+pub(crate) fn device_plan(members: &[(Option<IdlePlan>, bool)]) -> (Option<IdlePlan>, bool) {
+    let run_uncounted = members.iter().any(|(_, uncounted)| *uncounted);
+    let mut joined: Option<IdlePlan> = None;
+    for (plan, _) in members {
+        let Some(plan) = *plan else {
+            return (None, run_uncounted);
+        };
+        joined = Some(joined.map_or(plan, |so_far| so_far.joined(plan)));
+    }
+    (joined, run_uncounted)
 }
 
 /// IDLE-3 (#447, register §1.332): what an evaluation read of the runs the policy dispatched on
@@ -1643,7 +1718,8 @@ impl IdlePlanner {
 /// tier by the gap; `rested`, the instance rested in this idle stretch, so a rest is not taken
 /// again (a higher tier is). Workflow #526 A1: under `return_home` the rest alone, from its
 /// threshold on, never again in the stretch. Workflow #526 A2: on a handset `return_home` alone,
-/// and a handset that may not rest then gives the stretch up instead.
+/// and a handset that may not rest then gives the stretch up instead. Workflow #526 A3a: of a
+/// device group of several only the member in front ([`settled`]), on its device's plan.
 fn decide(
     entry: &mut InstanceIdle,
     config: &IdleConfig,
@@ -1808,8 +1884,9 @@ fn take_rest(
 /// at its gap, in one place, so that a condition added here holds for both: nothing holds it in
 /// use (no lease, no queued request, no keyless work); it is active or rested (no action, rest or
 /// wake of its own under way, not idle, not failed); no pause or blackout holds it; its emulator
-/// runs (Workflow #526 A2: or it is a handset, [`IdleView::runs`]); and a plan was made after its
-/// work settled. A plan made before does not know what follows
+/// runs (Workflow #526 A2: or it is a handset, [`IdleView::runs`]); (Workflow #526 A3a) a member of
+/// a device group of several is the one whose device's rest is its own ([`MemberRest::InFront`]);
+/// and a plan was made after its work settled. A plan made before does not know what follows
 /// that work: IDLE-3 (#447), for the runs the policy dispatched, a plan whose evaluation did not
 /// count the end of each of them (`run_uncounted`), whatever time it was evaluated at; for other
 /// work, one evaluated before the last check that found the instance in use. Then the plan, and
@@ -1825,6 +1902,7 @@ fn settled(
         || !matches!(entry.phase, Phase::Active | Phase::Rested)
         || view.paused
         || !view.runs()
+        || view.member == Some(MemberRest::Withheld)
     {
         return None;
     }

@@ -191,6 +191,21 @@
 //!   (`ContainedRunControl`'s idle-rest mark): a screen its start gate finds dark ends it
 //!   `device_asleep`, one on a keyguard `device_locked`, and the stretch counts as rested.
 //!   `close_app`, `auto` and `stop_emulator` leave a handset as they did.
+//! - **A device group of several** (Workflow #526 A3a, `actingd-config` revision 58;
+//!   `contracts/device-group.md`, "Device-level actions", row 3): its members name `none` or
+//!   `return_home`, and the device rests by one member: the one the host holds in front of it
+//!   (`HostShared::device_fronts`), by its own action (under `none` nothing, and no other member
+//!   rests in its place), on the plans of every member of the device read together under the
+//!   check's policy guard (`idle_action::device_plan`: any member's work due or closer than the
+//!   threshold, or a plan that does not count a member's last run, keeps the device from resting;
+//!   the rest's next due time is the device's earliest). It rests when no member of the device is
+//!   fenced or held by a player; its own pause or blackout holds it as on any instance, another
+//!   member's pause does not, and a person's wait of any member holds every member as before. A
+//!   device with none known in front rests nothing: nothing is read from the device and nothing is
+//!   recorded (`member_rest`). The member in front of a handset device is read for its handset
+//!   rest as a handset alone is. On the rest's key all of it is read again, the plans of every
+//!   member included (`idle_step_stands`); a rest that holds the device's key keeps every other
+//!   member's work waiting in the device's queue, as every claim of the device does.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -204,7 +219,7 @@ use super::*;
 use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation, IdleWakeCause, ReliefCause};
 use crate::idle_action::{
     FailedStopHold, HandsetRest, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep,
-    IdleView, KeptIdle, KeptState, REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork,
+    IdleView, KeptIdle, KeptState, MemberRest, REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork,
     WithheldStop,
 };
 use actingcommand_contract::codes::SanitizationCode;
@@ -630,6 +645,30 @@ impl HostShared {
         if configured.is_empty() {
             return Ok(());
         }
+        // Workflow #526 A3a: each member of a device group of several among them, with the aliases
+        // of its device's members, whose plans its rest reads together, and whether the device's
+        // rest is its own now (`member_rest`), all read from memory.
+        let fronts = self.device_fronts()?;
+        let mut groups = BTreeMap::new();
+        for (instance_id, alias, _, _) in &configured {
+            if let Some(rest) = self.member_rest(*instance_id, &fronts)? {
+                groups.insert(
+                    alias.clone(),
+                    (self.plan_aliases(*instance_id, alias)?, rest),
+                );
+            }
+        }
+        // The plans are read of every configured instance and (Workflow #526 A3a) of every member
+        // of the devices of several among them.
+        let plan_aliases = configured
+            .iter()
+            .map(|(_, alias, _, _)| alias.clone())
+            .chain(
+                groups
+                    .values()
+                    .flat_map(|(members, _)| members.iter().cloned()),
+            )
+            .collect::<BTreeSet<_>>();
         // The scheduler's latest plan of each configured instance (IDLE-1P: its tasks and its
         // fact-refresh reading apart), (IDLE-3, #447) whether it fails to count the end of a run
         // the policy dispatched on the instance, (#484 IDLE-W2) the task it counts due and (#486
@@ -637,9 +676,9 @@ impl HostShared {
         // policy guard.
         let latest = {
             let read = |policy: &crate::policy_host::PolicyHost| {
-                configured
+                plan_aliases
                     .iter()
-                    .map(|(_, alias, _, _)| {
+                    .map(|alias| {
                         (
                             alias.clone(),
                             (
@@ -687,6 +726,30 @@ impl HostShared {
                 .get(&alias)
                 .cloned()
                 .unwrap_or((None, false, None, None));
+            let plan = plans.map_or(latest_plan, |given| given.get(&alias).copied());
+            // Workflow #526 A3a: the member in front of a device of several rests on the plans of
+            // every member of its device read as one; every other instance on its own.
+            let member = groups.get(&alias);
+            let (plan, run_uncounted) = match member {
+                Some((members, MemberRest::InFront)) => {
+                    let read = members
+                        .iter()
+                        .map(|member_alias| {
+                            let (latest_plan, uncounted) = latest
+                                .get(member_alias)
+                                .map_or((None, false), |(plan, uncounted, _, _)| {
+                                    (*plan, *uncounted)
+                                });
+                            (
+                                plans.map_or(latest_plan, |given| given.get(member_alias).copied()),
+                                uncounted,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    crate::idle_action::device_plan(&read)
+                }
+                _ => (plan, run_uncounted),
+            };
             let view = self.idle_view(instance_id, emulator_on, hold.is_some(), run_uncounted)?;
             // #479 PERSON fix round 1: a person's wait of the instance, or of another member of
             // its device, leaves it alone as a pause does: no action and no rest closes or moves
@@ -695,9 +758,9 @@ impl HostShared {
                 latest_admission,
                 paused: view.paused || self.person_wait_holds(instance_id)?,
                 handset: handsets.get(&alias).copied(),
+                member: member.map(|(_, rest)| *rest),
                 ..view
             };
-            let plan = plans.map_or(latest_plan, |given| given.get(&alias).copied());
             // #484 IDLE-W2: the task the plan counts due, which a wake for it names.
             let due_task = if plans.is_some() {
                 due_tasks.and_then(|given| given.get(&alias).cloned())
@@ -1495,6 +1558,62 @@ impl HostShared {
         }))
     }
 
+    /// Workflow #526 A3a (`contracts/device-group.md`, "Device-level actions", row 3): whether the
+    /// rest of the device of `instance_id`, a member of a device group of several, is its own now:
+    /// the host holds it in front of its device (`fronts`, [`Self::device_fronts`]) and no member of
+    /// the device is fenced ([`Self::resource_fenced`]) or held by a player (the scheduling pauses'
+    /// player hold); otherwise it is withheld, so is every member while the device has none in
+    /// front. Another member's pause withholds nothing (the member's own pause holds it as on any
+    /// instance, `idle_view`). None for an instance alone on its device. Everything is read from
+    /// memory: nothing reaches the device.
+    fn member_rest(
+        &self,
+        instance_id: InstanceId,
+        fronts: &BTreeMap<InstanceId, InstanceId>,
+    ) -> RuntimeHostResult<Option<MemberRest>> {
+        let members = self.device_members(instance_id);
+        if members.len() < 2 {
+            return Ok(None);
+        }
+        if fronts.get(&self.device_key(instance_id)) != Some(&instance_id) {
+            return Ok(Some(MemberRest::Withheld));
+        }
+        let aliases = lock(&self.registered_instances, IdleLocation::Check)?
+            .iter()
+            .filter(|(member, _)| members.contains(*member))
+            .map(|(_, instance)| instance.instance_alias.clone())
+            .collect::<Vec<_>>();
+        let player_held = {
+            let pauses = lock(&self.scheduling_pause, IdleLocation::Check)?;
+            aliases.iter().any(|alias| pauses.player_holds(alias))
+        };
+        if player_held {
+            return Ok(Some(MemberRest::Withheld));
+        }
+        for member in &members {
+            if self.resource_fenced(*member)? {
+                return Ok(Some(MemberRest::Withheld));
+            }
+        }
+        Ok(Some(MemberRest::InFront))
+    }
+
+    /// Workflow #526 A3a: the aliases whose plans the idle check reads together for `instance_id`
+    /// (`alias`): its own alone for an instance alone on its device; for a member of a device group
+    /// of several, every member of its device the registry holds, in id order, itself among them.
+    fn plan_aliases(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<Vec<String>> {
+        let members = self.device_members(instance_id);
+        if members.len() < 2 {
+            return Ok(vec![alias.to_owned()]);
+        }
+        let registered = lock(&self.registered_instances, IdleLocation::Check)?;
+        Ok(members
+            .iter()
+            .filter_map(|member| registered.get(member))
+            .map(|instance| instance.instance_alias.clone())
+            .collect())
+    }
+
     /// Queues the action's emulator-control claim (normal priority, the scheduler's default
     /// TTL); its worker runs the action once the key is granted.
     fn request_idle_action(&self, pending: PendingIdleAction) -> RuntimeHostResult<()> {
@@ -1790,8 +1909,10 @@ impl HostShared {
     /// IDLE-2: a granted rest's claim on its instance's worker. On the key the instance is checked
     /// once more as for an action (a pause, a blackout, a fence or a queued request that came
     /// meanwhile leaves it alone, and it is active again; IDLE-3, so does a latest plan that no
-    /// longer allows the rest, `idle_step_stands`; Workflow #526 A2: a handset that may no longer
-    /// rest, `handset_rest`, gives its idle stretch up instead). Then the return-home package its
+    /// longer allows the rest, `idle_step_stands`; Workflow #526 A3a: of a device group of several,
+    /// the plans of every member, and a device whose rest is no longer the member's own,
+    /// `member_rest`; Workflow #526 A2: a handset that may no longer rest, `handset_rest`, gives its
+    /// idle stretch up instead). Then the return-home package its
     /// game's standard pack declares for its server (`bundle.json`'s maintenance entry whose `uses`
     /// holds `return_home`, read as the ladder and the prerequisite chain read it) runs once on
     /// the claim's key as a host run of its own, its response deadline `within_ms`. Its end,
@@ -1816,9 +1937,15 @@ impl HostShared {
         let paused = gate.routine_held() || gate.blackout();
         let queued =
             lock(&self.scheduler, IdleLocation::Action)?.queued_count(pending.instance_id) > 0;
-        // IDLE-3 (#447): the latest plan read again, by the rule the rest was decided by.
+        // IDLE-3 (#447): the latest plan read again, by the rule the rest was decided by (Workflow
+        // #526 A3a: every member's of a device of several).
         let outdated = !self.idle_step_stands(pending)?;
-        if paused || queued || outdated || self.fatal.is_shutdown_requested() {
+        // Workflow #526 A3a: a member of a device of several is read again as its rest was
+        // decided; one whose device's rest is no longer its own (another in front, or a member
+        // fenced or held by a player) leaves the device alone, as a pause that came meanwhile.
+        let withheld = self.member_rest(pending.instance_id, &self.device_fronts()?)?
+            == Some(MemberRest::Withheld);
+        if paused || queued || outdated || withheld || self.fatal.is_shutdown_requested() {
             let kept = self.end_idle_action(|planner| planner.abandoned(alias));
             let released = self.release_host_key(&key);
             return self
@@ -2013,12 +2140,18 @@ impl HostShared {
     /// of every run the policy dispatched on the instance, under one policy guard
     /// (`idle_action::stands_on_key`). A step that no longer stands is left undone as for a pause
     /// that came meanwhile: the planner's `abandoned`, nothing sent, no record of an action.
+    /// Workflow #526 A3a: for a member of a device group of several, the plans of every member of
+    /// its device, read together as the check read them (`idle_action::device_plan`).
     fn idle_step_stands(&self, pending: &PendingIdleAction) -> RuntimeHostResult<bool> {
-        let alias = pending.instance_alias.as_str();
-        let (plan, counted) = {
+        let aliases = self.plan_aliases(pending.instance_id, &pending.instance_alias)?;
+        let members = {
             let policy = lock(self.policy()?, IdleLocation::Action)?;
-            (policy.idle_plan(alias), policy.idle_runs_counted(alias))
+            aliases
+                .iter()
+                .map(|alias| (policy.idle_plan(alias), !policy.idle_runs_counted(alias)))
+                .collect::<Vec<_>>()
         };
+        let (plan, run_uncounted) = crate::idle_action::device_plan(&members);
         // #486 ASLEEP-3 fix round 2 (register §1.512, ruling 4): the ordinary check's action on an
         // instance the start restored closed is held to the plan's tasks alone, as it was decided.
         let plan = if pending.readings_apart {
@@ -2029,7 +2162,7 @@ impl HostShared {
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
         Ok(crate::idle_action::stands_on_key(
             plan,
-            !counted,
+            run_uncounted,
             pending.min_gap_ms,
             now_unix_ms,
         ))
@@ -2846,6 +2979,55 @@ impl RuntimeHost {
     pub(crate) fn idle_rested_for_test(&self, alias: &str) -> RuntimeHostResult<bool> {
         let shared = self.shared_ref(IdleLocation::Check)?;
         Ok(lock(&shared.idle, IdleLocation::Check)?.rested(alias))
+    }
+
+    /// Workflow #526 A3a, tests: what keeps `alias`, a member of a device group of several, from
+    /// its device now, as the policy admission reads it (`HostShared::admission_device_group_hold`);
+    /// none for a free device or an instance alone on its device.
+    pub(crate) fn device_group_hold_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<crate::policy_host::DeviceGroupHold>> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let now_unix_ms = shared.runtime_clock_sample()?.unix_ms;
+        shared.admission_device_group_hold(instance_id, now_unix_ms)
+    }
+
+    /// Workflow #526 A3a, tests: on the worker, when the next rest holds its key and before it is
+    /// checked there again, what keeps the member `waiting` from its device as the policy admission
+    /// reads it then ([`Self::device_group_hold_for_test`]), sent once to the receiver returned.
+    pub(crate) fn device_group_hold_on_idle_rest_key_for_test(
+        &self,
+        waiting: &str,
+    ) -> RuntimeHostResult<std::sync::mpsc::Receiver<Option<crate::policy_host::DeviceGroupHold>>>
+    {
+        let shared = std::sync::Arc::clone(self.shared.as_ref().ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeHostClosed,
+                IdleLocation::Action,
+                RuntimeErrorCode::RuntimeUnavailable,
+            )
+        })?);
+        let instance_id = shared
+            .resolve_instance(waiting)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.run_on_idle_rest_key_for_test(Box::new(move || {
+            let now_unix_ms = shared
+                .runtime_clock_sample()
+                .expect("the Runtime clock")
+                .unix_ms;
+            let hold = shared
+                .admission_device_group_hold(instance_id, now_unix_ms)
+                .expect("the device group's hold");
+            let _ = sender.send(hold);
+        }))?;
+        Ok(receiver)
     }
 
     /// IDLE-1, tests: the number of idle actions whose worker ended, once it reaches `ended`,

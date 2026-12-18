@@ -859,6 +859,10 @@ mod gate_526_a1;
 // no link or device-state hold, its self-check passing, no fence, an Android screen read awake and
 // fresh), and gives the idle stretch up when it may not; `close_app` and `auto` leave it as it was.
 mod gate_526_a2;
+// Workflow #526 A3a: a device group of several rests by its member in front alone, on every
+// member's plan read as one; none known in front, the member in front paused or under `none`, or a
+// member fenced or held by a player: nothing; another member's pause does not hold it.
+mod gate_526_a3a;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
