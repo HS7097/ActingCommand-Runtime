@@ -27,6 +27,10 @@
 //!   start gate, nothing sent, no hold, rested (h10); awake on a keyguard without a credential under
 //!   `dismiss`: it ends `device_locked` likewise (h11); another application in front: its first
 //!   press is refused, nothing pressed, its failure recorded, rested (h12).
+//! - Fix round 2: the rest's run is a run the host starts itself, so a failure before its terminal
+//!   writes no `task.failed`; it is recorded as every host run's failure, one `runtime.failed`
+//!   under the handset with its code on top (h10, h11). h12's records are asserted as the list of
+//!   the handset's error records, so a failure shows what was recorded.
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -465,14 +469,19 @@ impl Phone {
             .is_some()
     }
 
-    /// The codes of the handset's failed runs (`task.failed`) after `after`, in ledger order.
+    /// The top codes of the handset's `runtime.failed` records after `after`, in ledger order.
+    /// The rest's run is a run the host starts itself (`HostPackageRun::IdleReturnHome`): a
+    /// failure that carries no task failure evidence (a start gate's refusal) writes no terminal,
+    /// so no `task.failed` (`policy_run_boundary_terminal` admits no host run), and the failure is
+    /// recorded as every host run's (`record_startup_package_failure`): one `runtime.failed` under
+    /// the handset's instance, the failure's own code on top.
     fn failed_runs(&self, after: u64) -> Vec<String> {
         self.host
             .query_persisted_events_for_test(EventQuery {
-                event_type: Some(EventType::TaskFailed),
+                event_type: Some(EventType::RuntimeFailed),
                 ..EventQuery::default()
             })
-            .expect("task.failed records")
+            .expect("runtime.failed records")
             .iter()
             .filter(|event| {
                 event.sequence() > after && event.links().instance_id() == Some(&self.id)
@@ -487,11 +496,32 @@ impl Phone {
             .collect()
     }
 
-    /// A check after `before` took the rest, whose own run then failed with the code `ended`: one
-    /// claim, its run's failure recorded, no input past `inputs`, nothing sent to the device state
-    /// (no wake key, no keyguard dismissed), no hold, no `instance_idle_action`, and the stretch
-    /// rested.
-    fn assert_rest_failed(&self, before: u64, inputs: usize, ended: &str) {
+    /// Every record under the handset after `after` whose severity is an error, as its event type
+    /// and its outcome's top code, in ledger order: what a failure of a check shows it recorded.
+    fn error_records(&self, after: u64) -> Vec<(EventType, Option<String>)> {
+        self.host
+            .query_persisted_events_for_test(EventQuery::default())
+            .expect("the ledger")
+            .iter()
+            .filter(|event| {
+                event.sequence() > after
+                    && event.links().instance_id() == Some(&self.id)
+                    && event.severity() == EventSeverity::Error
+            })
+            .map(|event| {
+                (
+                    event.event_type(),
+                    event
+                        .payload()
+                        .outcome()
+                        .map(|outcome| outcome.code().as_str().to_owned()),
+                )
+            })
+            .collect()
+    }
+
+    /// A check after `before` took the rest, and the rest's own run ended: one claim.
+    fn assert_rest_ended(&self, before: u64) {
         assert_eq!(
             self.host.await_idle_action_ends_for_test(1, GATE_WAIT),
             Some(1),
@@ -502,7 +532,26 @@ impl Phone {
             1,
             "the rest's claim"
         );
-        assert_eq!(self.failed_runs(before), [ended], "the rest's run");
+    }
+
+    /// A check after `before` took the rest, whose own run then failed at its start gate with the
+    /// code `ended`: one claim, the run's failure recorded once as a host run's (`runtime.failed`,
+    /// [`Self::failed_runs`]), and nothing else taken ([`Self::assert_rest_took_nothing`]).
+    fn assert_rest_failed(&self, before: u64, inputs: usize, ended: &str) {
+        self.assert_rest_ended(before);
+        assert_eq!(
+            self.failed_runs(before),
+            [ended],
+            "the rest's run; the handset's error records: {:?}",
+            self.error_records(before)
+        );
+        self.assert_rest_took_nothing(before, inputs);
+    }
+
+    /// After the rest's run after `before` ended: no input past `inputs`, nothing sent to the
+    /// device state (no wake key, no keyguard dismissed), no hold, no `instance_idle_action`, and
+    /// the stretch rested.
+    fn assert_rest_took_nothing(&self, before: u64, inputs: usize) {
         assert_eq!(self.inputs(), inputs, "nothing pressed");
         assert!(
             self.handset.actions().is_empty(),
@@ -825,7 +874,11 @@ fn a2_h11_a_keyguard_on_an_awake_screen_ends_the_rest_with_nothing_dismissed_or_
 
 // h12: another application in front of the handset's own: the rest's run reaches its first press,
 // which the foreground gate refuses (`application_not_foreground`); nothing is pressed or sent to
-// the device state, no hold enters, the run's failure is recorded and the stretch is rested.
+// the device state, no hold enters, the run's failure is recorded and the stretch is rested. The
+// refusal is the gate's own record: one `command.rejected` (outcome `runtime_diagnostic`) and one
+// `runtime.failed` of the refusal, both errors under the handset; the host run's failure record
+// adds none, the refusal's being recorded already, and no `task.failed` is written. Fix round 2:
+// asserted as the list of the handset's error records, so a failure shows what was recorded.
 #[test]
 fn a2_h12_another_application_in_front_refuses_the_rests_first_press() {
     let phone = android("return_home", &json!({}));
@@ -840,6 +893,25 @@ fn a2_h12_another_application_in_front_refuses_the_rests_first_press() {
     let inputs = phone.inputs();
     let before = head(&phone.host);
     phone.check(NOW_UNIX_MS, Some(DAY_MS));
-    phone.assert_rest_failed(before, inputs, "application_not_foreground");
+    phone.assert_rest_ended(before);
+    assert_eq!(
+        phone.error_records(before),
+        [
+            (
+                EventType::CommandRejected,
+                Some(
+                    actingcommand_contract::DiagnosticCode::RuntimeDiagnostic
+                        .as_str()
+                        .to_owned()
+                ),
+            ),
+            (
+                EventType::RuntimeFailed,
+                Some("application_not_foreground".to_owned()),
+            ),
+        ],
+        "the gate's refusal of the rest's first press"
+    );
+    phone.assert_rest_took_nothing(before, inputs);
     phone.close();
 }
