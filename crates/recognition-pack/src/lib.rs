@@ -2,8 +2,8 @@
 
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    DISPLAY_ANCHOR_MEMBER, DisplayAnchor, OcrAnchorMatch, OcrRegionEvidence, OcrRegionOffset,
-    OcrRegionRect, OcrRegionUnresolvedReason,
+    CLICK_DISPLAY_ANCHOR_MEMBER, DISPLAY_ANCHOR_MEMBER, DisplayAnchor, OcrAnchorMatch,
+    OcrRegionEvidence, OcrRegionOffset, OcrRegionRect, OcrRegionUnresolvedReason,
 };
 // #479 TPL-ALLOW: an instance's template score allowance, the one rule of every template
 // comparison of its frames, and its evidence.
@@ -67,6 +67,9 @@ mod gate_411_bt_b1;
 // Workflow #522 S4b: a box's display anchor, as the pack reader takes and refuses it.
 #[cfg(test)]
 mod gate_522_s4b;
+// Workflow #522 S4d: a target's click's own anchor, as the pack reader takes and refuses it.
+#[cfg(test)]
+mod gate_522_s4d;
 pub use ocr_preprocess::{
     OcrPreprocess, OcrPreprocessEvidence, OcrPreprocessScope, OcrSharedReadEvidence,
     PreprocessRefusal, shared_otsu_refusal,
@@ -662,6 +665,10 @@ pub struct ColorTarget {
     /// absent means as before.
     #[serde(default)]
     pub display_anchor: Option<DisplayAnchor>,
+    /// Workflow #522 S4d (`package` 51): the anchor its `click` moves with on a translated scene;
+    /// absent means [`Self::display_anchor`], and without that as before.
+    #[serde(default)]
+    pub click_display_anchor: Option<DisplayAnchor>,
 }
 
 /// Workflow #411 B3: a color probe or check declares at most this many `alternatives`, so it
@@ -746,6 +753,10 @@ pub struct OcrTarget {
     /// translated scene (a text area, or a region a text is located in); absent means as before.
     #[serde(default)]
     pub display_anchor: Option<DisplayAnchor>,
+    /// Workflow #522 S4d (`package` 51): the anchor its `click` moves with on a translated scene;
+    /// absent means [`Self::display_anchor`], and without that as before.
+    #[serde(default)]
+    pub click_display_anchor: Option<DisplayAnchor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -771,6 +782,10 @@ pub struct NnTarget {
     /// translated scene; absent means as before.
     #[serde(default)]
     pub display_anchor: Option<DisplayAnchor>,
+    /// Workflow #522 S4d (`package` 51): the anchor its `click` moves with on a translated scene;
+    /// absent means [`Self::display_anchor`], and without that as before.
+    #[serde(default)]
+    pub click_display_anchor: Option<DisplayAnchor>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -3838,6 +3853,7 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 ][..]
             }
             // Workflow #411 B3: `alternatives`. Workflow #522 S4b: `display_anchor`.
+            // Workflow #522 S4d: `click_display_anchor`.
             "color" if schema == SCHEMA_0_7 => &[
                 "type",
                 "id",
@@ -3847,6 +3863,7 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "max_distance",
                 "alternatives",
                 DISPLAY_ANCHOR_MEMBER,
+                CLICK_DISPLAY_ANCHOR_MEMBER,
             ][..],
             "color" => &[
                 "type",
@@ -3855,6 +3872,7 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "expected",
                 "click",
                 DISPLAY_ANCHOR_MEMBER,
+                CLICK_DISPLAY_ANCHOR_MEMBER,
             ][..],
             "color_digest" | "composite" | "value_test" if schema != SCHEMA_0_7 => {
                 return Err(RecognitionPackError::fatal_with_code(
@@ -3932,6 +3950,8 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "preprocess",
                 // Workflow #522 S4b.
                 DISPLAY_ANCHOR_MEMBER,
+                // Workflow #522 S4d.
+                CLICK_DISPLAY_ANCHOR_MEMBER,
             ][..],
             "nn" => &[
                 "type",
@@ -3947,6 +3967,8 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "click",
                 // Workflow #522 S4b.
                 DISPLAY_ANCHOR_MEMBER,
+                // Workflow #522 S4d.
+                CLICK_DISPLAY_ANCHOR_MEMBER,
             ][..],
             other => {
                 return Err(RecognitionPackError::fatal_with_code(
@@ -3958,6 +3980,8 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
         reject_unknown_fields(object, allowed, &format!("/targets/{index}"))?;
         // Workflow #522 S4b.
         validate_display_anchor_wire(object, index)?;
+        // Workflow #522 S4d.
+        validate_click_display_anchor_wire(object, index)?;
         // Workflow #396 REC-2.
         target_unique::validate_unique_wire(schema, object, index)?;
         // Workflow #396 REC-5.
@@ -4159,6 +4183,36 @@ fn validate_display_anchor_wire(
         .at_declaration(pointer, reason));
     }
     Ok(())
+}
+
+/// Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): the member
+/// `click_display_anchor` of the target `object` (`/targets/<index>`), the anchor its `click` moves
+/// with: one of the nine anchor words, beside a `click` of the target's own. A value that is no text
+/// is `InvalidType`, a text outside the nine `InvalidValue`, and the member beside no `click` (or a
+/// `null` one) `UnconsumedField`, each at the member. A target type that takes no such member (a
+/// template, whose click follows its match, a click-only target, a colour digest, a check, a value
+/// test) refuses the name as an unknown member before this.
+fn validate_click_display_anchor_wire(
+    object: &Map<String, Value>,
+    index: usize,
+) -> RecognitionPackResult<()> {
+    let Some(anchor) = object.get(CLICK_DISPLAY_ANCHOR_MEMBER) else {
+        return Ok(());
+    };
+    let clicked = object.get("click").is_some_and(Value::is_object);
+    let reason = match anchor.as_str() {
+        None => actingcommand_contract::ResourceDeclarationReason::InvalidType,
+        Some(word) if DisplayAnchor::from_word(word).is_none() => {
+            actingcommand_contract::ResourceDeclarationReason::InvalidValue
+        }
+        Some(_) if !clicked => actingcommand_contract::ResourceDeclarationReason::UnconsumedField,
+        Some(_) => return Ok(()),
+    };
+    let pointer = format!("/targets/{index}/{CLICK_DISPLAY_ANCHOR_MEMBER}");
+    Err(RecognitionPackError::fatal(format!(
+        "{pointer} must be one of the nine anchor words, beside a click of the target's own"
+    ))
+    .at_declaration(pointer, reason))
 }
 
 /// The wire shape of a schema 0.7 `locate` object (Workflow #396 REC-1): its members, the
@@ -7052,6 +7106,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "no-click".to_string(),
@@ -7061,6 +7116,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
             ],
             ..base_pack()
@@ -7126,6 +7182,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
             ],
             ..base_pack()
@@ -7207,6 +7264,7 @@ mod tests {
                 max_distance: None,
                 alternatives: None,
                 display_anchor: None,
+                click_display_anchor: None,
             })],
             ..base_pack()
         }
@@ -7383,6 +7441,7 @@ mod tests {
                         max_distance: None,
                         alternatives: None,
                         display_anchor: None,
+                        click_display_anchor: None,
                     }),
                     RecognitionTarget::Ocr(OcrTarget {
                         id: "ocr/page".to_string(),
@@ -7400,6 +7459,7 @@ mod tests {
                         unique: None,
                         preprocess: None,
                         display_anchor: None,
+                        click_display_anchor: None,
                     }),
                     RecognitionTarget::Nn(NnTarget {
                         id: "nn/page".to_string(),
@@ -7413,6 +7473,7 @@ mod tests {
                         timeout_ms: 1_000,
                         click: None,
                         display_anchor: None,
+                        click_display_anchor: None,
                     }),
                 ],
                 ..base_pack()

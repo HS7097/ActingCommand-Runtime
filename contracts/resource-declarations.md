@@ -553,11 +553,29 @@ relative to its template `UnconsumedField`, each at the member. Workflow #522 S4
 display the target's `click`, and every input that follows a box found of it (a `target`,
 `target_center` or `offset` click, a `rect_move`), take its anchor too ([display-adapter.md](display-adapter.md),
 section 10, "Found boxes"). A loading copy's target
-(`resources/loading.json`) takes none in this slice (`UnconsumedField`). A target's `click`, an
-operation, a navigation edge, a control point and their boxes and points, a check, a value test, a
-candidate layout and a scan keep their members, so the name there is `UnknownField` as before. A
-package that writes the member needs `package` 49
-([component-interfaces.md](component-interfaces.md)); one that does not keeps its revision.
+(`resources/loading.json`) takes none in this slice (`UnconsumedField`). A target's `click` (a bare
+rectangle), an operation and a control point themselves, a check, a value test, a candidate layout
+and a scan keep their members, so the name there is `UnknownField` as before. A package that writes
+the member needs `package` 49 ([component-interfaces.md](component-interfaces.md)); one that does
+not keeps its revision.
+
+Workflow #522 S4d (`package` 51; [display-adapter.md](display-adapter.md), sections 10 and 11): an
+input with a box or a point of its own may name its anchor too. A click of the kinds `point`,
+`rect`, `specific_rect`, `long_press`, `long_tap`, `drag` and
+`single_touch_drag_with_vertical_brake_v1` writes `display_anchor` in the click itself, one word for
+the whole click (its point, its box, a drag's two ends, a vertical-brake drag's press and corner);
+so may a navigation edge's, a page operation's and a control point's `click` of the kinds `point`,
+`rect`, `specific_rect`, `long_press`, `long_tap` and `drag` (the operations a source's task file
+declares carry it into the navigation they derive). A recognition target with a `click` names that
+click's own anchor beside it, `click_display_anchor` (in a task file an `ocr_targets[]` entry; in a
+recognition pack a `color`, `ocr` or `nn` target), since its `display_anchor` names the anchor of
+its `region`; a click without it takes the target's, and a target without either is placed as
+before. A word outside the nine is `InvalidValue` and a value that is no text `InvalidType`; the
+member on a click that follows a found box (`target`, `target_center`, `offset`, or a click a
+`rect_move` turns into an offset), on a path drag, on a navigation click of a segmented drag, on one
+end of a navigation drag, and `click_display_anchor` beside no `click`, are `UnconsumedField`, each
+at the member. A package that writes either needs `package` 51; one that does not keeps its
+revision.
 
 ### Pack schema `0.7` declarations
 

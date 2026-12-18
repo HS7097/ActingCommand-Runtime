@@ -1100,6 +1100,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::ClickOnly(ClickOnlyTarget {
                     id: "home_button".to_string(),

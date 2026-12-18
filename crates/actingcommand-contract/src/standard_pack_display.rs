@@ -98,6 +98,12 @@ pub struct DisplayLayoutCorrection {
 /// to name the anchor the game moves that box with on a display of another shape than the base.
 pub const DISPLAY_ANCHOR_MEMBER: &str = "display_anchor";
 
+/// Workflow #522 S4d (`contracts/resource-declarations.md`, "A box's display anchor"): the member a
+/// recognition target writes beside its `click`, a bare rectangle, to name the anchor that click
+/// moves with when it is not the anchor of the target's own box (`display_anchor`, beside its
+/// `region`); without it the click takes the target's anchor.
+pub const CLICK_DISPLAY_ANCHOR_MEMBER: &str = "click_display_anchor";
+
 /// Workflow #522 S4b: the nine words of `display_anchor`, each a pair of zones. Across, `top_left`,
 /// `left` and `bottom_left` keep to the start, `top`, `center` and `bottom` to the middle,
 /// `top_right`, `right` and `bottom_right` to the end; down, the `top` words keep to the start,

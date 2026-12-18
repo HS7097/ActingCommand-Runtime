@@ -1140,7 +1140,12 @@ impl OperationClick {
     }
 
     fn segmented_swipe_fields(&self) -> CliOutcome<SegmentedSwipeClickFields> {
-        serde_json::from_value(serde_json::to_value(&self.extra).map_err(|error| {
+        // Workflow #522 S4d: the click's own `display_anchor` (`package` 51) is the declaration
+        // gate's to check; this reader places nothing by it, so it is no member of the drag's
+        // exact fields.
+        let mut fields = self.extra.clone();
+        fields.remove(actingcommand_contract::DISPLAY_ANCHOR_MEMBER);
+        serde_json::from_value(serde_json::to_value(&fields).map_err(|error| {
             CliError::package_invalid(format!(
                 "single_touch_drag_with_vertical_brake_v1 fields are invalid: {error}"
             ))

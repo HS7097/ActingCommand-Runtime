@@ -269,13 +269,14 @@ impl HostShared {
             None
         } else {
             // Workflow #522 S4c: an element that follows a recognition target is pressed in the
-            // anchor the target declares, when it declares one.
+            // anchor the target declares, when it declares one. Workflow #522 S4d: one whose own
+            // click declares an anchor (a target's `click_display_anchor`, a navigation edge's, page
+            // operation's or control point's `display_anchor`) in that one, as it was placed.
             let anchor = record
                 .prepared
                 .selected_element
                 .as_ref()
-                .and_then(|element| element["target_id"].as_str())
-                .and_then(|target_id| observer.target_display_anchor(target_id));
+                .and_then(|element| observer.element_display_anchor(element));
             let converted = lab_selection_input(
                 observer.base(),
                 observer.display_layout(),
@@ -1694,7 +1695,9 @@ fn lab_frame_map(
 /// Workflow #522 S4c: `anchor` is the `display_anchor` of the recognition target the element follows
 /// (none for any other element and for a coordinate selection); on a translation the element's box
 /// goes back in that anchor's zones alone (`lab_found_box_on_base_anchored`) and leaves with it, as
-/// a run's click that follows the target.
+/// a run's click that follows the target. Workflow #522 S4d: or the anchor the element's own click
+/// declares (a target's `click_display_anchor`, a declared box's `display_anchor`), with which the
+/// projection placed it.
 fn lab_selection_input(
     base: (u32, u32),
     layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,

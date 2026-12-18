@@ -7,9 +7,9 @@
 // carries each word where it was written, and a task without the member derives byte for byte as
 // before. The gate refuses a value that is no word and a word outside the nine, the member beside
 // a region that is no box of the entry's own and on a loading copy's target, and the name wherever
-// this slice takes none (a target's `click`, an operation and its click, a check, a candidate
-// layout, a navigation edge's click and a control point), each at the member, within a 64 x 24
-// coordinate space.
+// this slice takes none (a target's `click`, an operation, a check, a candidate layout and a control
+// point; an operation's click and a navigation edge's take it from Workflow #522 S4d, whose own gate
+// shows them), each at the member, within a 64 x 24 coordinate space.
 
 use super::*;
 
@@ -287,14 +287,6 @@ fn s4b_the_source_gate_refuses_any_other_word_and_the_member_where_this_slice_ta
             "unknown_field",
         ),
         (
-            "an operation's click",
-            json!({"operations": [{"id": "open", "from": "home", "to": "list",
-                                   "click": {"kind": "rect", "x": 0, "y": 0, "width": 4,
-                                             "height": 4, "display_anchor": "top"}}]}),
-            "/operations/0/click/display_anchor",
-            "unknown_field",
-        ),
-        (
             "a check",
             json!({"checks": [{"id": "check/both", "all_of": ["probe/a", "probe/b"],
                                "display_anchor": "top"}]}),
@@ -317,15 +309,8 @@ fn s4b_the_source_gate_refuses_any_other_word_and_the_member_where_this_slice_ta
         document[member] = json!([entry]);
         validate_navigation_declarations(Path::new("navigation.json"), &document)
     };
-    assert_eq!(
-        refused(navigation(
-            "navigation",
-            json!({"id": "edge", "from_page": "home", "to_page": "list",
-                   "click": {"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4,
-                             "display_anchor": "top"}})
-        )),
-        at("/navigation/0/click/display_anchor", "unknown_field")
-    );
+    // Workflow #522 S4d: an operation's click and a navigation edge's take the member since then
+    // (its own gate); the control point itself still does not.
     assert_eq!(
         refused(navigation(
             "control_points",

@@ -6676,3 +6676,13 @@ tests = [
     "actingcommand-runtime-config::lib::gate_515_named_tap::named_tap_k1_the_list_parses_defaults_to_empty_and_is_not_settable",
 ]
 incident = ["#515 NAMED-TAP"]
+
+# Workflow #522 S4d (contracts/display-adapter.md sections 10 and 11; package 51), through the host's real entries on 1400x650 under an instance's rule by the factor 1000 on the screen (rooms 120 across and -70 down): a run's point under top, long press without a box under right, drag under left and rect under bottom_right complete the run; their effect intents keep the base inputs, the point and the long press as their one-pixel boxes, each region carrying its click's anchor; the device and the input intents receive each base input moved by its anchor alone, and the task evidence pairs every input (linked), no source_mismatch (1). A run whose own anchored rect keeps its rows past the frame ends display_map_unresolved (outside_frame, display_input_map) naming the operation (pack_operation_id) in its receipt and its terminal record, with no effect intent, no input and its later step never run (2). The Lab's projection places a navigation edge's rect with its click's anchor and a colour target's click with the click's own anchor (the target read where its own anchor puts it), leaves an anchored rect that does not fit its element alone not actionable (invalid_frame_geometry, no input, no target), and presses both elements in those anchors; the declared operation's anchored point is recorded as its one-pixel region carrying the anchor and the Lab sends what a run of the same package sends (3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_s4d::s4d_a_run_sends_each_input_in_its_own_anchor_and_the_task_evidence_pairs_it",
+    "actingcommand-runtime-host::lib::tests::gate_522_s4d::s4d_a_run_whose_own_anchored_box_does_not_fit_ends_naming_its_operation_and_sends_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_522_s4d::s4d_the_labs_projection_and_presses_take_each_inputs_own_anchor",
+]
+incident = ["#522 S4d"]

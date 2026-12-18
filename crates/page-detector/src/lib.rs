@@ -1776,6 +1776,7 @@ mod tests {
                     unique: None,
                     preprocess: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::Nn(NnTarget {
                     id: "fixture/unselected_nn".to_string(),
@@ -1789,6 +1790,7 @@ mod tests {
                     timeout_ms: 1_000,
                     click: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
             ],
         };
@@ -2569,6 +2571,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "fixture/settings_anchor".to_string(),
@@ -2578,6 +2581,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::Color(ColorTarget {
                     id: "fixture/forbidden_popup".to_string(),
@@ -2587,6 +2591,7 @@ mod tests {
                     max_distance: None,
                     alternatives: None,
                     display_anchor: None,
+                    click_display_anchor: None,
                 }),
                 RecognitionTarget::ClickOnly(ClickOnlyTarget {
                     id: "fixture/click_only".to_string(),

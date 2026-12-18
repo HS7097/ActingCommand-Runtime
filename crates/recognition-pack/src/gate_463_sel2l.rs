@@ -832,10 +832,10 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // MAINT-HOLD to 44, a shared interrupt's result `maintenance`, LINEAR-AGAIN to 45, a
     // `linear_steps` task's block gone through again, READ-LOUD to 46, a list that only warns when
     // it gives no reading, Workflow #501 S3 to 47, a `linear_steps` external step, 48, an OCR
-    // region between two templates, Workflow #522 S4b to 49, a box's display anchor, and Workflow
-    // #463 SELECT-STAY to 50, a `linear_steps` select step that stays on its page; 20 stays within
-    // it.
-    assert_eq!(own, [3, SHARED_READ_REVISION + 30]);
+    // region between two templates, Workflow #522 S4b to 49, a box's display anchor, Workflow #463
+    // SELECT-STAY to 50, a `linear_steps` select step that stays on its page, and Workflow #522 S4d
+    // to 51, an input's own display anchor; 20 stays within it.
+    assert_eq!(own, [3, SHARED_READ_REVISION + 31]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));
     assert!(package_edge_holds(own, [3, SHARED_READ_REVISION - 1]));

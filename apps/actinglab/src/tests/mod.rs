@@ -498,6 +498,10 @@ mod gate_522_s2;
 // `package` 50, in a `linear_steps` pack, and nothing else so.
 #[path = "gate_select_stay.rs"]
 mod gate_select_stay;
+// Workflow #522 S4d: the revision table counts an input's own `display_anchor` in a click and a
+// target's `click_display_anchor` as `package` 51, in a pack of either mode, and nothing else so.
+#[path = "gate_522_s4d.rs"]
+mod gate_522_s4d;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{
