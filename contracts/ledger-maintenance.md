@@ -133,7 +133,11 @@ Its receipt's `ledger` is the authenticated head, head hash and migration record
 
 **`--full`** reports `verified-sqlite` and is the complete read described under the limits below:
 the checked open's whole-file `quick_check(1)`, the State validation and digest, every record with
-the migrated prefix, the frame index rows, and the refusal of an unsettled eviction. `--frame-query`
+the migrated prefix, the frame index rows, and the refusal of an unsettled eviction. Workflow #468
+S2b: it also compares the run index rows inside their extent with the verified records and fails
+on a difference (`ledger_index_mismatch` of `verify_ledger_run_facts`, with the sequence); it
+resets nothing, and a root without the run index is not compared
+([ledger-observer.md §11.9](ledger-observer.md)). `--frame-query`
 is `--full` with its check. The installer and `acsetup` never pass them: on a production
 ledger the complete read keeps every event in memory and may not finish in the pass's deadline.
 

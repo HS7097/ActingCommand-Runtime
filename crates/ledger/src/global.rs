@@ -2320,8 +2320,10 @@ impl GlobalLedger {
     /// fill and the writer handed out since the previous call, oldest first: the lines
     /// `run_facts=building`, `run_facts=complete` and `run_facts=stalled` (one a stop of the
     /// extent, once its batch committed), and the fill's non-fatal findings, each cause once in
-    /// each direction. actingd prints each; nothing is latched. Empty for a ledger without the
-    /// fill (no scrub). Does not enqueue a writer command.
+    /// each direction. Workflow #468 S2b: also the scrub's non-fatal findings about the run index
+    /// (`ledger_index_mismatch` of `verify_ledger_run_facts`, at most one a pass), after which the
+    /// fill resets the index. actingd prints each; nothing is latched. Empty for a ledger without
+    /// the fill (no scrub). Does not enqueue a writer command.
     pub fn take_run_facts_reports(&self) -> Vec<LedgerRunFactsReport> {
         self.run_facts
             .as_ref()
@@ -2658,9 +2660,13 @@ impl GlobalLedger {
                     }
                 };
                 // LN-9 (#422, LEAN-L §6): the scrub starts once the writer runs; it reads on its
-                // own connection and stops first at the close.
+                // own connection and stops first at the close. Workflow #468 S2b: what it finds
+                // wrong with the run index goes to the run index's fill, which resets the index.
+                let scrub_run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
                 let scrub = match scrub
-                    .map(|(policy, database)| sqlite::scrub::ScrubThread::start(database, policy))
+                    .map(|(policy, database)| {
+                        sqlite::scrub::ScrubThread::start(database, policy, scrub_run_facts)
+                    })
                     .transpose()
                 {
                     Ok(scrub) => scrub,
