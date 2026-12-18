@@ -1248,6 +1248,12 @@ impl SqliteStorage {
             },
             work,
         );
+        // Workflow #468 S2a: a stall of the run index the batch staged in its transaction is
+        // handed out only now that its commit is known (dropped when it did not commit), still
+        // under the shared connection.
+        if let Some(fill) = self.run_facts.as_deref() {
+            fill.batch_ended(matches!(attempt, JointCommit::Committed));
+        }
         let restored = match sync {
             CommitSync::Full => Ok(()),
             CommitSync::Normal => self.database.set_commit_sync(&connection, CommitSync::Full),

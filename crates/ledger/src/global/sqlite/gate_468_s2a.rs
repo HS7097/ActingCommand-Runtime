@@ -14,21 +14,34 @@
 // - (d) a gap an older build left: the open keeps the extent and its rows without a line, and the
 //   fill fills the gap up to the head;
 // - (e) a batch whose index statement fails commits; one stalled line with the failure's code and
-//   operation, for the stop and not for each batch after it; the fill reads the gap at once, its
-//   page's write fails too (one finding, tried again after a wait that doubles); once the fault
-//   is gone it fills the gap and the batches extend the extent again;
+//   operation, for the stop and not for each batch after it, once the batch committed; the fill
+//   reads the gap at once, its page's write fails too (one finding, tried again after a wait that
+//   doubles); once the fault is gone it fills the gap and the batches extend the extent again;
 // - (f) an untrusted extent: the open resets it after the head with its line, and the fill fills
 //   it back from the head down to 1;
 // - (g) a record that fails its authentication: the fill stops right before it with one
 //   non-fatal finding, and the writer and the ledger go on;
 // - (h) the close stops the fill inside its page, which is not written;
-// - (i) at a given rate the fill looks at no more records than the rate allows plus one page, and
-//   a new rate takes effect at its next page;
-// - (j) every statement the fill adds passes the plan rule.
+// - (i) at a given rate the fill looks at exactly one page each page's pace, and a new rate takes
+//   effect at its next page (the records looked at by each limit, and every wait);
+// - (j) every statement the fill adds passes the plan rule;
+// - (k) a batch whose index fails wakes the idle fill, which is held inside its gap page's read
+//   while the writer appends again: the page moves the extent only to the head its snapshot saw,
+//   the fill fills the rest, the lines are stalled, building, complete, and from then on the
+//   batches extend the extent themselves;
+// - (l) a close whose writer is held inside a commit, while the fill waits for the shared
+//   connection, ends at one bound with `ledger_close_timeout` and leaves the fill behind, which
+//   then writes nothing;
+// - (m) a stall is not handed out while its batch is inside its transaction, nor when the batch's
+//   commit fails (its retry, which writes no rows, is not a stall);
+// - (n) a read that fails in a record's authentication is tried again and stops no direction;
+// - (o) a finding is said once per cause in each direction: again in a direction that wrote a page
+//   since, and on its own in the other direction.
 //
 // Real formal SQLite roots; fixed timestamps. The fill runs on a stepping clock the test drives,
 // its own (`LedgerRunFactsClockGate`), and the scrub on one the test never lets run, so no wait
-// follows the wall clock; `GATE_WAIT` only bounds a broken run.
+// follows the wall clock; (l)'s writer clock stands still until the close and then moves a fixed
+// step at each look. `GATE_WAIT` only bounds a broken run.
 
 use super::gate_468_s1::{
     AT_MS, OWNER, PACKAGE, Records, connection, derived, doctor, extent, formal_root, reopen,
@@ -36,16 +49,26 @@ use super::gate_468_s1::{
 };
 use super::plan_check::check_plan;
 use super::run_facts::{
-    LedgerRunFactsClockGate, LedgerRunFactsSkipGate, RunFactsThread, fill_statements,
+    LedgerRunFactsClockGate, LedgerRunFactsReadFaultGate, LedgerRunFactsSkipGate, RunFactsThread,
+    fill_statements,
 };
 use super::*;
 use crate::global::{
-    GlobalLedger, LedgerFailurePlan, LedgerMaintenance, LedgerRunFactsLine, LedgerRunFactsReport,
-    LedgerScrubClock, LedgerScrubPolicy, LedgerWritePolicy, SteppingScrubClock,
+    GlobalLedger, LedgerFailurePlan, LedgerMaintenance, LedgerMonotonicClock, LedgerRunFactsLine,
+    LedgerRunFactsReport, LedgerScrubClock, LedgerScrubPolicy, LedgerWritePolicy,
+    Sha256SecretFingerprinter, SteppingScrubClock,
 };
-use actingcommand_contract::{IdentifierIssuer, OwnerEpoch};
+use crate::{LedgerWriteFaultGate, WriterStallGate};
+use actingcommand_contract::{
+    AuditInput, CaptureItem, CommandPayloadDraft, EventAction, EventActor, EventLinksDraft,
+    EventOrigin, EventSeverity, EventSource, IdentifierIssuer, LedgerCapture, OriginModule,
+    OwnerEpoch,
+};
 use actingcommand_runtime_database::MaintenanceLimits;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 const GATE_WAIT: Duration = Duration::from_secs(60);
@@ -71,11 +94,27 @@ fn epoch() -> OwnerEpoch {
         .transport()
 }
 
-/// A start: the Runtime's writer of `database` (a failure plan with a scrub, whose clock the test
-/// never lets run, and pages of `PAGE_ROWS` records), whose run index fill runs on `fill`.
+/// A start: the Runtime's writer of `database` (a failure plan with one write attempt and a scrub,
+/// whose clock the test never lets run, and pages of `PAGE_ROWS` records), whose run index fill
+/// runs on `fill`.
 fn start(
     database: &Arc<RuntimeDatabase>,
     fill: &Arc<SteppingScrubClock>,
+) -> (GlobalLedger, LedgerOpenTiming) {
+    start_with(
+        database,
+        fill,
+        LedgerWritePolicy::new(1, vec![0], 120_000, 1_000, 1_073_741_824).expect("write policy"),
+        std::convert::identity,
+    )
+}
+
+/// A start as [`start`], with the write `policy` and what `plan` adds to the failure plan.
+fn start_with(
+    database: &Arc<RuntimeDatabase>,
+    fill: &Arc<SteppingScrubClock>,
+    policy: LedgerWritePolicy,
+    plan: impl FnOnce(LedgerFailurePlan) -> LedgerFailurePlan,
 ) -> (GlobalLedger, LedgerOpenTiming) {
     let state_root = database.root().canonicalize().expect("state root");
     let gate =
@@ -84,15 +123,11 @@ fn start(
     let scrub = LedgerScrubPolicy::new(ROWS_PER_SECOND, PAGE_ROWS, PASS_INTERVAL_MS)
         .expect("scrub policy")
         .with_clock(SteppingScrubClock::new() as Arc<dyn LedgerScrubClock>);
-    let plan = LedgerFailurePlan::new(
-        LedgerWritePolicy::new(1, vec![0], 120_000, 1_000, 1_073_741_824).expect("write policy"),
-        &state_root,
-        None,
-        epoch(),
-        AT_MS,
-    )
-    .with_scrub(scrub)
-    .with_history_page_rows(PAGE_ROWS);
+    let plan = plan(
+        LedgerFailurePlan::new(policy, &state_root, None, epoch(), AT_MS)
+            .with_scrub(scrub)
+            .with_history_page_rows(PAGE_ROWS),
+    );
     let limits = MaintenanceLimits::default();
     let mut timing = LedgerOpenTiming::default();
     let ledger = LedgerMaintenance::acquire(
@@ -140,6 +175,55 @@ fn finding(report: &LedgerRunFactsReport) -> &GlobalLedgerError {
     match report {
         LedgerRunFactsReport::Finding(finding) => finding,
         other => panic!("a finding: {other:?}"),
+    }
+}
+
+/// The stalled line of a batch whose index insert `REFUSE_INSERTS` refused, the extent ending at
+/// `through`.
+fn refused_stall(through: u64) -> LedgerRunFactsReport {
+    LedgerRunFactsReport::Line(LedgerRunFactsLine::Stalled {
+        cause: ("ledger_sqlite_failed", "write_ledger_run_facts"),
+        through: Some(through),
+    })
+}
+
+/// Whether `report` is the non-fatal finding of a page whose write `REFUSE_INSERTS` refused.
+fn refused_write(report: &LedgerRunFactsReport) -> bool {
+    let failed = finding(report);
+    (failed.code(), failed.operation(), failed.is_fatal())
+        == ("ledger_index_mismatch", "ledger_run_facts_fill", false)
+        && failed.detail().is_some_and(|detail| {
+            detail.contains("cause=ledger_sqlite_failed cause_operation=write_ledger_run_facts")
+        })
+}
+
+/// The writer's clock of a close: it stands still until the test sets the step, then moves that
+/// many milliseconds each time it is read.
+fn steppable_clock() -> (Arc<AtomicU64>, LedgerMonotonicClock) {
+    let step = Arc::new(AtomicU64::new(0));
+    let now = Arc::new(AtomicU64::new(0));
+    let moves = Arc::clone(&step);
+    let clock: LedgerMonotonicClock =
+        Arc::new(move || now.fetch_add(moves.load(Ordering::SeqCst), Ordering::SeqCst));
+    (step, clock)
+}
+
+/// One ordinary record (a command the Runtime received), captured without awaiting it.
+fn ordinary_capture() -> CaptureItem {
+    CaptureItem {
+        event_id: IdentifierIssuer::new()
+            .expect("identifier issuer")
+            .mint_event_id()
+            .expect("event id"),
+        severity: EventSeverity::Info,
+        payload: CommandPayloadDraft::received(EventAction::RuntimeStart, AuditInput::new()).into(),
+        links: EventLinksDraft::default(),
+        origin: EventOrigin::new(
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+        ),
+        source: None,
     }
 }
 
@@ -617,35 +701,46 @@ fn s2a_i_the_fill_looks_at_no_more_records_than_its_rate_allows_and_one_page() {
     let database = without_run_index(dir.path());
     let fill = SteppingScrubClock::new();
     let (ledger, _) = start(&database, &fill);
-    let mut fastest = ROWS_PER_SECOND;
-    let mut seen = 0;
     // Four limits of the fill's clock; before the third the rate doubles, from the next page on.
-    for (limit, rate) in [
-        (3 * PAGE_MS / 2, None),
-        (7 * PAGE_MS / 2, None),
-        (9 * PAGE_MS / 2, Some(2 * ROWS_PER_SECOND)),
-        (6 * PAGE_MS, None),
+    // A page of `PAGE` records every `PAGE_MS`, then every half of it: the old rate would have
+    // looked at 5 pages by the third limit and 7 by the fourth.
+    for (limit, rate, pages) in [
+        (3 * PAGE_MS / 2, None, 2),
+        (7 * PAGE_MS / 2, None, 4),
+        (9 * PAGE_MS / 2, Some(2 * ROWS_PER_SECOND), 6),
+        (6 * PAGE_MS, None, 9),
     ] {
         if let Some(rate) = rate {
             ledger.set_scrub_rows_per_second(rate).expect("a new rate");
-            fastest = fastest.max(rate);
         }
         fill.run_until(limit);
         assert!(
             fill.wait_idle(GATE_WAIT),
             "the fill waits for its next page at {limit} ms"
         );
-        let examined = fill_of(&ledger).examined();
-        assert!(examined > seen, "it went on by {limit} ms");
-        assert!(
-            examined * 1_000 <= fastest * limit + PAGE * 1_000,
-            "{examined} records by {limit} ms at {fastest} a second"
+        assert_eq!(
+            fill_of(&ledger).examined(),
+            pages * PAGE,
+            "the records looked at by {limit} ms"
         );
-        seen = examined;
     }
-    assert!(
-        seen < 3 * RUNS as u64,
-        "not done yet: every page waited for its time"
+    // Every page waited for its time: one page's pace at the rate in effect after the page
+    // before, the doubled rate from the page after it was set on.
+    let half = PAGE_MS / 2;
+    assert_eq!(
+        fill.waits(),
+        vec![
+            0,
+            PAGE_MS,
+            2 * PAGE_MS,
+            3 * PAGE_MS,
+            4 * PAGE_MS,
+            4 * PAGE_MS + half,
+            5 * PAGE_MS,
+            5 * PAGE_MS + half,
+            6 * PAGE_MS,
+            6 * PAGE_MS + half,
+        ]
     );
     ledger.close().expect("close the writer");
 }
@@ -665,4 +760,332 @@ fn s2a_j_every_statement_the_fill_adds_passes_the_plan_rule() {
             "{sql}: {check:?}"
         );
     }
+}
+
+#[test]
+fn s2a_k_a_stall_wakes_the_idle_fill_whose_gap_page_moves_the_extent_only_to_its_snapshot_head() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger);
+    let instance = records.instance();
+    let before = records.whole_run(instance, PACKAGE);
+    let kept = head_of(&ledger);
+    ledger.close().expect("close the writer");
+
+    // A complete index: the fill looks once and waits for a stall.
+    let fill = SteppingScrubClock::new();
+    let (ledger, _) = start(&database, &fill);
+    fill.run_until(0);
+    assert!(settled(&ledger), "the fill waits for a stall");
+    assert!(said(&ledger).is_empty(), "a complete index says nothing");
+
+    // A batch whose index fails wakes it, and it is held inside the read of its gap page.
+    fill.hold_chunks(true);
+    doctor(&database, REFUSE_INSERTS);
+    let records = Records::new(&ledger);
+    let first = records.whole_run(instance, "neutral.first");
+    assert!(
+        fill.wait_held(GATE_WAIT),
+        "woken by the stall, the fill is inside its gap page's read"
+    );
+    assert_eq!(fill.waits(), vec![0, 0], "woken, it reads the gap at once");
+
+    // Another trip meanwhile, the fault gone: its batches do not end right after the extent, so
+    // they leave it be.
+    doctor(&database, "DROP TRIGGER gate_468_s2a_refuse");
+    records.whole_run(instance, "neutral.second");
+    let head = head_of(&ledger);
+    assert_eq!(extent(&database), Some((1, kept)), "nothing moved it yet");
+
+    // The page is written: the extent moves to the head its snapshot saw, not past it, and the
+    // fill waits for its next page.
+    fill.hold_chunks(false);
+    assert!(fill.wait_idle(GATE_WAIT), "parked before its next page");
+    let (from, through) = extent(&database).expect("the extent");
+    let first_end = first
+        .last()
+        .map(PersistedEvent::sequence)
+        .expect("the first trip");
+    assert_eq!(from, 1);
+    assert!(
+        kept < through && through <= first_end,
+        "the head its snapshot saw: {through}, the head {head}"
+    );
+    assert_eq!(
+        rows(&database),
+        derived(
+            before
+                .iter()
+                .chain(&first)
+                .filter(|event| event.sequence() <= through)
+        ),
+        "the rows up to that head, none of the other trip"
+    );
+
+    // The fill fills the rest: the lines are stalled, building, complete.
+    fill.run_until(u64::MAX);
+    assert!(settled(&ledger), "the fill is done");
+    assert_eq!(
+        said(&ledger),
+        vec![
+            refused_stall(kept),
+            building(1, kept, through),
+            complete(head)
+        ]
+    );
+
+    // From then on the batches extend the extent themselves.
+    records.whole_run(instance, "neutral.next");
+    let latest = head_of(&ledger);
+    assert_eq!(
+        extent(&database),
+        Some((1, latest)),
+        "the batches extend it"
+    );
+    assert!(said(&ledger).is_empty());
+    ledger.close().expect("close the writer");
+    assert_eq!(rows(&database), derived(&verified_records(&database)));
+}
+
+#[test]
+fn s2a_l_a_close_whose_writer_is_held_in_a_commit_waits_one_bound_and_leaves_the_fill_behind() {
+    // One hour on the writer's clock, which moves a quarter of it at each look once the close
+    // starts.
+    const CLOSE_BOUND: Duration = Duration::from_secs(3_600);
+    const CLOSE_STEP_MS: u64 = 900_000;
+    let dir = tempfile::tempdir().expect("state root");
+    let database = without_run_index(dir.path());
+    let fill = SteppingScrubClock::new();
+    let (step, clock) = steppable_clock();
+    // The probe never looks while the test runs: a held commit is no stalled attempt here.
+    let policy =
+        LedgerWritePolicy::new(1, vec![0], 86_400_000, 3_600_000, 1_073_741_824).expect("policy");
+    let (ledger, _) = start_with(&database, &fill, policy, |plan| {
+        plan.with_close_timeout(CLOSE_BOUND).with_clock(clock)
+    });
+    let head = head_of(&ledger);
+    assert_eq!(extent(&database), Some((head + 1, head)));
+
+    // The writer is held inside a commit, holding the shared connection.
+    let stall = WriterStallGate::arm(dir.path()).expect("writer stall gate");
+    let capture = ledger.capture_handle(Arc::new(
+        Sha256SecretFingerprinter::new(b"gate-468-s2a-fixture").expect("salt"),
+    ));
+    capture.capture(ordinary_capture());
+    assert!(
+        stall.wait_held_commit(GATE_WAIT),
+        "the writer is inside a commit"
+    );
+
+    // The fill reads its first page and waits for the shared connection to write it.
+    let takes = fill.shared_connection_takes();
+    fill.run_until(0);
+    assert!(
+        fill.wait_shared_connection(takes + 1, GATE_WAIT),
+        "the fill waits for the writer's shared connection"
+    );
+
+    // The close: the writer's part spends the bound on its clock, and nothing of it is left to
+    // wait for the fill.
+    step.store(CLOSE_STEP_MS, Ordering::SeqCst);
+    let (closed_sender, closed) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = closed_sender.send(ledger.close());
+    });
+    let closed = closed
+        .recv_timeout(GATE_WAIT)
+        .expect("the close ends at one bound while the writer and the fill still wait");
+    let error = closed.expect_err("the close ends at its bound");
+    assert_eq!(error.code(), "ledger_close_timeout", "{error:?}");
+    assert!(
+        !fill.has_ended(),
+        "the fill is left behind, waiting for the shared connection"
+    );
+
+    // The commit ends: the fill has the connection, sees the stop and writes nothing.
+    stall.release();
+    assert!(
+        fill.wait_idle(GATE_WAIT) && fill.has_ended(),
+        "the fill's thread ended"
+    );
+    assert_eq!(
+        extent(&database).map(|(from, _)| from),
+        Some(head + 1),
+        "the page it held is not written"
+    );
+    assert!(rows(&database).is_empty(), "no row of that page");
+}
+
+#[test]
+fn s2a_m_a_stall_is_handed_out_only_once_its_batch_committed() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger);
+    let instance = records.instance();
+    records.whole_run(instance, PACKAGE);
+    let kept = head_of(&ledger);
+    ledger.close().expect("close the writer");
+
+    // Two attempts a write; the fill is not let run until the end.
+    let fill = SteppingScrubClock::new();
+    let policy =
+        LedgerWritePolicy::new(2, vec![0, 0], 120_000, 1_000, 1_073_741_824).expect("write policy");
+    let (ledger, _) = start_with(&database, &fill, policy, std::convert::identity);
+    doctor(&database, REFUSE_INSERTS);
+    let stall = WriterStallGate::arm(dir.path()).expect("writer stall gate");
+    let faults = LedgerWriteFaultGate::arm(dir.path()).expect("write fault gate");
+    let appended = thread::scope(|scope| {
+        let appending =
+            scope.spawn(|| Records::new(&ledger).whole_run(instance, "neutral.retried"));
+        // The first attempt of the run's first batch failed its index and is held before its
+        // commit: nothing is handed out yet.
+        assert!(
+            stall.wait_held_commit(GATE_WAIT),
+            "the batch is inside its transaction"
+        );
+        assert!(
+            said(&ledger).is_empty(),
+            "no stalled line before the batch commits"
+        );
+        // That attempt fails before its commit; its retry writes no rows, as an older build's.
+        let skip = LedgerRunFactsSkipGate::arm(dir.path()).expect("the skip gate");
+        faults.fail_writes(1);
+        stall.release();
+        let appended = appending.join().expect("the appending thread");
+        drop(skip);
+        appended
+    });
+    assert_eq!(faults.met(), 1, "the first attempt failed");
+    assert!(
+        said(&ledger).is_empty(),
+        "the attempt whose commit failed hands out no stalled line"
+    );
+    let head = head_of(&ledger);
+    assert_eq!(
+        appended.last().map(PersistedEvent::sequence),
+        Some(head),
+        "every batch committed"
+    );
+    assert_eq!(
+        extent(&database),
+        Some((1, kept)),
+        "the retry wrote no rows"
+    );
+
+    // The fill fills the gap the retry left; no stalled line at all.
+    doctor(&database, "DROP TRIGGER gate_468_s2a_refuse");
+    fill.run_until(u64::MAX);
+    assert!(settled(&ledger), "the fill is done");
+    assert_eq!(said(&ledger), vec![building(1, kept, head), complete(head)]);
+    ledger.close().expect("close the writer");
+    assert_eq!(rows(&database), derived(&verified_records(&database)));
+    assert_eq!(extent(&database), Some((1, head)));
+}
+
+#[test]
+fn s2a_n_a_read_that_fails_in_a_records_authentication_is_tried_again_and_stops_no_direction() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger);
+    let instance = records.instance();
+    records.whole_run(instance, PACKAGE);
+    let kept = head_of(&ledger);
+    ledger.close().expect("close the writer");
+    let gate = LedgerRunFactsSkipGate::arm(dir.path()).expect("the skip gate");
+    let (older, _) = reopen(&database);
+    let older_records = Records::new(&older);
+    for index in 0..RUNS / 4 {
+        older_records.whole_run(instance, &format!("neutral.older-{index}"));
+    }
+    older.close().expect("close the older writer");
+    drop(gate);
+
+    // The first record the fill authenticates meets a failed read of the database.
+    let fault = LedgerRunFactsReadFaultGate::arm(dir.path(), 1).expect("the read fault");
+    let fill = SteppingScrubClock::new();
+    let (ledger, _) = start(&database, &fill);
+    let head = head_of(&ledger);
+    fill.run_until(0);
+    assert!(fill.wait_idle(GATE_WAIT), "the fill waits to try again");
+    drop(fault);
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    let failed = finding(&reports[0]);
+    assert_eq!(
+        (failed.code(), failed.operation(), failed.is_fatal()),
+        ("ledger_index_mismatch", "ledger_run_facts_fill", false)
+    );
+    let detail = failed.detail().unwrap_or_default();
+    assert!(
+        detail.contains("cause=ledger_sqlite_failed cause_operation=read_sqlite_row")
+            && !detail.contains(" sequence="),
+        "a failed read, no record named: {detail}"
+    );
+    assert_eq!(fill.waits(), vec![0, PAGE_MS], "tried again one page later");
+    assert_eq!(extent(&database), Some((1, kept)));
+
+    // Tried again, the read goes through: the direction was not stopped, and the gap is filled.
+    fill.run_until(u64::MAX);
+    assert!(settled(&ledger), "the fill is done");
+    assert_eq!(said(&ledger), vec![building(1, kept, head), complete(head)]);
+    ledger.close().expect("close the writer");
+    assert_eq!(rows(&database), derived(&verified_records(&database)));
+    assert_eq!(extent(&database), Some((1, head)));
+}
+
+#[test]
+fn s2a_o_a_finding_is_said_once_per_cause_in_each_direction_and_again_after_a_page_written() {
+    let dir = tempfile::tempdir().expect("state root");
+    let database = without_run_index(dir.path());
+    let fill = SteppingScrubClock::new();
+    let (ledger, _) = start(&database, &fill);
+    let opened = head_of(&ledger);
+
+    // Down from the head: the first page's write fails.
+    doctor(&database, REFUSE_INSERTS);
+    fill.run_until(0);
+    assert!(fill.wait_idle(GATE_WAIT), "the fill waits to try again");
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert_eq!(reports[0], building(opened + 1, opened, opened));
+    assert!(refused_write(&reports[1]), "{reports:?}");
+
+    // The fault goes: tried again, the page is written down from the head.
+    doctor(&database, "DROP TRIGGER gate_468_s2a_refuse");
+    fill.run_until(PAGE_MS);
+    assert!(fill.wait_idle(GATE_WAIT), "parked before its next page");
+    assert!(said(&ledger).is_empty());
+    let (from, through) = extent(&database).expect("the extent");
+    assert!(from <= opened && through == opened, "a page written down");
+
+    // The same fault again, in the same direction: said again.
+    doctor(&database, REFUSE_INSERTS);
+    fill.run_until(2 * PAGE_MS);
+    assert!(fill.wait_idle(GATE_WAIT), "the fill waits to try again");
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(refused_write(&reports[0]), "{reports:?}");
+
+    // A batch stops the extent at the head, and the fill's page up to the head fails the same
+    // way: the other direction's failure is said on its own.
+    let records = Records::new(&ledger);
+    let instance = records.instance();
+    records.whole_run(instance, "neutral.up");
+    let head = head_of(&ledger);
+    assert_eq!(said(&ledger), vec![refused_stall(opened)]);
+    fill.run_until(3 * PAGE_MS);
+    assert!(fill.wait_idle(GATE_WAIT), "the fill waits to try again");
+    let reports = said(&ledger);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(refused_write(&reports[0]), "{reports:?}");
+    assert_eq!(extent(&database), Some((from, opened)), "nothing written");
+
+    // The fault goes: the fill fills both ways.
+    doctor(&database, "DROP TRIGGER gate_468_s2a_refuse");
+    fill.run_until(u64::MAX);
+    assert!(settled(&ledger), "the fill is done");
+    assert_eq!(said(&ledger), vec![complete(head)]);
+    ledger.close().expect("close the writer");
+    assert_eq!(rows(&database), derived(&verified_records(&database)));
+    assert_eq!(extent(&database), Some((1, head)));
 }

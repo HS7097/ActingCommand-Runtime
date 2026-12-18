@@ -1169,19 +1169,31 @@ before the batch.
   wait for the scrub. It prints
   `actingd ledger run_facts=building from_sequence=<…> through_sequence=<…> head_sequence=<…>`
   when it starts work and `actingd ledger run_facts=complete head_sequence=<…>` once the extent is
-  `1..=head`; a start whose index is complete prints neither. The close stops it within one page.
+  `1..=head`; a start whose index is complete prints neither. The close raises its stop first and
+  it stops within one page; the close joins it after the writer, within what is left of
+  `ledger_observer.close_timeout_ms`, so the two wait one bound in all. A fill still waiting for
+  the writer's shared connection then (a writer whose commit does not end) is left behind: once it
+  has the connection it sees the stop and writes nothing.
 - **A batch that could not write its rows** where the extent ended right before it commits as
-  always; the writer hands the first failure since the extent stopped to actingd, one line a stop:
-  `actingd ledger run_facts=stalled cause=<code> cause_operation=<operation> through_sequence=<…>`,
-  and the fill fills the gap at once.
+  always. The failure waits for the batch's commit: once the batch committed, the writer hands the
+  first failure since the extent stopped to actingd, one line a stop:
+  `actingd ledger run_facts=stalled cause=<code> cause_operation=<operation> through_sequence=<…>`;
+  the failure of an attempt whose commit failed is dropped (a retry is an attempt of its own).
+  Either way the fill is woken and fills the gap at once. Only a page's write, under the shared
+  connection, finds the extent at the head again, from when the next stop is a new line.
 - **What the fill cannot do** (a read, a record's authentication or row, a page's write) is a
   non-fatal finding, `ledger_index_mismatch` of `ledger_run_facts_fill` with `cause=<code>
-  cause_operation=<operation>` (and the record's `sequence=`) in its detail, said once per cause in
-  the line of a frame index finding (§11.7); nothing is latched and no run fails. A failed read or
-  write is tried again after one page's pace, then twice the wait before, up to
-  `ledger_observer.scrub_pass_interval_ms`. A record that fails stops the fill right before it, in
-  that direction, until the next open (the damage is the scrub's to report); so does an untrusted
-  extent.
+  cause_operation=<operation>` (and the record's `sequence=`) in its detail, in the line of a frame
+  index finding (§11.7); so is a fill whose thread does not start (`writer_spawn_failed` of
+  `ledger_run_facts_fill`) or ends in a panic (`writer_panicked` of `ledger_run_facts_fill`, and
+  the index waits for the next open). Each cause (code and operation) is said once in each
+  direction, up to the head and down to 1, and again once that direction has written a page since;
+  nothing is latched and no run fails. A failed read (`ledger_sqlite_failed`, also the read of a
+  record's predecessor hash in its authentication) or write is tried again after one page's pace,
+  then twice the wait before, up to `ledger_observer.scrub_pass_interval_ms`. A record that does
+  not decode, verify, match its projection or give its row stops the fill right before it, in that
+  direction, until the next open (the damage is the scrub's to report); so does an untrusted
+  extent, in both.
 
 Which records give a row and what its key is go with the table's name: a change to them takes a
 new table name, never an in-place change, since an older build of the same revision range, rolled

@@ -2319,9 +2319,9 @@ impl GlobalLedger {
     /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): what the run index's background
     /// fill and the writer handed out since the previous call, oldest first: the lines
     /// `run_facts=building`, `run_facts=complete` and `run_facts=stalled` (one a stop of the
-    /// extent), and the fill's non-fatal findings, each cause once. actingd prints each; nothing
-    /// is latched. Empty for a ledger without the fill (no scrub). Does not enqueue a writer
-    /// command.
+    /// extent, once its batch committed), and the fill's non-fatal findings, each cause once in
+    /// each direction. actingd prints each; nothing is latched. Empty for a ledger without the
+    /// fill (no scrub). Does not enqueue a writer command.
     pub fn take_run_facts_reports(&self) -> Vec<LedgerRunFactsReport> {
         self.run_facts
             .as_ref()
@@ -3467,11 +3467,14 @@ impl GlobalLedger {
         if let Some(mut pool) = self.reader_pool.take() {
             pool.close();
         }
-        // Workflow #468 S2a: the run index's fill stops within one page and writes no more; the
-        // close waits for it at most its own bound.
-        if let Some(run_facts) = self.run_facts.take() {
-            run_facts.finish(self.close_timeout);
-        }
+        // Workflow #468 S2a: the run index's fill is told to stop here; it stops within one page
+        // and writes no more. It is joined after the writer, within what is left of the close
+        // bound from here, so that the close waits one bound in all.
+        let run_facts = self.run_facts.take().map(|run_facts| {
+            run_facts.stop();
+            let started_ms = self.close_timeout.map(|_| (self.clock)());
+            (run_facts, started_ms)
+        });
         // LN-9 (#422): the scrub stops first, within one chunk, so it never holds the close.
         let scrub = self
             .scrub
@@ -3482,6 +3485,12 @@ impl GlobalLedger {
         self.queue.begin_close();
         let probe = self.probe.take().map_or(Ok(()), WriteProbe::finish);
         let writer = self.shutdown_writer();
+        // Workflow #468 S2a: a fill still waiting for the writer's shared connection once the
+        // bound is spent (a writer whose commit did not end) is left behind; once it has the
+        // connection it sees the stop and writes nothing.
+        if let Some((run_facts, started_ms)) = run_facts {
+            run_facts.join(self.close_left(started_ms));
+        }
         // Workflow #383 AO-2: the spill thread stops after the writer drained the queue; then
         // the queue lets go of the writer's queue and wakes any waiter of the barrier.
         let spill = self
@@ -3583,6 +3592,14 @@ impl GlobalLedger {
             )
         })?;
         deferred_result.and(response_result).and(join_result)
+    }
+
+    /// Workflow #468 S2a: what is left of the close bound on the writer's clock since
+    /// `started_ms`; none without a bound (the close waits as long as it takes).
+    fn close_left(&self, started_ms: Option<u64>) -> Option<Duration> {
+        let bound = self.close_timeout?;
+        let spent = started_ms.map_or(0, |started_ms| (self.clock)().saturating_sub(started_ms));
+        Some(bound.saturating_sub(Duration::from_millis(spent)))
     }
 
     /// #411 A51 (R4): polls `ready` every `CLOSE_POLL` until it answers, without a bound when

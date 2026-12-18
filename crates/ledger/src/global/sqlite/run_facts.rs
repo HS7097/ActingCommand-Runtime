@@ -28,8 +28,9 @@
 //!   its own, only when the extent ends right before the batch. Otherwise, or when a statement of
 //!   the index fails, the savepoint takes the batch's rows back, the extent stays and the batch
 //!   commits as always: the appender gets no error, no run fails and nothing is held. S2a: the
-//!   first failure since the extent stopped is one line for actingd (`run_facts=stalled`), and
-//!   every one wakes the background fill.
+//!   failure waits for the batch's commit. Once the batch committed, the first since the extent
+//!   stopped is one line for actingd (`run_facts=stalled`); the failure of a batch that did not
+//!   commit is dropped. Either way the background fill is woken.
 //! - **At the writer open** (S2a) no record is read. The tables a root lacks are created. An
 //!   extent that fits is kept as it is, also when it ends before the head: its rows are right, and
 //!   the gap is the fill's. One that is untrusted (past the head, malformed, or missing on a table
@@ -46,8 +47,11 @@
 //!   write transaction only: the head read there must equal the new `through_sequence`, and from
 //!   then on the batches extend the extent themselves. Its pace is the scrub's rate, in records
 //!   looked at, read after each page. What it cannot do is a non-fatal finding, said once per
-//!   cause; nothing it meets fails a run, the writer or the process. The close stops it within one
-//!   page.
+//!   cause in each direction, and again once that direction has written a page. A read that
+//!   fails, also the read of a record's predecessor in its authentication, is tried again; only a
+//!   record that does not decode, verify, match its projection or give its row stops its
+//!   direction. Nothing it meets fails a run, the writer or the process. The close stops it within
+//!   one page and joins it after the writer, within what is left of the close bound.
 //!
 //! Nothing reads the rows yet. No name starts with `ledger_view_`, and the table count stays at the
 //! four ledger tables, so an older build opens, writes and scrubs the database unchanged.
@@ -313,7 +317,8 @@ pub(super) fn insert_extent(
 ///
 /// Workflow #468 S2a: `fill`, the Runtime writer's background fill, learns of every batch that
 /// could not write its rows where the extent ended right before it (or could not tell, its extent
-/// unreadable); the first since the extent stopped is its `run_facts=stalled` line.
+/// unreadable). The failure is staged here, in the batch's transaction, and handed out by
+/// [`RunFactsShared::batch_ended`] once the batch's commit is known.
 pub(super) fn write_batch(
     database: &RuntimeDatabase,
     connection: &Connection,
@@ -554,11 +559,12 @@ impl LedgerRunFactsLine {
 pub enum LedgerRunFactsReport {
     /// A line of its own.
     Line(LedgerRunFactsLine),
-    /// A non-fatal finding of the fill, said once per cause: `ledger_index_mismatch` of
-    /// `ledger_run_facts_fill` with `cause=<code> cause_operation=<operation>` (and the record's
-    /// `sequence=` when a record stopped it) in its detail; `writer_spawn_failed` or
-    /// `writer_panicked` of `ledger_run_facts_fill` when its thread did not start or ended in a
-    /// panic. Nothing is latched.
+    /// A non-fatal finding of the fill, said once per cause in each direction (again once that
+    /// direction has written a page): `ledger_index_mismatch` of `ledger_run_facts_fill` with
+    /// `cause=<code> cause_operation=<operation>` (and the record's `sequence=` when a record
+    /// stopped it) in its detail; `writer_spawn_failed` or `writer_panicked` of
+    /// `ledger_run_facts_fill` when its thread did not start or ended in a panic. Nothing is
+    /// latched.
     Finding(GlobalLedgerError),
 }
 
@@ -582,6 +588,8 @@ pub(in crate::global) struct RunFactsShared {
 struct FillState {
     /// A batch could not write its rows since the fill last looked: the extent may have stopped.
     pending: bool,
+    /// The stall of the batch in its transaction, until its commit is known.
+    staged: Option<LedgerRunFactsLine>,
     /// The stall line of the extent's current stop is out.
     announced: bool,
     /// The lines and findings for actingd, oldest first.
@@ -621,20 +629,30 @@ impl RunFactsShared {
         })
     }
 
-    /// The writer: a batch could not write its rows (`cause`) where the extent ended at `through`
-    /// (`None`: the extent could not be read). The first since the extent stopped is a stall line;
-    /// every one wakes the fill.
+    /// The writer, in a batch's transaction: the batch could not write its rows (`cause`) where
+    /// the extent ended at `through` (`None`: the extent could not be read). Staged until the
+    /// batch's commit is known ([`Self::batch_ended`]).
     fn stalled(&self, cause: &GlobalLedgerError, through: Option<u64>) {
+        lock(&self.state).staged = Some(LedgerRunFactsLine::Stalled {
+            cause: (cause.code(), cause.operation()),
+            through,
+        });
+    }
+
+    /// The writer, once a batch's commit is known, still holding the shared connection: a stall
+    /// the batch staged is handed out when the batch `committed`, the first since the extent
+    /// stopped as a stall line, and dropped when it did not (its retry is a batch of its own).
+    /// Either way the fill is woken: a commit that reported a failure may still have taken
+    /// effect, and the fill's next snapshot shows how it ended.
+    pub(super) fn batch_ended(&self, committed: bool) {
         let mut state = lock(&self.state);
+        let Some(line) = state.staged.take() else {
+            return;
+        };
         state.pending = true;
-        if !state.announced {
+        if committed && !state.announced {
             state.announced = true;
-            state
-                .reports
-                .push(LedgerRunFactsReport::Line(LedgerRunFactsLine::Stalled {
-                    cause: (cause.code(), cause.operation()),
-                    through,
-                }));
+            state.reports.push(LedgerRunFactsReport::Line(line));
         }
         self.changed.notify_all();
     }
@@ -648,10 +666,10 @@ impl RunFactsShared {
         std::mem::take(&mut lock(&self.state).pending)
     }
 
-    /// The extent ends at the head again: the next stop is a new stall line. Whether a stall line
-    /// was out.
-    fn caught_up(&self) -> bool {
-        std::mem::take(&mut lock(&self.state).announced)
+    /// The extent ends at the head again, as a page's write found under the writer's shared
+    /// connection, where no batch commits: the next stop is a new stall line.
+    fn caught_up(&self) {
+        lock(&self.state).announced = false;
     }
 
     /// Waits until a batch could not write its rows or the ledger closes; whether to go on.
@@ -737,13 +755,10 @@ impl RunFactsThread {
             .store(rows_per_second, Ordering::Relaxed);
     }
 
-    /// Raises the stop, ends the fill's waits, interrupts its read in progress and joins the
-    /// thread: the fill stops within one page and writes nothing after it. A panic of the fill was
-    /// its finding already, so the close goes on. With `bound` (the ledger's close bound) the close
-    /// waits at most that long: a fill still waiting for the writer's shared connection (a writer
-    /// whose commit does not end) is left behind, and once it has the connection it stops without
-    /// writing.
-    pub(in crate::global) fn finish(self, bound: Option<Duration>) {
+    /// The close's first half: raises the stop, ends the fill's waits and interrupts its read in
+    /// progress. The fill stops within one page and writes nothing after it; the close joins it
+    /// after the writer ([`Self::join`]).
+    pub(in crate::global) fn stop(&self) {
         let shared = &self.shared;
         shared.stop.raise();
         shared.clock.wake();
@@ -751,12 +766,21 @@ impl RunFactsThread {
         if let Some(interrupt) = lock(&shared.interrupt).as_ref() {
             interrupt.interrupt();
         }
+    }
+
+    /// The close's second half, after [`Self::stop`] and the writer: joins the thread. A panic of
+    /// the fill was its finding already, so the close goes on. With `bound` (what is left of the
+    /// ledger's close bound) it waits at most that long: a fill still waiting for the writer's
+    /// shared connection (a writer whose commit does not end) is left behind, and once it has the
+    /// connection it sees the stop and writes nothing.
+    pub(in crate::global) fn join(self, bound: Option<Duration>) {
         let Some(thread) = self.thread else {
             return;
         };
         if let Some(bound) = bound {
-            let state = lock(&shared.state);
-            let (state, _) = shared
+            let state = lock(&self.shared.state);
+            let (state, _) = self
+                .shared
                 .changed
                 .wait_timeout_while(state, bound, |state| !state.ended)
                 .unwrap_or_else(PoisonError::into_inner);
@@ -814,12 +838,13 @@ fn run(shared: &RunFactsShared, database: &RuntimeDatabase, page_rows: usize) {
         connection: None,
         blocked: Blocked::default(),
         working: false,
+        direction: None,
         reported: BTreeSet::new(),
     }
     .run();
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Direction {
     /// The gap above the extent, from its end up to the head.
     Up,
@@ -851,13 +876,8 @@ enum Plan {
     /// The extent cannot be trusted (missing, malformed or past the head): nothing is filled until
     /// the next open.
     Untrusted(GlobalLedgerError),
-    /// Nothing to fill: `complete` when the extent is `1..=head`, `caught_up` when it ends at the
-    /// head.
-    Idle {
-        complete: bool,
-        caught_up: bool,
-        head: u64,
-    },
+    /// Nothing to fill: `complete` when the extent is `1..=head`.
+    Idle { complete: bool, head: u64 },
     /// A page to write, with the extent and the head of the snapshot.
     Page {
         page: Page,
@@ -883,8 +903,12 @@ struct Fill<'a> {
     blocked: Blocked,
     /// A building line is out and no complete line since.
     working: bool,
-    /// The causes already said (code, operation).
-    reported: BTreeSet<(&'static str, &'static str)>,
+    /// The direction of the page in progress, once its snapshot chose one.
+    direction: Option<Direction>,
+    /// The causes already said: code, operation and direction (`None`: before a snapshot chose
+    /// one, or both). A page written in a direction clears that direction's causes and those of
+    /// none.
+    reported: BTreeSet<(&'static str, &'static str, Option<Direction>)>,
 }
 
 impl Fill<'_> {
@@ -948,10 +972,11 @@ impl Fill<'_> {
     /// direction, with its finding.
     fn step(&mut self) -> GlobalLedgerResult<Option<u64>> {
         let operation = LedgerLocation::LedgerRunFactsFill.location();
+        self.direction = None;
         // A batch could not write its rows: the writer holds the shared connection through its
         // commit, so once the fill has had it, the snapshot below shows that batch.
         if self.shared.take_pending() {
-            drop(self.database.connection(operation)?);
+            drop(shared_connection(self.shared, self.database)?);
         }
         let mut connection = match self.connection.take() {
             Some(connection) => connection,
@@ -964,6 +989,7 @@ impl Fill<'_> {
             &mut connection,
             self.blocked,
             self.page_rows,
+            &mut self.direction,
         );
         *lock(&self.shared.interrupt) = None;
         let planned = planned?;
@@ -978,13 +1004,10 @@ impl Fill<'_> {
                 self.found(&error, None);
                 Ok(None)
             }
-            Plan::Idle {
-                complete,
-                caught_up,
-                head,
-            } => {
-                let announced = caught_up && self.shared.caught_up();
-                if complete && (announced || self.working) {
+            Plan::Idle { complete, head } => {
+                // A stall line out is not cleared here, by a snapshot a batch may have failed
+                // after; only a page's write clears it (`write_page`).
+                if complete && self.working {
                     self.shared
                         .report(LedgerRunFactsReport::Line(LedgerRunFactsLine::Complete {
                             head,
@@ -1011,12 +1034,14 @@ impl Fill<'_> {
                     return Ok(Some(0));
                 }
                 if page.new != page.old || !page.rows.is_empty() {
-                    let Some(settled) = write_page(self.database, &self.shared.stop, &page)? else {
+                    let Some(settled) = write_page(self.shared, self.database, &page)? else {
                         return Ok(Some(0));
                     };
-                    if settled.through == settled.head {
-                        self.shared.caught_up();
-                    }
+                    // A page written in this direction: its failures are over and the next one
+                    // is said again, as are those met before a snapshot chose a direction.
+                    let written = page.direction;
+                    self.reported
+                        .retain(|(_, _, said)| said.is_some_and(|said| said != written));
                     if settled.from == 1 && settled.through == settled.head {
                         self.working = false;
                         self.shared.report(LedgerRunFactsReport::Line(
@@ -1039,9 +1064,13 @@ impl Fill<'_> {
         }
     }
 
-    /// A failure of the fill, said once per cause (its code and operation).
+    /// A failure of the fill, said once per cause (its code and operation) in the direction of
+    /// the page in progress.
     fn found(&mut self, cause: &GlobalLedgerError, sequence: Option<u64>) {
-        if self.reported.insert((cause.code(), cause.operation())) {
+        if self
+            .reported
+            .insert((cause.code(), cause.operation(), self.direction))
+        {
             self.shared
                 .report(LedgerRunFactsReport::Finding(fill_finding(cause, sequence)));
         }
@@ -1072,18 +1101,20 @@ fn fill_finding(cause: &GlobalLedgerError, sequence: Option<u64>) -> GlobalLedge
 }
 
 /// One snapshot of the fill's own connection, in one read transaction: the head, the extent, and
-/// the next page with its records read, authenticated and derived.
+/// the next page with its records read, authenticated and derived. `chosen` gets the page's
+/// direction as soon as the snapshot chose it, so that a failure after it is that direction's.
 fn plan(
     shared: &RunFactsShared,
     database: &RuntimeDatabase,
     connection: &mut Connection,
     blocked: Blocked,
     page_rows: usize,
+    chosen: &mut Option<Direction>,
 ) -> GlobalLedgerResult<Plan> {
     let read = connection
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteSnapshot.location()))?;
-    let planned = plan_in(shared, database, &read, blocked, page_rows)?;
+    let planned = plan_in(shared, database, &read, blocked, page_rows, chosen)?;
     read.commit()
         .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location()))?;
     Ok(planned)
@@ -1096,6 +1127,7 @@ fn plan_in(
     read: &Connection,
     blocked: Blocked,
     page_rows: usize,
+    chosen: &mut Option<Direction>,
 ) -> GlobalLedgerResult<Plan> {
     let head = read_head(read)?;
     let (from, through) = match read_extent(read) {
@@ -1113,10 +1145,10 @@ fn plan_in(
     } else {
         return Ok(Plan::Idle {
             complete: from == 1 && through == head,
-            caught_up: through == head,
             head,
         });
     };
+    *chosen = Some(direction);
     let (sequences, bound) = select_page(read, direction, range, page_rows)?;
     let (rows, stopped) = derive(database, read, &sequences, direction)?;
     shared.clock.chunk_read();
@@ -1231,7 +1263,8 @@ type Derived = (Vec<(u64, RunFactRow)>, Option<(u64, GlobalLedgerError)>);
 /// The rows of the records `sequences` (ascending), each read and authenticated on its own with
 /// its link and artifact rows, as a history page reads them, in the direction's order up to the
 /// first that fails (its authentication, its link or artifact rows, or its row). An error is a
-/// read that failed.
+/// read that failed, also a read of the database inside a record's authentication (its
+/// predecessor's hash): `ledger_sqlite_failed` says nothing about the record.
 fn derive(
     database: &RuntimeDatabase,
     connection: &Connection,
@@ -1288,6 +1321,8 @@ fn derive(
                     LedgerLocation::LedgerRunFactsFill.location(),
                 ));
             };
+            #[cfg(test)]
+            read_fault(database.root())?;
             let (event, expected_links, expected_artifacts) =
                 reader.authenticate(row, index + 1)?;
             let stored_links = links.remove(&sequence).unwrap_or_default();
@@ -1305,6 +1340,11 @@ fn derive(
         match derived {
             Ok(Some(fact)) => rows.push((sequence, fact)),
             Ok(None) => {}
+            // A read that failed is tried again; only a record that does not decode, verify,
+            // match its projection or give its row stops the fill right before it.
+            Err(error) if error.code() == LedgerCode::LedgerSqliteFailed.as_str() => {
+                return Err(error);
+            }
             Err(error) => return Ok((rows, Some((sequence, error)))),
         }
     }
@@ -1326,16 +1366,17 @@ fn by_sequence(rows: Vec<SqlRow>) -> BTreeMap<u64, Vec<SqlRow>> {
 /// A page's rows and its end of the extent moved from `old` to `new`, in one short transaction on
 /// the writer's shared connection, in which no record is read: no batch commits while it runs.
 /// The head and the extent it leaves are read in it, so whether the gap above the extent is closed
-/// is decided where no batch can commit after the head it read. `None`: the stop was raised while
-/// the fill waited for the connection, and nothing is written.
+/// is decided where no batch can commit after the head it read; so is the stall line out cleared
+/// there, before the connection is let go. `None`: the stop was raised while the fill waited for
+/// the connection, and nothing is written.
 fn write_page(
+    shared: &RunFactsShared,
     database: &RuntimeDatabase,
-    stop: &LedgerScrubStop,
     page: &Page,
 ) -> GlobalLedgerResult<Option<Settled>> {
     let operation = LedgerLocation::LedgerRunFactsFill.location();
-    let mut connection = database.connection(operation)?;
-    if stop.is_raised() {
+    let mut connection = shared_connection(shared, database)?;
+    if shared.stop.is_raised() {
         return Ok(None);
     }
     let transaction = connection
@@ -1379,6 +1420,12 @@ fn write_page(
             transaction
                 .commit()
                 .map_err(|error| sql_error(error, operation))?;
+            // Still holding the shared connection: no batch has committed since the head read
+            // above, so a batch that fails from here on finds no stall line out.
+            if settled.through == settled.head {
+                shared.caught_up();
+            }
+            drop(connection);
             Ok(Some(settled))
         }
         Err(error) => Err(error.with_close_result(
@@ -1387,6 +1434,17 @@ fn write_page(
                 .map_err(|error| sql_error(error, operation)),
         )),
     }
+}
+
+/// The writer's shared connection, which the fill waits for behind a batch in progress.
+fn shared_connection<'a>(
+    shared: &RunFactsShared,
+    database: &'a RuntimeDatabase,
+) -> GlobalLedgerResult<MutexGuard<'a, Connection>> {
+    shared.clock.shared_connection();
+    database
+        .connection(LedgerLocation::LedgerRunFactsFill.location())
+        .map_err(GlobalLedgerError::from)
 }
 
 /// The fill's clock: the process's.
@@ -1493,5 +1551,62 @@ impl Drop for LedgerRunFactsSkipGate {
         if let Some(position) = roots.iter().position(|root| *root == self.root) {
             roots.remove(position);
         }
+    }
+}
+
+/// Tests: the roots whose fill meets failed reads in its records' authentication, with how many
+/// are left.
+#[cfg(test)]
+type ReadFaults = Mutex<Vec<(std::path::PathBuf, usize)>>;
+
+#[cfg(test)]
+fn read_faults() -> &'static ReadFaults {
+    static FAULTS: std::sync::OnceLock<ReadFaults> = std::sync::OnceLock::new();
+    FAULTS.get_or_init(Default::default)
+}
+
+/// Tests: the authentication of a record the fill of `root` reads fails as a read of the
+/// database does on an I/O error, while a gate armed there has failures left.
+#[cfg(test)]
+fn read_fault(root: &Path) -> GlobalLedgerResult<()> {
+    let mut faults = lock(read_faults());
+    let Some(left) = faults
+        .iter_mut()
+        .find_map(|(armed, left)| (armed.as_path() == root && *left > 0).then_some(left))
+    else {
+        return Ok(());
+    };
+    *left -= 1;
+    Err(sql_error(
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+            None,
+        ),
+        LedgerLocation::ReadSqliteRow.location(),
+    ))
+}
+
+/// Tests: while armed for a state root, the next `failures` records the run index fill of a writer
+/// there authenticates meet a failed read of the database (`ledger_sqlite_failed` of
+/// `read_sqlite_row`), as the read of a record's predecessor hash would on an I/O error.
+#[cfg(test)]
+pub(crate) struct LedgerRunFactsReadFaultGate {
+    root: std::path::PathBuf,
+}
+
+#[cfg(test)]
+impl LedgerRunFactsReadFaultGate {
+    /// Arms the gate for `state_root`, an existing directory.
+    pub(crate) fn arm(state_root: &Path, failures: usize) -> std::io::Result<Self> {
+        let root = state_root.canonicalize()?;
+        lock(read_faults()).push((root.clone(), failures));
+        Ok(Self { root })
+    }
+}
+
+#[cfg(test)]
+impl Drop for LedgerRunFactsReadFaultGate {
+    fn drop(&mut self) {
+        lock(read_faults()).retain(|(armed, _)| *armed != self.root);
     }
 }
