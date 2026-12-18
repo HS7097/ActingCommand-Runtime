@@ -175,6 +175,11 @@
 //!   declares none for the server rests nothing and is warned once per start and instance. A
 //!   start that cannot read what the action left restores an `auto` instance closed after the
 //!   highest tier it can take.
+//! - **`return_home`** (Workflow #526 A1, `actingd-config` revision 57): `auto`'s rest alone, by
+//!   the same claim, run and records, from `idle.return_home_min_gap_ms` on however far the next
+//!   task is or with none. It closes and stops nothing, so an instance under it is no sleeper of
+//!   the policy (`idle_sleepers_for_policy`, as `none`), relief and the ladder rung never stop its
+//!   emulator, and a start that cannot read what the action left restores nothing closed for it.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -983,10 +988,11 @@ impl HostShared {
             if !startup_packages.contains_key(&instance_id) {
                 continue;
             }
+            // Workflow #526 A1: `return_home` closes and stops nothing, so it sleeps as `none`.
             let sleeps = match config.action {
                 IdleAction::StopEmulator => self.start_emulator_in_effect(instance_id)?,
                 IdleAction::CloseApp | IdleAction::Auto(_) => true,
-                IdleAction::None => false,
+                IdleAction::None | IdleAction::ReturnHome(_) => false,
             };
             if sleeps {
                 sleepers.insert(alias);
@@ -1131,6 +1137,9 @@ impl HostShared {
                             (IdleAction::CloseApp, startup_package)
                         }
                     }
+                    // Workflow #526 A1: a rest leaves nothing closed, so nothing is restored
+                    // closed after `return_home`, as after `none`.
+                    IdleAction::ReturnHome(_) => (config.action, false),
                     action => {
                         let wakeable = startup_package
                             && (action != IdleAction::StopEmulator
@@ -1618,8 +1627,12 @@ impl HostShared {
             }
             None => (!self.idle_step_stands(pending)?, None),
         };
-        // IDLE-2: the planner asks only for a tier, never for `auto` itself.
-        let no_tier = matches!(action, IdleAction::None | IdleAction::Auto(_));
+        // IDLE-2: the planner asks only for a tier, never for `auto` itself (Workflow #526 A1: nor
+        // for `return_home`, whose rest is a rest's claim).
+        let no_tier = matches!(
+            action,
+            IdleAction::None | IdleAction::Auto(_) | IdleAction::ReturnHome(_)
+        );
         if paused || queued || outdated || no_tier || self.fatal.is_shutdown_requested() {
             let kept = self.end_idle_action(|planner| planner.abandoned(alias));
             let released = self.release_host_key(&key);
@@ -2182,15 +2195,16 @@ impl HostShared {
     /// effect, `idle_settings`); fix round 1, the idle plan may stop its emulator
     /// (`IdleView::may_stop_emulator` of its configured action on the view's own members,
     /// `wakeable_view`: `stop_emulator`, or `auto` allowing that tier, with a startup package and
-    /// its `start_emulator` on in effect; never `none` or `close_app`); no fence lies on it; and
-    /// (the coordinator's fifth condition) the planner holds it in a phase relief's hand-off takes
-    /// as it is (`IdlePlanner::takes_relief_hand_off`: active or rested, or woken after
-    /// `stop_emulator`). The planner's lock is taken here as the rung's owed startup run takes it
-    /// under the same guard (`keep_startup_package`). While the ladder holds the key the planner's
-    /// phase of the instance can only go from failed or rested to active (an idle check that finds
-    /// it in use; relief, an idle action and a wake's claim need the key or a free instance); what
-    /// can change between the look before the Stop and the hand-off is the configuration (a
-    /// person's instruction) and a fence, which the hand-off's own look sees.
+    /// its `start_emulator` on in effect; never `none` or `close_app`, nor (Workflow #526 A1)
+    /// `return_home`); no fence lies on it; and (the coordinator's fifth condition) the planner
+    /// holds it in a phase relief's hand-off takes as it is (`IdlePlanner::takes_relief_hand_off`:
+    /// active or rested, or woken after `stop_emulator`). The planner's lock is taken here as the
+    /// rung's owed startup run takes it under the same guard (`keep_startup_package`). While the
+    /// ladder holds the key the planner's phase of the instance can only go from failed or rested
+    /// to active (an idle check that finds it in use; relief, an idle action and a wake's claim
+    /// need the key or a free instance); what can change between the look before the Stop and the
+    /// hand-off is the configuration (a person's instruction) and a fence, which the hand-off's
+    /// own look sees.
     fn rung_wake_config(
         &self,
         instance_id: InstanceId,
@@ -2619,6 +2633,22 @@ impl HostShared {
     }
 }
 
+/// Workflow #526 A1, tests: what the idle side hands a policy cycle as it starts, each by alias, as
+/// the cycle reads it.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IdlePolicyInputsForTest {
+    /// The instances the idle action closed (`HostShared::idle_closed_for_policy`).
+    pub(crate) closed: BTreeSet<String>,
+    /// The instances whose emulator it stops or holds stopped.
+    pub(crate) held_stopped: BTreeSet<String>,
+    /// The instances whose application it closes or holds closed.
+    pub(crate) held_closed: BTreeSet<String>,
+    /// The instances whose idle action in effect can stop their emulator or close their
+    /// application (`HostShared::idle_sleepers_for_policy`).
+    pub(crate) sleepers: BTreeSet<String>,
+}
+
 #[cfg(test)]
 impl RuntimeHost {
     /// IDLE-1, tests: one idle check now, as at a policy cycle, with `plans` standing for the
@@ -2684,6 +2714,18 @@ impl RuntimeHost {
         let shared = self.shared_ref(IdleLocation::Check)?;
         let policy = lock(shared.policy()?, IdleLocation::Check)?;
         Ok(policy.idle_latest_admission(alias))
+    }
+
+    /// Workflow #526 A1, tests: what the idle side hands a policy cycle as the cycle starts, read
+    /// as the cycle reads it ([`IdlePolicyInputsForTest`]).
+    pub(crate) fn idle_policy_inputs_for_test(&self) -> RuntimeHostResult<IdlePolicyInputsForTest> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        Ok(IdlePolicyInputsForTest {
+            closed: shared.idle_closed_for_policy()?.into_keys().collect(),
+            held_stopped: shared.idle_emulators_held_stopped()?,
+            held_closed: shared.idle_applications_held_closed()?,
+            sleepers: shared.idle_sleepers_for_policy()?,
+        })
     }
 
     /// #484 IDLE-W2 fix round 1, tests: runs `hook` once, on the instance's worker, when the next

@@ -76,6 +76,12 @@ pub static UI_TIERS: &[(KeyName, UiTier)] = &[
         UiTier::Daily,
     ),
     (KeyName::PerInstance(idle::ACTION), UiTier::Daily),
+    // Workflow #526 A1: how long an instance has no task before it rests at home (`auto`'s rest,
+    // `return_home`'s only step), each instance's own.
+    (
+        KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS),
+        UiTier::Daily,
+    ),
     // FGBG-1: the desktop the emulator host program's next start belongs on, which the console
     // shows beside the status's `emulator_host`.
     (KeyName::Exact(emulator_host::NEXT_START), UiTier::Daily),

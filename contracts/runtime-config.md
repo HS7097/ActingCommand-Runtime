@@ -1460,11 +1460,11 @@ member; a file that names neither keeps its revision.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
-| `idle.action` | one of `none` (nothing ever happens), `close_app` (the game's application is stopped inside the emulator), `stop_emulator` (the instance's sessions are closed and its emulator is stopped), and since 0.12.54 `auto` (IDLE-2: one tier by the gap to the next task, below) | `close_app` | yes |
+| `idle.action` | one of `none` (nothing ever happens), `close_app` (the game's application is stopped inside the emulator), `stop_emulator` (the instance's sessions are closed and its emulator is stopped), since 0.12.54 `auto` (IDLE-2: one tier by the gap to the next task, below), and since `actingd-config` 57 `return_home` (Workflow #526 A1: `auto`'s rest alone, below) | `close_app` | yes |
 | `idle.min_gap_ms` | milliseconds `60000..=86400000`, the least time to the scheduler's next due task for the instance before the action runs | `1800000` | yes |
 | `idle.close_app_wake_lead_ms` | milliseconds `0..=3600000`, how long before the next due task an instance whose application was closed is brought back (the startup package); the default covers a game's cold start (80 to 141 s in production on 10-27; #405 IDLE-1P, it was `60000`) | `300000` | yes |
 | `idle.stop_emulator_wake_lead_ms` | milliseconds `0..=3600000`, how long before the next due task an instance whose emulator was stopped is brought back (the emulator's boot and the startup package) | `300000` | yes |
-| `idle.return_home_min_gap_ms` | IDLE-2, since 0.12.54: milliseconds `60000..=86400000`, under `auto` the least gap to the next task at which the instance rests at home; a starting value to be measured | `600000` | yes |
+| `idle.return_home_min_gap_ms` | IDLE-2, since 0.12.54: milliseconds `60000..=86400000`, under `auto` (and `return_home`) the least gap to the next task at which the instance rests at home; a starting value to be measured | `600000` | yes |
 | `idle.stop_emulator_min_gap_ms` | IDLE-2, since 0.12.54: milliseconds `60000..=86400000`, under `auto` the least gap to the next task at which the instance's emulator is stopped; a starting value to be measured | `7200000` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
@@ -1536,6 +1536,30 @@ instance whose application is closed is not raised to a stopped emulator by a la
 the Lab's `status`, the instance's key held by the Runtime's claim and the
 return-home package's run, as for a startup package's run; then the instance free with its
 application open, no closed row and no wake.
+
+`return_home` (Workflow #526 A1, `actingd-config` revision 57,
+[component-interfaces.md](component-interfaces.md)): `auto`'s rest alone. On the same conditions
+as `auto` (a free instance, its emulator running, a plan that counts its last run, nothing due),
+below `idle.return_home_min_gap_ms` nothing happens; from it, however far the next task is and
+also with no next task planned, the instance rests at home once per idle stretch, by exactly the
+path of `auto`'s rest above: the same declared return-home package, claim, deadline, records
+(`idle_action` `return_home`), failure handling and one `instance_idle_action_unsupported` per
+start and instance for a game that declares none. It never takes a higher tier: it never closes
+the application nor stops the emulator, owes no wake and has no row in `host.idle_state`. A rest
+needs no way back, so no startup package or `start_emulator` is asked of it and no
+`startup_package` warning is given. Its threshold is range-checked only: `auto`'s order of the
+three gaps is not asked. For the scheduler it is as `none`: an instance under it is no sleeper
+(its plans keep the wakes of gates without a time, "What wakes an idle instance" below). Memory
+relief and the ladder's emulator-restart hand-off never stop its emulator (as for `none`); when
+every emulator on is one relief may not stop, it says so once, `emulator_relief_unavailable`, as
+before. An instance idle after another action whose action becomes `return_home` is woken at once
+(the switch); a start that cannot read what the action left restores nothing closed for it. It
+takes effect where the idle check acts at all, on an instance whose emulator the Runtime reads
+running; an instance with no emulator reading (a handset) takes no idle step under it, as under
+`close_app` and `auto`, with one difference: on such an instance with no startup package
+configured, those two first give one `instance_idle_action_unsupported` (`member`
+`startup_package`), `return_home` none. A member of a device group of several is refused it as
+every value but `none` (`section_check`, [device-group.md](device-group.md)).
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
@@ -3155,6 +3179,7 @@ changes nothing ([lab-two-entries.md](lab-two-entries.md) §2.3 step 5).
 | `instance.<instance id>.scheduling.blackout` | daily | yes | the instance's own quiet times |
 | `instance.<instance id>.start_emulator` | daily | yes (Workflow #429 R-3, since 0.12.39; a discovery-bound instance only) | whether the Runtime starts and watches the instance's emulator automatically (the daemon start, the emulator watch's restart, IDLE-1's wake); `daily`, not `advanced`, which holds its eight |
 | `instance.<instance id>.idle.action` | daily | yes | what an idle instance does |
+| `instance.<instance id>.idle.return_home_min_gap_ms` | daily | yes (Workflow #526 A1) | how long an instance has no task before it rests at home (`auto`'s rest, `return_home`'s only step); the section's key stays `hidden` |
 | `emulator_host.next_start` | daily | yes (FGBG-1) | the desktop the emulator host program's next start belongs on, `foreground` or `background`; it moves nothing at once ("The `emulator_host` section") |
 | `mumu_root` | advanced | no | the MuMu root; the file changes it |
 | `frame_retention_evidence_max_age_days` | advanced | yes | the age of unconfirmed evidence frames |

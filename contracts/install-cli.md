@@ -624,8 +624,9 @@ judges against.
   `stop` answers done (`installation_changed: false`) with `s0`, `held` and `next` (the
   `install start` form: the Runtime is down, so `release-hold`, which needs a running Runtime,
   is no next step; the hold is released from the start's result), and the caveat
-  `idle_wakes_rederived` (`count` the held instances whose idle action is not `none`: their owed
-  idle wakes were not read and the Runtime derives them again). HOLD-WAIT retired the caveat
+  `idle_wakes_rederived` (`count` the held instances whose idle action is neither `none` nor,
+  Workflow #526 A1, `return_home`, which closes nothing: their owed idle wakes were not read and
+  the Runtime derives them again). HOLD-WAIT retired the caveat
   `runs_not_continued` with its source: no drain of the hold stops a run. A failed step keeps the hold's
   pauses and ends the operation refused; while the Runtime still runs its `next` names
   `release-hold`, and once the Runtime is down or may be going down (a close whose wait passed

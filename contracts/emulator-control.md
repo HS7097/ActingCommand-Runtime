@@ -1090,9 +1090,9 @@ first. Where it asks depends on whether the instance's idle wake can bring it ba
 the holding check before the Stop, on the ladder's key, by what relief asks of an instance it stops:
 the idle check plans for it (its idle keys are in effect); its idle plan may stop its emulator (its
 idle action `stop_emulator`, or `auto` allowing that tier, with a startup package and
-`start_emulator` on in effect; never `none` or `close_app`); no fence lies on it; and the idle
-planner holds it in a phase relief's hand-off takes as it is (active or rested, or woken after
-`stop_emulator`).
+`start_emulator` on in effect; never `none`, `close_app` or `return_home`); no fence lies on it;
+and the idle planner holds it in a phase relief's hand-off takes as it is (active or rested, or
+woken after `stop_emulator`).
 
 What this guarantees, for each case below: between a rung's pass and its Start's return no
 automatic start and no other rung passes the gate, and the spacing then counts from that Start's

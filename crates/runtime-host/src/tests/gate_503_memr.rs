@@ -54,9 +54,9 @@ use actingcommand_runtime_config::{
 };
 use serde_json::{Value, json};
 
-const A: &str = "memr.instance.a";
-const B: &str = "memr.instance.b";
-const GIB: u64 = 1 << 30;
+pub(super) const A: &str = "memr.instance.a";
+pub(super) const B: &str = "memr.instance.b";
+pub(super) const GIB: u64 = 1 << 30;
 /// The scripted commit limit.
 const LIMIT: u64 = 100 * GIB;
 /// `emulator_control.start_commit_reserve_bytes`'s default.
@@ -64,11 +64,11 @@ const RESERVE: u64 = 17_179_869_184;
 /// `emulator_control.relief_commit_bytes`'s default.
 const RELIEF: u64 = 6_442_450_944;
 /// `emulator_control.relief_confirm_ms`'s default.
-const CONFIRM_MS: u64 = 30_000;
+pub(super) const CONFIRM_MS: u64 = 30_000;
 /// How often the start gate reads the commit while it holds a claim (#503 MEM).
 const GATE_READ_MS: u64 = 5_000;
 /// The manual clock's Unix reading at the start.
-const NOW: u64 = 1_000_000;
+pub(super) const NOW: u64 = 1_000_000;
 const MINUTE_MS: u64 = 60_000;
 /// The idle actions of the instances here.
 const STOP: &str = "stop_emulator";
@@ -82,13 +82,13 @@ const RELIEF_CODES: [HostCode; 3] = [
 
 /// The commit seam: every read answers `available` of `LIMIT` (once a script, if any, is spent),
 /// and is counted in `reads`.
-struct Commit {
+pub(super) struct Commit {
     available: Arc<AtomicU64>,
     reads: Arc<AtomicUsize>,
     seam: CommitSampleForTest,
 }
 
-fn commit_at(bytes: u64) -> Commit {
+pub(super) fn commit_at(bytes: u64) -> Commit {
     commit_scripted(Vec::new(), bytes)
 }
 
@@ -169,7 +169,7 @@ fn relief_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeCon
 /// A started host of `instances` (alias, id, scripted device, idle action) on `clock`, with the
 /// commit seam of `commit`, internet access, a startup package for each and `section` in the
 /// `emulator_control` section.
-fn relief_host(
+pub(super) fn relief_host(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
     commit: &Commit,
@@ -230,7 +230,7 @@ fn relief_host(
 /// before that task (the default `idle.stop_emulator_wake_lead_ms`), is five minutes after `at`:
 /// no test here sets the clock that far, so the lease sweep's idle check never finds it due (#71,
 /// in the module's notes).
-const fn idle_plan(at: u64) -> IdlePlan {
+pub(super) const fn idle_plan(at: u64) -> IdlePlan {
     IdlePlan {
         evaluated_at_unix_ms: at,
         due_now: false,
@@ -250,14 +250,14 @@ const fn due_plan(at: u64) -> IdlePlan {
     }
 }
 
-fn plans(entries: &[(&str, IdlePlan)]) -> BTreeMap<String, IdlePlan> {
+pub(super) fn plans(entries: &[(&str, IdlePlan)]) -> BTreeMap<String, IdlePlan> {
     entries
         .iter()
         .map(|(alias, plan)| ((*alias).to_owned(), *plan))
         .collect()
 }
 
-fn relieve(host: &RuntimeHost, plans: &BTreeMap<String, IdlePlan>) {
+pub(super) fn relieve(host: &RuntimeHost, plans: &BTreeMap<String, IdlePlan>) {
     host.relieve_commit_for_test(plans)
         .expect("relief at a sample");
 }
@@ -283,14 +283,14 @@ fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
 }
 
 /// One `runtime.failed` record of relief.
-struct ReliefRecord {
+pub(super) struct ReliefRecord {
     instance: Option<InstanceId>,
     severity: EventSeverity,
     outcome: Outcome,
 }
 
 /// Relief's `runtime.failed` records of `code`, in ledger order.
-fn relief_records(host: &RuntimeHost, code: HostCode) -> Vec<ReliefRecord> {
+pub(super) fn relief_records(host: &RuntimeHost, code: HostCode) -> Vec<ReliefRecord> {
     host.query_persisted_events_for_test(EventQuery::default())
         .expect("ledger events")
         .iter()
@@ -308,7 +308,7 @@ fn relief_records(host: &RuntimeHost, code: HostCode) -> Vec<ReliefRecord> {
 }
 
 /// How many records of relief's three codes the ledger holds.
-fn relief_count(host: &RuntimeHost) -> usize {
+pub(super) fn relief_count(host: &RuntimeHost) -> usize {
     RELIEF_CODES
         .iter()
         .map(|code| relief_records(host, *code).len())

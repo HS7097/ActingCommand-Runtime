@@ -335,6 +335,11 @@ mod gate_store_fg2;
 #[cfg(test)]
 mod gate_515_named_tap;
 
+// Workflow #526 A1: the value `return_home` of `idle.action`, and a device group's member that is
+// refused it.
+#[cfg(test)]
+mod gate_526_a1;
+
 // SS-4 (register §1.231, test 5): the no-progress switch, on by default and per instance.
 #[cfg(test)]
 mod gate_ss4;
