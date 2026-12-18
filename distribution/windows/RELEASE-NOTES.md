@@ -9,6 +9,44 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.177
+
+预发布。接口没有变。两件：识别模型的请求改成先到先得；单独占一台手机的应用空闲时也能回主页歇着。
+
+### 装之前要知道的
+
+- **接口和 v0.12.176 完全一样**，可以直接装、直接退。
+- **手机上只有 `return_home` 会在空闲时动手。** `close_app`、`auto` 在手机上照旧什么都不做（缺省的 `close_app` 不会因为这一版去关手机上的应用）。一台设备几个应用（设备组）的成员照旧只收 `none`。
+
+### 改动
+
+- **识别模型的请求先到先得。** 每个识别模型只有一个引擎，一台主机上的各个应用共用它。以前等引擎的请求各自每毫秒试一次，谁碰上谁拿：连着发请求的一方（一次选择投影的十几次调用、资源读数的线程）放了又拿，只发一两次的页面轮询可能一直轮不到，等过目标自己的 `timeout_ms` 就以超时结束，整趟运行跟着以 `contained_task_vision_provider_failed` 结束。
+  - 现在同一个模型上的请求按到的先后拿引擎，OCR 和 NN 都一样；等的请求睡着等通知，不再空转。
+  - 时限照旧算在请求自己的 `timeout_ms` 里；到期还没轮到，照原来那句超时结束，并且自己离队，不挡后面的请求。
+  - 持有引擎的一方返回、出错、panic，引擎都交给下一个；引擎自己 panic 以后的退役、加载时 panic 以后锁中毒，两种结局和以前一样。
+  - 有请求在排队的模型不算空闲，不会被换出。
+  - 等锁多久、推理多久的统计含义不变。
+- **单独占一台手机的应用也能歇**（`idle.action` 是 `return_home` 时）。条件都从内存里读，不往手机上发任何东西：已绑定、没有链路或设备状态的挂起、自检通过、没有围栏；安卓手机还要最近一次屏幕读数是亮的、且没过 `device_state.fact_ttl_ms`（按约定常亮的手机和 iOS 手机不看这一项）。别名已经解析不到的实例算不可歇，不报错。
+  - 该歇的那一刻不满足条件：这一段空闲就算了，不补歇、不记录；下一趟活跑完再判。
+  - 歇的那一趟自己不唤醒、不解锁屏、不挂「睡着」或「锁着」：开头发现屏幕暗就以 `device_asleep` 结束，停在锁屏上就以 `device_locked` 结束，这一段算歇过。`device_state.screen_asleep`、`device_state.keyguard_insecure` 怎么设都一样。
+  - 别的应用在前面时，第一下输入被前台门拒掉（`application_not_foreground`），什么都不按。
+
+### 已知的，这一版没改
+
+- 主机忙到引擎真的排不过来时，排在后面的请求照样会等过时限；这种超时仍然被归成「识别提供者失败」，在选择投影、扫描、读字段这几处还会落成包和画面对不上那一类的码。把「模型被占着」和「提供者坏了」分开是后面的事。
+- Runtime 重启以后，安卓手机的第一段空闲多半不歇：那时还没有屏幕读数，等下一趟活跑完才判。
+- 歇的那一趟在开头读到过热、电量低或设备被占用时，和别的运行一样会挂起这台手机。
+- iOS 手机没有链路读数：拔了线的 iOS 手机在自检事实改过来以前仍算可歇，会歇一次、记一条失败。
+
+### 接口
+
+`actingd-config` [5, 57]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 18]、`runtime-client` [18, 31]、`package` [3, 51]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。和 v0.12.176 一样。
+
+### 新的结果码
+
+- 没有新的码，也没有新的位置名。
+- 已有的码多一种用法：手机上歇的那一趟可以以 `device_asleep`、`device_locked`、`application_not_foreground` 结束（记成宿主自己起的运行的失败）。
+
 ## v0.12.176
 
 预发布。一个接口变了：`actingd-config` 到 57。两件：空闲动作多一档「只回主页歇着、不关」（`return_home`），这一版在模拟器上的应用起作用；账本库多一张随写维护的运行索引，这一版还没有读者。
