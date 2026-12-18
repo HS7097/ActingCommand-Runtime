@@ -2060,6 +2060,12 @@ impl RuntimeHost {
                 full.as_str()
             );
         }
+        // Workflow #468 S1 (ledger-observer.md §11.9): the open reset the run index's extent, or
+        // its step failed. One line of its own: the start report's `index_note` holds one note,
+        // the frame index's, so this is no `note` link of `ledger_opened`.
+        if let Some(reset) = timing.run_facts {
+            println!("actingd ledger_open {}", reset.line());
+        }
         let ledger_opened = ledger_open_outcome(HostCode::LedgerOpened, &timing, timeout_ms);
         let ledger_open_slow =
             ledger_open_slow_outcome(&timing, timeout_ms, observer.open_warn_ratio_milli);

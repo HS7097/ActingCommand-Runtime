@@ -52,6 +52,8 @@ pub(super) mod synthetic;
 pub(super) mod scrub;
 // #422 LN-7c R (final-query.md §3): the frame index links of payload-only pointers.
 pub(super) mod frame_refs;
+// Workflow #468 S1 (ledger-observer.md §11.9): the run index, written with each batch.
+pub(super) mod run_facts;
 // #422 LN-7c Q (final-query.md §1): the frame cleaner's ledger query.
 pub(super) mod frame_query;
 // #422 RB-1: the reader pool's Lab relations, built once in the background and read forward.
@@ -617,6 +619,8 @@ pub(super) fn initialize_formal_empty(database: &RuntimeDatabase) -> GlobalLedge
         mark_formal_format(&transaction)?;
         // #422 LN-7c R: an empty root's frame index covers its no records.
         frame_refs::insert_extent(&transaction, 1, 0)?;
+        // Workflow #468 S1: and so does its run index.
+        run_facts::insert_extent(&transaction, 1, 0)?;
         insert_row(
             &transaction,
             "ledger_meta",
@@ -681,6 +685,10 @@ pub(super) fn open_formal(
         // warning goes to `ledger_opened`.
         timing.frame_refs =
             frame_refs::complete(&database, head, Some(deadline), config.history_page_rows);
+        // Workflow #468 S1 (ledger-observer.md §11.9): the run index's tables and extent, with no
+        // backfill (it would spend the deadline the steps below share); it never fails the open,
+        // and what it reset is actingd's own line, not a note of `ledger_opened`.
+        timing.run_facts = run_facts::complete(&database, head);
         let meta_has_marker = {
             let connection =
                 database.connection(LedgerLocation::InspectLedgerMarkerSchema.location())?;
@@ -941,9 +949,12 @@ pub(super) fn import_source(
             }
             // #422 LN-7c R: each record's frame index rows in the import's transaction.
             frame_refs::write_record(&transaction, event)?;
+            // Workflow #468 S1: and its run index row.
+            run_facts::write_record(&transaction, event)?;
             head_hash = Some(projected.hash);
         }
         frame_refs::insert_extent(&transaction, 1, record.cutover_sequence)?;
+        run_facts::insert_extent(&transaction, 1, record.cutover_sequence)?;
         insert_row(
             &transaction,
             "ledger_meta",
@@ -1091,6 +1102,9 @@ impl SqliteLedgerStore {
                 None,
                 config.history_page_rows,
             );
+            // Workflow #468 S1: the run index's tables and extent; likewise not kept.
+            let _run_facts_unreported =
+                run_facts::complete(&database, events.last().map_or(0, PersistedEvent::sequence));
             let meta_has_marker = {
                 let connection =
                     database.connection(LedgerLocation::InspectLedgerMarkerSchema.location())?;
@@ -1417,6 +1431,9 @@ impl SqliteStorage {
             write_index_rows(&transaction, batch)?;
             // #422 LN-7c R (final-query.md §3.1): the batch's frame index rows and extent.
             frame_refs::write_batch(&self.database, &transaction, batch.events)?;
+            // Workflow #468 S1 (ledger-observer.md §11.9): its run index rows and extent, under a
+            // savepoint of their own.
+            run_facts::write_batch(&self.database, &transaction, batch.events)?;
             if let (Some(work), Some(event)) = (work, batch.events.first()) {
                 work.apply(&self.database.borrow_transaction(&transaction), event)
                     .map_err(GlobalLedgerError::work_failure)?;
@@ -3514,6 +3531,7 @@ fn initialize(database: &RuntimeDatabase, first_use: bool) -> GlobalLedgerResult
                     })?;
                 views::deploy(&transaction)?;
                 frame_refs::insert_extent(&transaction, 1, 0)?;
+                run_facts::insert_extent(&transaction, 1, 0)?;
                 insert_row(
                     &transaction,
                     "ledger_meta",
@@ -6114,3 +6132,9 @@ mod gate_rl1c_fix3;
 #[cfg(test)]
 #[path = "sqlite/gate_485_start1.rs"]
 mod gate_485_start1;
+
+// Workflow #468 S1: the run index, written with each batch, its extent at the open, an older
+// build's checks of a root that has it, and the plans of its statements.
+#[cfg(test)]
+#[path = "sqlite/gate_468_s1.rs"]
+mod gate_468_s1;

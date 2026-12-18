@@ -14,7 +14,7 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1803
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1806
 locations are not in it, and 10 of the header's 39 owners have no fragment file and so no file here.
 
 ## Codes by status

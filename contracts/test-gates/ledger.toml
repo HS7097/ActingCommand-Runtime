@@ -1131,3 +1131,17 @@ tests = [
     "actingcommand-ledger-forensics::lib::input_pairing::tests::s4d_a_point_recorded_as_its_anchored_pixel_pairs_in_its_anchors_zones",
 ]
 incident = ["#522 S4d"]
+
+# Workflow #468 S1 (contracts/ledger-observer.md section 11.9; no interface range moves): the run index `ledger_run_facts`, written in each batch's transaction and read by nothing yet. A run's dispatch intent, its main admission and its completed, failed and cancelled terminals each give their row (policy task id, package label, outcome code); a record of no instance, a task record that is no semantic fact, a dispatch intent without a run link, an entry layer, another semantic fact and a semantic fact without its run's whole identity give none; after several batches of the writer and of the synthetic appender the rows are exactly each record's rows and the extent is 1..=head; a batch whose index statement fails commits without its row, the appender gets its record and the extent stays, a normal batch after it leaves the extent before the gap, and the next open resets it with one line; records an older build appended (the skip gate) make the next open reset the extent after the head and remove the rows with one line, and batches then write as before, as for an extent past the head or missing; a root with the run index reads the same to an older build's four-table count, stored views, classification and source head read as one without it; a new root starts at 1..=0 and a segment import writes each imported record's row with the extent 1..=cutover; every statement of the index passes the plan rule
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_a_each_kind_of_record_gives_its_row_and_the_others_none",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_b_after_several_batches_the_rows_are_each_records_rows_and_the_extent_reaches_the_head",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_c_a_failed_index_statement_leaves_the_batch_committed_without_rows_and_the_extent_still",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_d_records_an_older_build_appended_reset_the_extent_at_the_next_open",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_e_a_root_with_the_run_index_reads_as_before_to_an_older_builds_checks",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_f_a_segment_import_covers_its_records_and_a_new_root_starts_at_one_through_zero",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s1::s1_g_every_statement_of_the_run_index_passes_the_plan_rule",
+]
+incident = ["#468 S1"]

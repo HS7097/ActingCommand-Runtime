@@ -31,7 +31,7 @@ mod view;
 // Workflow #429 R-6b1: the frame retention's match of a stopped run's record with its terminal.
 #[cfg(test)]
 mod gate_429_r6b1;
-pub use material::{LedgerFrameRefsNote, LedgerOpenTiming, OwnerReadFull};
+pub use material::{LedgerFrameRefsNote, LedgerOpenTiming, LedgerRunFactsReset, OwnerReadFull};
 // #422 W1-8 (P27): the persistent proof set the writer publishes its eviction proofs in.
 pub(super) use material::{PendingMaterial, elapsed_ms};
 #[cfg(test)]

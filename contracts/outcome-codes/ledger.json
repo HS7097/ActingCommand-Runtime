@@ -7941,6 +7941,30 @@
       "since": "0.12.16",
       "description": "Writing a batch's frame index rows and moving the extent of ledger_frame_refs, in the batch's transaction (#422 LN-7c R, ledger observer §11.7)."
     },
+    "build_ledger_run_facts": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "The writer open's step of the run index ledger_run_facts: the tables a root lacks are created, and an extent that is missing, untrusted or behind the head is reset to start after the head with every row removed; nothing is filled back, and the open never fails for it (Workflow #468 S1, ledger observer §11.9)."
+    },
+    "verify_ledger_run_facts": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "The check of the run index's extent ledger_run_facts_extent: one row whose sequences are 1 <= from <= through + 1 and end at or before the head (Workflow #468 S1, ledger observer §11.9)."
+    },
+    "write_ledger_run_facts": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.175",
+      "description": "Writing a batch's run index rows and moving the extent of ledger_run_facts, in the batch's transaction under a savepoint of its own; a failure takes the rows back, the extent stays and the batch commits (Workflow #468 S1, ledger observer §11.9)."
+    },
     "ledger_attempt_watch": {
       "owner": "ledger",
       "layer": "store",
