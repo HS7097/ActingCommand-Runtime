@@ -10,13 +10,13 @@
 //! Workflow #437 InputBridge S1a (the coordinator's rulings of 12-06, 24): in a session the class
 //! follows how far the gesture's requests went ([`InputBridgeStep`]) (S0's [`InputBridgeExit`] is
 //! `inputbridge-ctl`'s and stays). Workflow #515 ACIPB-T1A: what a failing answer did is its
-//! `request_disposition`'s, never a prefix of its text, and a `code` that is none of the fifteen
+//! `request_disposition`'s, never a prefix of its text, and a `code` that is none of the module's
 //! words is an outcome not known:
 //!
 //! - **Before the `down` request was written** (no hello in time, a hello that cannot be read,
-//!   does not speak version 2 or says input is not available, a handshake refused, a bind refused
-//!   or unreadable, another package or user bound, a frame of another size, the child ended, an
-//!   answer past its wait): pressed nothing.
+//!   does not speak version 2 or says input is not available, a handshake refused, the session's
+//!   `capabilities` refused or unreadable, a screen of another size or rotation than the frame's,
+//!   the child ended, an answer past its wait): pressed nothing.
 //! - **The `down` itself**: `REJECTED_NOT_EXECUTED` pressed nothing; `CANCELLED_CLEANED` pressed
 //!   and lifted; `UNKNOWN`, a word not known, an answer unreadable or past its wait, the session
 //!   ended: not known.
@@ -25,7 +25,7 @@
 //!
 //! A gesture not known is never asked again. Workflow #515 ACIPB-T1A's fix (the coordinator's work
 //! order of 12-16 on its review: without a new frame nothing is pressed again): nor is one that
-//! pressed nothing, but for the session's transport before the binding
+//! pressed nothing, but for the session's transport before its screen was read
 //! ([`InputBridgeTouchProblem::asks_again`]). Each failure is one closed cause
 //! ([`InputBridgeTouchProblem`]) beside the device's words when a failing answer gave them
 //! ([`InputBridgeFailure`]) and the runner's own cause when the runner gave it
@@ -38,10 +38,11 @@ use super::run::InputBridgeProblem;
 /// What the end of a gesture is known to have done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputBridgeTouchClass {
-    /// Known to have pressed nothing: a handshake that is not right, a refused bind, refused
-    /// arguments, a stale layout, a touch another party holds. Workflow #515 ACIPB-T1A's fix: that
-    /// alone does not make it asked again; only a cause of the session's transport before the
-    /// binding is ([`InputBridgeTouchProblem::asks_again`]), each ask a new session. After any
+    /// Known to have pressed nothing: a handshake that is not right, a refused `capabilities`,
+    /// refused arguments, a stale layout, a touch another party holds. Workflow #515 ACIPB-T1A's
+    /// fix: that alone does not make it asked again; only a cause of the session's transport
+    /// before its screen was read is ([`InputBridgeTouchProblem::asks_again`]), each ask a new
+    /// session. After any
     /// other the screen may no longer be the frame's: the layer above takes a new frame and judges
     /// again.
     PressedNothing,
@@ -193,8 +194,8 @@ impl InputBridgeTouchWord {
 /// coordinator's rulings of 12-06, 24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputBridgeStep {
-    /// Before the `down` request was written: the child's start, the hello, the bind and the
-    /// frame's size.
+    /// Before the `down` request was written: the child's start, the hello, the handshake, the
+    /// session's `capabilities` and the frame's size and rotation.
     BeforeDown,
     /// The `down` request, written and not answered done.
     Down,
@@ -206,7 +207,7 @@ impl InputBridgeStep {
     /// The class of a gesture that failed at this step: `answered` is the failing answer the
     /// Runtime read there, `None` when it read none (an answer unreadable or past its wait, the
     /// session or the child ended). Workflow #515 ACIPB-T1A: by the answer's disposition, and only
-    /// when its `code` is one of the fifteen words: at the `down`, `REJECTED_NOT_EXECUTED` pressed
+    /// when its `code` is one of the module's words: at the `down`, `REJECTED_NOT_EXECUTED` pressed
     /// nothing; at or after it, `CANCELLED_CLEANED` pressed and lifted; anything else from the
     /// `down` on is not known.
     pub const fn class(self, answered: Option<InputBridgeFailure>) -> InputBridgeTouchClass {
@@ -259,15 +260,11 @@ pub enum InputBridgeTouchProblem {
     /// The hello says that input is not available (the phone sleeps): not asked again; the Runtime
     /// wakes no phone.
     InputUnavailable,
-    /// The bind was refused by a failing answer, its words beside. ACIPB-T1A's fix: never asked
-    /// again (the application not in front: the screen is no longer the frame's).
-    BindRefused,
-    /// ACIPB-T1A: the bind answered another package than the one asked for: nothing sent.
-    BoundOtherPackage,
-    /// ACIPB-T1A: the bind answered an application of another Android user than the one the
-    /// caller expects: nothing sent.
-    BoundOtherUser,
-    /// The bound screen's width and height are not the frame's the input rests on: nothing sent.
+    /// Workflow #515 FREE-TOUCH: the session's `capabilities` were refused by a failing answer, its
+    /// words beside: no screen to check the gesture against, nothing sent, never asked again.
+    CapabilitiesRefused,
+    /// The width and height of the screen the session's `capabilities` answered (Workflow #515
+    /// FREE-TOUCH; a bind's before it) are not the frame's the input rests on: nothing sent.
     /// Workflow #515 ACIPB-WIRE: nor its rotation, when the frame carries one.
     FrameStale,
     /// A point of the gesture lies outside the frame: no session started.
@@ -279,15 +276,16 @@ pub enum InputBridgeTouchProblem {
     /// A frame was refused, not executed, its word beside (`REJECTED_L3`, a point outside the
     /// screen, among them).
     TouchRejected,
-    /// ACIPB-T1A: a frame was refused, not executed, because the binding no longer holds: its
-    /// focus, its layout or its generation changed, its word beside. ACIPB-T1A's fix: never asked
-    /// again (the word itself says the frame is stale).
-    BindingLost,
+    /// Workflow #515 FREE-TOUCH (ACIPB-T1A's binding lost before it): a frame was refused, not
+    /// executed, because the screen's layout or its touch device changed
+    /// (`LAYOUT_OR_DEVICE_CHANGED`), its word beside. Never asked again (the word itself says the
+    /// frame is stale).
+    LayoutChanged,
     /// The gesture was cancelled and the phone lifted its contacts (`CANCELLED_CLEANED`), its word
     /// beside.
     GestureCancelled,
     /// ACIPB-T1A: an answer whose outcome is not known: `UNKNOWN` (the module's own client lost
-    /// its transport), or a `code` that is none of the fifteen words.
+    /// its transport), or a `code` that is none of the module's words.
     OutcomeUnknown,
     /// The `up` was answered done with a contact still down.
     StillPressed,
@@ -305,7 +303,7 @@ pub enum InputBridgeTouchProblem {
 
 impl InputBridgeTouchProblem {
     /// Every cause, in declaration order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 20] = [
         Self::NotStarted,
         Self::NoHelloInTime,
         Self::VersionUnsupported,
@@ -313,14 +311,12 @@ impl InputBridgeTouchProblem {
         Self::HandshakeRefused,
         Self::HelloUnreadable,
         Self::InputUnavailable,
-        Self::BindRefused,
-        Self::BoundOtherPackage,
-        Self::BoundOtherUser,
+        Self::CapabilitiesRefused,
         Self::FrameStale,
         Self::PointOutside,
         Self::PlanUnusable,
         Self::TouchRejected,
-        Self::BindingLost,
+        Self::LayoutChanged,
         Self::GestureCancelled,
         Self::OutcomeUnknown,
         Self::StillPressed,
@@ -333,19 +329,19 @@ impl InputBridgeTouchProblem {
     /// Whether an ask that pressed nothing with this cause, after a hello the Runtime read, may be
     /// asked again (the coordinator's rulings of 12-06, 25). Workflow #515 ACIPB-T1A's fix (the
     /// coordinator's work order of 12-16 on its review: without a new frame nothing is pressed
-    /// again): only what the session's transport did before the binding, when no answer of the
-    /// module was read: the session ended before the bind's answer came (`SessionEnded`), the
-    /// bind's answer did not come within its wait (`NoAnswerInTime`) or could not be read
-    /// (`AnswerUnreadable`). At the handshake each of these is the handshake's own cause
-    /// (`TouchOwnerBusy` for an end with exit 2, `HandshakeRefused` else), never asked again.
-    /// Never an answer the module gave: a bind refused (the application not
-    /// in front) or a binding lost at the `down` (its focus, its layout or device, or its generation
-    /// changed) says the screen is no longer the frame's, and the layer above takes a new frame
-    /// and judges again. Nor a handshake refused, busy or ended (another writer's seat is not taken
-    /// again and again), a hello whose input is not available (the phone sleeps, and the layer
-    /// above holds it), another package or user bound, a frame of another size, a point outside
-    /// it or a plan that is none, `REJECTED_L3`, an outcome not known, a child whose end is not
-    /// confirmed, or any of the causes that come without a hello.
+    /// again): only what the session's transport did before its screen was read (Workflow #515
+    /// FREE-TOUCH: the `capabilities` that took a bind's place), when no answer of the module was
+    /// read: the session ended before the `capabilities`' answer came (`SessionEnded`), that answer
+    /// did not come within its wait (`NoAnswerInTime`) or could not be read (`AnswerUnreadable`).
+    /// At the handshake each of these is the handshake's own cause (`TouchOwnerBusy` for an end
+    /// with exit 2, `HandshakeRefused` else), never asked again. Never an answer the module gave:
+    /// `capabilities` refused, or a layout or device changed at the `down`, says the screen may no
+    /// longer be the frame's, and the layer above takes a new frame and judges again. Nor a
+    /// handshake refused, busy or ended (another writer's seat is not taken again and again), a
+    /// hello whose input is not available (the phone sleeps, and the layer above holds it), a
+    /// screen of another size or rotation, a point outside the frame or a plan that is none,
+    /// `REJECTED_L3`, an outcome not known, a child whose end is not confirmed, or any of the
+    /// causes that come without a hello.
     pub const fn asks_again(self) -> bool {
         match self {
             Self::AnswerUnreadable | Self::NoAnswerInTime | Self::SessionEnded => true,
@@ -356,14 +352,12 @@ impl InputBridgeTouchProblem {
             | Self::HandshakeRefused
             | Self::HelloUnreadable
             | Self::InputUnavailable
-            | Self::BindRefused
-            | Self::BoundOtherPackage
-            | Self::BoundOtherUser
+            | Self::CapabilitiesRefused
             | Self::FrameStale
             | Self::PointOutside
             | Self::PlanUnusable
             | Self::TouchRejected
-            | Self::BindingLost
+            | Self::LayoutChanged
             | Self::GestureCancelled
             | Self::OutcomeUnknown
             | Self::StillPressed
@@ -398,23 +392,26 @@ impl InputBridgeTouchFailure {
     }
 
     /// The failing answer `failure` read at `step`. Workflow #515 ACIPB-T1A: an outcome not known
-    /// (`UNKNOWN`, or a word that is none of the fifteen) is `OutcomeUnknown` at any step; else
-    /// before the `down` it can only be the bind's (`BindRefused`); from the `down` on,
-    /// `CANCELLED_CLEANED` is `GestureCancelled`, and `REJECTED_NOT_EXECUTED` is `BindingLost`
-    /// when its word says the binding no longer holds, `TouchRejected` otherwise.
+    /// (`UNKNOWN`, or a word that is none of the module's) is `OutcomeUnknown` at any step; else
+    /// before the `down` it can only be the `capabilities`' (Workflow #515 FREE-TOUCH:
+    /// `CapabilitiesRefused`); from the `down` on, `CANCELLED_CLEANED` is `GestureCancelled`, and
+    /// `REJECTED_NOT_EXECUTED` is `LayoutChanged` when its word says the layout or the device
+    /// changed, `TouchRejected` otherwise.
     pub const fn answered(step: InputBridgeStep, failure: InputBridgeFailure) -> Self {
         let problem = match (step, failure.word, failure.disposition) {
             (_, None, _)
             | (_, _, InputBridgeDisposition::Unknown | InputBridgeDisposition::Executed) => {
                 InputBridgeTouchProblem::OutcomeUnknown
             }
-            (InputBridgeStep::BeforeDown, Some(_), _) => InputBridgeTouchProblem::BindRefused,
+            (InputBridgeStep::BeforeDown, Some(_), _) => {
+                InputBridgeTouchProblem::CapabilitiesRefused
+            }
             (_, Some(_), InputBridgeDisposition::CancelledCleaned) => {
                 InputBridgeTouchProblem::GestureCancelled
             }
             (_, Some(word), InputBridgeDisposition::RejectedNotExecuted) => {
-                if word.loses_binding() {
-                    InputBridgeTouchProblem::BindingLost
+                if word.changes_layout() {
+                    InputBridgeTouchProblem::LayoutChanged
                 } else {
                     InputBridgeTouchProblem::TouchRejected
                 }
@@ -428,11 +425,12 @@ impl InputBridgeTouchFailure {
         }
     }
 
-    /// ACIPB-T1A: the handshake refused with `failure`: `TouchOwnerBusy` when its word is `BUSY`,
-    /// `HandshakeRefused` otherwise; nothing was pressed.
+    /// ACIPB-T1A: the handshake refused with `failure`: `TouchOwnerBusy` when its word is `BUSY`
+    /// (Workflow #515 FREE-TOUCH: or `BUSY_USE_RO_SOCKET`), `HandshakeRefused` otherwise; nothing
+    /// was pressed.
     pub const fn handshake(failure: InputBridgeFailure) -> Self {
         let problem = match failure.word {
-            Some(InputBridgeFailureWord::Busy) => InputBridgeTouchProblem::TouchOwnerBusy,
+            Some(word) if word.seat_taken() => InputBridgeTouchProblem::TouchOwnerBusy,
             _ => InputBridgeTouchProblem::HandshakeRefused,
         };
         Self {
@@ -483,12 +481,13 @@ impl InputBridgeSessionExit {
         }
     }
 
-    /// The exit a session ends with after `failure` said its connection is closing: `BUSY` is a
-    /// refusal, an outcome the module's client does not know (`UNKNOWN`,
-    /// `TRANSPORT_UNKNOWN_OUTCOME`) is its transport's, and any other word is fatal.
+    /// The exit a session ends with after `failure` said its connection is closing: `BUSY` (Workflow
+    /// #515 FREE-TOUCH: or `BUSY_USE_RO_SOCKET`) is a refusal, an outcome the module's client does
+    /// not know (`UNKNOWN`, `TRANSPORT_UNKNOWN_OUTCOME`) is its transport's, and any other word is
+    /// fatal.
     pub const fn closed_by(failure: InputBridgeFailure) -> Self {
         match (failure.word, failure.disposition) {
-            (Some(InputBridgeFailureWord::Busy), _) => Self::Refused,
+            (Some(word), _) if word.seat_taken() => Self::Refused,
             (Some(InputBridgeFailureWord::TransportUnknownOutcome), _)
             | (_, InputBridgeDisposition::Unknown) => Self::TransportUnknown,
             _ => Self::Fatal,

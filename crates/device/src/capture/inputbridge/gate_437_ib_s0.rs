@@ -11,12 +11,12 @@
 // (their identifiers replaced).
 
 use super::answer::{
-    InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeBound,
+    InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeCapabilities,
     InputBridgeDispatch, InputBridgeDisplayState, InputBridgeDisplayStatus, InputBridgeGestureId,
     InputBridgeHello, InputBridgePoint, InputBridgePoints, InputBridgePolicyState,
     InputBridgePolicyStatus, InputBridgeRequest, InputBridgeRequestId, InputBridgeSlot,
     InputBridgeTouch, InputBridgeTouchState, InputBridgeTouchStatus, InputBridgeUnreadable,
-    read_inputbridge_adb_root_status, read_inputbridge_bind_answer,
+    read_inputbridge_adb_root_status, read_inputbridge_capabilities_answer,
     read_inputbridge_display_status, read_inputbridge_hello, read_inputbridge_policy_status,
     read_inputbridge_touch_answer, read_inputbridge_touch_status, split_inputbridge_exit,
 };
@@ -45,7 +45,6 @@ const SERIAL: &str = "TESTSERIAL4370";
 const ALIAS: &str = "neutral.inputbridge";
 const ADB: &str = "neutral-adb";
 const STDERR: &[u8] = b"NEUTRAL-STDERR-437";
-const PACKAGE: &str = "neutral.application";
 /// Every wait of a scripted child: four looks.
 const WAIT: Duration = Duration::from_millis(100);
 /// The picture cap of the frame tests.
@@ -53,8 +52,9 @@ const LIMIT: usize = 64;
 
 // ---- the guide's answers ----
 
-/// The hello of protocol version 2, as the samples print it (Workflow #515 ACIPB-T1A).
-const HELLO: &str = r#"{"protocol":"inputbridge\/1","service":"system_server","clock":"CLOCK_MONOTONIC","now_ns":"435083594364","max_pointers":10,"uapi_max_slots_cap":16,"max_line_bytes":65536,"idle_timeout_ms":10000,"input_available":true,"input_policy_snapshot":"idle@79@0","input_policy_failure":null,"first_dispatch_failure":null,"timestamp_window_past_ns":"250000000","timestamp_window_future_ns":"5000000","supported_commands":["hello","ping","status","capabilities","bind","unbind","down","move","up","cancel"],"receipt_boundary":"native_dispatch_finished; application_trace_required_for_receiver_validation","type":"hello","ok":true,"supported_protocol_versions":[2],"endpoint":"rw"}"#;
+/// The hello of protocol version 2, as the samples print it (Workflow #515 ACIPB-T1A; Workflow #515
+/// FREE-TOUCH: no bind or unbind among its commands).
+const HELLO: &str = r#"{"protocol":"inputbridge\/1","service":"system_server","clock":"CLOCK_MONOTONIC","now_ns":"435083594364","max_pointers":10,"uapi_max_slots_cap":16,"max_line_bytes":65536,"idle_timeout_ms":10000,"input_available":true,"input_policy_snapshot":"idle@79@0","input_policy_failure":null,"first_dispatch_failure":null,"timestamp_window_past_ns":"250000000","timestamp_window_future_ns":"5000000","supported_commands":["hello","ping","status","capabilities","down","move","up","cancel"],"receipt_boundary":"native_dispatch_finished; application_trace_required_for_receiver_validation","type":"hello","ok":true,"supported_protocol_versions":[2],"endpoint":"rw"}"#;
 /// The four status answers of the read-only self-checks (section 2), as the guide prints them.
 const POLICY_ACTIVE: &str = r#"{"state":"ACTIVE"}"#;
 const ADB_ROOT_OFF: &str =
@@ -68,25 +68,26 @@ fn status_output(answer: &str) -> String {
 }
 
 /// The samples' answer to a down dispatched, under `id`, `active` contacts still down (Workflow
-/// #515 ACIPB-T1A).
+/// #515 ACIPB-T1A; Workflow #515 FREE-TOUCH: its thirteen members, nothing of a binding).
 fn dispatched(id: &str, active: u32) -> String {
     format!(
-        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":true,"active_pointer_count":{active},"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"435120000000","down_time_ns":"435120000000","kernel_dispatch_submitted_ns":"435120110000","kernel_dispatch_completed_ns":"435120290000","release_at_ns":null,"action":0,"device_id":6,"target_uid":10288,"x_precision":59.999584,"y_precision":296.29538}}"#
+        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","gesture_active":true,"active_pointer_count":{active},"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"status":"NATIVE_DISPATCH_FINISHED","event_time_ns":"435120000000","down_time_ns":"435120000000","kernel_dispatch_submitted_ns":"435120110000","kernel_dispatch_completed_ns":"435120290000","release_at_ns":null,"action":0,"device_id":6,"x_precision":59.999584,"y_precision":296.29538}}"#
     )
 }
 
-/// The samples' answer to a bind under `id`, `package` bound (ACIPB-T1A): binding generation 1,
-/// 2400 x 1080, rotation 1, uid 10288.
-fn bound(id: &str, package: &str) -> String {
+/// Workflow #515 FREE-TOUCH: the samples' answer to a session's `capabilities` under `id` (in the
+/// place of ACIPB-T1A's bind): 2400 x 1080, rotation 1, ten contacts.
+fn screen(id: &str) -> String {
     format!(
-        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","binding_generation":1,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"device_id":6,"device_generation":50,"descriptor":"0000000000000000000000000000000000000000","device_name":"neutral_touch","display_id":0,"rotation":1,"width":2400,"height":1080,"raw_min_x":0,"raw_max_x":143999,"raw_min_y":0,"raw_max_y":319999,"device_max_slots":10,"uapi_max_slots_cap":16,"capability_outcome":"EXACT_MATCH","x_precision":59.999584,"y_precision":296.29538,"coordinate_units":"logical_display_pixels","time_units":"nanoseconds_decimal_string","pressure":"caller_supplied_normalized_value","optional_pointer_fields":["size","touch_major","touch_minor","tool_major","tool_minor","orientation"],"optional_event_fields":["at_ns","x_precision","y_precision","release_at_ns"],"bound_package":"{package}","bound_uid":10288}}"#
+        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"max_pointers":10,"device_id":6,"device_generation":50,"descriptor":"0000000000000000000000000000000000000000","device_name":"neutral_touch","display_id":0,"rotation":1,"width":2400,"height":1080,"raw_min_x":0,"raw_max_x":143999,"raw_min_y":0,"raw_max_y":319999,"device_max_slots":10,"uapi_max_slots_cap":16,"capability_outcome":"EXACT_MATCH","x_precision":59.999584,"y_precision":296.29538,"coordinate_units":"logical_display_pixels","time_units":"nanoseconds_decimal_string","pressure":"caller_supplied_normalized_value","optional_pointer_fields":["size","touch_major","touch_minor","tool_major","tool_minor","orientation"],"optional_event_fields":["at_ns","x_precision","y_precision","release_at_ns"]}}"#
     )
 }
 
-/// The samples' answer to a ping under `id` (the read-only channel's; ACIPB-T1A).
+/// The samples' answer to a ping under `id` (ACIPB-T1A; Workflow #515 FREE-TOUCH: its thirteen
+/// members).
 fn pong(id: &str) -> String {
     format!(
-        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"READONLY","connection_state":"KEEP_ALIVE","binding_generation":0,"retired_binding_generation":0,"gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"pong":true,"now_ns":"435200123456"}}"#
+        r#"{{"protocol_version":2,"id":"{id}","ok":true,"code":"OK","request_disposition":"EXECUTED","session_state":"ACTIVE","connection_state":"KEEP_ALIVE","gesture_active":false,"active_pointer_count":0,"cleanup_attempted":false,"cleanup_ok":true,"first_error":null,"error":null,"pong":true,"now_ns":"435200123456"}}"#
     )
 }
 
@@ -826,9 +827,9 @@ fn ib_s0_5_a_one_shot_commands_output_and_errors_are_kept_apart_and_read() {
 /// The coordinator's rulings of 12-06, 4, and Workflow #515 ACIPB-T1A: the session's hello is read
 /// first, nothing asked before it and no hello sent; then the handshake's ping, its own answer the
 /// handshake done; then one request line and one answer line at a time, each request under an `id`
-/// of its own, the samples' tap (a bind, then a down and an up of one gesture on the binding's
-/// generation) answered as the samples answer it; closing its input ends it and its exit marker
-/// gives its exit. A hello of another protocol, a hello whose input is not available, a hello that
+/// of its own, the samples' tap (Workflow #515 FREE-TOUCH: the session's `capabilities` in the
+/// bind's place, then a down and an up of one gesture, no binding's generation on them) answered as
+/// the samples answer it; closing its input ends it and its exit marker gives its exit. A hello of another protocol, a hello whose input is not available, a hello that
 /// does not list version 2 and a child that says nothing end the child with nothing asked; output
 /// beside the exit marker after the close is unreadable, and any exit is read as it stands.
 #[test]
@@ -837,7 +838,7 @@ fn ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_requ
         Ok(Script::session(&[
             HELLO,
             &pong("r1"),
-            &bound("r2", PACKAGE),
+            &screen("r2"),
             &dispatched("r3", 1),
             &dispatched("r4", 0),
         ])),
@@ -880,17 +881,15 @@ fn ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_requ
     assert_eq!(launcher.written(0), "", "nothing is asked before the hello");
     let mut session = session.handshake().expect("the handshake");
     assert_eq!(launcher.written(0), "{\"id\":\"r1\",\"cmd\":\"ping\"}\n");
-    let (next, binding) = session.bind(PACKAGE).expect("an answer");
+    let (next, capabilities) = session.capabilities().expect("an answer");
     session = next;
     assert_eq!(
-        binding,
-        InputBridgeAnswer::Done(InputBridgeBound {
-            binding_generation: 1,
+        capabilities,
+        InputBridgeAnswer::Done(InputBridgeCapabilities {
             width: 2400,
             height: 1080,
             rotation: 1,
-            bound_uid: 10_288,
-            package_matches: true,
+            max_pointers: 10,
         })
     );
     let gesture = session.next_gesture();
@@ -905,7 +904,7 @@ fn ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_requ
             points: points(&[lifted(0, 1200, 540)]),
         },
     ] {
-        let (next, dispatch) = session.touch(1, &gesture, &touch).expect("an answer");
+        let (next, dispatch) = session.touch(&gesture, &touch).expect("an answer");
         session = next;
         dispatches.push(dispatch);
     }
@@ -925,11 +924,11 @@ fn ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_requ
         concat!(
             r#"{"id":"r1","cmd":"ping"}"#,
             "\n",
-            r#"{"id":"r2","cmd":"bind","package":"neutral.application"}"#,
+            r#"{"id":"r2","cmd":"capabilities"}"#,
             "\n",
-            r#"{"id":"r3","cmd":"down","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#,
+            r#"{"id":"r3","cmd":"down","gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#,
             "\n",
-            r#"{"id":"r4","cmd":"up","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":0}]}"#,
+            r#"{"id":"r4","cmd":"up","gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":0}]}"#,
             "\n",
         )
     );
@@ -1147,16 +1146,15 @@ fn ib_s0_8_a_frames_header_is_read_and_each_bad_header_is_its_own_cause() {
 
 /// The coordinator's rulings of 12-06, 19, and Workflow #515 ACIPB-T1A: the samples' requests of
 /// protocol version 2 are encoded as they print them, line for line, each with the keys the module
-/// takes for its `cmd` and no other: the ping, the bind, the down, the move and the up of one
-/// gesture (its binding generation and its gesture id on every frame) and the unbind; a second
-/// contact's down, a cancel and the capabilities with the same keys; the next gesture's id is
-/// another. The hello and the answers read as the samples show them; a request's members stay
-/// within the ranges the guide gives.
+/// takes for its `cmd` and no other: the ping, the down, the move and the up of one gesture (its
+/// gesture id on every frame; Workflow #515 FREE-TOUCH: no binding's generation, and no bind or
+/// unbind to encode); a second contact's down, a cancel and the capabilities with the same keys;
+/// the next gesture's id is another. The hello and the answers read as the samples show them; a
+/// request's members stay within the ranges the guide gives.
 #[test]
 fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
     let line = |text: &str, request: InputBridgeRequest| request.line(&id(text));
     let frame = |touch: InputBridgeTouch| InputBridgeRequest::Touch {
-        expected_binding_generation: 1,
         gesture_id: InputBridgeGestureId::numbered(1),
         touch,
     };
@@ -1166,22 +1164,13 @@ fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
     );
     assert_eq!(
         line(
-            "r1",
-            InputBridgeRequest::Bind {
-                package: PACKAGE.to_owned()
-            }
-        ),
-        r#"{"id":"r1","cmd":"bind","package":"neutral.application"}"#
-    );
-    assert_eq!(
-        line(
             "r2",
             frame(InputBridgeTouch::Down {
                 pointer: slot(0),
                 points: points(&[pressed(0, 1200, 540)])
             })
         ),
-        r#"{"id":"r2","cmd":"down","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#
+        r#"{"id":"r2","cmd":"down","gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1200,"y":540,"pressure":1}]}"#
     );
     assert_eq!(
         line(
@@ -1190,7 +1179,7 @@ fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
                 points: points(&[pressed(0, 1260, 540)])
             })
         ),
-        r#"{"id":"r3","cmd":"move","expected_binding_generation":1,"gesture_id":"g1","points":[{"id":0,"x":1260,"y":540,"pressure":1}]}"#
+        r#"{"id":"r3","cmd":"move","gesture_id":"g1","points":[{"id":0,"x":1260,"y":540,"pressure":1}]}"#
     );
     assert_eq!(
         line(
@@ -1200,16 +1189,7 @@ fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
                 points: points(&[lifted(0, 1260, 540)])
             })
         ),
-        r#"{"id":"r4","cmd":"up","expected_binding_generation":1,"gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1260,"y":540,"pressure":0}]}"#
-    );
-    assert_eq!(
-        line(
-            "r10",
-            InputBridgeRequest::Unbind {
-                expected_binding_generation: 1
-            }
-        ),
-        r#"{"id":"r10","cmd":"unbind","expected_binding_generation":1}"#
+        r#"{"id":"r4","cmd":"up","gesture_id":"g1","pointer":0,"points":[{"id":0,"x":1260,"y":540,"pressure":0}]}"#
     );
     // A second contact's down: its pointer and both contacts.
     assert_eq!(
@@ -1220,7 +1200,7 @@ fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
                 points: points(&[pressed(0, 400, 1200), pressed(1, 700, 1200)])
             })
         ),
-        r#"{"id":"d1","cmd":"down","expected_binding_generation":1,"gesture_id":"g1","pointer":1,"points":[{"id":0,"x":400,"y":1200,"pressure":1},{"id":1,"x":700,"y":1200,"pressure":1}]}"#
+        r#"{"id":"d1","cmd":"down","gesture_id":"g1","pointer":1,"points":[{"id":0,"x":400,"y":1200,"pressure":1},{"id":1,"x":700,"y":1200,"pressure":1}]}"#
     );
     assert_eq!(
         line(
@@ -1229,7 +1209,7 @@ fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
                 points: points(&[pressed(0, 540, 1200)])
             })
         ),
-        r#"{"id":"x1","cmd":"cancel","expected_binding_generation":1,"gesture_id":"g1","points":[{"id":0,"x":540,"y":1200,"pressure":1}]}"#
+        r#"{"id":"x1","cmd":"cancel","gesture_id":"g1","points":[{"id":0,"x":540,"y":1200,"pressure":1}]}"#
     );
     assert_eq!(
         line("c1", InputBridgeRequest::Capabilities),
@@ -1254,14 +1234,12 @@ fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
         }))
     );
     assert_eq!(
-        read_inputbridge_bind_answer(bound("r1", PACKAGE).as_bytes(), &id("r1"), PACKAGE),
-        Ok(InputBridgeAnswer::Done(InputBridgeBound {
-            binding_generation: 1,
+        read_inputbridge_capabilities_answer(screen("r1").as_bytes(), &id("r1")),
+        Ok(InputBridgeAnswer::Done(InputBridgeCapabilities {
             width: 2400,
             height: 1080,
             rotation: 1,
-            bound_uid: 10_288,
-            package_matches: true,
+            max_pointers: 10,
         }))
     );
 
@@ -1460,7 +1438,8 @@ fn ib_s0_11_an_unknown_word_or_a_missing_member_is_unreadable() {
         Err(InputBridgeUnreadable::NotHello)
     );
 
-    // A touch done without its contacts' count, and a bind of a width 0.
+    // A touch done without its contacts' count, and (Workflow #515 FREE-TOUCH: in the place of a
+    // bind's) a session's capabilities of a width 0.
     assert_eq!(
         read_inputbridge_touch_answer(
             dispatched("d1", 1)
@@ -1473,12 +1452,11 @@ fn ib_s0_11_an_unknown_word_or_a_missing_member_is_unreadable() {
         })
     );
     assert_eq!(
-        read_inputbridge_bind_answer(
-            bound("b1", PACKAGE)
+        read_inputbridge_capabilities_answer(
+            screen("b1")
                 .replace("\"width\":2400", "\"width\":0")
                 .as_bytes(),
-            &id("b1"),
-            PACKAGE
+            &id("b1")
         ),
         Err(InputBridgeUnreadable::MemberInvalid { member: "width" })
     );

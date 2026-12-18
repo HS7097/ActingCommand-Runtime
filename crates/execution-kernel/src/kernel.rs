@@ -139,36 +139,10 @@ impl ExecutionKernel {
         step: Arc<FencedWrite>,
         registration_guard: G,
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
-        self.input_prepared_named(
-            instance_alias,
-            action,
-            frame,
-            None,
-            check,
-            step,
-            registration_guard,
-        )
-    }
-
-    /// Workflow #515 NAMED-TAP (`contracts/device-binding.md`, "The ACIPB backends"): as
-    /// [`Self::input_prepared_in_frame`], the input naming `named`, the package of the window a
-    /// plain tap is for, which the session hands its input backend just before this one input
-    /// (`InputBackend::name_application`); `None` names none, as every other input.
-    #[allow(clippy::too_many_arguments)]
-    pub fn input_prepared_named<G>(
-        &self,
-        instance_alias: &str,
-        action: PreparedInputAction,
-        frame: Option<InputFrameReference>,
-        named: Option<String>,
-        check: Option<Arc<dyn InputOperationCheck>>,
-        step: Arc<FencedWrite>,
-        registration_guard: G,
-    ) -> ExecutionKernelResult<ExecutionInputOutcome> {
         let session = self.session(instance_alias)?;
         drop(registration_guard);
         session
-            .input_prepared_in_frame(action, frame, named, check, step)
+            .input_prepared_in_frame(action, frame, check, step)
             .map_err(|error| error.with_instance_id(session.resolved().instance_id()))
     }
 

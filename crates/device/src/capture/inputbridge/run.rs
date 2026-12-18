@@ -12,8 +12,9 @@
 //! ([`InputBridgeProblem::EndedWithoutHello`]: another party holds the phone's one session when
 //! its exit is not 0), and one in the place of an answer a session that ended before it
 //! ([`InputBridgeChildProblem::AnswerIncomplete`]), its end read as a close reads one. A gesture's
-//! bind and touches ([`InputBridgeSession::bind`],
-//! [`InputBridgeSession::touch`]) read a failing answer as an answer: the session is handed back
+//! requests (Workflow #515 FREE-TOUCH: its `capabilities` and its touches,
+//! [`InputBridgeSession::capabilities`], [`InputBridgeSession::touch`]) read a failing answer as
+//! an answer: the session is handed back
 //! running, and its close reads the end the module gives it, never as a child that died. Its waits
 //! between two requests are on the child's own clock ([`InputBridgeSession::hold_until`]), and
 //! every way it is given up says how long its child ran ([`InputBridgeRefused::elapsed`]).
@@ -38,12 +39,11 @@
 //! request is written to the session any more: its end is read instead.
 
 use super::answer::{
-    InputBridgeAnswer, InputBridgeBound, InputBridgeCapabilities, InputBridgeConnection,
-    InputBridgeDispatch, InputBridgeFailure, InputBridgeGestureId, InputBridgeHello,
-    InputBridgeRequest, InputBridgeRequestId, InputBridgeTouch, InputBridgeUnreadable,
-    read_inputbridge_bind_answer, read_inputbridge_capabilities_answer,
-    read_inputbridge_handshake_answer, read_inputbridge_hello, read_inputbridge_plain_answer,
-    read_inputbridge_touch_answer, split_inputbridge_exit,
+    InputBridgeAnswer, InputBridgeCapabilities, InputBridgeConnection, InputBridgeDispatch,
+    InputBridgeFailure, InputBridgeGestureId, InputBridgeHello, InputBridgeRequest,
+    InputBridgeRequestId, InputBridgeTouch, InputBridgeUnreadable,
+    read_inputbridge_capabilities_answer, read_inputbridge_handshake_answer,
+    read_inputbridge_hello, read_inputbridge_touch_answer, split_inputbridge_exit,
 };
 use super::class::InputBridgeSessionExit;
 use super::command::{InputBridgeCommand, InputBridgeWay};
@@ -569,8 +569,9 @@ fn run_one_shot(
 /// request line and one answer line at a time, each request under an `id` of its own;
 /// [`Self::close`] closes its input and reads its exit. A request whose answer cannot be read ends
 /// the session and its child, so a session is used again only after an answer it read.
-/// Workflow #515 ACIPB-T1A: its handshake first ([`Self::handshake`]); then a bind, the
-/// session's `capabilities`, the frames of each gesture and an unbind, each a step of its own.
+/// Workflow #515 ACIPB-T1A: its handshake first ([`Self::handshake`]); then the session's
+/// `capabilities` and the frames of each gesture, each a step of its own (Workflow #515
+/// FREE-TOUCH: no bind, no unbind).
 pub struct InputBridgeSession {
     process: Box<dyn InputBridgeProcess>,
     input: Option<Box<dyn Write + Send>>,
@@ -640,25 +641,9 @@ impl InputBridgeSession {
         }
     }
 
-    /// Workflow #437 InputBridge S1a: binds the application `package` (the coordinator's rulings
-    /// of 12-06, 4 and 27): its answer read as the binding (Workflow #515 ACIPB-T1A: its
-    /// generation, the bound screen's size and rotation, the bound uid and whether the package is
-    /// `package`), or as the failure it names. A failing answer hands the session back running;
-    /// any other end ends the child, its cause given.
-    pub fn bind(
-        self,
-        package: &str,
-    ) -> Result<(Self, InputBridgeAnswer<InputBridgeBound>), InputBridgeRefused> {
-        let request = InputBridgeRequest::Bind {
-            package: package.to_owned(),
-        };
-        self.exchange(&request, |answer, id| {
-            read_inputbridge_bind_answer(answer, id, package)
-        })
-    }
-
     /// ACIPB-T1A: asks the session's `capabilities`: the screen's size and rotation and the most
-    /// contacts, or the failure it names, as [`Self::bind`] reads its own.
+    /// contacts, or the failure it names. A failing answer hands the session back running; any
+    /// other end ends the child, its cause given.
     pub fn capabilities(
         self,
     ) -> Result<(Self, InputBridgeAnswer<InputBridgeCapabilities>), InputBridgeRefused> {
@@ -676,34 +661,18 @@ impl InputBridgeSession {
     }
 
     /// S1a: sends a frame of a gesture: its answer read as the dispatch, or as the failure it
-    /// names, as [`Self::bind`] reads its own. ACIPB-T1A: the frame carries the gesture's
-    /// `gesture_id` and the generation of the binding it presses on.
+    /// names, as [`Self::capabilities`] reads its own. ACIPB-T1A: the frame carries the gesture's
+    /// `gesture_id` (Workflow #515 FREE-TOUCH: and no binding's generation).
     pub fn touch(
         self,
-        expected_binding_generation: u64,
         gesture_id: &InputBridgeGestureId,
         touch: &InputBridgeTouch,
     ) -> Result<(Self, InputBridgeAnswer<InputBridgeDispatch>), InputBridgeRefused> {
         let request = InputBridgeRequest::Touch {
-            expected_binding_generation,
             gesture_id: gesture_id.clone(),
             touch: touch.clone(),
         };
         self.exchange(&request, read_inputbridge_touch_answer)
-    }
-
-    /// ACIPB-T1A: unbinds the binding of the generation `expected_binding_generation`, as
-    /// [`Self::bind`] reads its own answer.
-    pub fn unbind(
-        self,
-        expected_binding_generation: u64,
-    ) -> Result<(Self, InputBridgeAnswer<()>), InputBridgeRefused> {
-        self.exchange(
-            &InputBridgeRequest::Unbind {
-                expected_binding_generation,
-            },
-            read_inputbridge_plain_answer,
-        )
     }
 
     /// Workflow #515 ACIPB-WIRE: how long the module lets the session stay idle, as its hello said

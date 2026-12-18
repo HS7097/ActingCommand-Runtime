@@ -45,6 +45,15 @@
 //! refuse with `application_not_foreground`, but for a focus read that fails, which (d) refuses
 //! with `application_foreground_unknown` as the gate's own failed read; each detail names
 //! `expected=` the named package.
+//!
+//! Workflow #515 FREE-TOUCH (`contracts/application-lifecycle.md`, "The foreground gate"): an
+//! Android handset's touch no longer binds the window it presses on, so the gate reads it: on an
+//! Android handset, whatever its touch, every other input the gate checks (a tap, a long tap, a
+//! swipe, a drag, a key) has, once the resumed activity passed, the window that holds the focus of
+//! the default display read as (d) reads it, and it must be an application's window of the
+//! package the input expects (the store of a store step's tap, else the instance's application),
+//! by its package alone; it refuses as (d) does. An emulator, an iOS handset and a fixture read no
+//! focus.
 
 use super::emulator_instance::DEVICE_CONNECTED_FACT_KEY;
 use super::runtime_facts::TASK_PAGE_FACT_KEY;
@@ -77,7 +86,9 @@ impl HostShared {
     /// alike. Text, the reset and fixture instances pass untouched. Workflow #515 NAMED-TAP: a
     /// plain tap that names a package (`InputForeground::Named`) passes (b) to (d) of the module's
     /// description, and what the gate read of it is answered for its intent ([`NamedWindow`]);
-    /// every other input answers `None`.
+    /// every other input answers `None`. Workflow #515 FREE-TOUCH: on an Android handset every
+    /// other input it checks has the default display's window focus read too
+    /// ([`Self::require_focused_window`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn require_foreground_application(
         &self,
@@ -236,6 +247,14 @@ impl HostShared {
             Some(named) => self
                 .require_named_window(request, token, resolved, action, run_links, named)
                 .map(Some),
+            // Workflow #515 FREE-TOUCH: on an Android handset the window that holds the focus of
+            // its default display must be the expected application's too, whatever its touch.
+            None if resolved.handset_system()
+                == Some(actingcommand_contract::DeviceSystem::Android) =>
+            {
+                self.require_focused_window(request, token, resolved, action, run_links, expected)
+                    .map(|_| None)
+            }
             None => Ok(None),
         }
     }
@@ -274,12 +293,7 @@ impl HostShared {
     /// Workflow #515 NAMED-TAP (d): the window focus of the handset's default display
     /// ([`actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY`]), read as `ForegroundView` reads it
     /// (`observe_window_focus`), must be an application's window of the package `named`; its user
-    /// is answered for the intent, not compared. Another package's window, a system window, no
-    /// focus and no block of that display each refuse the tap `application_not_foreground`; a read
-    /// that fails refuses it `application_foreground_unknown`, as the gate's own query and
-    /// `ForegroundView` answer a failed read. Each detail names `expected=` the named package;
-    /// nothing is recorded or invalidated. A read whose adb child or pipe is left unconfirmed fences
-    /// the instance first, as the gate's own query does, and the tap fails with the fence.
+    /// is answered for the intent, not compared ([`Self::require_focused_window`]).
     fn require_named_window(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -289,6 +303,36 @@ impl HostShared {
         run_links: Option<RuntimeRunLinks>,
         named: &str,
     ) -> Result<NamedWindow, RequestFailure> {
+        self.require_focused_window(request, token, resolved, action, run_links, named)
+            .map(|focus_user| NamedWindow {
+                application_id: named.to_owned(),
+                focus_user,
+            })
+    }
+
+    /// Workflow #515 NAMED-TAP (d), and Workflow #515 FREE-TOUCH for every other input of an
+    /// Android handset the gate checks (`contracts/application-lifecycle.md`, "The foreground
+    /// gate"): the window focus of the handset's default display
+    /// ([`actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY`]), read as `ForegroundView` reads it
+    /// (`observe_window_focus`), must be an application's window of the package `expected` (the
+    /// named package, the store of a store step's tap, else the instance's application), compared
+    /// by its package alone; the window's user is answered, not compared. Another package's
+    /// window, a system window, no focus (read once: the gate reads nothing again) and no block of
+    /// that display each refuse the input `application_not_foreground`; a read that fails refuses
+    /// it `application_foreground_unknown`, as the gate's own query and `ForegroundView` answer a
+    /// failed read. Each detail names the display, the focus read and `expected=` the package;
+    /// nothing is recorded or invalidated, and the lease stays. A read whose adb child or pipe is
+    /// left unconfirmed fences the instance first, as the gate's own query does, and the input
+    /// fails with the fence.
+    fn require_focused_window(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        resolved: &RegisteredInstance,
+        action: &InputAction,
+        run_links: Option<RuntimeRunLinks>,
+        expected: &str,
+    ) -> Result<Option<u32>, RequestFailure> {
         let instance_id = resolved.instance_id();
         let alias = resolved.instance_alias.as_str();
         let display = actingcommand_device::adb::ANDROID_DEFAULT_DISPLAY;
@@ -296,7 +340,7 @@ impl HostShared {
             gate_error(
                 code,
                 instance_id,
-                format!("instance_alias={alias}; display={display}; {focus}; expected={named}"),
+                format!("instance_alias={alias}; display={display}; {focus}; expected={expected}"),
             )
         };
         let displays = match self.execution()?.observe_window_focus(alias) {
@@ -342,12 +386,9 @@ impl HostShared {
             user,
             ..
         }) = focus
-            && package == named
+            && package == expected
         {
-            return Ok(NamedWindow {
-                application_id: named.to_owned(),
-                focus_user: *user,
-            });
+            return Ok(*user);
         }
         let error = refused(HostCode::ApplicationNotForeground, focus_detail(focus));
         Err(self.reject_input(request, token, action, run_links, error)?)

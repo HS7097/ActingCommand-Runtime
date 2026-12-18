@@ -7,8 +7,8 @@
 // answer under the id of the request it answers. The serial is a neutral fake and no phone is named.
 
 use super::super::answer::{
-    InputBridgeAnswer, InputBridgeBound, InputBridgeCapabilities, InputBridgeDisposition,
-    InputBridgeFailureWord, InputBridgeHello, InputBridgeRequestId, InputBridgeUnreadable,
+    InputBridgeAnswer, InputBridgeCapabilities, InputBridgeDisposition, InputBridgeFailureWord,
+    InputBridgeHello, InputBridgeRequestId, InputBridgeUnreadable,
     read_inputbridge_handshake_answer, read_inputbridge_hello, read_inputbridge_touch_answer,
 };
 use super::super::class::{
@@ -16,15 +16,15 @@ use super::super::class::{
     InputBridgeTouchProblem,
 };
 use super::super::gesture::{
-    ANDROID_PER_USER_RANGE, InputBridgeClosing, InputBridgeGesture, InputBridgePlan,
-    InputBridgeStepFailed, inputbridge_bind, inputbridge_close, inputbridge_gesture,
-    inputbridge_open, inputbridge_stroke,
+    InputBridgeClosing, InputBridgeGesture, InputBridgePlan, InputBridgeStepFailed,
+    inputbridge_close, inputbridge_open, inputbridge_screen, inputbridge_stroke,
 };
 use super::super::run::{InputBridgeChildProblem, InputBridgeProblem};
 use super::{
-    FRAME, HELLO_AT, PACKAGE, Reply, Script, ScriptedLauncher, Start, answer, bind_line,
-    busy_session, child, closed_by, down_line, failure, frame_line, gesture_on, gesture_session,
-    lock, move_line, ms, once, ping_line, refused, request_id, samples, source, tap, up_line,
+    FRAME, HELLO_AT, Reply, Script, ScriptedLauncher, Start, answer, busy_session,
+    capabilities_line, child, closed_by, down_line, failure, frame_line, gesture_on,
+    gesture_session, lock, move_line, ms, once, ping_line, refused, request_id, samples, source,
+    tap, up_line,
 };
 
 /// The hello is the module's own first line, read with its `ok` and the versions it supports; the
@@ -211,21 +211,20 @@ fn t1a_2_a_busy_seat_at_the_handshake_is_its_own_cause_and_nothing_follows() {
 
 /// The four steps of a session each run apart, on one session: open (hello and ping), the
 /// session's capabilities (the screen's size, its rotation and the most contacts read, nothing
-/// else), the bind with an Android user expected (user 0, the bound uid's), two gestures and an
-/// unbind, then the close (exit 0, nothing met). Every request's id is once in the session and of
-/// 1 to 96 characters; every frame carries the binding's generation; the first gesture's frames
-/// share g1, the second's g2.
+/// else), Workflow #515 FREE-TOUCH: the screen's step (the `capabilities` again, its screen the
+/// frame's, in the bind's place), two gestures and no unbind, then the close (exit 0, nothing
+/// met). Every request's id is once in the session and of 1 to 96 characters; no frame carries a
+/// binding's generation; the first gesture's frames share g1, the second's g2.
 #[test]
 fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id() {
     let launcher = ScriptedLauncher::with(vec![Script::session(vec![
         Reply::done(samples::CAPABILITIES),
-        Reply::done(samples::BOUND),
+        Reply::done(samples::SCREEN),
         Reply::done(samples::DOWN_DONE),
         Reply::done(samples::UP_DONE),
         Reply::done(samples::DOWN_DONE),
         Reply::done(samples::MOVE_DONE),
         Reply::done(samples::UP_DONE),
-        Reply::done(samples::UNBOUND),
     ])]);
     let source = source(&launcher);
     let session = inputbridge_open(&source).expect("a session");
@@ -240,16 +239,14 @@ fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id
         })
     );
     assert!(!format!("{capabilities:?}").contains("neutral_touch"));
-    let (session, bound) = inputbridge_bind(session, PACKAGE, Some(0), FRAME).expect("bound");
+    let (session, screen) = inputbridge_screen(session, FRAME).expect("the frame's screen");
     assert_eq!(
-        bound,
-        InputBridgeBound {
-            binding_generation: 1,
+        screen,
+        InputBridgeCapabilities {
             width: 2400,
             height: 1080,
             rotation: 1,
-            bound_uid: 10_288,
-            package_matches: true,
+            max_pointers: 10,
         }
     );
     let tapped = InputBridgePlan::of(&tap(1200, 540), FRAME).expect("a tap");
@@ -262,10 +259,8 @@ fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id
         FRAME,
     )
     .expect("a swipe");
-    let session = inputbridge_stroke(session, &bound, &tapped).expect("tapped");
-    let session = inputbridge_stroke(session, &bound, &swiped).expect("swiped");
-    let (session, unbound) = session.unbind(bound.binding_generation).expect("unbound");
-    assert_eq!(unbound, InputBridgeAnswer::Done(()));
+    let session = inputbridge_stroke(session, &tapped).expect("tapped");
+    let session = inputbridge_stroke(session, &swiped).expect("swiped");
     assert!(!session.closing());
     let end = inputbridge_close(session, None);
     assert_eq!(end.failure, None);
@@ -275,11 +270,8 @@ fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id
         launcher.written(0),
         [
             (ms(699), ping_line("r1")),
-            (
-                ms(711),
-                concat!(r#"{"id":"r2","cmd":"capabilities"}"#, "\n").to_owned()
-            ),
-            (ms(723), bind_line("r3")),
+            (ms(711), capabilities_line("r2")),
+            (ms(723), capabilities_line("r3")),
             (
                 ms(735),
                 frame_line("r4", "down", "g1", true, (1200, 540), 1)
@@ -291,14 +283,6 @@ fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id
                 frame_line("r7", "move", "g2", false, (400, 540), 1)
             ),
             (ms(849), frame_line("r8", "up", "g2", true, (400, 540), 0)),
-            (
-                ms(861),
-                concat!(
-                    r#"{"id":"r9","cmd":"unbind","expected_binding_generation":1}"#,
-                    "\n"
-                )
-                .to_owned()
-            ),
         ]
     );
     let lines = launcher.lines(0);
@@ -315,22 +299,22 @@ fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id
     assert_eq!(launcher.ended_by_runtime(0), None);
 }
 
-/// A refusal whose connection stays alive leaves the session usable: a bind refused
-/// (FOCUS_UNAVAILABLE) hands the session back running and binds again on it; a down refused for a
-/// stale binding generation is a binding lost that pressed nothing, its up never sent; the close
-/// reads exit 2, as a session that refused calls for: nothing met.
+/// A refusal whose connection stays alive leaves the session usable: (Workflow #515 FREE-TOUCH)
+/// the `capabilities` refused (UNKNOWN_COMMAND) hand the session back running and are asked again
+/// on it; a down refused for a layout changed (LAYOUT_OR_DEVICE_CHANGED) pressed nothing, its up
+/// never sent; the close reads exit 2, as a session that refused calls for: nothing met.
 #[test]
 fn t1a_4_a_refusal_that_keeps_the_connection_leaves_the_session_usable_and_no_frame_follows() {
     let launcher = ScriptedLauncher::with(vec![Script::session(vec![
-        Reply::done(samples::BIND_FOCUS_UNAVAILABLE),
-        Reply::done(samples::BOUND),
-        Reply::done(samples::STALE_BINDING),
+        Reply::done(samples::UNKNOWN_COMMAND),
+        Reply::done(samples::SCREEN),
+        Reply::done(samples::DOWN_LAYOUT_CHANGED),
     ])]);
     let source = source(&launcher);
     let rejected = InputBridgeDisposition::RejectedNotExecuted;
     let session = inputbridge_open(&source).expect("a session");
     let InputBridgeStepFailed::Running { session, failure } =
-        inputbridge_bind(session, PACKAGE, None, FRAME).expect_err("not in front")
+        inputbridge_screen(session, FRAME).expect_err("no screen")
     else {
         panic!("the session runs on");
     };
@@ -338,21 +322,21 @@ fn t1a_4_a_refusal_that_keeps_the_connection_leaves_the_session_usable_and_no_fr
         failure,
         InputBridgeTouchFailure::answered(
             InputBridgeStep::BeforeDown,
-            refused(Some(InputBridgeFailureWord::FocusUnavailable), rejected, 0),
+            refused(Some(InputBridgeFailureWord::UnknownCommand), rejected),
         )
     );
     assert_eq!(
         (failure.class, failure.problem),
         (
             InputBridgeTouchClass::PressedNothing,
-            InputBridgeTouchProblem::BindRefused
+            InputBridgeTouchProblem::CapabilitiesRefused
         )
     );
     assert!(!session.closing());
-    let (session, bound) = inputbridge_bind(*session, PACKAGE, None, FRAME).expect("bound");
+    let (session, _) = inputbridge_screen(*session, FRAME).expect("the frame's screen");
     let tapped = InputBridgePlan::of(&tap(1200, 540), FRAME).expect("a tap");
     let InputBridgeStepFailed::Running { session, failure } =
-        inputbridge_stroke(session, &bound, &tapped).expect_err("a stale generation")
+        inputbridge_stroke(session, &tapped).expect_err("a layout changed")
     else {
         panic!("the session runs on");
     };
@@ -361,9 +345,8 @@ fn t1a_4_a_refusal_that_keeps_the_connection_leaves_the_session_usable_and_no_fr
         InputBridgeTouchFailure::answered(
             InputBridgeStep::Down,
             refused(
-                Some(InputBridgeFailureWord::StaleBindingGeneration),
-                rejected,
-                1
+                Some(InputBridgeFailureWord::LayoutOrDeviceChanged),
+                rejected
             ),
         )
     );
@@ -371,7 +354,7 @@ fn t1a_4_a_refusal_that_keeps_the_connection_leaves_the_session_usable_and_no_fr
         (failure.class, failure.problem),
         (
             InputBridgeTouchClass::PressedNothing,
-            InputBridgeTouchProblem::BindingLost
+            InputBridgeTouchProblem::LayoutChanged
         )
     );
     assert!(!session.closing());
@@ -383,8 +366,8 @@ fn t1a_4_a_refusal_that_keeps_the_connection_leaves_the_session_usable_and_no_fr
         launcher.lines(0),
         [
             ping_line("r1"),
-            bind_line("r2"),
-            bind_line("r3"),
+            capabilities_line("r2"),
+            capabilities_line("r3"),
             down_line("r4", (1200, 540)),
         ]
     );
@@ -411,7 +394,7 @@ fn t1a_5_a_word_that_closes_the_connection_ends_the_session_and_is_never_asked_a
             .iter()
             .map(|(word, exit)| {
                 Script::session(vec![
-                    Reply::done(samples::BOUND),
+                    Reply::done(samples::SCREEN),
                     Reply::closing(&samples::closing(word.spelling()), *exit),
                 ])
             })
@@ -442,7 +425,7 @@ fn t1a_5_a_word_that_closes_the_connection_ends_the_session_and_is_never_asked_a
             launcher.lines(index),
             [
                 ping_line("r1"),
-                bind_line("r2"),
+                capabilities_line("r2"),
                 down_line("r3", (1200, 540))
             ],
             "{word:?}"
@@ -450,14 +433,14 @@ fn t1a_5_a_word_that_closes_the_connection_ends_the_session_and_is_never_asked_a
     }
 
     let launcher = ScriptedLauncher::with(vec![Script::session(vec![
-        Reply::done(samples::BOUND),
+        Reply::done(samples::SCREEN),
         Reply::closing(&samples::closing("DISPATCH_FAILED"), 3),
     ])]);
     let session = inputbridge_open(&source(&launcher)).expect("a session");
-    let (session, bound) = inputbridge_bind(session, PACKAGE, None, FRAME).expect("bound");
+    let (session, _) = inputbridge_screen(session, FRAME).expect("the frame's screen");
     let tapped = InputBridgePlan::of(&tap(1200, 540), FRAME).expect("a tap");
     let InputBridgeStepFailed::Running { session, failure } =
-        inputbridge_stroke(session, &bound, &tapped).expect_err("a fatal word")
+        inputbridge_stroke(session, &tapped).expect_err("a fatal word")
     else {
         panic!("the child ends by itself");
     };
@@ -477,16 +460,16 @@ fn t1a_6_an_outcome_not_known_is_never_asked_again() {
     let transport = samples::closing("TRANSPORT_UNKNOWN_OUTCOME");
     let launcher = ScriptedLauncher::with(vec![
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::closing(&transport, 4),
         ]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::Gone { after: ms(30) },
         ]),
-        Script::session(vec![Reply::done(samples::BOUND), Reply::Silent]),
+        Script::session(vec![Reply::done(samples::SCREEN), Reply::Silent]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
             Reply::closing(&transport, 4),
         ]),
@@ -584,19 +567,19 @@ fn t1a_7_the_sessions_exit_is_read_by_its_four_statuses() {
     }
     assert_eq!(InputBridgeSessionExit::Other.status(), None);
 
-    let refused_bind = || Script::session(vec![Reply::done(samples::BIND_FOCUS_UNAVAILABLE)]);
+    let refused_screen = || Script::session(vec![Reply::done(samples::UNKNOWN_COMMAND)]);
     let fatal = Script::session(vec![
-        Reply::done(samples::BOUND),
+        Reply::done(samples::SCREEN),
         Reply::closing(&samples::closing("CLEANUP_FAILED"), 2),
     ]);
     let launcher = ScriptedLauncher::with(vec![
         gesture_session(0).closing_with(0),
-        refused_bind(),
+        refused_screen(),
         gesture_session(0).closing_with(2),
         gesture_session(0).closing_with(4),
         gesture_session(0).closing_with(1),
-        refused_bind().closing_with(0),
-        refused_bind().closing_with(1),
+        refused_screen().closing_with(0),
+        refused_screen().closing_with(1),
         fatal,
     ]);
     let cases = [
@@ -621,12 +604,12 @@ fn t1a_7_the_sessions_exit_is_read_by_its_four_statuses() {
     }
 }
 
-/// A `code` that is none of the fifteen words is an outcome not known whatever the disposition
-/// beside it: at the bind (nothing pressed, not asked again), at the down (REJECTED_NOT_EXECUTED
-/// beside it: not known) and at a move (CANCELLED_CLEANED beside it: not known). The word is
-/// carried nowhere.
+/// A `code` that is none of the module's words is an outcome not known whatever the disposition
+/// beside it: at the session's `capabilities` (Workflow #515 FREE-TOUCH: in the bind's place;
+/// nothing pressed, not asked again), at the down (REJECTED_NOT_EXECUTED beside it: not known) and
+/// at a move (CANCELLED_CLEANED beside it: not known). The word is carried nowhere.
 #[test]
-fn t1a_8_a_code_that_is_none_of_the_fifteen_is_an_outcome_not_known() {
+fn t1a_8_a_code_that_is_none_of_the_modules_words_is_an_outcome_not_known() {
     let unknown = |sample: &str, code: &str| {
         sample.replace(
             &format!("\"code\":\"{code}\""),
@@ -635,17 +618,20 @@ fn t1a_8_a_code_that_is_none_of_the_fifteen_is_an_outcome_not_known() {
     };
     let launcher = ScriptedLauncher::with(vec![
         Script::session(vec![Reply::done(&unknown(
-            samples::BIND_FOCUS_UNAVAILABLE,
-            "FOCUS_UNAVAILABLE",
+            samples::UNKNOWN_COMMAND,
+            "UNKNOWN_COMMAND",
         ))]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(&unknown(samples::DOWN_REJECTED_L3, "REJECTED_L3")),
         ]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
-            Reply::done(&unknown(samples::MOVE_FOCUS_CHANGED, "FOCUS_CHANGED")),
+            Reply::done(&unknown(
+                samples::MOVE_LAYOUT_CHANGED,
+                "LAYOUT_OR_DEVICE_CHANGED",
+            )),
         ]),
     ]);
     let source = source(&launcher);
@@ -659,23 +645,17 @@ fn t1a_8_a_code_that_is_none_of_the_fifteen_is_an_outcome_not_known() {
     for (index, (gesture, expected, class)) in [
         (
             tap(1200, 540),
-            InputBridgeTouchFailure::answered(
-                InputBridgeStep::BeforeDown,
-                refused(None, rejected, 0),
-            ),
+            InputBridgeTouchFailure::answered(InputBridgeStep::BeforeDown, refused(None, rejected)),
             InputBridgeTouchClass::PressedNothing,
         ),
         (
             tap(1200, 540),
-            InputBridgeTouchFailure::answered(InputBridgeStep::Down, refused(None, rejected, 1)),
+            InputBridgeTouchFailure::answered(InputBridgeStep::Down, refused(None, rejected)),
             InputBridgeTouchClass::Unknown,
         ),
         (
             swipe,
-            InputBridgeTouchFailure::answered(
-                InputBridgeStep::AfterDown,
-                refused(None, cleaned, 0),
-            ),
+            InputBridgeTouchFailure::answered(InputBridgeStep::AfterDown, refused(None, cleaned)),
             InputBridgeTouchClass::Unknown,
         ),
     ]
@@ -693,82 +673,6 @@ fn t1a_8_a_code_that_is_none_of_the_fifteen_is_an_outcome_not_known() {
         assert_eq!(end.closing, None, "case {index}");
         assert_eq!(launcher.launches(), index + 1, "case {index}");
         assert!(!format!("{end:?}").contains("NEUTRAL_UNKNOWN_CODE"));
-    }
-}
-
-/// The bind's two guards: a bind that answered another package presses nothing
-/// (`BoundOtherPackage`); a caller that expects an Android user has the bound uid's user checked,
-/// the uid divided by 100000: user 0 for the samples' uid 10288 presses, user 10 for it presses
-/// nothing (`BoundOtherUser`), as does user 0 for the uid 1010288; a caller that expects none has
-/// nothing checked. Each refusal sends no down, closes the session (exit 0, nothing met) and is not
-/// asked again.
-#[test]
-fn t1a_9_another_package_or_another_user_bound_presses_nothing() {
-    assert_eq!(ANDROID_PER_USER_RANGE, 100_000);
-    let other_package = samples::BOUND.replace(
-        "\"bound_package\":\"neutral.application\"",
-        "\"bound_package\":\"neutral.other\"",
-    );
-    let user_10 = samples::BOUND.replace("\"bound_uid\":10288", "\"bound_uid\":1010288");
-    let bound_as = |line: &str| Script::session(vec![Reply::done(line)]);
-    let launcher = ScriptedLauncher::with(vec![
-        bound_as(&other_package),
-        gesture_session(0),
-        bound_as(samples::BOUND),
-        bound_as(&user_10),
-        Script::session(vec![
-            Reply::done(&user_10),
-            Reply::done(samples::DOWN_DONE),
-            Reply::done(samples::UP_DONE),
-        ]),
-    ]);
-    let source = source(&launcher);
-    let before = InputBridgeStep::BeforeDown;
-    let cases = [
-        (
-            None,
-            Err(failure(
-                before,
-                InputBridgeTouchProblem::BoundOtherPackage,
-                None,
-            )),
-            2,
-        ),
-        (Some(0), Ok(()), 4),
-        (
-            Some(10),
-            Err(failure(
-                before,
-                InputBridgeTouchProblem::BoundOtherUser,
-                None,
-            )),
-            2,
-        ),
-        (
-            Some(0),
-            Err(failure(
-                before,
-                InputBridgeTouchProblem::BoundOtherUser,
-                None,
-            )),
-            2,
-        ),
-        (None, Ok(()), 4),
-    ];
-    for (index, (user, result, sent)) in cases.into_iter().enumerate() {
-        let end = inputbridge_gesture(&source, PACKAGE, user, FRAME, &tap(1200, 540));
-        assert_eq!(end.result, result, "case {index}");
-        assert!(end.asked_again.is_empty(), "case {index}");
-        assert_eq!(end.closing, None, "case {index}");
-        assert_eq!(launcher.launches(), index + 1, "case {index}");
-        assert_eq!(launcher.ended_by_runtime(index), None, "case {index}");
-        let lines = launcher.lines(index);
-        assert_eq!(lines.len(), sent, "case {index}");
-        assert_eq!(
-            lines.iter().any(|line| line.contains("\"cmd\":\"down\"")),
-            sent == 4,
-            "case {index}"
-        );
     }
 }
 
@@ -880,16 +784,16 @@ fn t1a_11_a_frame_that_failed_after_the_press_closes_its_session_in_the_step() {
         samples::UP_DONE.replace("\"active_pointer_count\":0", "\"active_pointer_count\":1");
     let launcher = ScriptedLauncher::with(vec![
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
-            Reply::done(samples::MOVE_FOCUS_CHANGED),
+            Reply::done(samples::MOVE_LAYOUT_CHANGED),
         ]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::closing(&samples::closing("TRANSPORT_UNKNOWN_OUTCOME"), 4),
         ]),
         Script::session(vec![
-            Reply::done(samples::BOUND),
+            Reply::done(samples::SCREEN),
             Reply::done(samples::DOWN_DONE),
             Reply::done(&still_down),
         ]),
@@ -906,15 +810,14 @@ fn t1a_11_a_frame_that_failed_after_the_press_closes_its_session_in_the_step() {
             InputBridgeTouchFailure::answered(
                 InputBridgeStep::AfterDown,
                 refused(
-                    Some(InputBridgeFailureWord::FocusChanged),
+                    Some(InputBridgeFailureWord::LayoutOrDeviceChanged),
                     InputBridgeDisposition::CancelledCleaned,
-                    0,
                 ),
             ),
             InputBridgeTouchClass::Lifted,
             vec![
                 ping_line("r1"),
-                bind_line("r2"),
+                capabilities_line("r2"),
                 down_line("r3", (300, 540)),
                 move_line("r4", (400, 540)),
             ],
@@ -931,7 +834,7 @@ fn t1a_11_a_frame_that_failed_after_the_press_closes_its_session_in_the_step() {
             InputBridgeTouchClass::Unknown,
             vec![
                 ping_line("r1"),
-                bind_line("r2"),
+                capabilities_line("r2"),
                 down_line("r3", (1200, 540)),
             ],
         ),
@@ -945,7 +848,7 @@ fn t1a_11_a_frame_that_failed_after_the_press_closes_its_session_in_the_step() {
             InputBridgeTouchClass::Unknown,
             vec![
                 ping_line("r1"),
-                bind_line("r2"),
+                capabilities_line("r2"),
                 down_line("r3", (1200, 540)),
                 up_line("r4", (1200, 540)),
             ],
@@ -953,10 +856,10 @@ fn t1a_11_a_frame_that_failed_after_the_press_closes_its_session_in_the_step() {
     ];
     for (index, (gesture, expected, class, lines)) in cases.into_iter().enumerate() {
         let session = inputbridge_open(&source).expect("a session");
-        let (session, bound) = inputbridge_bind(session, PACKAGE, None, FRAME).expect("bound");
+        let (session, _) = inputbridge_screen(session, FRAME).expect("the frame's screen");
         let plan = InputBridgePlan::of(&gesture, FRAME).expect("a plan");
         let InputBridgeStepFailed::Over(end) =
-            inputbridge_stroke(session, &bound, &plan).expect_err("a frame failed")
+            inputbridge_stroke(session, &plan).expect_err("a frame failed")
         else {
             panic!("case {index}: the session is closed in the step, never handed back");
         };
@@ -975,20 +878,21 @@ fn t1a_11_a_frame_that_failed_after_the_press_closes_its_session_in_the_step() {
 
 /// Workflow #515 ACIPB-T1A's fix: once an answer said the session's connection is closing, nothing
 /// more is written to it. A down refused with DISPATCH_FAILED, closing (nothing pressed: the step
-/// hands the session back, closing), then an unbind asked of it is refused unwritten
-/// (`RequestNotWritten`): the module's own end is read (at 40 ms after that answer), nothing left
-/// unconfirmed, the child not ended by the Runtime, and the session's lines stop at the down.
+/// hands the session back, closing), then `capabilities` asked of it (Workflow #515 FREE-TOUCH: an
+/// unbind before) are refused unwritten (`RequestNotWritten`): the module's own end is read (at 40
+/// ms after that answer), nothing left unconfirmed, the child not ended by the Runtime, and the
+/// session's lines stop at the down.
 #[test]
 fn t1a_12_nothing_is_written_to_a_session_whose_connection_is_closing() {
     let launcher = ScriptedLauncher::with(vec![Script::session(vec![
-        Reply::done(samples::BOUND),
+        Reply::done(samples::SCREEN),
         Reply::closing(&samples::closing("DISPATCH_FAILED"), 3),
     ])]);
     let session = inputbridge_open(&source(&launcher)).expect("a session");
-    let (session, bound) = inputbridge_bind(session, PACKAGE, None, FRAME).expect("bound");
+    let (session, _) = inputbridge_screen(session, FRAME).expect("the frame's screen");
     let tapped = InputBridgePlan::of(&tap(1200, 540), FRAME).expect("a tap");
     let InputBridgeStepFailed::Running { session, failure } =
-        inputbridge_stroke(session, &bound, &tapped).expect_err("a fatal word")
+        inputbridge_stroke(session, &tapped).expect_err("a fatal word")
     else {
         panic!("nothing pressed: the session is handed back");
     };
@@ -1005,7 +909,7 @@ fn t1a_12_nothing_is_written_to_a_session_whose_connection_is_closing() {
     assert_eq!(failure.class, InputBridgeTouchClass::PressedNothing);
     assert!(session.closing());
     let unwritten = (*session)
-        .unbind(bound.binding_generation)
+        .capabilities()
         .expect_err("a closing session takes no request");
     assert_eq!(
         unwritten.problem,
@@ -1016,7 +920,7 @@ fn t1a_12_nothing_is_written_to_a_session_whose_connection_is_closing() {
         launcher.lines(0),
         [
             ping_line("r1"),
-            bind_line("r2"),
+            capabilities_line("r2"),
             down_line("r3", (1200, 540))
         ]
     );

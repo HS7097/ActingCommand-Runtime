@@ -17,14 +17,13 @@
 //!   is not available is a sleeping phone (`input_unavailable`: nothing is sent to wake it), and
 //!   every other handshake not done is one closed cause of its own ([`AcipbProblem`]).
 //! - **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session
-//!   of [`inputbridge_gesture_within`]: it binds the instance's `application_id` and checks that the
-//!   package and the Android user bound are the instance's and that the bound screen's width,
-//!   height and rotation are the frame's the input rests on ([`InputBackend::rest_on`]); an input
-//!   with no such frame presses nothing (`frame_missing`). Its time to ask again within is the
-//!   input's own ([`input_time_limit`]). Whatever it did is the device layer's class; an outcome
-//!   not known is never asked again. Workflow #515 NAMED-TAP: a tap that names the package of the
-//!   window it is for ([`InputBackend::name_application`]) binds that package for itself alone and
-//!   checks the package bound, not its user; the size and rotation are checked as for every gesture.
+//!   of [`inputbridge_gesture_within`]: Workflow #515 FREE-TOUCH: it binds nothing (the module's
+//!   touch is the writer session's once its handshake is done) and checks that the width, height
+//!   and rotation of the screen the session's `capabilities` answer are the frame's the input rests
+//!   on ([`InputBackend::rest_on`]); an input with no such frame presses nothing (`frame_missing`).
+//!   Which window is in front is the Runtime's foreground gate's to read, before the input. Its
+//!   time to ask again within is the input's own ([`input_time_limit`]). Whatever it did is the
+//!   device layer's class; an outcome not known is never asked again.
 //! - **The back key** is the system's `input keyevent KEYCODE_BACK`, as `adb_shell_input` sends
 //!   it; every other key and every text are refused before anything is sent; the reset sends
 //!   nothing.
@@ -37,7 +36,7 @@
 //! phone answered or its serial.
 
 use super::InputBridgeSource;
-use super::answer::{InputBridgeAnswer, InputBridgeFailureWord};
+use super::answer::InputBridgeAnswer;
 use super::check::{InputBridgeCheckNote, InputBridgeCheckProblem, inputbridge_self_check};
 use super::class::{InputBridgeTouchFailure, InputBridgeTouchProblem};
 use super::command::InputBridgeCommand;
@@ -63,14 +62,6 @@ use std::time::{Duration, Instant};
 
 /// The most notes an open's report keeps; the rest are counted (`dropped_warnings`).
 const REPORT_WARNINGS: usize = 8;
-
-/// The instance's application an ACIPB touch binds: its `application_id` and the Android user it
-/// is installed for (the entry's `android_user_id`, `0` when it names none).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AcipbApplication {
-    pub package: String,
-    pub android_user: u32,
-}
 
 /// The screen the open's handshake read: its width, height and rotation (0 to 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,14 +96,12 @@ fn acipb_error(
     }
 }
 
-/// The cause of a gesture's or a handshake's failure `failure`.
+/// The cause of a gesture's or a handshake's failure `failure`. Workflow #515 FREE-TOUCH: no
+/// gesture binds, so none gives `not_in_front`, `bind_refused`, `bound_other_package` or
+/// `bound_other_user` any more; the session's `capabilities` refused before a gesture are
+/// `capabilities_unanswered`, as at the open.
 fn problem_of(failure: &InputBridgeTouchFailure) -> AcipbProblem {
     use InputBridgeTouchProblem as Problem;
-    let word = failure.answered.and_then(|answered| answered.word);
-    let focus = matches!(
-        word,
-        Some(InputBridgeFailureWord::FocusUnavailable | InputBridgeFailureWord::FocusChanged)
-    );
     match failure.problem {
         Problem::NotStarted => AcipbProblem::AdbNotStarted,
         Problem::NoHelloInTime => AcipbProblem::NoHello,
@@ -121,16 +110,12 @@ fn problem_of(failure: &InputBridgeTouchFailure) -> AcipbProblem {
         Problem::HandshakeRefused => AcipbProblem::HandshakeRefused,
         Problem::HelloUnreadable => AcipbProblem::NotHello,
         Problem::InputUnavailable => AcipbProblem::InputUnavailable,
-        Problem::BindRefused if focus => AcipbProblem::NotInFront,
-        Problem::BindRefused => AcipbProblem::BindRefused,
-        Problem::BoundOtherPackage => AcipbProblem::BoundOtherPackage,
-        Problem::BoundOtherUser => AcipbProblem::BoundOtherUser,
+        Problem::CapabilitiesRefused => AcipbProblem::CapabilitiesUnanswered,
         Problem::FrameStale => AcipbProblem::FrameStale,
         Problem::PointOutside => AcipbProblem::PointOutside,
         Problem::PlanUnusable => AcipbProblem::PlanUnusable,
         Problem::TouchRejected => AcipbProblem::TouchRejected,
-        Problem::BindingLost if focus => AcipbProblem::NotInFront,
-        Problem::BindingLost => AcipbProblem::LayoutChanged,
+        Problem::LayoutChanged => AcipbProblem::LayoutChanged,
         Problem::GestureCancelled => AcipbProblem::GestureCancelled,
         Problem::OutcomeUnknown => AcipbProblem::OutcomeUnknown,
         Problem::StillPressed => AcipbProblem::StillPressed,
@@ -276,18 +261,17 @@ pub struct AcipbTouchOpened {
     pub idle_timeout: Duration,
 }
 
-/// Workflow #515 ACIPB-WIRE: the touch of the Android handset `source` reaches, binding
-/// `application`, opened by its handshake: the self-check, then one session's hello, `ping` and
-/// `capabilities`. Its report names `acipb`, its input check passed, the handshake's screen
-/// (`input_geometry`) and what the self-check noted (`warnings`, closed words; fix round 1: the
-/// protocol it spoke is no warning, since an open that passed spoke version 2). A self-check that
-/// holds the phone back or a handshake not done is the open's failure, its report failed and its
-/// cause on the error ([`AcipbFailure`]). `adb` is the installation's adb, through which the back
-/// key goes.
+/// Workflow #515 ACIPB-WIRE: the touch of the Android handset `source` reaches, opened by its
+/// handshake: the self-check, then one session's hello, `ping` and `capabilities`. Its report names
+/// `acipb`, its input check passed, the handshake's screen (`input_geometry`) and what the
+/// self-check noted (`warnings`, closed words; fix round 1: the protocol it spoke is no warning,
+/// since an open that passed spoke version 2). A self-check that holds the phone back or a
+/// handshake not done is the open's failure, its report failed and its cause on the error
+/// ([`AcipbFailure`]). `adb` is the installation's adb, through which the back key goes. Workflow
+/// #515 FREE-TOUCH: it binds no application, so it is given none.
 pub fn open_acipb_touch(
     source: InputBridgeSource,
     adb: AdbConfig,
-    application: AcipbApplication,
 ) -> DeviceResult<AcipbTouchOpened> {
     let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Input);
     report.source = BackendOpenSource::Native;
@@ -336,10 +320,8 @@ pub fn open_acipb_touch(
             Box::new(AcipbInputBackend {
                 source,
                 adb,
-                application,
                 label,
                 frame: None,
-                named: None,
             }) as Box<dyn InputBackend>,
             report,
         ),
@@ -376,8 +358,8 @@ pub fn acipb_gesture_refusal(
 }
 
 /// The input's own time limit for a gesture on `source`: the longest one ask of it takes by its
-/// session's own waits (its hello, the handshake's and the bind's answers, each of its frames'
-/// answers, its plan's own length and its close). The gesture asks again only within it.
+/// session's own waits (its hello, the handshake's and the `capabilities`' answers, each of its
+/// frames' answers, its plan's own length and its close). The gesture asks again only within it.
 fn input_time_limit(source: &InputBridgeSource, gesture: &InputBridgeGesture) -> Duration {
     let bounds = source.bounds;
     let (length, frames) = gesture.planned();
@@ -390,7 +372,7 @@ fn input_time_limit(source: &InputBridgeSource, gesture: &InputBridgeGesture) ->
         .saturating_add(bounds.close_wait)
 }
 
-/// A rotation's number, 0 to 3, as the module's bind answers it.
+/// A rotation's number, 0 to 3, as the module's `capabilities` answer it.
 const fn rotation_number(rotation: CaptureRotation) -> u8 {
     match rotation {
         CaptureRotation::R0 => 0,
@@ -404,23 +386,16 @@ const fn rotation_number(rotation: CaptureRotation) -> u8 {
 pub struct AcipbInputBackend {
     source: InputBridgeSource,
     adb: AdbConfig,
-    application: AcipbApplication,
     label: String,
     /// The frame the next input rests on, taken once by that input.
     frame: Option<InputFrameShape>,
-    /// Workflow #515 NAMED-TAP: the package the next input names as the one whose window it is
-    /// for, taken once by that input as its frame is.
-    named: Option<String>,
 }
 
 impl AcipbInputBackend {
     /// One gesture on the frame the input rests on: none, and nothing is pressed
-    /// (`frame_missing`). Workflow #515 NAMED-TAP: a gesture that names a package binds that
-    /// package and checks the package bound but not its Android user (the session's bind names no
-    /// user, and the window the Runtime's gate read already named the package); one that names none
-    /// binds the instance's application under its Android user, as before.
+    /// (`frame_missing`). Workflow #515 FREE-TOUCH: no application is bound; the window in front
+    /// was the Runtime's foreground gate's to read.
     fn gesture(&mut self, gesture: &InputBridgeGesture) -> DeviceResult<()> {
-        let named = self.named.take();
         let Some(frame) = self.frame.take() else {
             return Err(acipb_error(
                 "input",
@@ -433,16 +408,8 @@ impl AcipbInputBackend {
             height: frame.height,
             rotation: frame.rotation.map(rotation_number),
         };
-        let (package, android_user) = match named.as_deref() {
-            Some(named) => (named, None),
-            None => (
-                self.application.package.as_str(),
-                Some(self.application.android_user),
-            ),
-        };
         let within = input_time_limit(&self.source, gesture);
-        let end =
-            inputbridge_gesture_within(&self.source, package, android_user, frame, gesture, within);
+        let end = inputbridge_gesture_within(&self.source, frame, gesture, within);
         let problem = match &end.result {
             Ok(()) if end.unconfirmed.is_none() => return Ok(()),
             // Done, but a child of it could not be confirmed ended: its resources are named.
@@ -472,11 +439,6 @@ impl AcipbInputBackend {
 impl InputBackend for AcipbInputBackend {
     fn rest_on(&mut self, frame: Option<InputFrameShape>) {
         self.frame = frame;
-    }
-
-    // Workflow #515 NAMED-TAP: the package the next gesture binds in place of the instance's.
-    fn name_application(&mut self, package: Option<&str>) {
-        self.named = package.map(str::to_owned);
     }
 
     fn tap(&mut self, _witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
@@ -528,7 +490,6 @@ impl InputBackend for AcipbInputBackend {
     /// `adb_shell_input` way); any other key is refused before anything is sent.
     fn key(&mut self, witness: &FencedWrite, key: &str) -> DeviceResult<()> {
         self.frame = None;
-        self.named = None;
         let Some(key) = DeviceKey::named(key) else {
             return Err(self.unsupported(AcipbProblem::KeyUnsupported));
         };
@@ -539,7 +500,6 @@ impl InputBackend for AcipbInputBackend {
 
     fn text(&mut self, _witness: &FencedWrite, _text: &str) -> DeviceResult<()> {
         self.frame = None;
-        self.named = None;
         Err(self.unsupported(AcipbProblem::TextUnsupported))
     }
 
@@ -547,7 +507,6 @@ impl InputBackend for AcipbInputBackend {
     /// down.
     fn reset(&mut self, _witness: &FencedWrite) -> DeviceResult<()> {
         self.frame = None;
-        self.named = None;
         Ok(())
     }
 

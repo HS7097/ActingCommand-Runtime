@@ -46,7 +46,7 @@ use serde_json::{Value, json};
 
 const ALIAS: &str = "neutral.instance";
 /// The store the package declares.
-const STORE: &str = "test.store.alpha";
+pub(super) const STORE: &str = "test.store.alpha";
 /// Another store, listed instead of [`STORE`] in T6.
 const OTHER_STORE: &str = "test.store.beta";
 /// The fake's assigned application.
@@ -80,7 +80,7 @@ const ORDINARY_TERMINAL: [u8; 3] = [0, 0, 255];
 
 /// Reads the text pixel 2 shows: the package's own listing title, another listing's, or `blank`.
 #[derive(Debug)]
-struct ListingText;
+pub(super) struct ListingText;
 
 impl VisionProvider for ListingText {
     fn require_ocr_model(
@@ -140,7 +140,7 @@ impl VisionProvider for ListingText {
 }
 
 /// The pixels a screen shows: its page colour on pixel 0, its text on pixel 2.
-fn pixels(screen: &str) -> Vec<(usize, [u8; 3])> {
+pub(super) fn pixels(screen: &str) -> Vec<(usize, [u8; 3])> {
     let (page, text) = match screen {
         "dialog" => (DIALOG, BLANK),
         "listing" => (LISTING, OWN_TITLE),
@@ -378,7 +378,7 @@ pub(super) fn store_package() -> Vec<u8> {
 
 /// The configuration manifest of a start whose file names `file`'s sections, as actingd
 /// assembles it.
-fn manifest(file: &Value) -> RuntimeConfigManifest {
+pub(super) fn manifest(file: &Value) -> RuntimeConfigManifest {
     let (_, defaults) = DefaultsFile::shipped().expect("the defaults file parses");
     let mut parameters = render_parameters(&mechanism_rows(), &[], &defaults, file, &|_| None)
         .expect("the sections resolve");
@@ -389,7 +389,7 @@ fn manifest(file: &Value) -> RuntimeConfigManifest {
     }
 }
 
-fn allowing(stores: &[&str]) -> Value {
+pub(super) fn allowing(stores: &[&str]) -> Value {
     json!({"store_foreground": {"allowed_application_ids": stores}})
 }
 

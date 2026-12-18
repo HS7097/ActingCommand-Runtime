@@ -571,11 +571,14 @@ click's own anchor beside it, `click_display_anchor` (in a task file an `ocr_tar
 recognition pack a `color`, `ocr` or `nn` target), since its `display_anchor` names the anchor of
 its `region`; a click without it takes the target's, and a target without either is placed as
 before. A word outside the nine is `InvalidValue` and a value that is no text `InvalidType`; the
-member on a click that follows a found box (`target`, `target_center`, `offset`, or a click a
-`rect_move` turns into an offset), on a path drag, on a navigation click of a segmented drag, on one
-end of a navigation drag, and `click_display_anchor` beside no `click`, are `UnconsumedField`, each
-at the member. A package that writes either needs `package` 51; one that does not keeps its
-revision.
+member on a click that follows a found box (`target`, `target_center`, `offset`, or a click its
+operation's own `rect_move` turns into an offset), on a path drag, on a navigation click of a
+segmented drag, on one end of a navigation drag, and `click_display_anchor` beside no `click`, are
+`UnconsumedField`, each at the member. A `rect_move` the operation does not write but takes from a
+template's source (its own template's, its verify template's or its `from` page anchor's) turns the
+click into an offset only when the source is compiled, and the compilation refuses the member there
+(`package_invalid`, naming the operation). A package that writes either needs `package` 51; one
+that does not keeps its revision.
 
 ### Pack schema `0.7` declarations
 

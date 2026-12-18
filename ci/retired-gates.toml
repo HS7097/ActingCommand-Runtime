@@ -4077,3 +4077,48 @@ test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledg
 ruling = "Workflow #515 NAMED-TAP (the coordinator's work order of 12-17; contracts/component-interfaces.md, the ledger row of revision 18: the named package of an input intent's provenance, declared [3, 18])"
 reason = "Renamed: the name gave the range [3, 17] the build declared since Workflow #522 S4c, while the test asserts the declaration [3, 18] (ledger max 18), so the name said a range the build no longer declares."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_18, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 18], the rows of revisions 11 to 17 still say theirs and the row of revision 18 [3, 18]."
+
+# Workflow #515 FREE-TOUCH: exec.toml, the rows of Workflow #437 IB-S1a, #515 ACIPB-T1A, #515
+# ACIPB-WIRE and #515 NAMED-TAP. The module's touch binds nothing any more: a gesture's session
+# asks its capabilities where it bound, and the tests of the bind's own guards went with it.
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_only_a_transport_failure_before_the_binding_is_asked_again_up_to_three"
+ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 1: no bind, the screen read from the session's capabilities)"
+reason = "Renamed: the name said the transport failed before the binding, while no gesture binds since FREE-TOUCH; the test now asks again a session whose capabilities' answer did not come or could not be read, and never one refused or a down refused."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_6_only_a_transport_failure_before_the_screen_is_read_is_asked_again_up_to_three, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_9_the_bound_screen_is_the_frames_and_every_point_lies_in_it"
+ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 1: the screen's width, height and rotation from the capabilities, a bind's no more)"
+reason = "Renamed: the name said the bound screen, while no gesture binds since FREE-TOUCH; the test now reads the screen the session's capabilities answer and checks it against the frame."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::ib_s1a_9_the_sessions_screen_is_the_frames_and_every_point_lies_in_it, in the exec.toml row of Workflow #437 InputBridge S1a."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_t1a::t1a_8_a_code_that_is_none_of_the_fifteen_is_an_outcome_not_known"
+ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 1: the words of the module's current error matrix, the three a binding gave falling to the codes not known)"
+reason = "Renamed: the name counted fifteen words, while the module's current words are seventeen; the test keeps a code none of them not known at the capabilities, the down and a move."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_t1a::t1a_8_a_code_that_is_none_of_the_modules_words_is_an_outcome_not_known, in the exec.toml row of Workflow #515 ACIPB-T1A."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_t1a::t1a_9_another_package_or_another_user_bound_presses_nothing"
+ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 1: no bind, so no check of the package or the user bound)"
+reason = "Removed: its whole point was the bind's two guards (another package or another Android user bound presses nothing), which went with the bind; the window in front is the foreground gate's to read."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f2_another_packages_window_in_focus_is_denied_and_nothing_is_sent, in the host.toml row of Workflow #515 FREE-TOUCH: another package's window holding an Android handset's focus is denied before anything is sent, whatever its touch."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_4_another_package_user_size_or_rotation_presses_nothing"
+ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 1: the size and the rotation the one check left before the press)"
+reason = "Renamed: the name said another package or user bound presses nothing, while no gesture binds since FREE-TOUCH; the test keeps the size, the rotation and the missing frame, and the capabilities refused."
+covered_by = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::acipb_wire_4_another_size_or_rotation_or_no_frame_presses_nothing, in the exec.toml row of Workflow #515 ACIPB-WIRE."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_wire::named_tap_d1_a_named_tap_binds_its_package_for_itself_alone"
+ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 3: the path that handed the named package to the device layer goes, no reader being left)"
+reason = "Removed: its whole point was the bind line of a tap that names a package, and the package bound checked without its user, which went with the bind and InputBackend::name_application."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t2_the_named_window_in_focus_takes_the_tap_and_its_intent_names_it, in the host.toml row of Workflow #515 NAMED-TAP: the named tap is still sent and its intent names the package and the focus user, its backend taking the plain tap alone."

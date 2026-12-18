@@ -87,8 +87,9 @@ or a manifest row; both are read once at assembly.
   [runtime-config.md](runtime-config.md), "The `device_state` section") compares packages only, so the
   instance's own package under a user no instance has counts as no other application there (the
   foreground gate still refuses an input then); an external runner is handed the adb and the
-  device's address only, and starts what it starts by its own means; the input bridge's `bind` names
-  a package and no user.
+  device's address only, and starts what it starts by its own means; the input bridge's touch names
+  neither a package nor a user (Workflow #515 FREE-TOUCH: nothing binds), the user being compared by
+  the foreground gate at the resumed activity ("Foreground", above).
 
 The manifest reports the kind of an instance that names `device` as the parameter
 `instance.<instance id>.device_kind` (section `instance`, not settable, read at assembly); an
@@ -236,22 +237,22 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   sent and nothing wakes the phone. Every other handshake not done (no hello, a first line that is no
   hello, no version 2, a session that ended before its hello, a handshake refused) is
   `input_backend_open_failed` with its one closed cause.
-- **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session that
-  binds the instance's `application_id` and checks, before anything is pressed, that the package
-  and the Android user bound are the instance's (`android_user_id`, `0` when absent;
-  `application_not_foreground` with `bound_other_package` or `bound_other_user`, or with
-  `not_in_front` when the application does not own the focus), that the bound screen's width and
-  height are the frame's the input rests on and, when that frame's producer read one (an ACIPB
-  frame's header), its rotation too (`capture_frame_stale` with `frame_stale`). The device layer
-  asks again only within the input's own time limit; a binding lost at the press is
-  `capture_frame_stale` (`layout_changed`) or `application_not_foreground` (`not_in_front`), and the
-  run ends there (a scheduled rerun starts over on a new frame). An outcome not known
-  (`outcome_unknown`, `still_pressed`, an answer that did not come or could not be read) is
-  `input_backend_operation_failed` and is never asked again. Workflow #515 NAMED-TAP: a tap that
-  names the package of the window it is for ([application-lifecycle.md](application-lifecycle.md),
-  "A named tap") binds that package for that tap alone, checks the package bound but not its user,
-  and checks the screen's size and rotation as above; the next gesture binds the instance's
-  application again.
+- **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session
+  (Workflow #515 FREE-TOUCH: the module's touch is free; nothing binds or unbinds, no frame carries
+  a binding's generation, and the writer's session presses as soon as its handshake is done). Before
+  anything is pressed the device layer checks one thing: the width and height of the screen the
+  session's `capabilities` answer are the frame's the input rests on and, when that frame's
+  producer read one (an ACIPB frame's header), its rotation too (`capture_frame_stale` with
+  `frame_stale`); `capabilities` refused are `capabilities_unanswered`. No package, user or window
+  focus is checked here: the foreground gate reads the window focus of an Android handset before
+  the input ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"). The
+  device layer asks again only within the input's own time limit; a layout or touch device changed
+  at the press is `capture_frame_stale` (`layout_changed`), and the run ends there (a scheduled
+  rerun starts over on a new frame). An outcome not known (`outcome_unknown`, `still_pressed`, an
+  answer that did not come or could not be read; a `code` none of the module's words, the three a
+  binding gave among them) is `input_backend_operation_failed` and is never asked again. Since
+  FREE-TOUCH (0.12.175) `not_in_front`, `bind_refused`, `bound_other_package` and
+  `bound_other_user` are no longer given; they stay in `acipb_problem` as released words.
 - **The admission** (fix round 1). An input this touch does not perform is denied before its intent,
   nothing sent and no input record written, on a code of no ladder class: a coordinate input that
   rests on no frame the Runtime committed is `input_acipb_frame_required` (`frame_missing`); a point

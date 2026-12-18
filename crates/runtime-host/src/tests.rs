@@ -847,6 +847,10 @@ mod gate_515_focus_read;
 // passes the gate's list, its resumed activity and the default display's window focus, and its
 // intent names the package; every refusal sends nothing.
 mod gate_515_named_tap;
+// Workflow #515 FREE-TOUCH: on an Android handset the gate reads the default display's window
+// focus after the resumed activity, and refuses an input whose expected application's window does
+// not hold it; an emulator reads none.
+mod gate_515_free_touch;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
