@@ -3205,6 +3205,40 @@ impl GlobalLedger {
         self.project_view_page_observed(query, profile, request)?.0
     }
 
+    /// Workflow #468 S4a (`contracts/global-ledger-query.md`, "QueryRuns by the run index"): one
+    /// `QueryRuns` page, read by the reader pool in one read transaction at the point the writer
+    /// published last (a later page at its cursor's snapshot): the run index chooses the runs and
+    /// each run's own records give its row; the coverage says how far the index reaches. A
+    /// request the contract refuses is `invalid_query_runs` naming the member, as is a cursor
+    /// whose snapshot is past the point's head; a run whose records are no one run's status is
+    /// `ledger_run_inconsistent`. A ledger whose reader pool does not run (no failure plan, a pool
+    /// that could not open or whose readers all ended) answers `writer_unavailable`, not fatal:
+    /// the writer never reads these pages. Does not enqueue a writer command.
+    pub fn query_runs(
+        &self,
+        request: actingcommand_contract::QueryRunsRequest,
+    ) -> GlobalLedgerResult<actingcommand_contract::QueryRunsPage> {
+        let operation = LedgerLocation::QueryLedgerRuns.location();
+        request.validate().map_err(|invalid| {
+            GlobalLedgerError::request(invalid.code(), operation)
+                .with_detail(format!("member={}", invalid.member()))
+        })?;
+        let Some(pool) = self.reader_pool.as_ref().filter(|pool| pool.serving()) else {
+            return Err(GlobalLedgerError::request(
+                LedgerCode::WriterUnavailable.code(),
+                operation,
+            ));
+        };
+        if self.writer.as_ref().is_none_or(JoinHandle::is_finished) {
+            return Err(GlobalLedgerError::fatal(
+                LedgerCode::WriterUnavailable.code(),
+                operation,
+            ));
+        }
+        let receiver = pool.submit_runs(request, self.reply_timeout)?;
+        reader_pool::ReaderPool::receive_runs(&receiver, self.reply_timeout)?
+    }
+
     /// #411 A51, tests: [`Self::project_view_page`] with the read's observation (its selection's
     /// work among it).
     #[cfg(test)]

@@ -338,17 +338,41 @@ in sequence order refuses first; links that disagree (the lease's among them)
 are reported only after those, once every fact is folded and none of those is
 found, whatever their sequence, as the read always did.
 `runtime-client`'s run status read and its run listing fold with it from
-0.12.27 and answer as before; the Runtime's in-memory run summary (P32 B-2)
-will fold the same facts with it, so a `QueryRuns` row and a run status read can
-never disagree. `QueryRuns` (`QueryRunsRequest`, `QueryRunsPage`, see
+0.12.27 and answer as before; the ledger's `QueryRuns` reader (Workflow #468
+S4a, below) folds the same facts with it, so a `QueryRuns` row and a run status
+read can never disagree. `QueryRuns` (`QueryRunsRequest`, `QueryRunsPage`, see
 [runtime-interface.md](runtime-interface.md), "New request kinds") lists a
-window's runs from that summary: rows newest first by their first listing fact
-in the window, at one snapshot, under a coverage `{from_unix_ms, state}`. Under
-`complete` and `building` every run with a fact from `from_unix_ms` on is in the
-summary; a window that starts earlier, or `unavailable` (no row then), is not
-answered completely by it, and its reader reads the ledger or says so. Neither
-type is carried by an operation in 0.12.27, and no configuration key is added
-(the run summary's two keys come with B-2).
+window's runs: rows newest first by their first listing fact in the window, at
+one snapshot, under a coverage `{state, from_sequence?}`. No operation carries
+it yet.
+
+**QueryRuns by the run index** (Workflow #468 S4a, since 0.12.177; no interface
+revision moves, no configuration key). `GlobalLedger::query_runs` reads one page
+on the Runtime writer's reader pool, in one read transaction at the point the
+writer published (a later page at its cursor's snapshot; past the head is
+`invalid_query_runs` naming `cursor`); without a running pool it answers
+`writer_unavailable`, not fatal. The run index (`ledger_run_facts`,
+[ledger-observer.md](ledger-observer.md) §11.9) chooses the runs; every row comes
+from the run's own records folded by `RunFold` with its Runtime restart and lease
+reads, never from the index's rows. The coverage is read in the same
+transaction: no table, an extent that is missing, untrusted or ends before the
+snapshot is `unavailable` (no row); an extent that starts at or before the
+window's first record (the first record at or after `since_unix_ms`) is
+`complete`; otherwise `partial`, and the page lists only the runs whose first
+listing fact in the window is at or after `from_sequence`, its reader listing the
+earlier ones from the ledger. The runs are the admissions' and terminals' rows of
+the window (a dispatch intent's row, and its instance, never choose one), then,
+on each instance, its entry facts from its newest such run on, as `latest_runs`
+reads them: a run in its entry phase and one whose admission is after the window
+are listed, on the ground that runs on one instance do not overlap. The order
+sequence and the cursor are as before. A scheduled run's policy task id is its
+one dispatch intent's whose task link is the run's; with no intent, two, or one of
+another task it has none (runtime-client's run list refuses its page instead), and
+`task_prefix` keeps only runs with such an id; `package_prefix` keeps the runs
+whose main package starts with it. A run whose records are no one run's status
+refuses the page with `ledger_run_inconsistent` (`anomaly=` in its detail). Once
+the read budget is spent (after the page's first examined run) the page ends with
+`next`: fewer rows, never an error. `QueryEvents` reads as before.
 Workflow #469 F1 (since 0.12.62): the fold's terminal also keeps `failure_values`,
 what codes mode keeps of the terminal outcome's own values (the values whose type
 is a registered name), taken from the terminal fact it takes `failure_code` from

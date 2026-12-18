@@ -1237,7 +1237,9 @@ Which records give a row and what its key is go with the table's name: a change 
 new table name, never an in-place change, since an older build of the same revision range, rolled
 back to, would go on extending the extent by the old rules and the rows of the two could not be
 told apart (S2c's change was made in place only because no release had written the table yet).
-Nothing reads it yet.
+Workflow #468 S4a: `QueryRuns` reads it, the extent and the rows inside it only, in its own read
+transaction, to choose a page's runs ([global-ledger-query.md](global-ledger-query.md), "QueryRuns
+by the run index"); its rows come from each run's own records.
 
 ## 12 Start and shutdown order (AO-6; G16 from AO-3)
 

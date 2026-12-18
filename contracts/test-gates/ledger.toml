@@ -1191,3 +1191,18 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::gate_468_s2b::s2b_m_verify_full_does_not_compare_a_root_whose_extent_table_has_no_row",
 ]
 incident = ["#468 S2b"]
+
+# Workflow #468 S4a (contracts/global-ledger-query.md, "QueryRuns by the run index"; no interface range moves, no configuration key; a code ledger_run_inconsistent and a location query_ledger_runs): the ledger answers a QueryRuns page in one read transaction, the run index choosing the runs and each run's own records, folded by the contract's RunFold with its restart and lease reads, giving its row. Under a complete coverage every row is the value set by hand, newest first by the first listing fact in the window: a scheduled run, a run by hand, a run in its entry phase, a run whose entry check is in the window and whose admission is at the window's end, a run that ended before its admission, two instances whose runs interleave, a run with two dispatch intents and one whose intent's task link is another task's (no policy task id either), one whose intent links no instance (its id), and a run before the window gives none; the instance, task prefix, package prefix, dispatch and state filters keep the rows by hand and pages of three join to the whole; an extent that starts after the window's first record is partial and lists only the runs ordered at or after its start, the rows below it not read and the policy task ids read by the runs' links the same; an extent ending before the snapshot, one past the head and a root without the index's tables are unavailable with no row; under a budget spent from the start every page examines a run, ends with next and the pages join to the page read without one; a page reads exactly the records of the runs it keeps, runs of another instance, of another package and later runs adding none and one more kept run its records; the reader pool answers the page the ledger reads at the published head, a refused request and a cursor past the head are invalid_query_runs naming the member and a writer without a pool writer_unavailable, none fatal; every statement it adds or reads with passes the plan rule; a run with two origins refuses the page with ledger_run_inconsistent naming the anomaly and the run's index record
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_a_a_complete_coverage_gives_each_runs_row_by_hand_and_the_filters_keep_them",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_b_a_partial_coverage_lists_only_the_runs_ordered_from_the_index_start",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_c_an_extent_that_cannot_answer_is_unavailable_with_no_row",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_d_a_spent_budget_ends_each_page_with_next_and_the_pages_join_to_the_whole",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_e_a_page_reads_exactly_the_records_of_the_runs_it_keeps",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_f_the_reader_pool_answers_the_page_the_ledger_reads_at_the_published_head",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_g_every_statement_query_runs_adds_or_reads_with_passes_the_plan_rule",
+    "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_h_a_run_whose_records_are_no_one_runs_status_refuses_the_page",
+]
+incident = ["#468 S4a"]
