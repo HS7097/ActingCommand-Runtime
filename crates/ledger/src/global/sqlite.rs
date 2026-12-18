@@ -3448,7 +3448,7 @@ impl SqliteLedgerReadOnly {
         let started = Instant::now();
         let raw = read_formal_snapshot(database, deadline);
         timing.sql_read_ms = elapsed_ms(started);
-        let (raw, stored_refs) = raw?;
+        let (raw, stored_refs, stored_facts) = raw?;
         timing.events = raw.events.len() as u64;
         let marker = SqliteMarker::parse(&raw.meta)?;
         let (events, hash) = verify_snapshot_unread(database, raw, timing)?;
@@ -3466,6 +3466,12 @@ impl SqliteLedgerReadOnly {
                 },
             );
             return Err(error);
+        }
+        // Workflow #468 S2b (ledger-observer.md §11.9): the run index rows inside their extent. A
+        // difference fails the tool run, which writes nothing (the Runtime's fill resets the
+        // index); a root without the extent is not compared.
+        if let Some(stored_facts) = &stored_facts {
+            run_facts::verify_stored(&events, stored_facts)?;
         }
         let status = marker.status(&events, hash);
         Ok((events, status))
@@ -3621,11 +3627,11 @@ fn read_snapshot(
 /// is authenticated first in the same read transaction,
 /// and the read is bounded by its head sequence and the caller's deadline rather than by
 /// maintenance material limits. #422 LN-7c R: the frame index's extent and rows are read in the
-/// same transaction.
+/// same transaction; Workflow #468 S2b: so are the run index's.
 fn read_formal_snapshot(
     database: &RuntimeDatabase,
     deadline: Instant,
-) -> GlobalLedgerResult<(RawSnapshot, Option<frame_refs::StoredFrameRefs>)> {
+) -> GlobalLedgerResult<FormalSnapshot> {
     check_read_budget(Some((u64::MAX, usize::MAX, deadline)), 0, 0)?;
     let mut connection = database.connection(LedgerLocation::ReadSqliteSnapshot.location())?;
     let transaction = connection
@@ -3648,11 +3654,20 @@ fn read_formal_snapshot(
     })?;
     let raw = read_snapshot_connection(&transaction, Some((u64::MAX, head, deadline)))?;
     let stored_refs = frame_refs::read_stored(&transaction)?;
+    let stored_facts = run_facts::read_stored(&transaction)?;
     transaction
         .commit()
         .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location()))?;
-    Ok((raw, stored_refs))
+    Ok((raw, stored_refs, stored_facts))
 }
+
+/// What `read_formal_snapshot` read: the rows, the frame index (#422 LN-7c R) and the run index
+/// (Workflow #468 S2b) of a root that has them.
+type FormalSnapshot = (
+    RawSnapshot,
+    Option<frame_refs::StoredFrameRefs>,
+    Option<run_facts::StoredRunFacts>,
+);
 
 /// Workflow #363: `read_snapshot` bounded by a declared prefix. In one read transaction the
 /// keyed meta row is authenticated first, then only the rows `1..=L` of the three tables are
@@ -6161,3 +6176,9 @@ mod gate_468_s1;
 #[cfg(test)]
 #[path = "sqlite/gate_468_s2a.rs"]
 mod gate_468_s2a;
+
+// Workflow #468 S2b: the scrub's and `verify --full`'s checks of the run index, the fill's reset
+// after a finding, and the plan of the statement the checks add.
+#[cfg(test)]
+#[path = "sqlite/gate_468_s2b.rs"]
+mod gate_468_s2b;
