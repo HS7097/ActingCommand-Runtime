@@ -19,12 +19,23 @@
 // - f5: with no focus scripted, the fake device answers the resumed application's window holding
 //   the focus of the default display, so a handset's tap passes as before (every other handset test
 //   leans on it).
-// The packages are made up, the serial is a neutral fake; nothing sleeps.
+// - f6 (fix round 1): a store update package's own run on the handset (STORE-FG-2's package and
+//   T9's scene: the listing with the store resumed), its store step's tap expecting the store: with
+//   the store's window holding the focus the tap is sent, the focus read once for it, and the run
+//   completes; with the game's window holding it the tap is denied `application_not_foreground`,
+//   its detail naming the display, the focus read and `expected=` the store; nothing sent, no
+//   intent, the run ending on the refusal, not fatally, and a person's lease granted after it.
+// - f7 (fix round 1): a third package resumed is denied `application_not_foreground` by the
+//   resumed activity, before the focus is read: the focus is never asked.
+// The packages are made up, the serial is a neutral fake; nothing sleeps (f6's run waits on the
+// system clock as STORE-FG-2's T9 does).
 
 use super::gate_369_s6c::send;
 use super::gate_398_rd1b::{bound, resolved_handset};
+use super::gate_store_fg2::{ListingText, STORE, allowing, manifest, pixels, store_package};
 use super::*;
 use actingcommand_contract::{DisplayFocusView, RuntimePayload, WindowFocusKind};
+use serde_json::json;
 
 const ALIAS: &str = "neutral.handset.free";
 const SERIAL: &str = "TESTSERIAL5159";
@@ -32,6 +43,8 @@ const SERIAL: &str = "TESTSERIAL5159";
 const GAME: &str = "neutral.application";
 /// A package whose window holds the focus over the resumed application: a dialog's.
 const DIALOG: &str = "com.example.dialog";
+/// A third package, neither the instance's application nor the dialog's, resumed in front (f7).
+const THIRD: &str = "com.example.third";
 const NOT_FOREGROUND: &str = "application_not_foreground";
 const FOREGROUND_UNKNOWN: &str = "application_foreground_unknown";
 
@@ -362,5 +375,185 @@ fn free_touch_f5_with_no_focus_scripted_the_resumed_applications_window_holds_it
         5185,
     ));
     assert_eq!(run.focus_reads(), reads + 1);
+    run.close();
+}
+
+// ---- A store step's tap (f6), on STORE-FG-2's store update package.
+
+/// The store run's scene, STORE-FG-2's T9 (`gate_store_fg2`): by the run's effects so far (inputs
+/// and application commands), the screens the device shows, one per capture, the last repeating,
+/// and the package resumed: the listing with the store resumed; after the store tap the store
+/// updating, then done; after the game's restart the game's home with the game resumed.
+const STORE_SCENE: [(&[&str], &str); 3] = [
+    (&["listing"], STORE),
+    (&["updating", "done"], STORE),
+    (&["home"], GAME),
+];
+
+/// Scripts `state`'s device by [`STORE_SCENE`], its effects counted from now on.
+fn store_scene(state: &Arc<FakeState>) {
+    let before =
+        state.input_count.load(Ordering::Acquire) + state.application_count.load(Ordering::Acquire);
+    let device = Arc::downgrade(state);
+    let shown = std::sync::Mutex::new((usize::MAX, 0_usize));
+    *state.pixel_script.lock().expect("pixel script") =
+        Some(Arc::new(move |_capture: usize, inputs: usize| {
+            let applications = device
+                .upgrade()
+                .map_or(0, |state| state.application_count.load(Ordering::Acquire));
+            let effects = (inputs + applications).saturating_sub(before);
+            let (screens, _) = STORE_SCENE[effects.min(STORE_SCENE.len() - 1)];
+            let mut shown = shown.lock().expect("shown screens");
+            if shown.0 != effects {
+                *shown = (effects, 0);
+            }
+            let screen = screens[shown.1.min(screens.len() - 1)];
+            shown.1 += 1;
+            pixels(screen)
+        }));
+    *state.foreground_script.lock().expect("foreground script") =
+        Some(Arc::new(move |inputs: usize, applications: usize| {
+            let effects = (inputs + applications).saturating_sub(before);
+            Some(STORE_SCENE[effects.min(STORE_SCENE.len() - 1)].1.to_owned())
+        }));
+}
+
+/// A host whose one instance `ALIAS` is an Android handset bound to `SERIAL` that reads the store
+/// listing's text (STORE-FG-2's `ListingText`), with [`STORE`] allowed and the device-state sampler
+/// quiet (an hour), `focus` its window focus, its device scripted by [`store_scene`]; and the path
+/// of STORE-FG-2's store update package, written beside it.
+fn store_fixture(focus: FocusAnswer) -> (Fixture, PathBuf) {
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    state.observed_open.store(true, Ordering::Release);
+    state.physical_task_geometry.store(true, Ordering::Release);
+    let id = instance_id();
+    let provider = FakeProvider::one(ALIAS, id, Arc::clone(&state))
+        .with_resolved_for(ALIAS, resolved_handset(ALIAS, id, bound(ALIAS, SERIAL)))
+        .with_vision_provider(Arc::new(ListingText));
+    let mut file = allowing(&[STORE]);
+    file["device_state"] = json!({"sample_interval_ms": 3_600_000, "fact_ttl_ms": 3_600_000});
+    let host = RuntimeHost::start(
+        config(&root).with_config_manifest(manifest(&file)),
+        Arc::new(provider),
+    )
+    .expect("runtime host");
+    *state.window_focus.lock().expect("window focus") = Some(focus);
+    store_scene(&state);
+    let package = root.path().join("store-update.zip");
+    fs::write(&package, store_package()).expect("write the store package");
+    (
+        Fixture {
+            _root: root,
+            host,
+            state,
+        },
+        package,
+    )
+}
+
+/// The store update package at `package` run on `ALIAS`, on `connection`.
+fn run_store(host: &RuntimeHost, package: &Path, connection: u64) -> RuntimeReceipt {
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    send(
+        host,
+        RuntimeOperation::run_contained_task(
+            ALIAS,
+            ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
+        ),
+        connection,
+    )
+}
+
+#[test]
+fn free_touch_f6_a_store_steps_tap_needs_the_stores_window_in_focus() {
+    // The store's window holds the focus: the store tap is sent, the focus read once for it.
+    let (run, package) = store_fixture(Ok(vec![application(0, STORE, 0)]));
+    let reads = run.focus_reads();
+    let taken = run.actions().len();
+    let receipt = run_store(&run.host, &package, 5186);
+    assert!(
+        matches!(receipt.result(), Some(RuntimeResult::ContainedTaskCompleted {
+            task_result: TaskOutcome::Success, final_page: Some(page), ..
+        }) if page == "neutral/home"),
+        "the store run completes on home: {receipt:?}"
+    );
+    let actions = run.actions();
+    assert!(
+        matches!(&actions[taken..], [InputAction::Tap { .. }]),
+        "the store tap alone: {actions:?}"
+    );
+    assert_eq!(
+        run.focus_reads(),
+        reads + 1,
+        "the store tap read the focus once"
+    );
+    run.close();
+
+    // The game's window holds the focus over the store resumed: the store tap is denied at the
+    // focus, its detail naming `expected=` the store; nothing sent, no intent.
+    let (run, package) = store_fixture(Ok(vec![application(0, GAME, 0)]));
+    let reads = run.focus_reads();
+    let reached = run.reached();
+    let receipt = run_store(&run.host, &package, 5186);
+    assert_ne!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert!(
+        !receipt.error_projection().expect("the run's failure").fatal,
+        "{receipt:?}"
+    );
+    assert_eq!(
+        receipt.outcome().code().as_str(),
+        NOT_FOREGROUND,
+        "{receipt:?}"
+    );
+    let texts = refusal_texts(&run.host, NOT_FOREGROUND);
+    let [text] = texts.as_slice() else {
+        panic!("one runtime.failed record: {texts:?}");
+    };
+    for part in [
+        "display=0".to_owned(),
+        format!("focus={GAME}"),
+        format!("expected={STORE}"),
+    ] {
+        assert!(text.contains(&part), "{part} in {text}");
+    }
+    assert_eq!(run.focus_reads(), reads + 1, "the focus read once");
+    assert_eq!(run.reached(), reached, "nothing sent, no intent");
+    // The refusal took nothing from the instance: the run gave its lease back as it ended.
+    let _granted = lease(&run.host, 5186);
+    run.close();
+}
+
+#[test]
+fn free_touch_f7_a_third_package_resumed_is_denied_before_the_focus_is_read() {
+    let run = fixture(true, Some(Ok(vec![application(0, GAME, 0)])));
+    let token = lease(&run.host, 5187);
+    *run.state
+        .foreground_script
+        .lock()
+        .expect("foreground script") = Some(Arc::new(|_inputs: usize, _applications: usize| {
+        Some(THIRD.to_owned())
+    }));
+    let reads = run.focus_reads();
+    let reached = run.reached();
+
+    let receipt = input(&run.host, &token, InputAction::Tap { x: 4, y: 3 }, 5187);
+    assert_denied(&receipt, NOT_FOREGROUND);
+    let texts = refusal_texts(&run.host, NOT_FOREGROUND);
+    let [text] = texts.as_slice() else {
+        panic!("one runtime.failed record: {texts:?}");
+    };
+    assert!(text.contains(&format!("foreground={THIRD}")), "{text}");
+    assert!(
+        !text.contains("display="),
+        "the resumed activity's refusal, not the focus's: {text}"
+    );
+    assert_eq!(run.focus_reads(), reads, "the focus is never read");
+    assert_eq!(run.reached(), reached, "nothing sent, no intent");
     run.close();
 }

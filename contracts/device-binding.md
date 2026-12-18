@@ -87,8 +87,9 @@ or a manifest row; both are read once at assembly.
   [runtime-config.md](runtime-config.md), "The `device_state` section") compares packages only, so the
   instance's own package under a user no instance has counts as no other application there (the
   foreground gate still refuses an input then); an external runner is handed the adb and the
-  device's address only, and starts what it starts by its own means; the input bridge's `bind` names
-  a package and no user.
+  device's address only, and starts what it starts by its own means; the input bridge's touch names
+  neither a package nor a user (Workflow #515 FREE-TOUCH: nothing binds), the user being compared by
+  the foreground gate at the resumed activity ("Foreground", above).
 
 The manifest reports the kind of an instance that names `device` as the parameter
 `instance.<instance id>.device_kind` (section `instance`, not settable, read at assembly); an

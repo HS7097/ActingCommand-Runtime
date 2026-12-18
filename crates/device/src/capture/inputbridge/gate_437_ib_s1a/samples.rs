@@ -103,15 +103,30 @@ pub(super) const HANDSETS: [[&str; 3]; 6] = [
 // touch device's name and descriptor, every package. A session answer's id is the placeholder @ID@,
 // which the scripted session sets to its request's; the handshake's own id, __v2_init__, is the
 // module's and stays. Each line ends with CRLF, as the phones' session lines do through adb (S1a's
-// samples).
+// samples). The ping's and the capabilities' answers were the read-only channel's samples (no
+// writer session's was sampled).
 //
-// Workflow #515 FREE-TOUCH: the module's touch is free (it binds nothing), so the lines are those
-// samples as its free touch prints them: every answer carries the thirteen members its protocol
-// names (protocol_version, id, ok, code, request_disposition, session_state, connection_state,
+// Workflow #515 FREE-TOUCH: the module's touch is free (it binds nothing). No line of the free
+// touch's firmware has been sampled on a phone yet: the lines below were rewritten from those
+// samples by the text of the module's protocol of 2026-12-18 (its section 4.3), and are not the
+// phones' own bytes. By that text every answer carries the thirteen members its protocol names
+// (protocol_version, id, ok, code, request_disposition, session_state, connection_state,
 // gesture_active, active_pointer_count, cleanup_attempted, cleanup_ok, first_error, error) and a
 // success's own beside them, and none of a binding (no binding generation, no bound package or
 // uid); a writer's session is ACTIVE from its handshake on; the hello and the capabilities list
-// no bind or unbind; the refusals are of the module's current words.
+// no bind or unbind; the refusals are of the module's current words. Line by line:
+// - UNKNOWN_COMMAND, DOWN_LAYOUT_CHANGED and MOVE_LAYOUT_CHANGED are written from that text alone
+//   (the samples had no line of theirs);
+// - SCREEN is the old bind's answer with its binding's members (the generations, the bound
+//   package and uid) removed, renamed, and the capabilities sample's other members beside its
+//   screen;
+// - PONG and CAPABILITIES are still the read-only channel's samples, their binding's members (and
+//   the capabilities' bind and unbind commands) removed and their session_state turned from
+//   READONLY to ACTIVE (no writer session's was sampled);
+// - HELLO, BUSY, the three answers of a frame done, LOCAL_PRIOR_GESTURE_ABORTED and
+//   DOWN_REJECTED_L3 are the old samples with their binding's members removed (the hello's bind
+//   and unbind commands too; LOCAL_PRIOR_GESTURE_ABORTED's session_state turned from UNBOUND to
+//   ACTIVE).
 
 /// The hello of a writer session: the module's first line, version 2 among its versions.
 pub(super) const HELLO: &str = concat!(
