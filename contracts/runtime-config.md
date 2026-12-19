@@ -1575,15 +1575,34 @@ stretch counts as rested, the run's failure recorded as any rest's. `close_app` 
 idle step on a handset (`close_app` is the default; `stop_emulator` cannot be configured on one),
 only the one `instance_idle_action_unsupported` each gives, as on any instance, when the handset
 has no startup package to bring it back; `return_home` gives none. A member of a device group of
-several is refused it as every value but `none` (`section_check`,
-[device-group.md](device-group.md)).
+several (Workflow #526 A3a, `actingd-config` revision 58) may name it as it names `none`, every
+other value staying refused there (`section_check`, [device-group.md](device-group.md)). Such a
+device rests by one member: the one the Runtime holds in front of it (its switch's or its own
+launch's, in memory only), by its own action, so under `none` nothing rests and no other member
+rests in its place. The plans of every member of the device are read together: any member's task
+or reading due or closer than `idle.return_home_min_gap_ms`, or a plan that does not count a
+member's last run, keeps the device from resting, and the rest's `next_occurrence_unix_ms` is the
+device's earliest next due time. While none is known in front (after a start, or a failed switch,
+until the next switch) nothing rests: nothing is read from the device and nothing recorded. A
+fence or a player hold of any member keeps the device from resting; the member in front's own
+pause or blackout holds it as on any instance, another member's pause does not, and a person's
+wait of any member holds every member as before. The plan of another member a scheduling pause
+holds is left out of the device's, with its lack of one and a run it does not count: its tasks stay
+due behind the pause, and they wait for the pause, not for the device (a blackout is no such
+pause; its plan wakes at the blackout's end). The member in front of a handset device may rest
+as a handset alone may (above). On the rest's key all of it is read again, the plans of the same
+members by the same reading included; while the rest holds the device's key every other member's
+work waits in the
+device's queue (`device_group_waiting` `held`), as behind any claim of the device, and goes after
+it.
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
 check takes each registered physical instance the configuration names. The action runs once when
 the instance has no lease, no queued request and no keyless work holding its admission guard, no
 scheduling pause holds it (nor a resource fence), its emulator runs (a handset alone on its device
-under `return_home`: it may rest, above), it can be brought back (a startup package, and for
+under `return_home`: it may rest, above; a member of a device group of several: it is the member
+in front, above), it can be brought back (a startup package, and for
 `stop_emulator` its configured emulator start), and the latest policy
 evaluation, one that counts the end of the instance's last run, has no due task for it and no next
 wake closer than `idle.min_gap_ms` (the not-run explanation's due candidates and next wake of the
@@ -2497,8 +2516,9 @@ switch cooldown is MAPP-2's, not built yet):
   `device_group`, `name_invalid`; MAPP-1).
 - **Keys a member of a group of several may not turn on**, refused at assembly
   (`device_group_config_invalid`, `device_action_unsupported`; MAPP-1):
-  `instance.<id>.start_emulator` `true`; `idle.action` in effect other than `none`, the instance's
-  or the section's (the defaults file's `close_app` included, so a member names `none`); and a ladder
+  `instance.<id>.start_emulator` `true`; `idle.action` in effect other than `none` and (Workflow
+  #526 A3a, `actingd-config` revision 58) `return_home`, the instance's or the section's (the
+  defaults file's `close_app` included, so a member names `none` or `return_home`); and a ladder
   profile in effect whose rungs hold `emulator_restart` (the member's `recovery_ladder_profile`,
   else its kind's profile, else the section's `rungs`). A conflicting setting is refused, never
   overridden. MAPP-1 adds to the defaults file's `recovery_ladder.profiles` the profile

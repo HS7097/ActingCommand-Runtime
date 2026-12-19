@@ -39,6 +39,8 @@
 //! is or with none, the instance rests at home once per idle stretch, by the same path as `auto`'s
 //! rest; it never closes the application nor stops the emulator. Its threshold is range-checked
 //! only (`auto`'s order of the three gaps is not asked), and it needs no `start_emulator`.
+//! Workflow #526 A3a (`actingd-config` revision 58): a member of a device group of several may
+//! name it as it names `none`; the idle check rests the device by its member in front.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -70,6 +72,8 @@ pub const ACTION_TOKENS: &[&str] = &["none", "close_app", "stop_emulator", "auto
 
 /// Workflow #526 A1: the values of [`ACTION`] under which the Runtime never closes the application
 /// nor stops the emulator, so that an instance under them never sleeps and never owes a wake.
+/// Workflow #526 A3a (`actingd-config` revision 58): the values a member of a device group of
+/// several may name (`crate::EffectiveConfig::device_action_in_effect`).
 pub const NEVER_CLOSING_TOKENS: &[&str] = &["none", "return_home"];
 
 /// The bounds of `min_gap_ms` (IDLE-2: and of `return_home_min_gap_ms` and
@@ -94,7 +98,10 @@ const WAKE_LEAD_RANGE: KeyRange = KeyRange::Integer {
 // `stop_emulator_min_gap_ms`, which a Runtime before IDLE-2 refuses (an unknown value of a closed
 // vocabulary, unknown members); a file that names none of them keeps its revision. Revision 57
 // (Workflow #526 A1): the value `return_home`, which a Runtime of revision 56 or lower refuses (an
-// unknown value of a closed vocabulary); a file that does not name it keeps its revision.
+// unknown value of a closed vocabulary); a file that does not name it keeps its revision. Revision
+// 58 (Workflow #526 A3a): `return_home` on a member of a device group of several, which a Runtime
+// of revision 57 or lower refuses (`device_action_unsupported` at assembly, `section_check` on an
+// instruction); a file whose members name `none` keeps its revision.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdleFile {

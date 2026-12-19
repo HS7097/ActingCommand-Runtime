@@ -5,9 +5,9 @@
 // holds it after revision 56's four words, whose row refuses it (`out_of_range`, as a Runtime of
 // revision 56 does); it parses for the section and for an instance, carrying the rest's threshold
 // in effect, needs no `start_emulator`, is not held to `auto`'s order of the three gaps, and an
-// instruction sets it (gate_526_a1 (a)). A member of a device group of several is refused it as
-// every value but `none` (`section_check` on the key that names it), in the file and through an
-// instruction, while an instance in no group takes it (gate_526_a1 (f)). Neutral fixtures only.
+// instruction sets it (gate_526_a1 (a)). Workflow #526 A3a (`actingd-config` revision 58) retired
+// (f), the refusal of `return_home` on a member of a device group of several: a member takes it
+// now (gate_526_a3a). Neutral fixtures only.
 
 use super::*;
 use crate::idle::{ACTION, ACTION_TOKENS, IdleAction, IdleConfig, RETURN_HOME_MIN_GAP_MS};
@@ -18,14 +18,6 @@ use serde_json::{Value, json};
 
 const INSTANCE_A: &str = "instance_0123456789abcdef0123456789abcdef";
 const INSTANCE_B: &str = "instance_fedcba9876543210fedcba9876543210";
-/// Two members of the group `device.one`.
-const FIRST: &str = "instance_1123456789abcdef0123456789abcdef";
-const SECOND: &str = "instance_2123456789abcdef0123456789abcdef";
-/// An instance in no group.
-const LONE: &str = "instance_3123456789abcdef0123456789abcdef";
-/// The defaults file's ladder profile without `emulator_restart` (MAPP-1), so that a member with
-/// `idle.action` `none` turns no device-level action on.
-const PROFILE: &str = "without_emulator_restart";
 /// `idle.action`'s words at `actingd-config` revision 56, before this slice.
 const REVISION_56_WORDS: &[&str] = &["none", "close_app", "stop_emulator", "auto"];
 const DEVICE: DeviceBounds = DeviceBounds {
@@ -96,29 +88,6 @@ fn from_file(idle: Value, own_a: Value) -> EffectiveConfig {
     effective(
         &[INSTANCE_A, INSTANCE_B],
         &json!({"idle": idle, "instances": [a, b]}),
-    )
-}
-
-/// The two members of `device.one` with the idle action `first_action` for the first and `none`
-/// for the second, each with the profile without `emulator_restart`, and the lone instance with
-/// the defaults.
-fn group(first_action: &str) -> EffectiveConfig {
-    let member = |instance_id: &str, alias: &str, action: &str| {
-        json!({
-            "instance_id": instance_id,
-            "alias": alias,
-            "device_group": "device.one",
-            "idle": {"action": action},
-            "recovery_ladder_profile": PROFILE,
-        })
-    };
-    effective(
-        &[FIRST, SECOND, LONE],
-        &json!({"instances": [
-            member(FIRST, "neutral.a", first_action),
-            member(SECOND, "neutral.b", "none"),
-            {"instance_id": LONE, "alias": "neutral.c"},
-        ]}),
     )
 }
 
@@ -246,53 +215,5 @@ fn a1_c1_return_home_parses_and_revision_56_s_vocabulary_refuses_it() {
     assert_eq!(
         changed.idle(INSTANCE_A).map(|config| config.action),
         Ok(IdleAction::ReturnHome(3_600_000))
-    );
-}
-
-// (f) A member of a device group of several is refused `return_home` as it is refused every value
-// but `none`: in the file at the check, and through an instruction, `config_value_invalid`
-// (`section_check`) on the member's own key, nothing set; the same instruction on the instance in
-// no group passes.
-#[test]
-fn a1_c2_a_device_group_member_is_refused_return_home_and_a_lone_instance_takes_it() {
-    let refused_key = instance_key(FIRST, ACTION);
-    let section_check = (
-        ConfigCode::ConfigValueInvalid,
-        refused_key.as_str(),
-        Some(ConfigValueProblem::SectionCheck),
-    );
-
-    let in_file = group("return_home");
-    let refused = in_file
-        .check(&context())
-        .expect_err("a member names an idle action other than none");
-    assert_eq!(refusal(&refused), section_check);
-
-    let config = group("none");
-    config
-        .check(&context())
-        .expect("a group of several that turns no device-level action on passes");
-    let refused = config
-        .apply(
-            &[change(&refused_key, json!("return_home"))],
-            &stamp(),
-            &context(),
-        )
-        .map(|_| ())
-        .expect_err("the member would turn the idle action on");
-    assert_eq!(refusal(&refused), section_check);
-    assert!(config.override_rows().is_empty(), "nothing was set");
-
-    let lone = config
-        .apply(
-            &[change(&instance_key(LONE, ACTION), json!("return_home"))],
-            &stamp(),
-            &context(),
-        )
-        .expect("an instance in no group takes it")
-        .config;
-    assert_eq!(
-        lone.idle(LONE).map(|config| config.action),
-        Ok(IdleAction::ReturnHome(600_000))
     );
 }

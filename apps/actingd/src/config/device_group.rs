@@ -12,7 +12,9 @@
 //!   (`device_mismatch`); every member has its own `application_id` (`application_shared`;
 //!   Workflow #515 T3: its own `application_id` and Android user together, so a clone of one package
 //!   under another user is a member of its own) and a `startup_package` (`startup_package_missing`);
-//!   no member turns on a device-level action the first slice refuses (`device_action_unsupported`).
+//!   no member turns on a device-level action the first slice refuses (`device_action_unsupported`;
+//!   Workflow #526 A3a, `actingd-config` revision 58: `idle.action` `return_home` turns none on, as
+//!   `none` turns none on, `EffectiveConfig::device_action_in_effect`).
 //! - **Undeclared sharing**: two entries outside one group that name the same `instance_index`,
 //!   `instance_name`, `serial`, or `host` and `port` (`undeclared_shared_device`). After the
 //!   start's discovery the provider startup checks the same of the endpoints it resolved

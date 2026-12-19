@@ -8,11 +8,12 @@
 //!
 //! A member of a group of several turns on no device-level action the first slice does not make
 //! group-aware ("Device-level actions"): `start_emulator` `true`, an `idle.action` in effect
-//! other than `none`, a ladder profile in effect whose rungs hold `emulator_restart`. actingd
-//! refuses such a file at assembly with its own code (`device_group_config_invalid`,
-//! `device_action_unsupported`); while the Runtime runs, the whole-instance check refuses an
-//! instruction that would turn one on as `config_value_invalid` with `section_check` on the key
-//! ([`crate::EffectiveConfig::device_action_in_effect`]).
+//! other than `none` and (Workflow #526 A3a, `actingd-config` revision 58) `return_home`, whose
+//! rest the idle check takes by the device's member in front, a ladder profile in effect whose
+//! rungs hold `emulator_restart`. actingd refuses such a file at assembly with its own code
+//! (`device_group_config_invalid`, `device_action_unsupported`); while the Runtime runs, the
+//! whole-instance check refuses an instruction that would turn one on as `config_value_invalid`
+//! with `section_check` on the key ([`crate::EffectiveConfig::device_action_in_effect`]).
 
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, NotSettable, Settable, ValueType,
@@ -20,10 +21,6 @@ use crate::table::{
 
 /// The entry's member that names its device group.
 pub const DEVICE_GROUP: &str = "device_group";
-
-/// The `idle.action` word that turns no idle action on, the one a member of a group of several
-/// names.
-pub(crate) const IDLE_ACTION_NONE: &str = "none";
 
 /// The row of `instance.<instance id>.device_group`: a name, no default (no row for an entry
 /// that does not name it), read once at assembly.
@@ -44,7 +41,7 @@ pub(crate) const ROW: KeyRow = KeyRow {
 pub enum DeviceAction {
     /// The configured start at daemon start, `start_emulator` `true`.
     StartEmulator,
-    /// An idle action in effect other than `none`.
+    /// An idle action in effect other than `none` and (Workflow #526 A3a) `return_home`.
     IdleAction,
     /// A ladder profile in effect whose rungs hold `emulator_restart`.
     EmulatorRestartRung,

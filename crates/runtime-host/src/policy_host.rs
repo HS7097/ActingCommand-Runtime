@@ -4459,6 +4459,17 @@ impl PolicyHost {
         self.explanation.idle_plan(alias)
     }
 
+    /// Workflow #526 A3a fix round 1, tests: `table`, a schedule explanation a test recorded as an
+    /// evaluated cycle records its own, in place of the latest evaluated cycle's, so that
+    /// [`Self::idle_plan`] reads its plans.
+    #[cfg(test)]
+    pub(crate) fn replace_explanation_for_test(
+        &mut self,
+        table: crate::schedule_explanation::ScheduleExplanationTable,
+    ) {
+        self.explanation = table;
+    }
+
     /// #484 IDLE-W2: the task the latest plan for `alias` counts due, which a wake for it names;
     /// none when none is due or before the first evaluated cycle.
     pub(crate) fn idle_due_task(&self, alias: &str) -> Option<String> {
