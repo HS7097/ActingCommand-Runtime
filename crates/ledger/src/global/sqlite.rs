@@ -54,6 +54,8 @@ pub(super) mod scrub;
 pub(super) mod frame_refs;
 // Workflow #468 S1 (ledger-observer.md §11.9): the run index, written with each batch.
 pub(super) mod run_facts;
+// Workflow #468 S4a (global-ledger-query.md): a `QueryRuns` page chosen by the run index.
+mod query_runs;
 // #422 LN-7c Q (final-query.md §1): the frame cleaner's ledger query.
 pub(super) mod frame_query;
 // #422 RB-1: the reader pool's Lab relations, built once in the background and read forward.
@@ -2232,6 +2234,59 @@ pub(super) fn view_page_at_point(
         time_index: true,
     }
     .page(|| Ok(connection), page, observation, read, Some(memo))
+}
+
+/// Workflow #468 S4a: one `QueryRuns` page on a reader-pool thread's own read-only `connection`,
+/// in one read transaction at the point the writer published: the medium checked against the
+/// point as a view page checks it ([`verify_published_extent`]), then the page read at the
+/// point's head (`query_runs::read_runs`). `read.0`'s statement bound is installed while the read
+/// holds the connection; the check, the coverage, the candidates and the page's first examined
+/// run read past it, and once it is spent the page ends with `next` (fewer rows, no error); a
+/// statement it interrupts before that is `ledger_read_budget_exceeded` of `query_ledger_runs`.
+/// `read.1` is `ledger_observer.history_page_rows`, the rows of one statement.
+pub(super) fn query_runs_at_point(
+    database: &RuntimeDatabase,
+    connection: &mut Connection,
+    point: &super::reader_pool::ReadPoint,
+    request: &actingcommand_contract::QueryRunsRequest,
+    read: (&ReadWork, usize),
+) -> GlobalLedgerResult<actingcommand_contract::QueryRunsPage> {
+    let operation = LedgerLocation::QueryLedgerRuns.location();
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteSnapshot.location()))?;
+    read.0.exempt(true);
+    let page = StatementGuard::install(&transaction, read.0, operation).and_then(|guard| {
+        let page = verify_published_extent(
+            database,
+            &transaction,
+            (point.head, point.head_hash.as_deref()),
+            point.marker_state,
+        )
+        .and_then(|()| query_runs::read_runs(database, &transaction, request, point.head, read));
+        guard.remove(operation).and(page)
+    });
+    read.0.exempt(false);
+    let page = page.map_err(|error| {
+        if read.0.interrupted(&error) {
+            ReadWork::exceeded(operation)
+        } else {
+            error
+        }
+    });
+    match page {
+        Ok(page) => {
+            transaction.commit().map_err(|error| {
+                sql_error(error, LedgerLocation::CloseSqliteSnapshot.location())
+            })?;
+            Ok(page)
+        }
+        Err(error) => Err(error.with_close_result(
+            transaction
+                .rollback()
+                .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location())),
+        )),
+    }
 }
 
 /// #422 RA-1: an artifact resolution on a reader-pool thread's own read-only `connection`, at the
@@ -4655,8 +4710,22 @@ fn read_history_rows(
     rows: usize,
 ) -> GlobalLedgerResult<Vec<LedgerEventMetadata>> {
     let (sql, values) = history_statement(selection, view, range, rows)?;
+    read_statement_records(database, connection, &sql, &values)
+}
+
+/// The records a statement selects with `values`, in its order: it selects the event rows'
+/// `EVENT_COLUMNS`, each written `e.<column>`. Each row is authenticated on its own
+/// (`RowReader::authenticate`), and its link and artifact rows must be the ones it requires, as a
+/// history page reads them (Workflow #468 S4a fix round 2: `QueryRuns` reads an instance's entry
+/// facts so, by a statement of its own).
+fn read_statement_records(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    sql: &str,
+    values: &[SqlValue],
+) -> GlobalLedgerResult<Vec<LedgerEventMetadata>> {
     let mut reader = RowReader::new(database, connection, None);
-    let selected = read_rows_bound(connection, &sql, &values, None, &mut reader.bytes, true)?;
+    let selected = read_rows_bound(connection, sql, values, None, &mut reader.bytes, true)?;
     let mut sequences = Vec::with_capacity(selected.len());
     let mut events = Vec::with_capacity(selected.len());
     let mut expected_links = Vec::with_capacity(selected.len());
@@ -6182,3 +6251,9 @@ mod gate_468_s2a;
 #[cfg(test)]
 #[path = "sqlite/gate_468_s2b.rs"]
 mod gate_468_s2b;
+
+// Workflow #468 S4a: a `QueryRuns` page chosen by the run index (the coverage, every row by hand,
+// the filters, the budget, the records read, the reader pool) and the plans of its statements.
+#[cfg(test)]
+#[path = "sqlite/gate_468_s4a.rs"]
+mod gate_468_s4a;

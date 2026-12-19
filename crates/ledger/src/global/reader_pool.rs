@@ -55,6 +55,13 @@
 //!   fatal. It is recorded in the writer's commit statistics as a `ResolveArtifact`, where the
 //!   writer recorded its own, and not among the pool's pages. Once no reader is left, the writer
 //!   resolves again, as it reads the pages.
+//! - **Run listings** (Workflow #468 S4a). The readers also answer `GlobalLedger::query_runs` from
+//!   the same queue: one `QueryRuns` page in one read transaction at the point the writer
+//!   published, on the reader's own connection (`sqlite::query_runs_at_point`), within the read
+//!   budget counted from its start. It is refused as a page is (the pool closing, its caller's
+//!   reply limit passed, the queue full, its reader ended), each refusal naming
+//!   `query_ledger_runs`; none is fatal. It is no view page: it is not among the pool's pages nor
+//!   in the writer's commit statistics, and the writer never reads one.
 
 use super::read_work::ReadWork;
 use super::retention::PublishedProofs;
@@ -69,7 +76,9 @@ use super::{
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use actingcommand_contract::outcome::Location;
-use actingcommand_contract::{EventQuery, ProjectionProfile, RuntimeEventQueryPageRequest};
+use actingcommand_contract::{
+    EventQuery, ProjectionProfile, QueryRunsPage, QueryRunsRequest, RuntimeEventQueryPageRequest,
+};
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, InterruptHandle};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -145,10 +154,12 @@ struct ReadJob {
     deadline_ms: u64,
 }
 
-/// What a job reads: a view page, or (#422 RA-1) an artifact resolution.
+/// What a job reads: a view page, (#422 RA-1) an artifact resolution, or (Workflow #468 S4a) a
+/// `QueryRuns` page.
 enum Read {
     Page(Box<PageRead>),
     Resolve(Box<ResolveRead>),
+    Runs(Box<QueryRunsRequest>),
 }
 
 /// A view page: what the writer's `ProjectViewPage` command carries.
@@ -168,15 +179,18 @@ struct ResolveRead {
 enum Reply {
     Page(SyncSender<ProjectViewReply>),
     Resolve(SyncSender<GlobalLedgerResult<ResolvedLedgerArtifact>>),
+    Runs(SyncSender<GlobalLedgerResult<QueryRunsPage>>),
 }
 
 impl Reply {
     /// The operation the job's own refusals name: `project_ledger_view_page` for a page,
-    /// `resolve_ledger_artifact` for a resolution (#422 RA-1).
+    /// `resolve_ledger_artifact` for a resolution (#422 RA-1), `query_ledger_runs` for a
+    /// `QueryRuns` page (Workflow #468 S4a).
     fn operation(&self) -> Location {
         match self {
             Self::Page(_) => LedgerLocation::ProjectLedgerViewPage.location(),
             Self::Resolve(_) => LedgerLocation::ResolveLedgerArtifact.location(),
+            Self::Runs(_) => LedgerLocation::QueryLedgerRuns.location(),
         }
     }
 
@@ -187,6 +201,9 @@ impl Reply {
                 let _ = response.send((Err(error), None));
             }
             Self::Resolve(response) => {
+                let _ = response.send(Err(error));
+            }
+            Self::Runs(response) => {
                 let _ = response.send(Err(error));
             }
         }
@@ -403,6 +420,36 @@ impl ReaderPool {
             receiver,
             reply_timeout,
             LedgerLocation::ResolveLedgerArtifact.location(),
+        )
+    }
+
+    /// Workflow #468 S4a: queues one `QueryRuns` page for a caller that waits `reply_timeout`
+    /// for it; the reply comes on the returned channel. Refused as `submit` refuses a page,
+    /// naming `query_ledger_runs`.
+    pub(super) fn submit_runs(
+        &self,
+        request: QueryRunsRequest,
+        reply_timeout: Duration,
+    ) -> GlobalLedgerResult<Receiver<GlobalLedgerResult<QueryRunsPage>>> {
+        let (response, receiver) = mpsc::sync_channel(1);
+        self.enqueue(
+            Read::Runs(Box::new(request)),
+            Reply::Runs(response),
+            reply_timeout,
+        )?;
+        Ok(receiver)
+    }
+
+    /// Workflow #468 S4a: the reply to a `QueryRuns` page `submit_runs` queued, waited for as
+    /// `receive` waits for a page's, its refusals naming `query_ledger_runs`; none is fatal.
+    pub(super) fn receive_runs(
+        receiver: &Receiver<GlobalLedgerResult<QueryRunsPage>>,
+        reply_timeout: Duration,
+    ) -> GlobalLedgerResult<GlobalLedgerResult<QueryRunsPage>> {
+        receive_within(
+            receiver,
+            reply_timeout,
+            LedgerLocation::QueryLedgerRuns.location(),
         )
     }
 
@@ -671,6 +718,12 @@ impl Reader {
                     );
                     end.answer_resolution(resolved);
                 }
+                // Workflow #468 S4a: no view page, so neither among the pool's pages nor in the
+                // writer's commit statistics.
+                Read::Runs(request) => {
+                    let page = self.runs(&mut connection, &request);
+                    end.answer_runs(page);
+                }
             }
         }
     }
@@ -731,6 +784,32 @@ impl Reader {
             (0, 0),
         );
         resolved
+    }
+
+    /// Workflow #468 S4a: one `QueryRuns` page at the writer's latest point, within the read
+    /// budget counted from now and its statement bound, as a view page reads.
+    fn runs(
+        &self,
+        connection: &mut Connection,
+        request: &QueryRunsRequest,
+    ) -> GlobalLedgerResult<QueryRunsPage> {
+        let settings = &self.settings;
+        let work = ReadWork::started(&settings.clock, (settings.clock)(), settings.read_budget)
+            .within_statements(settings.read_check_vm_steps);
+        match settings.points.current() {
+            Some(point) => super::sqlite::query_runs_at_point(
+                &settings.database,
+                connection,
+                &point,
+                request,
+                (&work, settings.history_page_rows),
+            ),
+            // The open publishes the first point before the pool starts.
+            None => Err(GlobalLedgerError::fatal(
+                LedgerCode::WriterUnavailable.code(),
+                LedgerLocation::QueryLedgerRuns.location(),
+            )),
+        }
     }
 
     /// One page at the writer's latest point, within the read budget counted from now. #422
@@ -834,6 +913,13 @@ impl ReaderEnd<'_> {
     /// #422 RA-1: answers the resolution the reader took.
     fn answer_resolution(&mut self, reply: GlobalLedgerResult<ResolvedLedgerArtifact>) {
         if let Some(Reply::Resolve(response)) = self.answering.take() {
+            let _ = response.send(reply);
+        }
+    }
+
+    /// Workflow #468 S4a: answers the `QueryRuns` page the reader took.
+    fn answer_runs(&mut self, reply: GlobalLedgerResult<QueryRunsPage>) {
+        if let Some(Reply::Runs(response)) = self.answering.take() {
             let _ = response.send(reply);
         }
     }
