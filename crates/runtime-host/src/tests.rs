@@ -863,6 +863,10 @@ mod gate_526_a2;
 // member's plan read as one; none known in front, the member in front paused or under `none`, or a
 // member fenced or held by a player: nothing; another member's pause does not hold it.
 mod gate_526_a3a;
+// Workflow #468 S4b: `QueryRuns` through runtime-client on a real host answers the ledger's page,
+// its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
+// them; the console's connection is refused, and a window past the bound refused whole.
+mod gate_468_s4b;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

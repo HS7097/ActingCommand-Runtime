@@ -18840,6 +18840,40 @@
       "description": "A code two owners emit with one meaning (contract-owned, Workflow #501 S2 and S3; contracts/runtime-config.md \"External runners\", contracts/linear-steps.md \"External steps\"): the result: a file of an external runner the configuration's external_runners declares is not as the section names it; external_runner names the runner, external_runner_file the file by its place (0 the program, n the n-th entry of its files), never by its path, and state says how: missing (no regular file at the place: nothing, a folder or another thing), unreadable (its caused_by the operating system's failure) or sha256_mismatch (another digest than the one the section writes for it; a file without one is only checked to be there); pack_operation_id names the step when a run gives it. The operation: the host's check of the runner's program and files before each start of the program, which opens each for reading only and reads the SHA-256 of each that has one written; the program then is not started and no device is touched. Workflow #501 S4: the host makes the same check once the run's start is recorded and before any layer of a run whose package has an external step runs, which then ends there before its first frame (pack_operation_id the first step of that runner). At a linear_steps external step the run ends there with no effect completion (detail operation=<id> runner=<id>); the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause. A start and check-config refuse nothing for it (S2 fix round 2): they set the runner aside with external_runner_unavailable. Nothing else changes.",
       "common_causes": "The program or a script or profile it reads was updated, moved or deleted after its digest was written into the configuration, or the digest was copied wrong.",
       "handling": "Check that the file at that place is the one wanted. If it is back as it was, the next start of the program passes; otherwise write its SHA-256 (64 lowercase hexadecimal digits) into external_runners, or leave the digest out to check only that the file is there, commit the configuration and restart the Runtime (the key is not settable while it runs)."
+    },
+    "request_query_runs_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.179",
+      "description": "A completed receipt of a QueryRuns request (Workflow #468 S4b, runtime-client 32): one page of the window's runs newest first, read by the ledger's reader pool in one read transaction, the run index choosing the runs and each run's own records giving its row; the page's snapshot, its next cursor when runs are left to examine and the coverage the index answered it under (complete, partial with the first sequence it covers, or unavailable with no row), all as the ledger read them. The read records nothing. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer. Under partial, read the runs ordered before the coverage's first sequence the old way; under unavailable, read the whole window so."
+    },
+    "query_runs_window_too_wide": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.179",
+      "description": "A QueryRuns page was refused whole (Workflow #468 S4b, runtime-client 32): the run index holds more rows from the window's first record (or the index's start, when later) through the page's snapshot, on the request's instance with the dispatch intents of no instance or on every instance, than the Runtime reads into memory for one page (MAX_QUERY_RUNS_WINDOW_INDEX_ROWS, 245 760, three rows a run for the 81 920 runs runtime-client's run list holds); the detail names both (rows=<n> limit=<m>). The ledger counts them in the page's read transaction before it reads any of them; no row is answered and nothing is cut silently. Nothing is recorded.",
+      "common_causes": "A window that starts long ago on a busy installation, or a later page whose cursor holds a snapshot far after the window's start.",
+      "handling": "Narrow the window: move since_unix_ms later, or name an instance; until_unix_ms does not shorten it, since the rows are counted through the snapshot."
     }
   },
   "locations": {
@@ -19074,6 +19108,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "An operation several owners name with one meaning (contract-owned, A2a D3): query runtime events."
+    },
+    "query_runtime_runs": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.179",
+      "description": "An operation several owners name with one meaning (contract-owned, Workflow #468 S4b, runtime-client 32): a QueryRuns page, as runtime-client's request and the Runtime's handling of it (the relay of the ledger's refusal, the refusal at the request door) name it."
     },
     "queue_lease": {
       "owner": "contract",
