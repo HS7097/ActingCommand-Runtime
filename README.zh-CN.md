@@ -55,15 +55,15 @@
 - `actingcommand-runtime-<sha>.zip`：后台常驻程序 `actingcommand-actingd.exe`、配置模板、默认值、`INSTALL.md` 与 `RELEASE-NOTES.md`。
 - `actingcommand-tools-<sha>.zip`：Lab CLI（`actinglab.exe`）、MCP 服务（`actinglab-mcp.exe`）、MCP 入口（`actingcommand-mcp-entry-g2.exe`）、账本读取器（`actingledger.exe`）、视觉检查程序、看门狗（`actingwatch.exe`）、iOS 设备桥（`acib.exe` 及第三方声明）与 Android platform-tools（`37.0.1`）。自 `v0.12.168` 起不再提供 `actingctl` 与第一代 MCP 入口；视觉模型与 ONNX Runtime 需另备。
 
-各组件独立发版，兼容性由声明的接口修订范围决定，不要求版本号一致（最新 UI `v0.12.83` 声明 `ledger [3, 18]`、`runtime-client [12, 31]`，与本版兼容）：
+各组件独立发版，兼容性由声明的接口修订范围决定，不要求版本号一致（最新 UI `v0.12.84` 声明 `ledger [3, 18]`、`runtime-client [12, 31]`，与本版兼容）：
 
 | 接口 | Runtime `v0.12.178` 修订范围 | 说明 |
 |---|---|---|
 | `actingd-config` | `[5, 58]` | 主配置契约 |
 | `install-selection` | `[1, 1]` | 安装根版本选择 |
 | `install-control` | `[0, 0]` | 安装控制面 |
-| `ledger` | `[3, 18]` | SQLite 事件账本（与 UI `v0.12.83` `[3, 18]` 匹配） |
-| `runtime-client` | `[18, 31]` | 本地 IPC 客户端协议（与 UI `v0.12.83` `[12, 31]` 匹配） |
+| `ledger` | `[3, 18]` | SQLite 事件账本（与 UI `v0.12.84` `[3, 18]` 匹配） |
+| `runtime-client` | `[18, 31]` | 本地 IPC 客户端协议（与 UI `v0.12.84` `[12, 31]` 匹配） |
 | `package` | `[3, 51]` | 标准包与任务包格式 |
 | `runtime-outcomes` | `[1, 1]` | 标准结果码集 |
 | `external-proxy` | `[1, 1]` | 外部后端代理契约 |
