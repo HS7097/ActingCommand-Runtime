@@ -369,6 +369,29 @@ takes the factor of the new mode. `full` is set only in the configuration file.
   `package_load_bytes` (register P8): how long its main package took to load and the bytes it
   holds in memory.
 
+### Slow judgment
+
+Since 0.12.179 (`actingd-config` 59) the shadow measurement also judges, per emulator instance
+(no handset, no fixture) and on its own, each of two signals on the backend it was taken on: a
+tap's `touch_response_us` (never a gesture's) and a frame's `capture_acquire_us`, by
+`performance.responsiveness.signals.<signal>.slow.*` (`enabled`, `ratio_milli`, `floor_us`,
+`quantile`, `sustain_ms`, `recover_ms`). Each evaluation's window of `window_ms` is unknown while it
+holds fewer than `min_window_samples` or the host's own responsiveness is unknown, below S0 at the
+lower of it and the host's tracked value, or under a pressure floor; else slow when its `quantile`
+is at least `max(baseline × ratio_milli / 1000, floor_us)`, normal below. The baseline is the
+judgment's own, learned as the pacing's but only from normal windows. A span of slow windows with no
+normal one, unknown ones counting for nothing and resetting nothing, that reaches `sustain_ms` is
+`perf_signal_slow`; then `recover_ms` of normal windows is `perf_signal_recovered`; still slow
+`sustain_ms` after a start of the instance's emulator that the Runtime confirmed (its
+`command.validated`; the window drops the samples from before the start) is
+`perf_signal_slow_unresolved`, once an episode; a backend opened again is no such start. Each of
+the three is made at a known window of its own kind, never at an unknown one: a signal seen slow,
+or normal, once and then not seen is not known to have stayed so, and its span is measured from
+the first such window to the one that makes the record. Each is a
+`runtime.failed` record under the instance; the status read carries an episode's latest one among
+its warnings, after `perf_probe_unavailable`. It only observes: the pacing, the controller and the
+recovery ladder read none of it.
+
 ## Step pacing (Workflow #385 P-k)
 
 Under `pace` or `full` a contained run is stretched by its instance's pacing factor, never
