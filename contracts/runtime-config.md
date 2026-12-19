@@ -1586,9 +1586,13 @@ device's earliest next due time. While none is known in front (after a start, or
 until the next switch) nothing rests: nothing is read from the device and nothing recorded. A
 fence or a player hold of any member keeps the device from resting; the member in front's own
 pause or blackout holds it as on any instance, another member's pause does not, and a person's
-wait of any member holds every member as before. The member in front of a handset device may rest
-as a handset alone may (above). On the rest's key all of it is read again, the plans of every
-member included; while the rest holds the device's key every other member's work waits in the
+wait of any member holds every member as before. The plan of another member a scheduling pause
+holds is left out of the device's, with its lack of one and a run it does not count: its tasks stay
+due behind the pause, and they wait for the pause, not for the device (a blackout is no such
+pause; its plan wakes at the blackout's end). The member in front of a handset device may rest
+as a handset alone may (above). On the rest's key all of it is read again, the plans of the same
+members by the same reading included; while the rest holds the device's key every other member's
+work waits in the
 device's queue (`device_group_waiting` `held`), as behind any claim of the device, and goes after
 it.
 

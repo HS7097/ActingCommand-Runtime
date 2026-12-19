@@ -20,8 +20,15 @@
 //!   nothing is sent or recorded, and once A is noted in front it rests (h3); A in front under
 //!   `none` rests nothing and B does not rest in its place (h4); while A's rest holds the device,
 //!   B's admission waits `device_group_waiting` `held` behind A's emulator-control claim, and after
-//!   it nothing keeps B from its device (h5); B paused, A rests; A paused, nothing (h6); B held by a
-//!   player, nothing, and once the hold ends A rests; B fenced, A takes nothing (h7).
+//!   it nothing keeps B from its device (h5); B paused with a day to its next task, A rests; A
+//!   paused, nothing (h6); B held by a player, nothing, and once the hold ends A rests; B fenced, A
+//!   takes nothing, and once its fence is off A rests (h7).
+//! - Fix round 1: the plan of another member a scheduling pause holds is left out of the device's
+//!   (`HostShared::plan_aliases`, which the check and the rest's key both read): B paused with a
+//!   task due, A rests on its own next due time; B paused with no plan yet, A rests; B not paused,
+//!   the same plans, nothing (h8). On the rest's key the scheduler's latest plans (a schedule
+//!   explanation the test records in place of the policy's own) counting a task of B due give A's
+//!   rest up there, nothing run or recorded (h9).
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -37,8 +44,13 @@ use crate::idle_action::{
     HandsetRest, IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView, MemberRest, device_plan,
 };
 use crate::policy_host::DeviceGroupHold;
+use crate::schedule_explanation::ScheduleExplanationTable;
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{InstanceStuckRecovery, RuntimeConfigManifest, RuntimeLifecyclePhase};
-use actingcommand_policy::DeviceGroupWait;
+use actingcommand_policy::{
+    DecisionReason, DeviceGroupWait, EligibilityState, PolicyCode, PolicyEvaluation,
+    SchedulingDecisionState, TaskDecision,
+};
 use actingcommand_runtime_config::{
     DefaultsFile, IdleAction, IdleConfig, annotate_settable, mechanism_rows, render_parameters,
 };
@@ -343,12 +355,21 @@ impl Device {
     /// One idle check at `at` with each member's plan of `plans`, both members' policy identity
     /// the neutral game and server.
     fn check_plans(&self, at: u64, plans: [IdlePlan; 2]) {
-        self.clock.set_unix_ms(at);
         let [a, b] = plans;
+        self.check_given(at, &[(A, a), (B, b)]);
+    }
+
+    /// One idle check at `at` with the plans `plans` gives by alias (a member it leaves out has
+    /// none yet), both members' policy identity the neutral game and server.
+    fn check_given(&self, at: u64, plans: &[(&str, IdlePlan)]) {
+        self.clock.set_unix_ms(at);
         let identity = || ("neutral".to_owned(), "test".to_owned());
         self.host
             .check_idle_instances_with_identities_for_test(
-                &BTreeMap::from([(A.to_owned(), a), (B.to_owned(), b)]),
+                &plans
+                    .iter()
+                    .map(|(alias, plan)| ((*alias).to_owned(), *plan))
+                    .collect::<BTreeMap<_, _>>(),
                 &BTreeMap::from([(A.to_owned(), identity()), (B.to_owned(), identity())]),
             )
             .expect("the idle check");
@@ -574,7 +595,8 @@ fn a3a_h5_another_members_work_due_during_the_rest_waits_for_it_and_goes_after()
     device.close();
 }
 
-// h6: B held by a pause (the start's): A in front rests once. A itself held by a pause: nothing.
+// h6: B held by a pause (the start's), a day to each member's next task: A in front rests once. A
+// itself held by a pause: nothing. (What B's plan may hold while B is paused: h8.)
 #[test]
 fn a3a_h6_another_members_pause_does_not_keep_the_device_from_resting_its_own_does() {
     let device = both_resting_a_in_front(&[B]);
@@ -591,7 +613,9 @@ fn a3a_h6_another_members_pause_does_not_keep_the_device_from_resting_its_own_do
 }
 
 // h7: B held by a player: A in front takes nothing and keeps its stretch; once the hold ends, A
-// rests once. B fenced: A takes nothing and keeps its stretch.
+// rests once. B fenced: A takes nothing and keeps its stretch; once B's fence is off (as its lift
+// takes it off, without the lift's records), A rests once, so the fence itself held the device and
+// nothing it left behind (a claim in the device's queue, a person's wait) did.
 #[test]
 fn a3a_h7_another_member_fenced_or_held_by_a_player_keeps_the_device_from_resting() {
     let device = both_resting_a_in_front(&[]);
@@ -615,5 +639,134 @@ fn a3a_h7_another_member_fenced_or_held_by_a_player_keeps_the_device_from_restin
     let before = head(&device.host);
     device.check(NOW_UNIX_MS, Some(DAY_MS), Some(DAY_MS));
     device.assert_took_nothing(A, before);
+    device
+        .host
+        .forget_fence_for_test(B)
+        .expect("B's fence taken off");
+    device.check(NOW_UNIX_MS + MINUTE_MS, Some(DAY_MS), Some(DAY_MS));
+    device.assert_a_rested_once(before);
+    device.close();
+}
+
+/// A plan of B's evaluated at `at` that counts a task of B due now.
+fn due_now(at: u64) -> IdlePlan {
+    IdlePlan {
+        due_now: true,
+        ..plan_at(at, None)
+    }
+}
+
+// h8 (fix round 1): B held by a pause (the start's), its plan counting a task due now: A in front
+// rests once, its record naming A's own next due time, a day away; B so held with no plan yet: A
+// rests once. B not paused, the same plans: nothing is taken, recorded or sent.
+#[test]
+fn a3a_h8_a_paused_members_plan_is_left_out_of_the_devices() {
+    let device = both_resting_a_in_front(&[B]);
+    let before = head(&device.host);
+    device.check_plans(
+        NOW_UNIX_MS,
+        [plan_at(NOW_UNIX_MS, Some(DAY_MS)), due_now(NOW_UNIX_MS)],
+    );
+    device.assert_a_rested_once(before);
+    assert_eq!(
+        device.next_due(A, before),
+        [Some(NOW_UNIX_MS + DAY_MS)],
+        "A's own next due time"
+    );
+    device.close();
+
+    let device = both_resting_a_in_front(&[B]);
+    let before = head(&device.host);
+    device.check_given(NOW_UNIX_MS, &[(A, plan_at(NOW_UNIX_MS, Some(DAY_MS)))]);
+    device.assert_a_rested_once(before);
+    device.close();
+
+    let device = both_resting_a_in_front(&[]);
+    let before = head(&device.host);
+    device.check_plans(
+        NOW_UNIX_MS,
+        [plan_at(NOW_UNIX_MS, Some(DAY_MS)), due_now(NOW_UNIX_MS)],
+    );
+    device.assert_nothing_taken(before);
+    device.close();
+}
+
+/// The scheduler's latest plans after an evaluation at `at` whose one decision is a task of B
+/// waiting for the device (`device_group_waiting`, eligible, no wake of its own): a task of B due,
+/// nothing of A's.
+fn b_waiting_for_the_device(at: u64) -> ScheduleExplanationTable {
+    let mut table = ScheduleExplanationTable::default();
+    table.record(
+        &PolicyEvaluation {
+            decisions: vec![TaskDecision {
+                task_id: "a3a.task.b".to_owned(),
+                instance_id: Some(B.to_owned()),
+                eligibility: EligibilityState::True,
+                state: SchedulingDecisionState::Deferred,
+                rank: None,
+                detection_suggestions: Vec::new(),
+                reasons: vec![DecisionReason {
+                    outcome: Outcome::new(PolicyCode::DeviceGroupWaiting),
+                    detail: "device_group_waiting".to_owned(),
+                }],
+                next_wake_unix_ms: None,
+            }],
+            next_wake_unix_ms: None,
+            preload_hint: None,
+            dispatch_intents: Vec::new(),
+            reason_chains: Vec::new(),
+        },
+        "sha256:a3a-fix1",
+        at,
+        &|_: &str, _: &str| -> Option<(u64, String)> { None },
+    );
+    table
+}
+
+// h9 (fix round 1): the check is given plans that let A rest (a day to each member's next task)
+// while the scheduler's latest plans, which the rest's key reads again, count a task of B due: A's
+// rest's claim is queued and given up on its key, as for a pause that came meanwhile; nothing runs,
+// nothing is recorded or sent, A's stretch goes on, nothing is taken on B.
+#[test]
+fn a3a_h9_another_members_work_due_on_the_rests_key_gives_the_rest_up() {
+    let device = both_resting_a_in_front(&[]);
+    let table = b_waiting_for_the_device(NOW_UNIX_MS);
+    assert_eq!(
+        table.idle_plan(B),
+        Some(due_now(NOW_UNIX_MS)),
+        "B's latest plan"
+    );
+    assert_eq!(
+        table.idle_plan(A),
+        Some(plan_at(NOW_UNIX_MS, None)),
+        "A's latest plan"
+    );
+    device
+        .host
+        .replace_schedule_explanation_for_test(table)
+        .expect("the scheduler's latest plans");
+    let before = head(&device.host);
+    device.check(NOW_UNIX_MS, Some(DAY_MS), Some(DAY_MS));
+    assert_eq!(
+        device.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "the rest's claim ended on its key"
+    );
+    assert_eq!(
+        claims_after(&device.host, device.ids[A], before).len(),
+        1,
+        "A's rest's claim"
+    );
+    assert!(
+        idle_outcomes(&device.host, device.ids[A], before).is_empty(),
+        "no rest recorded"
+    );
+    assert!(
+        !admitted(&device.host, before, RETURN_HOME),
+        "no return-home package run"
+    );
+    assert!(!device.rested(A), "A's stretch goes on");
+    device.assert_took_nothing(B, before);
+    assert!(device.handset.actions().is_empty(), "nothing sent");
     device.close();
 }

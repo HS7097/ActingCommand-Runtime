@@ -200,12 +200,14 @@
 //!   threshold, or a plan that does not count a member's last run, keeps the device from resting;
 //!   the rest's next due time is the device's earliest). It rests when no member of the device is
 //!   fenced or held by a player; its own pause or blackout holds it as on any instance, another
-//!   member's pause does not, and a person's wait of any member holds every member as before. A
-//!   device with none known in front rests nothing: nothing is read from the device and nothing is
-//!   recorded (`member_rest`). The member in front of a handset device is read for its handset
-//!   rest as a handset alone is. On the rest's key all of it is read again, the plans of every
-//!   member included (`idle_step_stands`); a rest that holds the device's key keeps every other
-//!   member's work waiting in the device's queue, as every claim of the device does.
+//!   member's pause does not (fix round 1: nor is that member's plan read, `plan_aliases`, whose
+//!   work waits for its pause and not for the device), and a person's wait of any member holds
+//!   every member as before. A device with none known in front rests nothing: nothing is read from
+//!   the device and nothing is recorded (`member_rest`). The member in front of a handset device is
+//!   read for its handset rest as a handset alone is. On the rest's key all of it is read again,
+//!   the plans of the same members by the same reading included (`idle_step_stands`); a rest that
+//!   holds the device's key keeps every other member's work waiting in the device's queue, as
+//!   every claim of the device does.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -646,7 +648,8 @@ impl HostShared {
             return Ok(());
         }
         // Workflow #526 A3a: each member of a device group of several among them, with the aliases
-        // of its device's members, whose plans its rest reads together, and whether the device's
+        // of its device's members whose plans its rest reads together (fix round 1: itself and
+        // every other member no scheduling pause holds, `plan_aliases`), and whether the device's
         // rest is its own now (`member_rest`), all read from memory.
         let fronts = self.device_fronts()?;
         let mut groups = BTreeMap::new();
@@ -728,7 +731,8 @@ impl HostShared {
                 .unwrap_or((None, false, None, None));
             let plan = plans.map_or(latest_plan, |given| given.get(&alias).copied());
             // Workflow #526 A3a: the member in front of a device of several rests on the plans of
-            // every member of its device read as one; every other instance on its own.
+            // the members of its device `plan_aliases` names, read as one; every other instance on
+            // its own.
             let member = groups.get(&alias);
             let (plan, run_uncounted) = match member {
                 Some((members, MemberRest::InFront)) => {
@@ -1564,7 +1568,8 @@ impl HostShared {
     /// the device is fenced ([`Self::resource_fenced`]) or held by a player (the scheduling pauses'
     /// player hold); otherwise it is withheld, so is every member while the device has none in
     /// front. Another member's pause withholds nothing (the member's own pause holds it as on any
-    /// instance, `idle_view`). None for an instance alone on its device. Everything is read from
+    /// instance, `idle_view`; fix round 1: and the plan of a member so held is left out of the
+    /// device's, `plan_aliases`). None for an instance alone on its device. Everything is read from
     /// memory: nothing reaches the device.
     fn member_rest(
         &self,
@@ -1599,19 +1604,37 @@ impl HostShared {
     }
 
     /// Workflow #526 A3a: the aliases whose plans the idle check reads together for `instance_id`
-    /// (`alias`): its own alone for an instance alone on its device; for a member of a device group
-    /// of several, every member of its device the registry holds, in id order, itself among them.
+    /// (`alias`), and its rest's key reads again (`idle_step_stands`), both here alone: its own
+    /// alone for an instance alone on its device; for a member of a device group of several, itself
+    /// and every other member of its device the registry holds that no scheduling pause holds, in
+    /// id order. Fix round 1: another member is held as the idle check reads its own pause
+    /// (`idle_view`: the routine gate without a person's wait, its routine entries held); such a
+    /// member's plan, its lack of one and a run it does not count are not read, since its work
+    /// waits for its pause, not for the device, and a pause leaves its tasks due. A blackout is no
+    /// such hold: its plan already names the blackout's end as its wake.
     fn plan_aliases(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<Vec<String>> {
         let members = self.device_members(instance_id);
         if members.len() < 2 {
             return Ok(vec![alias.to_owned()]);
         }
-        let registered = lock(&self.registered_instances, IdleLocation::Check)?;
-        Ok(members
-            .iter()
-            .filter_map(|member| registered.get(member))
-            .map(|instance| instance.instance_alias.clone())
-            .collect())
+        let registered = {
+            let registry = lock(&self.registered_instances, IdleLocation::Check)?;
+            members
+                .iter()
+                .filter_map(|member| {
+                    registry
+                        .get(member)
+                        .map(|instance| (*member, instance.instance_alias.clone()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut aliases = Vec::with_capacity(registered.len());
+        for (member, member_alias) in registered {
+            if member == instance_id || !self.routine_gate_as(member, false)?.routine_held() {
+                aliases.push(member_alias);
+            }
+        }
+        Ok(aliases)
     }
 
     /// Queues the action's emulator-control claim (normal priority, the scheduler's default
@@ -2140,8 +2163,9 @@ impl HostShared {
     /// of every run the policy dispatched on the instance, under one policy guard
     /// (`idle_action::stands_on_key`). A step that no longer stands is left undone as for a pause
     /// that came meanwhile: the planner's `abandoned`, nothing sent, no record of an action.
-    /// Workflow #526 A3a: for a member of a device group of several, the plans of every member of
-    /// its device, read together as the check read them (`idle_action::device_plan`).
+    /// Workflow #526 A3a: for a member of a device group of several, the plans of the members of
+    /// its device that `plan_aliases` names now (fix round 1: none a scheduling pause holds but its
+    /// own), read together as the check read them (`idle_action::device_plan`).
     fn idle_step_stands(&self, pending: &PendingIdleAction) -> RuntimeHostResult<bool> {
         let aliases = self.plan_aliases(pending.instance_id, &pending.instance_alias)?;
         let members = {
@@ -2915,6 +2939,19 @@ impl RuntimeHost {
         let shared = self.shared_ref(IdleLocation::Check)?;
         let policy = lock(shared.policy()?, IdleLocation::Check)?;
         Ok((policy.idle_plan(alias), policy.idle_runs_counted(alias)))
+    }
+
+    /// Workflow #526 A3a fix round 1, tests: the scheduler's latest plans as `table` gives them, a
+    /// schedule explanation the test recorded, in place of the policy's own
+    /// (`PolicyHost::replace_explanation_for_test`): what a rest's key reads again
+    /// (`idle_step_stands`); a check given its plans reads none of them.
+    pub(crate) fn replace_schedule_explanation_for_test(
+        &self,
+        table: crate::schedule_explanation::ScheduleExplanationTable,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        lock(shared.policy()?, IdleLocation::Check)?.replace_explanation_for_test(table);
+        Ok(())
     }
 
     /// #484 IDLE-W2, tests: the task the scheduler's latest plan of `alias` counts due
