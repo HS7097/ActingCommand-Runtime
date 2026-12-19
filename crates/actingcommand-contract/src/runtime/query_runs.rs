@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! P32 B-1 (#422 6473873443; design rd-1028/design-p32.md §2 B, §3 B-1; since 0.12.27): the
-//! request and the result of `QueryRuns`, the run listing the Runtime answers from the run
-//! summary it keeps in memory (B-2), one row per run with its brief status as
-//! [`crate::RunFold`] folds it, read at one ledger snapshot.
+//! request and the result of `QueryRuns`, one row per run with its brief status as
+//! [`crate::RunFold`] folds it, read at one ledger snapshot. Workflow #468 S4a: the ledger answers
+//! it (`GlobalLedger::query_runs`) from its run index, which chooses the runs, and each run's own
+//! records, which give its row, in one read transaction; the coverage says how far the index
+//! reaches, by sequence.
 //!
-//! Defined in 0.12.27 and served from the release that carries P32 B-3: no operation carries
-//! them in 0.12.27 (no client sends `QueryRuns`, no Runtime answers it), and B-3 adds the
-//! operation with its runtime interface revision row. Both validate on their own; a refusal
-//! names the member it refuses ([`QueryRunsInvalid::member`]) under one code,
+//! No operation carries them yet (no client sends `QueryRuns`, no Runtime answers it); a later
+//! slice adds the operation with its runtime interface revision row. Both validate on their own;
+//! a refusal names the member it refuses ([`QueryRunsInvalid::member`]) under one code,
 //! `invalid_query_runs`.
 
 use super::RuntimeContractError;
@@ -24,6 +25,8 @@ use std::fmt;
 pub const MAX_QUERY_RUNS_ROWS: u16 = 100;
 /// The longest `task_prefix`, in bytes.
 pub const MAX_QUERY_RUNS_TASK_PREFIX_BYTES: usize = 256;
+/// Workflow #468 S4a: the longest `package_prefix`, in bytes, as `task_prefix`'s.
+pub const MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES: usize = MAX_QUERY_RUNS_TASK_PREFIX_BYTES;
 
 /// A `QueryRuns` request or result the contract refuses, and the member it refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,9 +88,11 @@ impl QueryRunsCursor {
 
 /// `QueryRuns`: the runs first recorded from `since_unix_ms` to `until_unix_ms`, on
 /// `instance_id` or on every instance, newest first by each run's first listing fact in the
-/// window, kept by `states`, `dispatch` and `task_prefix` (an unset filter keeps every run;
-/// `task_prefix` keeps the scheduled runs whose policy task id starts with it), at most `limit`
-/// of them; `cursor` continues an earlier page at that page's snapshot.
+/// window, kept by `states`, `dispatch`, `task_prefix` and `package_prefix` (an unset filter
+/// keeps every run; `task_prefix` keeps the scheduled runs whose policy task id starts with it,
+/// Workflow #468 S4a: `package_prefix` the runs whose main package, `package_label`, starts with
+/// it, both byte for byte), at most `limit` of them; `cursor` continues an earlier page at that
+/// page's snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueryRunsRequest {
@@ -105,6 +110,8 @@ pub struct QueryRunsRequest {
     pub dispatch: Option<RunDispatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_prefix: Option<String>,
 }
 
 impl QueryRunsRequest {
@@ -112,7 +119,8 @@ impl QueryRunsRequest {
     /// `until_unix_ms` before `since_unix_ms`; a `cursor` at snapshot 0, before sequence 0 or
     /// before a sequence past its snapshot; a state twice or `not_found` among `states` (a
     /// listed run has facts); an empty `task_prefix` or one longer than
-    /// [`MAX_QUERY_RUNS_TASK_PREFIX_BYTES`].
+    /// [`MAX_QUERY_RUNS_TASK_PREFIX_BYTES`]; an empty `package_prefix` or one longer than
+    /// [`MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES`].
     pub fn validate(&self) -> Result<(), QueryRunsInvalid> {
         if self.limit == 0 || self.limit > MAX_QUERY_RUNS_ROWS {
             return Err(QueryRunsInvalid::at("limit"));
@@ -137,31 +145,43 @@ impl QueryRunsRequest {
         }) {
             return Err(QueryRunsInvalid::at("task_prefix"));
         }
+        if self.package_prefix.as_ref().is_some_and(|prefix| {
+            prefix.is_empty() || prefix.len() > MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES
+        }) {
+            return Err(QueryRunsInvalid::at("package_prefix"));
+        }
         Ok(())
     }
 }
 
-/// How far back the Runtime's run summary answers completely.
+/// Workflow #468 S4a: how far the ledger's run index answers a page, by sequence (times are the
+/// wall clock and do not order the records).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QueryRunsCoverageState {
-    /// Built: every run with a fact from `from_unix_ms` on is in it.
+    /// The index covers the window from its first record through the page's snapshot: every run
+    /// of the window is listed but the few a ledger allows and rarely holds that
+    /// `contracts/global-ledger-query.md` ("QueryRuns by the run index") names, where the page
+    /// differs from runtime-client's run list.
     Complete,
-    /// Being built from the newest record back: every run with a fact from `from_unix_ms` on
-    /// is in it so far, older ones not yet.
-    Building,
-    /// Not built (its build failed): the page holds no row, and the reader reads the ledger.
+    /// The index starts after the window's first record, at `from_sequence`: the page lists the
+    /// runs whose first listing fact in the window is at or after it, and its reader lists those
+    /// before it from the ledger.
+    Partial,
+    /// The index is missing, untrusted or does not reach the page's snapshot: the page holds no
+    /// row, and its reader reads the ledger.
     Unavailable,
 }
 
-/// The coverage a page was answered under: a request whose window starts before
-/// `from_unix_ms`, or any request under `unavailable`, is not answered completely by the
-/// summary, and its reader says so or reads the ledger; the page never pretends.
+/// The coverage a page was answered under: `from_sequence`, the first sequence the run index
+/// covers, under `complete` and `partial` (every row's order sequence is at or after it), none
+/// under `unavailable`; the page never pretends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueryRunsCoverage {
-    pub from_unix_ms: u64,
     pub state: QueryRunsCoverageState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_sequence: Option<u64>,
 }
 
 /// One run of a `QueryRuns` page: its brief status at the page's snapshot, the policy task id
@@ -204,14 +224,15 @@ pub struct QueryRunsPage {
 }
 
 impl QueryRunsPage {
-    /// Refuses, by the member: a snapshot of 0; more than [`MAX_QUERY_RUNS_ROWS`] rows, or any
-    /// row under `unavailable` coverage; rows not newest first by order sequence, or one ordered
-    /// at 0 or past the snapshot; a run twice; a row read at another snapshot; a row whose state
-    /// is `not_found`; a terminal time without a terminal or a terminal without its time (the
-    /// two times are not compared: they are the wall clock); `settled` other than `succeeded`
-    /// or `cancelled`, or other than the row's state; a policy task id on a run not dispatched
-    /// by the scheduler, or an empty one; a `next` at another snapshot, past its last row, or
-    /// invalid as a cursor.
+    /// Refuses, by the member: a snapshot of 0; more than [`MAX_QUERY_RUNS_ROWS`] rows; a
+    /// coverage `unavailable` with a row or a `from_sequence`, or `complete` or `partial`
+    /// without one or with 0; rows not newest first by order sequence, or one ordered at 0,
+    /// before the coverage's `from_sequence` or past the snapshot; a run twice; a row read at
+    /// another snapshot; a row whose state is `not_found`; a terminal time without a terminal or
+    /// a terminal without its time (the two times are not compared: they are the wall clock);
+    /// `settled` other than `succeeded` or `cancelled`, or other than the row's state; a policy
+    /// task id on a run not dispatched by the scheduler, or an empty one; a `next` at another
+    /// snapshot, past its last row, or invalid as a cursor.
     pub fn validate(&self) -> Result<(), QueryRunsInvalid> {
         let snapshot = self.snapshot_ledger_position;
         if snapshot == 0 {
@@ -220,13 +241,20 @@ impl QueryRunsPage {
         if self.rows.len() > usize::from(MAX_QUERY_RUNS_ROWS) {
             return Err(QueryRunsInvalid::at("rows"));
         }
-        if self.coverage.state == QueryRunsCoverageState::Unavailable && !self.rows.is_empty() {
-            return Err(QueryRunsInvalid::at("coverage"));
-        }
+        let from = match (self.coverage.state, self.coverage.from_sequence) {
+            (QueryRunsCoverageState::Unavailable, None) if self.rows.is_empty() => 1,
+            (QueryRunsCoverageState::Complete | QueryRunsCoverageState::Partial, Some(from))
+                if from != 0 =>
+            {
+                from
+            }
+            _ => return Err(QueryRunsInvalid::at("coverage")),
+        };
         let mut requests = BTreeSet::new();
         let mut before = u64::MAX;
         for row in &self.rows {
             if row.order_sequence == 0
+                || row.order_sequence < from
                 || row.order_sequence > snapshot
                 || row.order_sequence >= before
             {

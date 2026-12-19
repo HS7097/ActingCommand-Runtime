@@ -2565,6 +2565,26 @@
       "common_causes": "A Runtime bug: a payload the ledger refuses to store.",
       "handling": "Report it as a Runtime bug with the event id; business continued."
     },
+    "ledger_run_inconsistent": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.178",
+      "description": "A QueryRuns page was refused: a run it would list has records that are no one run's status, as the contract's run fold reports them (two terminals, admissions or origins, a semantic fact without its run's whole identity or with another run's, links that disagree, two terminals of its lease), or a scheduled run it would list has two dispatch intents or one whose task link is another task's (dispatch_intent_count_invalid, dispatch_intent_task_mismatch); the detail names the anomaly (anomaly=<kind>) and the record the page met the run at (sequence=<n>). The ledger is not changed (Workflow #468 S4a).",
+      "common_causes": "A Runtime defect that recorded a run's facts or its dispatch intent twice or under another run's or task's identity; production records each once, under its own identity.",
+      "handling": "Report the defect with the detail; the reader reads the window the old way (runtime-client's run status read or run list refuses the same run with its run_status code)."
+    },
     "ledger_schema_incomplete": {
       "category": "error",
       "ladder_class": "none",
@@ -6956,6 +6976,14 @@
       "status": "active",
       "since": "0.12.17",
       "description": "The frame cleaner's ledger query on its own read-only connection: the open runs (W), the live frames' classes and actions (L), the kept frames' evidence rule (K), a moved frame's owner point and its verified row, each in a read transaction of its own, paced by ledger_observer.frame_query_steps_per_second (#422 LN-7c Q, ledger store, Frame cleaner)."
+    },
+    "query_ledger_runs": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.178",
+      "description": "A QueryRuns page read by the Runtime writer's reader pool in one read transaction at the point the writer published: the run index's coverage and the runs it chooses, then each run's own records folded as the contract's run fold folds them (Workflow #468 S4a)."
     },
     "query_ledger_view": {
       "owner": "ledger",

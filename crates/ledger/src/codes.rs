@@ -144,6 +144,10 @@ actingcommand_contract::outcome_codes! {
         LedgerRecordMismatch => "ledger_record_mismatch": error / none,
         LedgerRecordMissing => "ledger_record_missing": error / none,
         LedgerRecordRejected => "ledger_record_rejected": error / none,
+        /// Error (Workflow #468 S4a). A run `QueryRuns` would list has records that are no one
+        /// run's status (the fold's anomaly, `anomaly=<kind>` in the detail); the page is
+        /// refused.
+        LedgerRunInconsistent => "ledger_run_inconsistent": error / none,
         LedgerSchemaIncomplete => "ledger_schema_incomplete": error / none,
         LedgerSnapshotBoundaryMismatch => "ledger_snapshot_boundary_mismatch": error / none,
         LedgerSnapshotOverflow => "ledger_snapshot_overflow": error / none,
@@ -482,6 +486,9 @@ actingcommand_contract::outcome_locations! {
         /// #422 LN-7c Q: the frame cleaner's ledger query (statements W, L and K, a moved frame's
         /// owner point, a frame's verified row) on its own read-only connection.
         QueryFrameRetention => "query_frame_retention",
+        /// Workflow #468 S4a: a `QueryRuns` page read by the reader pool in one read transaction
+        /// (the run index's coverage and candidates, each run's own records).
+        QueryLedgerRuns => "query_ledger_runs",
         QueryLedgerView => "query_ledger_view",
         QueryReadOnlyEventPage => "query_read_only_event_page",
         QuerySqliteRows => "query_sqlite_rows",

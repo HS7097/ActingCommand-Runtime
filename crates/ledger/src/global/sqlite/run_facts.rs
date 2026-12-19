@@ -69,8 +69,12 @@
 //!   verify --full` compares the rows inside the extent its snapshot holds ([`verify_stored`]) and
 //!   fails on a difference; it resets nothing.
 //!
-//! Nothing reads the rows yet. No name starts with `ledger_view_`, and the table count stays at the
-//! four ledger tables, so an older build opens, writes and scrubs the database unchanged.
+//! - **The reader** (S4a): `QueryRuns` (`super::query_runs`) reads the extent and the rows inside
+//!   it in its own read transaction, to choose the runs a page examines; each row it gives comes
+//!   from the run's own records, never from these rows.
+//!
+//! No name starts with `ledger_view_`, and the table count stays at the four ledger tables, so an
+//! older build opens, writes and scrubs the database unchanged.
 
 use super::super::retention::LedgerRunFactsReset;
 use super::scrub::{LedgerScrubClock, LedgerScrubPolicy, LedgerScrubStop, process_clock};
@@ -444,6 +448,190 @@ pub(super) fn read_extent(connection: &Connection) -> GlobalLedgerResult<Option<
 /// An extent is `1 <= from <= through + 1` and ends at or before the head.
 fn extent_fits((from, through): (u64, u64), head: u64) -> bool {
     from != 0 && through <= head && from <= through.saturating_add(1)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Workflow #468 S4a: the reads of `QueryRuns` (`super::query_runs`), in the page's read
+// transaction: the extent it may trust; the rows of a range of sequences, of every instance (by
+// the table's key) or of one (by the instance's index) with the dispatch intents' rows of no
+// instance (by the same index); a run's dispatch intents and admissions in a range (by the run's
+// index). Each reads only rows inside the extent (fix round 2: the instances whose entry facts a
+// page reads come from the link rows, `super::query_runs`).
+
+const WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts WHERE sequence>=?1 AND sequence<=?2 ORDER BY sequence";
+const INSTANCE_WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id=?1 AND sequence>=?2 AND sequence<=?3 ORDER BY sequence";
+// Only a dispatch intent's row may be of no instance (S2c).
+const UNPLACED_WINDOW_INTENTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id IS NULL AND sequence>=?1 AND sequence<=?2 ORDER BY sequence";
+const RUN_KEYS: &str = "SELECT sequence,kind,key FROM ledger_run_facts INDEXED BY ledger_run_facts_run WHERE run_id=?1 AND sequence>=?2 AND sequence<=?3 AND kind IN ('dispatch','admitted') ORDER BY sequence";
+
+/// Tests (Workflow #468 S4a): every statement `QueryRuns` adds on the run index, for the plan
+/// check (its statements on the link rows: `super::query_runs::link_statements`).
+#[cfg(test)]
+pub(super) const QUERY_STATEMENTS: [&str; 4] = [
+    WINDOW_FACTS,
+    INSTANCE_WINDOW_FACTS,
+    UNPLACED_WINDOW_INTENTS,
+    RUN_KEYS,
+];
+
+/// Workflow #468 S4a: what a row of the index `QueryRuns` chooses its runs by is the row of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IndexedKind {
+    /// A dispatch intent's.
+    Dispatch,
+    /// A main admission's.
+    Admitted,
+    /// A terminal's (completed, failed or cancelled).
+    Terminal,
+}
+
+/// Workflow #468 S4a: a row of the index as `QueryRuns` chooses its runs by it: its sequence, its
+/// run's and its instance's canonical texts (no instance: a dispatch intent's that links none),
+/// what it is the row of, and its time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct IndexedFact {
+    pub(super) sequence: u64,
+    pub(super) run_id: String,
+    pub(super) instance_id: Option<String>,
+    pub(super) kind: IndexedKind,
+    pub(super) timestamp_unix_ms: u64,
+}
+
+/// Workflow #468 S4a: what a run's dispatch intent or main admission keys the index by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum IndexedKey {
+    /// A dispatch intent's policy task id.
+    Dispatch(String),
+    /// A main admission's package label.
+    Admitted(String),
+}
+
+/// `ledger_index_mismatch` of `query_ledger_runs`, not fatal: a row of the index `QueryRuns`
+/// cannot read (the index is the scrub's to check and the fill's to reset).
+fn unreadable_row(detail: &str) -> GlobalLedgerError {
+    GlobalLedgerError::request(
+        LedgerCode::LedgerIndexMismatch.code(),
+        LedgerLocation::QueryLedgerRuns.location(),
+    )
+    .with_detail(format!("table=ledger_run_facts {detail}"))
+}
+
+/// Workflow #468 S4a: the extent `QueryRuns` may trust, read in its read transaction:
+/// `(from_sequence, through_sequence)`; `None` when the tables are missing, the extent row is
+/// missing or malformed, or the extent does not fit the database's head (it may end past the
+/// page's snapshot: a reader's point can be behind the head).
+pub(super) fn read_coverage(connection: &Connection) -> GlobalLedgerResult<Option<(u64, u64)>> {
+    let operation = LedgerLocation::QueryLedgerRuns.location();
+    let tables: i64 = connection
+        .query_row(EXTENT_TABLE, [], |row| row.get(0))
+        .map_err(|error| sql_error(error, operation))?;
+    if tables == 0 {
+        return Ok(None);
+    }
+    let extent = match read_extent(connection) {
+        Ok(extent) => extent,
+        Err(error) if error.code() == LedgerCode::LedgerIndexMismatch.as_str() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let head = read_head(connection, operation)?;
+    Ok(extent.filter(|extent| extent_fits(*extent, head)))
+}
+
+/// Workflow #468 S4a: the rows with `low <= sequence <= high`, ascending: of every instance, or of
+/// `instance` (its canonical text) together with the dispatch intents' rows of no instance.
+pub(super) fn window_facts(
+    connection: &Connection,
+    instance: Option<&str>,
+    (low, high): (u64, u64),
+) -> GlobalLedgerResult<Vec<IndexedFact>> {
+    let range = [integer(low), integer(high)];
+    let rows = match instance {
+        Some(instance) => {
+            let mut rows = read_rows_bound(
+                connection,
+                INSTANCE_WINDOW_FACTS,
+                &[
+                    SqlValue::Text(instance.to_owned()),
+                    integer(low),
+                    integer(high),
+                ],
+                None,
+                &mut 0,
+                false,
+            )?;
+            rows.extend(read_rows_bound(
+                connection,
+                UNPLACED_WINDOW_INTENTS,
+                &range,
+                None,
+                &mut 0,
+                false,
+            )?);
+            rows
+        }
+        None => read_rows_bound(connection, WINDOW_FACTS, &range, None, &mut 0, false)?,
+    };
+    let mut facts = rows
+        .into_iter()
+        .map(|row| match row.as_slice() {
+            [
+                SqlValue::Integer(sequence),
+                SqlValue::Text(run_id),
+                instance_id,
+                SqlValue::Text(kind),
+                SqlValue::Integer(timestamp),
+            ] => Ok(IndexedFact {
+                sequence: decode(*sequence),
+                run_id: run_id.clone(),
+                instance_id: match instance_id {
+                    SqlValue::Text(text) => Some(text.clone()),
+                    _ => None,
+                },
+                kind: match kind.as_str() {
+                    DISPATCH => IndexedKind::Dispatch,
+                    ADMITTED => IndexedKind::Admitted,
+                    COMPLETED | FAILED | CANCELLED => IndexedKind::Terminal,
+                    _ => return Err(unreadable_row("row=window")),
+                },
+                timestamp_unix_ms: decode(*timestamp),
+            }),
+            _ => Err(unreadable_row("row=window")),
+        })
+        .collect::<GlobalLedgerResult<Vec<_>>>()?;
+    facts.sort_by_key(|fact| fact.sequence);
+    Ok(facts)
+}
+
+/// Workflow #468 S4a: the dispatch intents' and main admissions' rows of `run` (its canonical
+/// text) with `low <= sequence <= high`, ascending, with what they are keyed by.
+pub(super) fn run_keys(
+    connection: &Connection,
+    run: &str,
+    (low, high): (u64, u64),
+) -> GlobalLedgerResult<Vec<(u64, IndexedKey)>> {
+    let rows = read_rows_bound(
+        connection,
+        RUN_KEYS,
+        &[SqlValue::Text(run.to_owned()), integer(low), integer(high)],
+        None,
+        &mut 0,
+        false,
+    )?;
+    rows.into_iter()
+        .map(|row| match row.as_slice() {
+            [
+                SqlValue::Integer(sequence),
+                SqlValue::Text(kind),
+                SqlValue::Text(key),
+            ] if kind == DISPATCH => Ok((decode(*sequence), IndexedKey::Dispatch(key.clone()))),
+            [
+                SqlValue::Integer(sequence),
+                SqlValue::Text(kind),
+                SqlValue::Text(key),
+            ] if kind == ADMITTED => Ok((decode(*sequence), IndexedKey::Admitted(key.clone()))),
+            _ => Err(unreadable_row("row=run")),
+        })
+        .collect()
 }
 
 /// The writer open's step (§11.9), after the views and indexes exist and before any record is

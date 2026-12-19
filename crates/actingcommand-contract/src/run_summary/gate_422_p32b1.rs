@@ -9,7 +9,9 @@
 //!   one a read in sequence order meets first;
 //! - a run's listing facts give one order, `opened` and `settled` in every order;
 //! - `QueryRuns` requests and pages round-trip, and invalid ones are refused by the member with
-//!   `invalid_query_runs`.
+//!   `invalid_query_runs` (Workflow #468 S4a: a request's package prefix has the task prefix's
+//!   bounds; a page's coverage is a state and, but under `unavailable`, the first sequence the run
+//!   index covers, before which no row is ordered).
 //!
 //! Nothing here is random at run time: the orders are enumerated (Heap's algorithm) or drawn
 //! from a fixed-seed xorshift.
@@ -542,6 +544,7 @@ fn request() -> QueryRunsRequest {
         states: vec![ContainedRunState::Succeeded, ContainedRunState::Failed],
         dispatch: Some(RunDispatch::Scheduled),
         task_prefix: Some("neutral.routine.".to_owned()),
+        package_prefix: Some("neutral.".to_owned()),
     }
 }
 
@@ -568,8 +571,8 @@ fn page() -> QueryRunsPage {
             before_sequence: 11,
         }),
         coverage: QueryRunsCoverage {
-            from_unix_ms: 1_799_900_000_000,
             state: QueryRunsCoverageState::Complete,
+            from_sequence: Some(1),
         },
     }
 }
@@ -599,10 +602,25 @@ fn p32_b1_query_runs_request_and_page_round_trip() {
     assert_eq!(encoded["rows"][0]["settled"], "cancelled");
     assert_eq!(
         encoded["coverage"],
-        json!({"from_unix_ms": 1_799_900_000_000_u64, "state": "complete"})
+        json!({"state": "complete", "from_sequence": 1})
     );
     let decoded: QueryRunsPage = serde_json::from_value(encoded).expect("page back");
     assert_eq!(decoded, page);
+    // Workflow #468 S4a: an unavailable coverage holds no `from_sequence`, and no row.
+    let unavailable = QueryRunsPage {
+        rows: Vec::new(),
+        next: None,
+        coverage: QueryRunsCoverage {
+            state: QueryRunsCoverageState::Unavailable,
+            from_sequence: None,
+        },
+        ..page
+    };
+    assert_eq!(unavailable.validate(), Ok(()));
+    assert_eq!(
+        serde_json::to_value(&unavailable).expect("page JSON")["coverage"],
+        json!({"state": "unavailable"})
+    );
     // An unknown member is refused on decode.
     let mut unknown = serde_json::to_value(&request).expect("request JSON");
     unknown["profile"] = json!("forensic");
@@ -674,6 +692,24 @@ fn p32_b1_invalid_query_runs_requests_and_pages_are_refused_by_the_member() {
             },
         );
     }
+    // Workflow #468 S4a: a package prefix has the task prefix's bounds.
+    for prefix in [String::new(), "p".repeat(257)] {
+        refused(
+            "package_prefix",
+            QueryRunsRequest {
+                package_prefix: Some(prefix),
+                ..request()
+            },
+        );
+    }
+    assert_eq!(
+        QueryRunsRequest {
+            package_prefix: Some("p".repeat(256)),
+            ..request()
+        }
+        .validate(),
+        Ok(())
+    );
 
     let refused_page = |member: &'static str, change: &dyn Fn(&mut QueryRunsPage)| {
         let mut page = page();
@@ -687,6 +723,24 @@ fn p32_b1_invalid_query_runs_requests_and_pages_are_refused_by_the_member() {
     });
     refused_page("coverage", &|page: &mut QueryRunsPage| {
         page.coverage.state = QueryRunsCoverageState::Unavailable;
+    });
+    // Workflow #468 S4a: an unavailable coverage names no sequence, the two others one, never 0;
+    // no row is ordered before it.
+    refused_page("coverage", &|page: &mut QueryRunsPage| {
+        page.rows.clear();
+        page.next = None;
+        page.coverage.state = QueryRunsCoverageState::Unavailable;
+    });
+    refused_page("coverage", &|page: &mut QueryRunsPage| {
+        page.coverage.from_sequence = None;
+    });
+    refused_page("coverage", &|page: &mut QueryRunsPage| {
+        page.coverage.state = QueryRunsCoverageState::Partial;
+        page.coverage.from_sequence = Some(0);
+    });
+    refused_page("rows.order_sequence", &|page: &mut QueryRunsPage| {
+        page.coverage.state = QueryRunsCoverageState::Partial;
+        page.coverage.from_sequence = Some(page.rows[0].order_sequence + 1);
     });
     refused_page("rows.order_sequence", &|page: &mut QueryRunsPage| {
         page.rows[0].order_sequence = 501
