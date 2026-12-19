@@ -3018,6 +3018,22 @@ impl RuntimeHost {
         Ok(lock(&shared.idle, IdleLocation::Check)?.rested(alias))
     }
 
+    /// Workflow #526 A3a fix round 2, tests: whether the rest of the device of `alias`, a member
+    /// of a device group of several, is its own now, as the idle check reads it from memory
+    /// (`HostShared::member_rest` over the members in front); none for an instance alone on its
+    /// device. Nothing is queued, run or recorded.
+    pub(crate) fn idle_member_rest_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<MemberRest>> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared.member_rest(instance_id, &shared.device_fronts()?)
+    }
+
     /// Workflow #526 A3a, tests: what keeps `alias`, a member of a device group of several, from
     /// its device now, as the policy admission reads it (`HostShared::admission_device_group_hold`);
     /// none for a free device or an instance alone on its device.

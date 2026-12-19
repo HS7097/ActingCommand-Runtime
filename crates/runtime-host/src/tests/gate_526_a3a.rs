@@ -5,7 +5,8 @@
 //! group of several. The planner on a manual clock with the scheduler's plans as fixed inputs, and
 //! the host with two members A and B of one group, each an Android handset bound to one device (one
 //! neutral fake serial, one fake handset answering the device state of both, as AG-1's), each with
-//! its own application, startup package and idle action, on the neutral standard-pack root of
+//! its own application, startup package and idle action and its stuck recovery off in its entry
+//! (no ladder takes a fence of it), on the neutral standard-pack root of
 //! `gate_373_nav3a` (game `neutral`, server `test`). The member in front is noted as a switch notes
 //! it; a fresh start knows none. The sampler's interval and the facts' lifetime are an hour, so it
 //! stays quiet; a test samples the device itself.
@@ -22,13 +23,18 @@
 //!   B's admission waits `device_group_waiting` `held` behind A's emulator-control claim, and after
 //!   it nothing keeps B from its device (h5); B paused with a day to its next task, A rests; A
 //!   paused, nothing (h6); B held by a player, nothing, and once the hold ends A rests; B fenced, A
-//!   takes nothing, and once its fence is off A rests (h7).
+//!   takes nothing and the device's rest is not its own, and once B's fence is off it is (h7).
 //! - Fix round 1: the plan of another member a scheduling pause holds is left out of the device's
 //!   (`HostShared::plan_aliases`, which the check and the rest's key both read): B paused with a
 //!   task due, A rests on its own next due time; B paused with no plan yet, A rests; B not paused,
 //!   the same plans, nothing (h8). On the rest's key the scheduler's latest plans (a schedule
 //!   explanation the test records in place of the policy's own) counting a task of B due give A's
 //!   rest up there, nothing run or recorded (h9).
+//! - Fix round 2: h7's fence half reads the device's rest judgment itself
+//!   (`HostShared::member_rest`), not a rest after the fence. While a fence holds, its hand-off
+//!   holds the device too (a recovery ladder's claim in the device's queue, or a person's wait whose
+//!   rechecks queue self-checks there), and a fence is lifted only by a preparation on such a claim,
+//!   which then releases the device; a test that takes the fence off by itself leaves that claim.
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -221,7 +227,10 @@ fn instance_text(instance: InstanceId) -> String {
 }
 
 /// The configuration actingd assembles over the defaults file: the `device_state` section's
-/// sampler and facts at the quiet hour, and each member's entry with its idle action.
+/// sampler and facts at the quiet hour, and each member's entry with its idle action and its stuck
+/// recovery off (fix round 2: the entry's own key; left out, it takes the section's `enabled`, on
+/// by default, over the host's own setting, and the lease sweep hands a fence to a ladder whose
+/// claim then holds the device).
 fn manifest(members: &[(InstanceId, &str)]) -> RuntimeConfigManifest {
     let ids = members
         .iter()
@@ -230,7 +239,9 @@ fn manifest(members: &[(InstanceId, &str)]) -> RuntimeConfigManifest {
     let entries = members
         .iter()
         .zip(&ids)
-        .map(|((_, action), id)| json!({"instance_id": id, "idle": {"action": action}}))
+        .map(|((_, action), id)| {
+            json!({"instance_id": id, "stuck_recovery": false, "idle": {"action": action}})
+        })
         .collect::<Vec<_>>();
     let file = json!({
         "device_state": {"sample_interval_ms": QUIET_MS, "fact_ttl_ms": QUIET_MS},
@@ -385,6 +396,14 @@ impl Device {
         self.host
             .idle_rested_for_test(alias)
             .expect("the idle planner")
+    }
+
+    /// Fix round 2: whether the device's rest is `alias`'s own now, as the idle check reads it
+    /// from memory (`HostShared::member_rest`); nothing is queued, run or recorded.
+    fn member_rest(&self, alias: &str) -> Option<MemberRest> {
+        self.host
+            .idle_member_rest_for_test(alias)
+            .expect("the device's rest")
     }
 
     /// Nothing was taken on `alias` after `before`: no claim, no idle record, its stretch kept.
@@ -613,9 +632,13 @@ fn a3a_h6_another_members_pause_does_not_keep_the_device_from_resting_its_own_do
 }
 
 // h7: B held by a player: A in front takes nothing and keeps its stretch; once the hold ends, A
-// rests once. B fenced: A takes nothing and keeps its stretch; once B's fence is off (as its lift
-// takes it off, without the lift's records), A rests once, so the fence itself held the device and
-// nothing it left behind (a claim in the device's queue, a person's wait) did.
+// rests once. B fenced: the device's rest, A's own before, is withheld from A, and A takes nothing
+// and keeps its stretch; once B's fence is off (as its lift takes it off, without the lift's
+// records), the rest is A's own again. Fix round 2: the control reads that judgment and not a rest
+// after the fence, since a fence's hand-off holds the device too while the fence holds (a ladder's
+// claim in the device's queue, or a person's wait whose rechecks queue self-checks there) and only
+// a preparation on such a claim lifts it; the fence alone is taken off here, and no ladder takes it
+// (the members' stuck recovery is off).
 #[test]
 fn a3a_h7_another_member_fenced_or_held_by_a_player_keeps_the_device_from_resting() {
     let device = both_resting_a_in_front(&[]);
@@ -635,7 +658,17 @@ fn a3a_h7_another_member_fenced_or_held_by_a_player_keeps_the_device_from_restin
     device.close();
 
     let device = both_resting_a_in_front(&[]);
+    assert_eq!(
+        device.member_rest(A),
+        Some(MemberRest::InFront),
+        "A's own before the fence"
+    );
     device.host.fence_instance_for_test(B).expect("fence B");
+    assert_eq!(
+        device.member_rest(A),
+        Some(MemberRest::Withheld),
+        "withheld while B is fenced"
+    );
     let before = head(&device.host);
     device.check(NOW_UNIX_MS, Some(DAY_MS), Some(DAY_MS));
     device.assert_took_nothing(A, before);
@@ -643,8 +676,11 @@ fn a3a_h7_another_member_fenced_or_held_by_a_player_keeps_the_device_from_restin
         .host
         .forget_fence_for_test(B)
         .expect("B's fence taken off");
-    device.check(NOW_UNIX_MS + MINUTE_MS, Some(DAY_MS), Some(DAY_MS));
-    device.assert_a_rested_once(before);
+    assert_eq!(
+        device.member_rest(A),
+        Some(MemberRest::InFront),
+        "A's own once B's fence is off"
+    );
     device.close();
 }
 
