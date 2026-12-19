@@ -38,6 +38,8 @@
 //!   start is `perf_signal_slow_unresolved`, once an episode. Its own baseline learns only from
 //!   normal windows. The host takes the records ([`PacingShadow::take_slow_records`]); the status
 //!   read carries an episode's warning. It reads nothing the pacing reads and changes nothing.
+//!   Since `actingd-config` 60 the controller leaves a signal in an episode out of host
+//!   responsiveness ([`PacingShadow::host_score_exemptions`]).
 
 use crate::codes::{PacingCause, PacingCode, PacingSignal, ProbeKind};
 use actingcommand_contract::outcome::Outcome;
@@ -1486,6 +1488,58 @@ impl PacingShadow {
                 };
                 (current == backend.as_ref()).then(|| episode.warning.clone())
             })
+    }
+}
+
+/// Since 0.12.179 (`actingd-config` 60; `contracts/performance-control.md`, "Responsiveness
+/// input"): the signals of instances whose spans score no host responsiveness now
+/// ([`PacingShadow::host_score_exemptions`]), by instance alias.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HostScoreExemptions(BTreeSet<(String, PacingSignal)>);
+
+impl HostScoreExemptions {
+    /// Whether the spans of `signal` on `instance_alias` score no host responsiveness now.
+    pub(crate) fn exempts(&self, instance_alias: &str, signal: PacingSignal) -> bool {
+        self.0
+            .iter()
+            .any(|(alias, kept)| alias == instance_alias && *kept == signal)
+    }
+}
+
+impl PacingShadow {
+    /// Since 0.12.179 (`actingd-config` 60): the signals the controller leaves out of host
+    /// responsiveness now. A signal of an instance is left out while it is in an episode of the
+    /// slow judgment (from `perf_signal_slow` to `perf_signal_recovered`, whether or not
+    /// `perf_signal_slow_unresolved` was made) on the instance's current backend of that signal,
+    /// the episode the status read shows, and that signal's `slow.exempt_host_score` holds in the
+    /// settings of the last evaluation. None before the first evaluation, which judged nothing.
+    pub(crate) fn host_score_exemptions(&self) -> HostScoreExemptions {
+        let Some((settings, _)) = self.evaluated.as_ref() else {
+            return HostScoreExemptions::default();
+        };
+        HostScoreExemptions(
+            self.slow
+                .iter()
+                .filter_map(|((alias, signal, backend), judgment)| {
+                    let exempt = slow_settings(&settings.responsiveness, *signal)
+                        .is_some_and(|slow| slow.exempt_host_score);
+                    if judgment.episode.is_none() || !exempt {
+                        return None;
+                    }
+                    let backends = self.backends.get(alias);
+                    let current = match signal {
+                        PacingSignal::TouchResponse => {
+                            backends.and_then(|kept| kept.touch.as_ref())
+                        }
+                        PacingSignal::CaptureAcquire => {
+                            backends.and_then(|kept| kept.capture.as_ref())
+                        }
+                        PacingSignal::Timer | PacingSignal::Message => None,
+                    };
+                    (current == backend.as_ref()).then(|| (alias.clone(), *signal))
+                })
+                .collect(),
+        )
     }
 }
 

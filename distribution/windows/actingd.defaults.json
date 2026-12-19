@@ -199,7 +199,8 @@
             "floor_us": 400000,
             "quantile": 50,
             "sustain_ms": 600000,
-            "recover_ms": 120000
+            "recover_ms": 120000,
+            "exempt_host_score": true
           }
         },
         "touch_response": {
@@ -214,7 +215,8 @@
             "floor_us": 300000,
             "quantile": 50,
             "sustain_ms": 600000,
-            "recover_ms": 120000
+            "recover_ms": 120000,
+            "exempt_host_score": true
           }
         },
         "recognition": {
