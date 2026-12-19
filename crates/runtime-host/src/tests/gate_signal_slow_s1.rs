@@ -17,7 +17,6 @@
 // steps, slow samples make the window at P + 10 000 normal (11 quick, 5 slow) and the one at
 // P + 20 000 the first slow window (6 quick, 10 slow): the judgment comes at P + 620 000.
 
-use super::*;
 use crate::codes::ProbeKind;
 use crate::performance::{PacingBackendRole, PacingSample, PacingSampleSource, PacingShadow};
 use actingcommand_contract::outcome::Outcome;
