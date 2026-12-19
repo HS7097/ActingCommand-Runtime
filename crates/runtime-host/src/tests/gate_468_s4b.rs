@@ -412,17 +412,15 @@ fn hold_fill(root: &TempDir) -> LedgerRunFactsClockGate {
     .expect("hold the index's fill")
 }
 
-/// The Runtime host on `root`, its configuration changed by `configure`.
+/// The Runtime host on `root`, the tests' shared configuration (its policy inputs and procedure
+/// manifest, without which a start reads a catalog file the root does not have) changed by
+/// `configure`.
 fn start(
     root: &TempDir,
     configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
 ) -> RuntimeHost {
     RuntimeHost::start(
-        configure(
-            RuntimeHostConfig::new(root.path(), SALT)
-                .with_io_timeout(Duration::from_millis(500))
-                .with_frame_cleaner_held_for_test(),
-        ),
+        configure(config(root).with_frame_cleaner_held_for_test()),
         Arc::new(FakeProvider::one(
             POLICY_INSTANCE_ALIAS,
             scale_instance_id(),
