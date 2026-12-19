@@ -14,8 +14,9 @@
 // - (b) An index that starts after the window's first record is `partial` with its first sequence,
 //   its rows the run list's from there on; an index that ends before the snapshot is `unavailable`
 //   with no row and no `next`. Neither is a failure; the index's fill is held so that it stays so.
-// - (c) Under a read budget spent from the start every page holds one row and `next` but the last,
-//   and the pages, from the snapshot of the page read without a budget, join to that page.
+// - (c) Under a read budget spent from the start every page but the last ends with `next` at its
+//   last row, short of the window's rows left, and the pages, from the snapshot of the page read
+//   without a budget, join to that page.
 // - (d) A request the contract refuses is not sent (`runtime_request_invalid`), and the Runtime
 //   denies it `invalid_query_runs`; a connection bound to the console is denied
 //   `channel_request_refused`, the kind not on the UI list.
@@ -434,7 +435,15 @@ fn published_generation(root: &Path) -> CatalogGeneration {
     generation
 }
 
-/// Runs `statements` on the closed root's database: the run index as a test leaves it.
+/// A sequence as the ledger's tables store it: its top bit flipped (the ledger's `encode`), so
+/// that the signed column orders sequences as the numbers they are. A statement on the run index
+/// names a sequence so; one less in this form is still one sequence less.
+fn stored(sequence: u64) -> i64 {
+    (sequence ^ (1_u64 << 63)) as i64
+}
+
+/// Runs `statements` on the closed root's database: the run index as a test leaves it. They name
+/// sequences as the table stores them (`stored`).
 fn rewrite_run_index(root: &TempDir, statements: &[String]) {
     let database = RuntimeDatabase::open_existing(root.path(), false).expect("the root's database");
     let connection = database
@@ -612,14 +621,22 @@ fn s4b_a_complete_coverage_answers_each_row_as_the_run_list_does_field_by_field(
 #[test]
 fn s4b_b_partial_and_unavailable_coverage_come_as_the_ledger_answers_them() {
     // The index starts at r4's admission, after the window's first record: `partial`, r6, r5 and
-    // r4 listed, as the run list lists them.
+    // r4 listed, as the run list lists them. The start is written as the table stores it: a bare
+    // number reads back as a start past the head, an extent the writer open does not trust and
+    // resets to start after the head.
     let fixture = seeded_root();
     let from = fixture.runs[2].order;
     rewrite_run_index(
         &fixture.root,
         &[
-            format!("UPDATE ledger_run_facts_extent SET from_sequence={from} WHERE singleton=1"),
-            format!("DELETE FROM ledger_run_facts WHERE sequence<{from}"),
+            format!(
+                "UPDATE ledger_run_facts_extent SET from_sequence={} WHERE singleton=1",
+                stored(from)
+            ),
+            format!(
+                "DELETE FROM ledger_run_facts WHERE sequence<{}",
+                stored(from)
+            ),
         ],
     );
     let held = hold_fill(&fixture.root);
@@ -643,8 +660,8 @@ fn s4b_b_partial_and_unavailable_coverage_come_as_the_ledger_answers_them() {
     host.close().expect("close the Runtime host");
     drop(held);
 
-    // The index ends before the snapshot (no row of it, an extent that ends at 0): `unavailable`,
-    // no row, no first sequence, no `next`.
+    // The index ends before the snapshot (no row of it, an extent that ends at 0, one less than its
+    // stored start 1): `unavailable`, no row, no first sequence, no `next`.
     let fixture = seeded_root();
     rewrite_run_index(
         &fixture.root,
@@ -678,7 +695,12 @@ fn s4b_b_partial_and_unavailable_coverage_come_as_the_ledger_answers_them() {
 fn s4b_c_a_spent_budget_ends_each_page_with_next_and_the_pages_join_to_the_whole() {
     let fixture = seeded_root();
     // The reads' clock stands still until `step` moves it, then moves a millisecond each read: a
-    // page read before is never cut, one read after is spent once its first run is examined.
+    // page read before is never cut; one read after has spent its budget at once. It reads its
+    // first examined run past the budget all the same and ends with `next` at the next run it
+    // would have to read (contracts/global-ledger-query.md, "QueryRuns by the run index"). To place
+    // a run it may have to read another: r2, ordered by its entry, waits for r1, met by its
+    // admission after that entry. A run read so is placed without another read, so a page may hold
+    // more than one row.
     let step = Arc::new(AtomicU64::new(0));
     let clock: LedgerMonotonicClock = {
         let step = Arc::clone(&step);
@@ -713,10 +735,29 @@ fn s4b_c_a_spent_budget_ends_each_page_with_next_and_the_pages_join_to_the_whole
         pages += 1;
         assert!(pages <= fixture.runs.len(), "the pages end: {page:?}");
         assert_eq!(page.snapshot_ledger_position, snapshot, "{page:?}");
-        assert!(page.rows.len() <= 1, "one run a page: {page:?}");
-        joined.extend(page.rows);
+        // Every page goes past its cursor.
+        let Some(last) = page.rows.last().map(|row| row.order_sequence) else {
+            panic!("a page past its cursor holds a row: {page:?}");
+        };
+        joined.extend_from_slice(&page.rows);
         match page.next {
-            Some(next) => cursor = next,
+            Some(next) => {
+                // The budget ended it, not its limit (which holds the whole window): short of the
+                // rows left, with `next` at its last row.
+                assert!(
+                    joined.len() < whole.rows.len(),
+                    "a page cut short: {page:?}"
+                );
+                assert_eq!(
+                    next,
+                    QueryRunsCursor {
+                        snapshot_ledger_position: snapshot,
+                        before_sequence: last,
+                    },
+                    "{page:?}"
+                );
+                cursor = next;
+            }
             None => break,
         }
     }
