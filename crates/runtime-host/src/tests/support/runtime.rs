@@ -497,3 +497,11 @@ fn outcome_with_raw_text<'a>(
 fn received_code(spelling: &str) -> actingcommand_contract::outcome::CodeStr {
     serde_json::from_value(serde_json::json!(spelling)).expect("a received code")
 }
+
+// Workflow #468 S4b: the deadline a gate test hands a read that takes its caller's deadline
+// (runtime-client's `list_contained_runs`). A gate file reads no clock (test plan v2.2 §2.1 guard
+// 3); this deadline is never reached, so it decides nothing (the form of `admission_deadline`,
+// and of runtime-client's `unreached_deadline`).
+fn unreached_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(60 * 60)
+}

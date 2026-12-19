@@ -155,11 +155,12 @@ struct ReadJob {
 }
 
 /// What a job reads: a view page, (#422 RA-1) an artifact resolution, or (Workflow #468 S4a) a
-/// `QueryRuns` page.
+/// `QueryRuns` page, (Workflow #468 S4b) with the bound of its window's rows when its caller gives
+/// one.
 enum Read {
     Page(Box<PageRead>),
     Resolve(Box<ResolveRead>),
-    Runs(Box<QueryRunsRequest>),
+    Runs(Box<QueryRunsRequest>, Option<u64>),
 }
 
 /// A view page: what the writer's `ProjectViewPage` command carries.
@@ -425,15 +426,17 @@ impl ReaderPool {
 
     /// Workflow #468 S4a: queues one `QueryRuns` page for a caller that waits `reply_timeout`
     /// for it; the reply comes on the returned channel. Refused as `submit` refuses a page,
-    /// naming `query_ledger_runs`.
+    /// naming `query_ledger_runs`. Workflow #468 S4b: with `max_window_rows`, the page's window
+    /// holds at most so many rows of the run index or is refused whole.
     pub(super) fn submit_runs(
         &self,
         request: QueryRunsRequest,
+        max_window_rows: Option<u64>,
         reply_timeout: Duration,
     ) -> GlobalLedgerResult<Receiver<GlobalLedgerResult<QueryRunsPage>>> {
         let (response, receiver) = mpsc::sync_channel(1);
         self.enqueue(
-            Read::Runs(Box::new(request)),
+            Read::Runs(Box::new(request), max_window_rows),
             Reply::Runs(response),
             reply_timeout,
         )?;
@@ -720,8 +723,8 @@ impl Reader {
                 }
                 // Workflow #468 S4a: no view page, so neither among the pool's pages nor in the
                 // writer's commit statistics.
-                Read::Runs(request) => {
-                    let page = self.runs(&mut connection, &request);
+                Read::Runs(request, max_window_rows) => {
+                    let page = self.runs(&mut connection, &request, max_window_rows);
                     end.answer_runs(page);
                 }
             }
@@ -787,11 +790,13 @@ impl Reader {
     }
 
     /// Workflow #468 S4a: one `QueryRuns` page at the writer's latest point, within the read
-    /// budget counted from now and its statement bound, as a view page reads.
+    /// budget counted from now and its statement bound, as a view page reads. Workflow #468 S4b:
+    /// its window's rows bounded by `max_window_rows` when given.
     fn runs(
         &self,
         connection: &mut Connection,
         request: &QueryRunsRequest,
+        max_window_rows: Option<u64>,
     ) -> GlobalLedgerResult<QueryRunsPage> {
         let settings = &self.settings;
         let work = ReadWork::started(&settings.clock, (settings.clock)(), settings.read_budget)
@@ -803,6 +808,7 @@ impl Reader {
                 &point,
                 request,
                 (&work, settings.history_page_rows),
+                max_window_rows,
             ),
             // The open publishes the first point before the pool starts.
             None => Err(GlobalLedgerError::fatal(

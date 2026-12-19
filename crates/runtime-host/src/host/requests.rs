@@ -724,6 +724,10 @@ impl HostShared {
                 profile,
                 page,
             } => self.query_events(query, *profile, page),
+            // Workflow #468 S4b (`runtime-client` 32; `read_events.rs`): one page of a window's
+            // runs, read by the ledger's run index on its reader pool as a `QueryEvents` page is;
+            // it records nothing.
+            RuntimeOperation::QueryRuns { request } => self.query_runs(request),
             RuntimeOperation::SubscribeEvents { request } => self.subscribe_events(request),
             RuntimeOperation::RegisterDiagnosticSignature { definition } => {
                 self.register_signature(validated, definition)

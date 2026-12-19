@@ -7,10 +7,12 @@
 //! records, which give its row, in one read transaction; the coverage says how far the index
 //! reaches, by sequence.
 //!
-//! No operation carries them yet (no client sends `QueryRuns`, no Runtime answers it); a later
-//! slice adds the operation with its runtime interface revision row. Both validate on their own;
-//! a refusal names the member it refuses ([`QueryRunsInvalid::member`]) under one code,
-//! `invalid_query_runs`.
+//! Workflow #468 S4b (`runtime-client` 32): the operation `RuntimeOperation::QueryRuns` carries
+//! the request and `RuntimeResult::RunsQueried` the page; the Runtime answers it with the ledger's
+//! page as it is, its coverage included, and refuses whole a page whose window holds more rows of
+//! the run index than [`MAX_QUERY_RUNS_WINDOW_INDEX_ROWS`] (`query_runs_window_too_wide`). Both
+//! validate on their own; a refusal names the member it refuses ([`QueryRunsInvalid::member`])
+//! under one code, `invalid_query_runs`.
 
 use super::RuntimeContractError;
 use crate::codes::RuntimeContractCode;
@@ -27,6 +29,15 @@ pub const MAX_QUERY_RUNS_ROWS: u16 = 100;
 pub const MAX_QUERY_RUNS_TASK_PREFIX_BYTES: usize = 256;
 /// Workflow #468 S4a: the longest `package_prefix`, in bytes, as `task_prefix`'s.
 pub const MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES: usize = MAX_QUERY_RUNS_TASK_PREFIX_BYTES;
+/// Workflow #468 S4b: the most rows of the run index one `QueryRuns` page may hold in memory: the
+/// rows from the window's first record (or the index's start, when later) through the page's
+/// snapshot, on the request's instance with the dispatch intents of no instance, or on every
+/// instance. Past it the Runtime refuses the page whole, `query_runs_window_too_wide`, and reads no
+/// row. Three rows a run (its dispatch intent, its main admission and its terminal) for the
+/// 81 920 runs runtime-client's run list holds before it refuses its listing
+/// (`run_status_resident_limit_exceeded`): as many runs as that list holds fit, counting the runs
+/// recorded after `until_unix_ms` up to the snapshot too.
+pub const MAX_QUERY_RUNS_WINDOW_INDEX_ROWS: u64 = 245_760;
 
 /// A `QueryRuns` request or result the contract refuses, and the member it refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

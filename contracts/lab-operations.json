@@ -71,7 +71,8 @@
     {"kind": "RecordAuthoringEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "RecordDebugEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"},
-    {"kind": "DisplayRuleView", "reason": "unsent", "note": "how the Runtime's frame gate judges a frame of a size on an instance (Workflow #392, runtime-client 22); on the ui list, its first reader the console; no Lab operation sends it in this slice, and the Lab's client forms that evaluate Runtime frames themselves ask it from a later slice"}
+    {"kind": "DisplayRuleView", "reason": "unsent", "note": "how the Runtime's frame gate judges a frame of a size on an instance (Workflow #392, runtime-client 22); on the ui list, its first reader the console; no Lab operation sends it in this slice, and the Lab's client forms that evaluate Runtime frames themselves ask it from a later slice"},
+    {"kind": "QueryRuns", "reason": "unsent", "note": "one page of a window's runs read by the ledger's run index (Workflow #468 S4b, runtime-client 32); not on the ui list; no Lab operation sends it in this slice, and the Lab's runs, diagnose and report read it from a later slice"}
   ],
   "operations": [
     {

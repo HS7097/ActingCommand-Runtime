@@ -338,6 +338,53 @@ pub(super) fn read_runs(
     checked(page)
 }
 
+/// Workflow #468 S4b: refuses a page of `request` at `head` (its cursor's snapshot for a later
+/// page) whose window holds more than `max_window_rows` rows of the run index: the rows
+/// [`read_runs`] reads to choose its runs, from the window's first record (or the extent's start,
+/// when later) through the snapshot, on the request's instance with the dispatch intents' rows of
+/// no instance or on every instance, counted in the caller's read transaction before any is read
+/// into memory. The refusal is `query_runs_window_too_wide` of `query_ledger_runs`, not fatal,
+/// `rows=` and `limit=` in its detail. A page `read_runs` answers with no row (a cursor past the
+/// head, which it refuses, an index that cannot answer, a window without a record) counts none.
+pub(super) fn check_window_rows(
+    connection: &Connection,
+    request: &QueryRunsRequest,
+    head: u64,
+    max_window_rows: u64,
+) -> GlobalLedgerResult<()> {
+    let snapshot = request
+        .cursor
+        .map_or(head, |cursor| cursor.snapshot_ledger_position);
+    if snapshot > head {
+        return Ok(());
+    }
+    let Some((from, through)) = run_facts::read_coverage(connection)? else {
+        return Ok(());
+    };
+    if through < snapshot {
+        return Ok(());
+    }
+    let Some(window) =
+        time_start(connection, request.since_unix_ms)?.filter(|first| *first <= snapshot)
+    else {
+        return Ok(());
+    };
+    let instance = request.instance_id.as_ref().map(views::key).transpose()?;
+    let rows = run_facts::count_window_facts(
+        connection,
+        instance.as_deref(),
+        (window.max(from), snapshot),
+    )?;
+    if rows > max_window_rows {
+        return Err(GlobalLedgerError::request(
+            RuntimeContractCode::QueryRunsWindowTooWide.code(),
+            OPERATION,
+        )
+        .with_detail(format!("rows={rows} limit={max_window_rows}")));
+    }
+    Ok(())
+}
+
 /// `page` with `next` after `examined`, the last run it examined.
 fn continued(mut page: QueryRunsPage, examined: Option<u64>) -> QueryRunsPage {
     page.next = examined.map(|before_sequence| QueryRunsCursor {

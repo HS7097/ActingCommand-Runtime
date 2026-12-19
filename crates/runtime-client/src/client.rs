@@ -2188,6 +2188,38 @@ impl RuntimeClient {
         }
     }
 
+    /// Reads one page of the runs of a window (`QueryRuns`, Workflow #468 S4b, `runtime-client`
+    /// 32): `request` is sent as it is, its cursor and filters included, and the page is answered
+    /// as the Runtime read it, its coverage (`complete`, `partial` or `unavailable`) and `next`
+    /// included; what to read the old way under `partial` or `unavailable` is the caller's. A
+    /// request the contract refuses is not sent (`runtime_request_invalid`); a page that its
+    /// contract type's own check refuses is `invalid_query_runs`; the Runtime's refusals and
+    /// failures (`ledger_run_inconsistent`, `query_runs_window_too_wide`, ...) come with their
+    /// code. Read-only; the Runtime records nothing. Send it only to a Runtime whose manifest
+    /// declares `runtime-client` 32 or later: one that does not know the request drops the
+    /// connection, which this call reports as `runtime_operation_unsupported`.
+    pub fn query_runs(
+        &self,
+        request: actingcommand_contract::QueryRunsRequest,
+    ) -> RuntimeClientResult<actingcommand_contract::QueryRunsPage> {
+        const OPERATION: Location = ContractLocation::QueryRuntimeRuns.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::QueryRuns {
+                request: Box::new(request),
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::RunsQueried { page } => match page.validate() {
+                    Ok(()) => Ok(*page),
+                    Err(invalid) => Err(RuntimeClientError::fatal(invalid.code(), OPERATION)),
+                },
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the

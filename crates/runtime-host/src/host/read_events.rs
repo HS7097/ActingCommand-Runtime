@@ -441,6 +441,61 @@ impl HostShared {
         })
     }
 
+    /// Workflow #468 S4b (`runtime-client` 32; `contracts/runtime-interface.md`, `QueryRuns`): one
+    /// page of a window's runs, read by the ledger's run index on its reader pool as a
+    /// `QueryEvents` page is read (`GlobalLedger::query_runs_within`), the window bounded by the
+    /// contract's `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS` rows of the index. The page is answered as the
+    /// ledger read it, its coverage and `next` included: an index that cannot answer is the page
+    /// `unavailable` with no row, a page its read budget ended has fewer rows and `next`, neither a
+    /// failure. The ledger's failures are answered as a `QueryEvents` page's, their code as the
+    /// ledger gave it: a fatal one poisons the Runtime; a read the writer did not answer in time,
+    /// or whose budget stopped it, fails this request alone (`runtime_unavailable`); any other (a
+    /// request or cursor `invalid_query_runs`, a run `ledger_run_inconsistent`, a window
+    /// `query_runs_window_too_wide`, a ledger without its reader pool `writer_unavailable`) denies
+    /// it. Records nothing.
+    pub(super) fn query_runs(
+        &self,
+        request: &actingcommand_contract::QueryRunsRequest,
+    ) -> Result<OperationSuccess, RequestFailure> {
+        #[cfg(test)]
+        let max_window_rows = self
+            .query_runs_window_rows_for_test
+            .unwrap_or(actingcommand_contract::MAX_QUERY_RUNS_WINDOW_INDEX_ROWS);
+        #[cfg(not(test))]
+        let max_window_rows = actingcommand_contract::MAX_QUERY_RUNS_WINDOW_INDEX_ROWS;
+        let page = self
+            .ledger
+            .query_runs_within(request.clone(), max_window_rows)
+            .map_err(|error| {
+                if error.is_fatal() {
+                    RequestFailure::poison(ledger_error(ContractLocation::QueryRuntimeRuns), None)
+                } else if UNANSWERED_LEDGER_READS
+                    .iter()
+                    .any(|code| code.as_str() == error.code())
+                {
+                    ledger_read_failure(&error, ContractLocation::QueryRuntimeRuns)
+                } else {
+                    RequestFailure::request(
+                        RuntimeHostError::relayed_request(
+                            error.code(),
+                            ContractLocation::QueryRuntimeRuns.as_str(),
+                            RuntimeErrorCode::ProtocolInvalid,
+                        ),
+                        RuntimeReceiptState::Denied,
+                        None,
+                    )
+                }
+            })?;
+        Ok(OperationSuccess {
+            state: RuntimeReceiptState::Completed,
+            terminal: None,
+            result: RuntimeResult::RunsQueried {
+                page: Box::new(page),
+            },
+            failure_outcome: None,
+        })
+    }
+
     /// The `Status` answer of a request that came on `channel`. Workflow #511 HOSTDESK-1: after
     /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]); FGBG-1:
     /// with `pending_move` when the request asked it (`with_pending_move`).
