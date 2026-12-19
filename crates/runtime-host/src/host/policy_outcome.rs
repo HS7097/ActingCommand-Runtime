@@ -1274,11 +1274,12 @@ impl HostShared {
     /// The settlement of the scheduled run `context` whose sole terminal is its success
     /// `terminal`, written for `request_id`: its execution is recorded as a success and its
     /// authoritative outcome (when its catalog references outcome keys of its task) is published
-    /// to the scheduling-outcome cache; the key its terminal names is noted for its pair's remedy
-    /// journal first. The caller holds `policy_outcome_gate`. ISO-5a fix 1 (review M1): shared by
-    /// the success path (`complete_scheduled_policy_run`) and the failure path's success arm
-    /// (ISO-M row A11), so a success whose lease end failed after its terminal is never settled
-    /// with its cache entry cleared.
+    /// to the scheduling-outcome cache; a run its settlement finds over its runtime budget is
+    /// recorded as that failure instead, which clears its pair's entry. The key its terminal names
+    /// is noted for its pair's remedy journal first. The caller holds `policy_outcome_gate`. ISO-5a
+    /// fix 1 (review M1): shared by the success path (`complete_scheduled_policy_run`) and the
+    /// failure path's success arm (ISO-M row A11), so a success whose lease end failed after its
+    /// terminal is never settled with its cache entry cleared.
     fn record_scheduled_policy_success(
         &self,
         context: &PolicyRunContext,
@@ -1482,14 +1483,27 @@ impl HostShared {
     fn apply_policy_outcome_cache_update(
         &self,
         update: PolicyOutcomeCacheUpdate<'_>,
+        settled: &PolicyExecutionEventData,
     ) -> RuntimeHostResult<()> {
         let mut outcomes = lock(
             &self.authoritative_policy_outcomes,
             HostLocation::UpdatePolicySchedulingOutcome,
         )?;
+        // A run whose record is a failure or a stop projects no outcome, whatever the caller
+        // committed: a success its settlement rewrote as `policy_runtime_budget_exceeded` clears
+        // its pair's entry here, as a start's recovery leaves none for it
+        // (`recover_authoritative_policy_outcomes`), so the next evaluation finds no residual.
+        let settled_without_outcome = matches!(
+            settled.outcome,
+            PolicyExecutionOutcome::Failed { .. } | PolicyExecutionOutcome::Stopped { .. }
+        );
         match update {
             #[cfg(test)]
             PolicyOutcomeCacheUpdate::Retain => Ok(()),
+            PolicyOutcomeCacheUpdate::Commit(_) if settled_without_outcome => {
+                outcomes.remove(&(settled.task_id.clone(), settled.instance_id.clone()));
+                Ok(())
+            }
             PolicyOutcomeCacheUpdate::Commit(Some(outcome)) => {
                 insert_authoritative_policy_outcome(&mut outcomes, outcome.clone())
             }
@@ -2512,7 +2526,7 @@ impl HostShared {
         }
         #[cfg(test)]
         self.wait_policy_outcome_transition_test_hook()?;
-        self.apply_policy_outcome_cache_update(cache_update)?;
+        self.apply_policy_outcome_cache_update(cache_update, data)?;
         lock(
             &self.policy_dispatch_clocks,
             HostLocation::ClearPolicyDispatchStart,

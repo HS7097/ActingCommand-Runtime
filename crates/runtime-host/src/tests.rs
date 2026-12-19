@@ -121,6 +121,9 @@ mod gate_0122_a7t;
 // #385 P-k1b (v0.12.x, host key 110), register §1.107: the host hands each step its instance's
 // pacing factor, keeps its own deadline on the wall clock and settles on budget time.
 mod gate_0122_pk1b;
+// A scheduled success its settlement rewrites as over its runtime budget leaves its pair no
+// outcome while the Runtime runs, as a restart does, so the next policy cycle is not fatal.
+mod gate_budget_rewrite;
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the settled path and the gap a step is handed.
 mod gate_act1;
 // LOAD-3 (Workflow #407, register §1.260): a run's loading page rows under

@@ -1734,6 +1734,15 @@ tests = [
 ]
 incident = ["#385 P-k"]
 
+# A scheduled run whose task succeeded and whose settlement rewrote it as over its runtime budget (policy_runtime_budget_exceeded, severe) leaves its pair no outcome while the Runtime runs, as a start does (recover_authoritative_policy_outcomes): on a manual clock, the mapped producer's successful run settled 400 s after its admission (budget 300 s) is recorded as the rewrite, reported_success, paused_task; the next policy cycle evaluates with nothing fatal (no policy_outcome_failed_run_residual), the consumer reads the producer's outcome as outcome_missing and is not dispatched, and the producer's pair carries policy_task_paused with pause_cause runtime_budget_exceeded; the first cycle after a restart on the same root reads the same. The control: the same run settled 75 s after its admission succeeds and keeps its outcome (the consumer is dispatched, the pair is not paused), live and after the restart alike
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_budget_rewrite::a_success_over_its_runtime_budget_leaves_no_outcome_and_the_runtime_running",
+    "actingcommand-runtime-host::lib::tests::gate_budget_rewrite::the_same_success_within_its_runtime_budget_keeps_its_outcome",
+]
+incident = []
+
 # #407 PF-2 (0.12.37; register §1.252; contracts/task-diagnostic-stream.md): RecognitionStarted's two commits are observed stage by stage in the two recognition stage families; the records, their order and the whole-call spans stay.
 [[gate]]
 coverage = "Y"

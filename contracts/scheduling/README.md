@@ -2477,8 +2477,10 @@ instance:
 - `<outcome_key>.duration_ms`: `Integer` milliseconds, the same value slice 5b
   records as the `last_duration_ms` settlement fact, i.e. the run's `runtime_ms`.
   A failed run projects no outcome record at all (an outcome residual for it
-  remains the fatal `policy_outcome_failed_run_residual`), so the failure form
-  of that duration never reaches these records.
+  remains the fatal `policy_outcome_failed_run_residual`), a success its
+  settlement rewrites as `policy_runtime_budget_exceeded` included: that
+  settlement clears its pair's outcome while the Runtime runs, as a start does,
+  so the failure form of that duration never reaches these records.
 - `<outcome_key>.completed_at_unix_ms`: `Integer`, the run's terminal timestamp.
 
 The three share `observed_at_unix_ms` (the terminal timestamp),
