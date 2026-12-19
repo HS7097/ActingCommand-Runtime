@@ -25,17 +25,20 @@
 // - (f) A window that holds more rows of the run index than the Runtime's bound is denied
 //   `query_runs_window_too_wide`, and a narrower window on the same host is answered.
 //
-// Real formal roots, fixed record times, no sleep.
+// Real formal roots, fixed record times, no sleep. The catalog generation the dispatch intents
+// pin is in the root's catalog store, as the Runtime that recorded them left it: a start loads the
+// generation every intent names.
 
 use super::lean_scale::{OWNER, SALT, formal_root, scale_instance_id};
 use super::*;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    AuditInput, ClientPayloadDraft, CommandPayloadDraft, ContainedRunState, EventAction,
-    EventDraft, EventLinksDraft, EventOrigin, EventPayloadDraft, IssuedInstanceId,
-    MAX_QUERY_RUNS_ROWS, PolicyDispatchEventData, PolicyPayloadDraft, PolicyReasonRecord,
-    QueryRunsCoverage, QueryRunsCoverageState, QueryRunsCursor, QueryRunsPage, QueryRunsRequest,
-    RequestId, RunBriefStatus, RuntimeChannel, TaskPayloadDraft,
+    AuditInput, CATALOG_GENERATIONS_DIRECTORY, CATALOG_STORE_PATH, ClientPayloadDraft,
+    CommandPayloadDraft, ContainedRunState, EventAction, EventDraft, EventLinksDraft, EventOrigin,
+    EventPayloadDraft, IssuedInstanceId, MAX_QUERY_RUNS_ROWS, PolicyDispatchEventData,
+    PolicyPayloadDraft, PolicyReasonRecord, QueryRunsCoverage, QueryRunsCoverageState,
+    QueryRunsCursor, QueryRunsPage, QueryRunsRequest, RequestId, RunBriefStatus, RuntimeChannel,
+    TaskPayloadDraft,
 };
 use actingcommand_ledger::{
     LedgerMaintenance, LedgerMonotonicClock, LedgerRunFactsClockGate, LedgerScrubClock,
@@ -86,16 +89,19 @@ struct Records {
     clock: u64,
     /// The dispatch intents appended so far.
     intents: u64,
+    /// The catalog generation every dispatch intent pins.
+    catalog: CatalogGeneration,
 }
 
 impl Records {
-    fn new(ledger: GlobalLedger) -> Self {
+    fn new(ledger: GlobalLedger, catalog: CatalogGeneration) -> Self {
         Self {
             ledger,
             ids: IdentifierIssuer::new().expect("identifier issuer"),
             fingerprinter: Sha256SecretFingerprinter::new(SALT).expect("fingerprinter"),
             clock: T,
             intents: 0,
+            catalog,
         }
     }
 
@@ -175,7 +181,7 @@ impl Records {
         )
     }
 
-    /// A `policy.dispatch_intent` of `POLICY_TASK` for `run`.
+    /// A `policy.dispatch_intent` of `POLICY_TASK` for `run`, pinning the fixture's generation.
     fn intent(&mut self, run: &Run) -> PersistedEvent {
         self.intents += 1;
         let index = self.intents;
@@ -187,8 +193,8 @@ impl Records {
             procedure_binding_digest: format!("sha256:{}", "2".repeat(64)),
             reason_chain_id: format!("reason:gate-468-s4b-{index}"),
             reasons: vec![PolicyReasonRecord(Outcome::relayed("placement_selected"))],
-            catalog_hash: format!("sha256:{}", "3".repeat(64)),
-            catalog_version: 1,
+            catalog_hash: self.catalog.catalog_hash().to_owned(),
+            catalog_version: self.catalog.catalog_version(),
             input_ledger_position: 1,
             fact_snapshot_id: format!("snapshot:gate-468-s4b-{index}"),
             approval_fact_ids: Vec::new(),
@@ -297,9 +303,13 @@ struct Fixture {
 /// No run stopped in its entry phase is followed by an admitted run of its instance, and every
 /// dispatch intent is in its run's window: the two ledgers whose page differs from the run list
 /// (`contracts/global-ledger-query.md`) are not made here.
+///
+/// Every dispatch intent pins the generation `published_generation` puts in the root's catalog
+/// store; the ledger holds the fixture's records alone.
 fn seeded_root() -> Fixture {
     let root = TempDir::new().expect("the state root");
     formal_root(root.path());
+    let catalog = published_generation(root.path());
     let database =
         Arc::new(RuntimeStateStore::open_database(root.path(), SALT).expect("the State database"));
     let limits = MaintenanceLimits::default();
@@ -312,7 +322,7 @@ fn seeded_root() -> Fixture {
     .expect("the maintenance owner")
     .open_writer(Arc::clone(&database), OWNER.into())
     .expect("the fixture's writer");
-    let mut records = Records::new(ledger);
+    let mut records = Records::new(ledger, catalog);
     let x = records.instance();
     let y = records.instance();
 
@@ -389,6 +399,41 @@ fn seeded_root() -> Fixture {
     }
 }
 
+/// The catalog generation the fixture's dispatch intents pin, published in `root`'s catalog store
+/// as a Runtime publishes it. A start replays every dispatch intent and loads the generation it
+/// names (`policy_host.rs`, `recover_dispatches` and `seen_intent_of`), so an intent names one the
+/// store holds. A Runtime host on a root of its own activates the tests' shared catalog, and that
+/// generation's directory (immutable, named by its hash, in the contract crate's layout) is copied
+/// into `root`'s store: `root`'s ledger gets no record of that host, whose times would come after
+/// the fixture's.
+fn published_generation(root: &Path) -> CatalogGeneration {
+    let staging = TempDir::new().expect("the staging root");
+    let host = start(&staging, |config| config);
+    let generation = host
+        .activate_policy_catalog(&policy_sources(1))
+        .expect("the staging host publishes the catalog");
+    host.close().expect("close the staging host");
+    let directory = |state_root: &Path| {
+        CATALOG_STORE_PATH
+            .iter()
+            .fold(state_root.to_path_buf(), |path, part| path.join(part))
+            .join(CATALOG_GENERATIONS_DIRECTORY)
+            .join(
+                generation
+                    .catalog_hash()
+                    .strip_prefix("sha256:")
+                    .expect("a catalog hash"),
+            )
+    };
+    let published = directory(root);
+    fs::create_dir_all(&published).expect("the generation's directory in the fixture's store");
+    for entry in fs::read_dir(directory(staging.path())).expect("the staged generation") {
+        let entry = entry.expect("a staged file");
+        fs::copy(entry.path(), published.join(entry.file_name())).expect("copy the staged file");
+    }
+    generation
+}
+
 /// Runs `statements` on the closed root's database: the run index as a test leaves it.
 fn rewrite_run_index(root: &TempDir, statements: &[String]) {
     let database = RuntimeDatabase::open_existing(root.path(), false).expect("the root's database");
@@ -412,9 +457,7 @@ fn hold_fill(root: &TempDir) -> LedgerRunFactsClockGate {
     .expect("hold the index's fill")
 }
 
-/// The Runtime host on `root`, the tests' shared configuration (its policy inputs and procedure
-/// manifest, without which a start reads a catalog file the root does not have) changed by
-/// `configure`.
+/// The Runtime host on `root`, the tests' shared configuration changed by `configure`.
 fn start(
     root: &TempDir,
     configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
@@ -427,7 +470,7 @@ fn start(
             Arc::new(FakeState::default()),
         )),
     )
-    .expect("the Runtime host starts on the fixture's ledger")
+    .expect("the Runtime host starts")
 }
 
 /// A Lab client of the Runtime on `root`.
