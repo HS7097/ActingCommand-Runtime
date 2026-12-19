@@ -635,10 +635,8 @@ struct SlowJudgment {
     baseline: Baseline,
     /// The first slow window since the last normal one.
     slow_since: Option<u64>,
-    last_slow: Option<SlowWindow>,
     /// The first normal window since the last slow one.
     normal_since: Option<u64>,
-    last_normal: Option<SlowWindow>,
     episode: Option<SlowEpisode>,
 }
 
@@ -649,9 +647,7 @@ impl SlowJudgment {
             fresh: VecDeque::new(),
             baseline: Baseline::new(initial_us),
             slow_since: None,
-            last_slow: None,
             normal_since: None,
-            last_normal: None,
             episode: None,
         }
     }
@@ -713,11 +709,13 @@ impl SlowJudgment {
     }
 
     /// Follows this evaluation's window `class` at `now`; answers the record it makes, if any.
-    /// Not judged: slow once a span of slow windows with no normal one has lasted
-    /// `slow.sustain_ms` (the latest known window is then slow). Judged: recovered once a span of
-    /// normal windows with no slow one has lasted `slow.recover_ms`; else, once the instance's
-    /// emulator was started (`started`) after the judgment, unresolved, once, when a span of slow
-    /// windows from after that start has lasted `slow.sustain_ms`.
+    /// Each record is made at a known window of its own kind, never at an unknown one: a signal
+    /// seen slow (or normal) once and then not seen at all is not known to have stayed so. Not
+    /// judged: slow at a slow window `slow.sustain_ms` or more after the first slow window of a
+    /// span with no normal one. Judged: recovered at a normal window `slow.recover_ms` or more
+    /// after the first normal window of a span with no slow one; else, once the instance's
+    /// emulator was started (`started`) after the judgment, unresolved, once, at a slow window
+    /// `slow.sustain_ms` or more after the first slow window of a span from after that start.
     fn follow(
         &mut self,
         now: u64,
@@ -728,25 +726,25 @@ impl SlowJudgment {
         signal: PacingSignal,
     ) -> Option<Outcome> {
         match class {
-            SlowClass::Slow(window) => {
+            SlowClass::Slow(_) => {
                 if self.slow_since.is_none() {
                     self.slow_since = Some(now);
                 }
-                self.last_slow = Some(window);
                 self.normal_since = None;
             }
-            SlowClass::Normal(window) => {
+            SlowClass::Normal(_) => {
                 self.slow_since = None;
                 if self.normal_since.is_none() {
                     self.normal_since = Some(now);
                 }
-                self.last_normal = Some(window);
             }
             SlowClass::Unknown => {}
         }
         if self.episode.is_none() {
-            let (since, window) = (self.slow_since?, self.last_slow?);
-            let held_ms = now.saturating_sub(since);
+            let SlowClass::Slow(window) = class else {
+                return None;
+            };
+            let held_ms = now.saturating_sub(self.slow_since?);
             if held_ms < slow.sustain_ms {
                 return None;
             }
@@ -759,7 +757,7 @@ impl SlowJudgment {
             });
             return Some(outcome);
         }
-        if let (Some(since), Some(window)) = (self.normal_since, self.last_normal) {
+        if let (SlowClass::Normal(window), Some(since)) = (class, self.normal_since) {
             let held_ms = now.saturating_sub(since);
             if held_ms >= slow.recover_ms {
                 self.episode = None;
@@ -772,7 +770,6 @@ impl SlowJudgment {
                 ));
             }
         }
-        let last_slow = self.last_slow;
         let episode = self.episode.as_mut()?;
         if episode.unresolved || !started.is_some_and(|started| started > episode.judged_at) {
             return None;
@@ -786,8 +783,10 @@ impl SlowJudgment {
             SlowClass::Normal(_) => episode.restarted_slow_since = None,
             SlowClass::Unknown => {}
         }
-        let (since, window) = (episode.restarted_slow_since?, last_slow?);
-        let held_ms = now.saturating_sub(since);
+        let SlowClass::Slow(window) = class else {
+            return None;
+        };
+        let held_ms = now.saturating_sub(episode.restarted_slow_since?);
         if held_ms < slow.sustain_ms {
             return None;
         }

@@ -633,6 +633,69 @@ fn s1_t12_disabled_records_nothing() {
     assert!(bench.warnings().is_empty());
 }
 
+// t13: slow taps for one minute (the last slow window at P + 80 000), then no tap for twenty
+// minutes: a signal seen slow and then not seen is not known to have stayed slow, so nothing is
+// recorded at the sustain's end nor later; the next slow window (P + 1 270 000, five taps), more
+// than the sustain after the first, makes the judgment there, its span from the first slow window.
+#[test]
+fn s1_t13_seen_slow_and_then_not_seen_is_judged_only_when_seen_slow_again() {
+    let mut bench = Bench::new();
+    bench.run(QUICK_STEPS, QUICK);
+    bench.run(6, SLOW);
+    bench.run(120, IDLE);
+    assert_eq!(bench.now, P + 1_260_000);
+    assert!(bench.records.is_empty(), "{:?}", bench.records);
+    assert!(bench.warnings().is_empty());
+    bench.run(2, SLOW);
+    assert_eq!(
+        bench.codes(),
+        vec![(P + 1_270_000, "perf_signal_slow", "touch_response")]
+    );
+    let values = &bench.records[0].1["values"];
+    assert_eq!(values["held_ms"], json!(1_250_000), "{values}");
+    assert_eq!(values["count"], json!(5), "{values}");
+    assert_eq!(values["observed_us"], json!(SLOW_TAP_US), "{values}");
+    assert_eq!(
+        bench.warnings(),
+        vec![warning("perf_signal_slow", "touch_response")]
+    );
+}
+
+// t14: judged, then quick taps for half a minute (the first normal window at P + 720 000, the
+// last at P + 750 000) and no tap for ten minutes: a signal seen normal and then not seen has not
+// recovered, the status still carries perf_signal_slow; the next normal window (P + 1 340 000),
+// more than recover_ms after the first, is the recovery, its span from the first normal window.
+#[test]
+fn s1_t14_seen_normal_and_then_not_seen_recovers_only_when_seen_normal_again() {
+    let mut bench = Bench::new();
+    bench.run(QUICK_STEPS, QUICK);
+    bench.run(70, SLOW);
+    bench.run(3, QUICK);
+    bench.run(60, IDLE);
+    assert_eq!(bench.now, P + 1_330_000);
+    assert_eq!(
+        bench.codes(),
+        vec![(JUDGED, "perf_signal_slow", "touch_response")]
+    );
+    assert_eq!(
+        bench.warnings(),
+        vec![warning("perf_signal_slow", "touch_response")]
+    );
+    bench.run(2, QUICK);
+    assert_eq!(
+        bench.codes(),
+        vec![
+            (JUDGED, "perf_signal_slow", "touch_response"),
+            (P + 1_340_000, "perf_signal_recovered", "touch_response"),
+        ]
+    );
+    let values = &bench.records[1].1["values"];
+    assert_eq!(values["held_ms"], json!(620_000), "{values}");
+    assert_eq!(values["count"], json!(5), "{values}");
+    assert_eq!(values["observed_us"], json!(QUICK_TAP_US), "{values}");
+    assert!(bench.warnings().is_empty());
+}
+
 // c1: no tap at all, frames quick then slow: the frames alone are judged slow, signal
 // capture_acquire, against their own baseline and floor.
 #[test]

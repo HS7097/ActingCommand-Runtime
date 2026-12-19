@@ -384,7 +384,10 @@ normal one, unknown ones counting for nothing and resetting nothing, that reache
 `perf_signal_slow`; then `recover_ms` of normal windows is `perf_signal_recovered`; still slow
 `sustain_ms` after a start of the instance's emulator that the Runtime confirmed (its
 `command.validated`; the window drops the samples from before the start) is
-`perf_signal_slow_unresolved`, once an episode; a backend opened again is no such start. Each is a
+`perf_signal_slow_unresolved`, once an episode; a backend opened again is no such start. Each of
+the three is made at a known window of its own kind, never at an unknown one: a signal seen slow,
+or normal, once and then not seen is not known to have stayed so, and its span is measured from
+the first such window to the one that makes the record. Each is a
 `runtime.failed` record under the instance; the status read carries an episode's latest one among
 its warnings, after `perf_probe_unavailable`. It only observes: the pacing, the controller and the
 recovery ladder read none of it.
