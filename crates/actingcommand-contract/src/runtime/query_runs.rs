@@ -160,7 +160,9 @@ impl QueryRunsRequest {
 #[serde(rename_all = "snake_case")]
 pub enum QueryRunsCoverageState {
     /// The index covers the window from its first record through the page's snapshot: every run
-    /// of the window is listed.
+    /// of the window is listed but the few a ledger allows and rarely holds that
+    /// `contracts/global-ledger-query.md` ("QueryRuns by the run index") names, where the page
+    /// differs from runtime-client's run list.
     Complete,
     /// The index starts after the window's first record, at `from_sequence`: the page lists the
     /// runs whose first listing fact in the window is at or after it, and its reader lists those

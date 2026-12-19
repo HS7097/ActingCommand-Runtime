@@ -455,23 +455,23 @@ fn extent_fits((from, through): (u64, u64), head: u64) -> bool {
 // transaction: the extent it may trust; the rows of a range of sequences, of every instance (by
 // the table's key) or of one (by the instance's index) with the dispatch intents' rows of no
 // instance (by the same index); a run's dispatch intents and admissions in a range (by the run's
-// index); the instances the index names, one seek of the instance's index each.
+// index). Each reads only rows inside the extent (fix round 2: the instances whose entry facts a
+// page reads come from the link rows, `super::query_runs`).
 
 const WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts WHERE sequence>=?1 AND sequence<=?2 ORDER BY sequence";
 const INSTANCE_WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id=?1 AND sequence>=?2 AND sequence<=?3 ORDER BY sequence";
 // Only a dispatch intent's row may be of no instance (S2c).
 const UNPLACED_WINDOW_INTENTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id IS NULL AND sequence>=?1 AND sequence<=?2 ORDER BY sequence";
 const RUN_KEYS: &str = "SELECT sequence,kind,key FROM ledger_run_facts INDEXED BY ledger_run_facts_run WHERE run_id=?1 AND sequence>=?2 AND sequence<=?3 AND kind IN ('dispatch','admitted') ORDER BY sequence";
-const KNOWN_INSTANCES: &str = "WITH RECURSIVE known(instance_id) AS (SELECT MIN(instance_id) FROM ledger_run_facts WHERE instance_id IS NOT NULL UNION ALL SELECT (SELECT MIN(f.instance_id) FROM ledger_run_facts f WHERE f.instance_id>known.instance_id) FROM known WHERE known.instance_id IS NOT NULL) SELECT instance_id FROM known WHERE instance_id IS NOT NULL";
 
-/// Tests (Workflow #468 S4a): every statement `QueryRuns` adds, for the plan check.
+/// Tests (Workflow #468 S4a): every statement `QueryRuns` adds on the run index, for the plan
+/// check (its statements on the link rows: `super::query_runs::link_statements`).
 #[cfg(test)]
-pub(super) const QUERY_STATEMENTS: [&str; 5] = [
+pub(super) const QUERY_STATEMENTS: [&str; 4] = [
     WINDOW_FACTS,
     INSTANCE_WINDOW_FACTS,
     UNPLACED_WINDOW_INTENTS,
     RUN_KEYS,
-    KNOWN_INSTANCES,
 ];
 
 /// Workflow #468 S4a: what a row of the index `QueryRuns` chooses its runs by is the row of.
@@ -630,17 +630,6 @@ pub(super) fn run_keys(
                 SqlValue::Text(key),
             ] if kind == ADMITTED => Ok((decode(*sequence), IndexedKey::Admitted(key.clone()))),
             _ => Err(unreadable_row("row=run")),
-        })
-        .collect()
-}
-
-/// Workflow #468 S4a: the canonical texts of the instances the index names, ascending.
-pub(super) fn known_instances(connection: &Connection) -> GlobalLedgerResult<Vec<String>> {
-    read_rows_bound(connection, KNOWN_INSTANCES, &[], None, &mut 0, false)?
-        .into_iter()
-        .map(|row| match row.as_slice() {
-            [SqlValue::Text(instance)] => Ok(instance.clone()),
-            _ => Err(unreadable_row("row=instance")),
         })
         .collect()
 }

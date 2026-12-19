@@ -24,18 +24,26 @@
 //   a request the contract refuses and a cursor past the head are `invalid_query_runs` naming the
 //   member; a writer without a pool answers `writer_unavailable`, none fatal.
 // - (g) Every statement `QueryRuns` adds, and every history statement it reads with, passes the
-//   plan rule.
+//   plan rule; an instance's entry facts are driven by the instance link index with their range.
 // - (h) A run whose records are no one run's status (two origins) refuses the page with
 //   `ledger_run_inconsistent` naming the anomaly and the run's index record.
 // - (i), (j) A scheduled run with two dispatch intents, and one whose one intent links another
-//   task, refuse the page with `ledger_run_inconsistent`, each with a word of its own.
-// - (k) A scheduled run stopped in its entry phase before a whole later run of its instance is
-//   listed after it, met by its dispatch intent's row (one of no instance), on every instance and
-//   on its own; a run of another instance that such a row names is not listed on this one.
+//   task, refuse the page with `ledger_run_inconsistent`, each with a word of its own, whether
+//   the index starts at 1 (the intents read by the run's rows of it) or later (by the run's link).
+// - (k) A scheduled run stopped in its entry phase before the Runtime restarted and a whole later
+//   run of its instance ran is listed after it, interrupted and without a terminal, met by its
+//   dispatch intent's row, the intents linking their instance (as the Runtime records them) or
+//   none, on every instance and on its own; a run of another instance that such a row names is
+//   not listed on this one.
 // - (l) A run whose lease expired and whose terminal the sweep wrote once a later run of its
 //   instance had started (admitted before, or still in its entry phase) is listed by its own first
 //   listing fact, with the run status read's state, terminal and lease; a newer run of that
 //   instance still in its entry phase is listed too; pages of one join to the whole.
+// - (m) Fix round 2: a run by hand in its entry phase on an instance no row of the index names
+//   (its first run) is listed on every instance and on its own, the same row.
+// - (n) Fix round 2: on an instance whose window holds no admission (it ran before the window, and
+//   in it its run fails at its entry check), more runs of another instance add nothing to the
+//   SQLite work of its page but the window start's lookup.
 //
 // Real formal SQLite roots; fixed timestamps, a stepping clock, no sleep.
 
@@ -57,7 +65,7 @@ use actingcommand_contract::{
     EventSeverity, EventSource, IdentifierIssuer, InstanceId, IssuedInstanceId, IssuedLeaseId,
     LeasePayloadDraft, OriginModule, PolicyDispatchEventData, PolicyPayloadDraft,
     PolicyReasonRecord, QueryRunsCoverage, QueryRunsCoverageState, QueryRunsCursor, QueryRunsPage,
-    QueryRunsRequest, QueryRunsRow, RunBriefStatus, RunDispatch, RunOrigin,
+    QueryRunsRequest, QueryRunsRow, RunBriefStatus, RunDispatch, RunOrigin, RuntimePayloadDraft,
     TaskEntryRecognitionPhase, TaskOutcome, TaskPayloadDraft, TaskRunIdentity, TaskSemanticFact,
 };
 use actingcommand_runtime_database::MaintenanceLimits;
@@ -354,6 +362,24 @@ impl<'a> Records<'a> {
                 task_timing: None,
                 external_result: None,
             },
+        )
+    }
+
+    /// A `runtime.started`, as the Runtime records once it restarted: a run whose first fact is
+    /// before it and that has no terminal is interrupted.
+    fn runtime_started(&self, at: u64) -> PersistedEvent {
+        let ids = &self.ids;
+        self.append(
+            at,
+            EventOrigin::new(
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+            ),
+            EventLinksDraft::default()
+                .with_request_id(ids.mint_request_id().expect("request"))
+                .with_correlation_id(ids.mint_correlation_id().expect("correlation")),
+            RuntimePayloadDraft::started(EventAction::RuntimeStart, AuditInput::new()).into(),
         )
     }
 }
@@ -1214,20 +1240,37 @@ fn s4a_g_every_statement_query_runs_adds_or_reads_with_passes_the_plan_rule() {
             "{sql}: {check:?}"
         );
     }
-    // The history statements it reads a run's records, an instance's and a run's entry facts,
-    // intents, restarts and lease with, and a record by its sequence.
+    // Fix round 2: the instances the link rows name, one seek of the instance link index each,
+    // and a page of an instance's entry facts, which that index drives with its sequence range,
+    // so that it walks the instance's own records alone.
+    let [instances, entries] = query_runs::link_statements();
+    for sql in [&instances, &entries] {
+        let check = check_plan(sql);
+        assert!(check.violations.is_empty(), "{sql}: {check:?}");
+        assert!(
+            check
+                .plan
+                .iter()
+                .any(|step| step.contains("ledger_links_instance")),
+            "{sql}: {check:?}"
+        );
+    }
+    let check = check_plan(&entries);
+    assert!(
+        check.plan.first().is_some_and(|step| {
+            step.starts_with("SEARCH l ")
+                && step
+                    .contains("ledger_links_instance (instance_id=? AND sequence>? AND sequence<?)")
+        }),
+        "{entries}: {check:?}"
+    );
+    // The history statements it reads a run's records, a run's entry facts, intents, restarts and
+    // lease with, and a record by its sequence.
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let queries = [
         EventQuery {
             request_id: Some(*ids.mint_request_id().expect("request").transport()),
             event_types: RUN_RECORD_TYPES.to_vec(),
-            ..EventQuery::default()
-        },
-        EventQuery {
-            instance_id: Some(*ids.mint_instance_id().expect("instance").transport()),
-            event_type: Some(EventType::TaskEntryPreflight),
-            from_timestamp_unix_ms: Some(SINCE),
-            to_timestamp_unix_ms: Some(UNTIL),
             ..EventQuery::default()
         },
         EventQuery {
@@ -1292,7 +1335,9 @@ fn s4a_h_a_run_whose_records_are_no_one_runs_status_refuses_the_page() {
 
 /// The refusal of the first page on every instance of a root whose only run is scheduled, with
 /// the dispatch intents `intents` appends: `ledger_run_inconsistent` naming `word` and the run's
-/// admission, the record of the index that met it.
+/// admission, the record of the index that met it. So it is whether the index starts at 1 (the
+/// run's intents read by its rows of the index) or (fix round 2) after them, at the admission, as
+/// while the fill fills it down or after a reset (the intents read by the run's link).
 fn refused_by_intents(intents: impl FnOnce(&Records<'_>, &Run), word: &str) {
     let dir = tempfile::tempdir().expect("state root");
     let (database, ledger) = formal_root(dir.path());
@@ -1304,15 +1349,29 @@ fn refused_by_intents(intents: impl FnOnce(&Records<'_>, &Run), word: &str) {
     records.ended(records.tick(), &run, TaskOutcome::Success);
     let head = ledger.latest_sequence().expect("head");
     ledger.close().expect("close the writer");
-    let error = read_page(&database, head, &request(100), &ReadWork::unbounded())
-        .expect_err("a scheduled run whose dispatch intents give no policy task id");
     let detail = format!("anomaly={word} sequence={}", admitted.sequence());
+    assert_refused(&database, head, &detail);
+    doctor(
+        &database,
+        &format!(
+            "UPDATE ledger_run_facts_extent SET from_sequence={}",
+            encode(admitted.sequence())
+        ),
+    );
+    assert_refused(&database, head, &detail);
+}
+
+/// The first page on every instance at `head` is refused `ledger_run_inconsistent` with `detail`,
+/// not fatally.
+fn assert_refused(database: &RuntimeDatabase, head: u64, detail: &str) {
+    let error = read_page(database, head, &request(100), &ReadWork::unbounded())
+        .expect_err("a scheduled run whose dispatch intents give no policy task id");
     assert_eq!(
         refused(&error),
         (
             "ledger_run_inconsistent",
             "query_ledger_runs",
-            Some(detail.as_str()),
+            Some(detail),
             false
         )
     );
@@ -1391,13 +1450,19 @@ fn assert_pages_of_one(database: &RuntimeDatabase, head: u64, asked: &QueryRunsR
     );
 }
 
-/// A scheduled run's row while it stops in its entry phase: met by `entry`, nothing else.
-fn in_entry_phase(run: &Run, entry: &PersistedEvent, head: u64) -> QueryRunsRow {
+/// A scheduled run's row once it stopped in its entry phase: met by `entry`, nothing else, in
+/// `state`.
+fn in_entry_phase(
+    run: &Run,
+    entry: &PersistedEvent,
+    state: ContainedRunState,
+    head: u64,
+) -> QueryRunsRow {
     Want {
         identity: run.identity,
         scheduled: true,
         package: None,
-        state: ContainedRunState::Running,
+        state,
         end: None,
         admitted: None,
         catalog: Some(POLICY_TASK),
@@ -1412,21 +1477,37 @@ fn in_entry_phase(run: &Run, entry: &PersistedEvent, head: u64) -> QueryRunsRow 
 
 #[test]
 fn s4a_k_a_scheduled_run_stopped_in_its_entry_phase_before_a_later_run_is_listed() {
+    // The dispatch intents link their instance, as the Runtime records them; and none.
+    stopped_in_entry_phase(true);
+    stopped_in_entry_phase(false);
+}
+
+/// (k) on a root of its own, the dispatch intents of the runs that stop linking their instance
+/// (`placed`) or none.
+fn stopped_in_entry_phase(placed: bool) {
     let dir = tempfile::tempdir().expect("state root");
     let (database, ledger) = formal_root(dir.path());
     let records = Records::new(&ledger, SINCE);
     let x = records.instance();
     let y = records.instance();
-    // On X `stopped` stops in its entry phase, as when the Runtime restarts there; on Y `other`
-    // alike; both intents link no instance. Then X's next run, whole.
+    let intent = |run: &Run| {
+        if placed {
+            run.intent.clone()
+        } else {
+            run.intent_unplaced.clone()
+        }
+    };
+    // On X `stopped` stops in its entry phase; on Y `other` alike; then the Runtime restarts and
+    // X's next run runs whole.
     let stopped = records.run(x);
-    records.intent(records.tick(), stopped.intent_unplaced.clone(), POLICY_TASK);
+    records.intent(records.tick(), intent(&stopped), POLICY_TASK);
     records.scheduled(records.tick(), &stopped);
     let stopped_entry = records.entry(records.tick(), &stopped);
     let other = records.run(y);
-    records.intent(records.tick(), other.intent_unplaced.clone(), POLICY_TASK);
+    records.intent(records.tick(), intent(&other), POLICY_TASK);
     records.scheduled(records.tick(), &other);
     let other_entry = records.entry(records.tick(), &other);
+    records.runtime_started(records.tick());
     let next = records.run(x);
     records.intent(records.tick(), next.intent.clone(), POLICY_TASK);
     records.scheduled(records.tick(), &next);
@@ -1452,25 +1533,29 @@ fn s4a_k_a_scheduled_run_stopped_in_its_entry_phase_before_a_later_run_is_listed
         lease: None,
     }
     .row(head);
-    let stopped_row = in_entry_phase(&stopped, &stopped_entry, head);
-    let other_row = in_entry_phase(&other, &other_entry, head);
+    // The Runtime started after their first facts and neither has a terminal: interrupted.
+    let interrupted = ContainedRunState::InterruptedUnterminated;
+    let stopped_row = in_entry_phase(&stopped, &stopped_entry, interrupted, head);
+    let other_row = in_entry_phase(&other, &other_entry, interrupted, head);
 
     // Every instance: X's stopped run after its next one, Y's run between them.
     let page = whole_page(&database, head, &request(100));
-    assert_eq!(page.coverage, complete());
-    assert_eq!(page.next, None);
+    assert_eq!(page.coverage, complete(), "placed: {placed}");
+    assert_eq!(page.next, None, "placed: {placed}");
     assert_eq!(
         page.rows,
-        vec![next_row.clone(), other_row, stopped_row.clone()]
+        vec![next_row.clone(), other_row, stopped_row.clone()],
+        "placed: {placed}"
     );
     assert_pages_of_one(&database, head, &request(100));
-    // X alone: Y's run, which a row of no instance names too, is not on it.
+    // X alone: its stopped run, met by its intent's row (on X, or of no instance); Y's run, which
+    // a row of no instance names too, is not on it.
     let on_x = QueryRunsRequest {
         instance_id: Some(*x.transport()),
         ..request(100)
     };
     let page = whole_page(&database, head, &on_x);
-    assert_eq!(page.rows, vec![next_row, stopped_row]);
+    assert_eq!(page.rows, vec![next_row, stopped_row], "placed: {placed}");
     assert_pages_of_one(&database, head, &on_x);
 }
 
@@ -1616,4 +1701,175 @@ fn s4a_l_a_run_whose_terminal_the_sweep_wrote_after_a_later_run_started_keeps_it
     let page = whole_page(&database, head, &on_y);
     assert_eq!(page.rows, vec![newest_row, later_y_row, stalled_row]);
     assert_pages_of_one(&database, head, &on_y);
+}
+
+#[test]
+fn s4a_m_a_run_by_hand_on_an_instance_the_index_does_not_name_is_listed_either_way() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger, SINCE);
+    let x = records.instance();
+    let z = records.instance();
+    // On X a whole run by hand, which the index has rows of. Then Z, a new instance the scheduler
+    // has not dispatched to yet, gets its first run by hand, still in its entry phase.
+    let earlier = records.run(x);
+    records.by_hand(records.tick(), &earlier);
+    let earlier_entry = records.entry(records.tick(), &earlier);
+    let earlier_admitted = records.admitted(records.tick(), &earlier, MAIN);
+    records.started(records.tick(), &earlier);
+    let earlier_end = records.ended(records.tick(), &earlier, TaskOutcome::Success);
+    let first = records.run(z);
+    records.by_hand(records.tick(), &first);
+    let first_entry = records.entry(records.tick(), &first);
+    let head = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+    // No row of the index names Z.
+    let connection = database
+        .read_snapshot_connection(LedgerLocation::QueryLedgerRuns.location())
+        .expect("a read-only connection");
+    let z_key = views::key(z.transport()).expect("Z's canonical text");
+    let indexed =
+        super::run_facts::window_facts(&connection, None, (1, head)).expect("the index's rows");
+    drop(connection);
+    assert!(!indexed.is_empty(), "the index has X's rows");
+    assert!(
+        indexed
+            .iter()
+            .all(|row| row.instance_id.as_deref() != Some(z_key.as_str())),
+        "{indexed:?}"
+    );
+
+    let first_row = Want {
+        identity: first.identity,
+        scheduled: false,
+        package: None,
+        state: ContainedRunState::Running,
+        end: None,
+        admitted: None,
+        catalog: None,
+        order: first_entry.sequence(),
+        first_fact_unix_ms: first_entry.timestamp_unix_ms(),
+        settled: None,
+        opened: false,
+        lease: None,
+    }
+    .row(head);
+    let succeeded = ContainedRunState::Succeeded;
+    let earlier_row = Want {
+        identity: earlier.identity,
+        scheduled: false,
+        package: Some(MAIN),
+        state: succeeded,
+        end: Some(ended(&earlier_end, TaskOutcome::Success)),
+        admitted: Some(earlier_admitted.sequence()),
+        catalog: None,
+        order: earlier_entry.sequence(),
+        first_fact_unix_ms: earlier_entry.timestamp_unix_ms(),
+        settled: Some(succeeded),
+        opened: true,
+        lease: None,
+    }
+    .row(head);
+
+    // Every instance: Z's run is listed, as when Z is asked for.
+    let page = whole_page(&database, head, &request(100));
+    assert_eq!(page.coverage, complete());
+    assert_eq!(page.next, None);
+    assert_eq!(page.rows, vec![first_row.clone(), earlier_row]);
+    assert_pages_of_one(&database, head, &request(100));
+    // Z alone: the same row, member by member.
+    let on_z = QueryRunsRequest {
+        instance_id: Some(*z.transport()),
+        ..request(100)
+    };
+    let page = whole_page(&database, head, &on_z);
+    assert_eq!(page.coverage, complete());
+    assert_eq!(page.rows, vec![first_row]);
+}
+
+/// The SQLite work of the page `asked` at `head` (its statements' virtual-machine steps), less
+/// that of its lookup of the window's first record (`TIME_START`), which follows every record at
+/// or after `since_unix_ms` whatever the page reads, as runtime-client's run list's does; and the
+/// page.
+fn page_work(
+    database: &RuntimeDatabase,
+    head: u64,
+    asked: &QueryRunsRequest,
+) -> (u64, QueryRunsPage) {
+    let counter = LedgerReadCounter::start();
+    let page = whole_page(database, head, asked);
+    let steps = counter.vm_steps();
+    drop(counter);
+    let connection = database
+        .read_snapshot_connection(LedgerLocation::QueryLedgerRuns.location())
+        .expect("a read-only connection");
+    let counter = LedgerReadCounter::start();
+    let first = time_start(&connection, asked.since_unix_ms).expect("the window's first record");
+    let lookup = counter.vm_steps();
+    drop(counter);
+    assert!(first.is_some(), "the window holds records");
+    let work = steps
+        .checked_sub(lookup)
+        .expect("the page looks the window's first record up");
+    (work, page)
+}
+
+#[test]
+fn s4a_n_an_instance_without_an_admission_in_the_window_costs_its_own_records_alone() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger, T);
+    let a = records.instance();
+    let b = records.instance();
+    // A ran whole before the window, so the index names it; in the window its run fails at its
+    // entry check, so the window holds no admission of A and its entry facts are read from the
+    // window's first record on. B runs whole, twice.
+    whole_run(&records, a, MAIN);
+    records.set_time(SINCE);
+    let failing = records.run(a);
+    records.by_hand(records.tick(), &failing);
+    let failing_entry = records.entry(records.tick(), &failing);
+    let failing_end = records.ended(records.tick(), &failing, TaskOutcome::Failure);
+    for _ in 0..2 {
+        whole_run(&records, b, SIDE);
+    }
+    let on_a = QueryRunsRequest {
+        instance_id: Some(*a.transport()),
+        until_unix_ms: None,
+        ..request(100)
+    };
+    let failing_row = |head: u64| {
+        Want {
+            identity: failing.identity,
+            scheduled: false,
+            package: None,
+            state: ContainedRunState::Failed,
+            end: Some(ended(&failing_end, TaskOutcome::Failure)),
+            admitted: None,
+            catalog: None,
+            order: failing_entry.sequence(),
+            first_fact_unix_ms: failing_entry.timestamp_unix_ms(),
+            settled: None,
+            opened: false,
+            lease: None,
+        }
+        .row(head)
+    };
+    let head = ledger.latest_sequence().expect("head");
+    let (before, page) = page_work(&database, head, &on_a);
+    assert_eq!(page.rows, vec![failing_row(head)]);
+
+    // Sixteen more runs of B, each with its entry fact in the window: A's page reads no more.
+    for _ in 0..16 {
+        whole_run(&records, b, SIDE);
+    }
+    let head = ledger.latest_sequence().expect("head");
+    let (after, page) = page_work(&database, head, &on_a);
+    ledger.close().expect("close the writer");
+    assert_eq!(page.rows, vec![failing_row(head)]);
+    assert_eq!(
+        after, before,
+        "the page on A did {before} VM steps beside the window's lookup with B's two runs, \
+         {after} with eighteen"
+    );
 }

@@ -362,14 +362,23 @@ window's first record (the first record at or after `since_unix_ms`) is
 listing fact in the window is at or after `from_sequence`, its reader listing the
 earlier ones from the ledger. The runs are found from the index's rows of the
 window, each run once: the admissions' and terminals' rows; then, on each
-instance, its entry facts from its newest admitted run's admission on, as
-`latest_runs` reads them (a run in its entry phase, and one whose admission is
-after the window); then each run a dispatch intent's row names (on the
-instance, on none, or on any when no instance is asked for) and nothing found
-yet, by its first entry fact in the window, read by its run link (a scheduled
-run stopped in its entry phase before a later run of its instance). An intent's
-row and its instance only add runs, never drop one. This rests on runs on one
-instance not overlapping while they run; a terminal may be written later (the
+instance (the one asked for, else every instance the link rows name, so that a
+page on every instance lists each instance's runs as a page on it alone does,
+also on an instance no row of the index names yet), its entry facts from its
+newest admitted run's admission on, as `latest_runs` reads them (a run in its
+entry phase, and one whose admission is after the window), read by the
+instance's link index, so that an instance costs its own records from there on
+and one without any one seek; then each run a dispatch intent's row names (on
+the instance, on none, or on any when no instance is asked for) and nothing
+found yet, by its first entry fact in the window, read by its run link (a
+scheduled run stopped in its entry phase before a later run of its instance).
+An intent's row and its instance only add runs, never drop one. This rests on
+runs on one instance not overlapping while they run, a run by hand's too:
+runtime-host's `run_contained_task` (the command line's, the console's and the
+Lab's `run start`) takes its instance's one lease, waiting for its turn in the
+instance's queue (`await_operator_claim`, a `DirectTaskRun` claim that never
+preempts), before it records any fact of the run, and a policy dispatch takes it
+only on a free instance; a terminal may be written later (the
 lease sweep's, after a later run started), so a run first found by its terminal
 does not move its instance's newest admitted run, and on a later page it is taken
 as ordered before the cursor only by an entry fact before the cursor, read by its
@@ -384,13 +393,17 @@ package starts with it. A run whose records are no one run's status refuses the
 page with `ledger_run_inconsistent` (`anomaly=` and the record the run was found
 at, `sequence=`, in its detail). Once the read budget is spent (after the page's
 first examined run) the page ends with `next`: fewer rows, never an error.
-`QueryEvents` reads as before. Where it differs from runtime-client's run list: a
-run by hand stopped in its entry phase before an admitted run of its instance is
-not listed (no row of the index names it); a run's dispatch intents refuse the
-page only where its policy task id is read (a scheduled run in the window that
-the filters keep, and that its own rows of the index leave a match for
-`task_prefix`), where the run list asked for a task prefix reads every listed
-run's intents first.
+`QueryEvents` reads as before. Where it differs from runtime-client's run list,
+each a ledger it allows and rarely holds: a run by hand stopped in its entry
+phase, without a terminal, before an admitted run of its instance is not listed
+(no row of the index names it); nor is a scheduled run stopped so whose dispatch
+intent was recorded before the window's first record while its first fact is in
+the window (the intent's row is not among the window's); a run's dispatch
+intents refuse the page only where its policy task id is read (a scheduled run
+in the window that the filters keep, and that its own rows of the index leave a
+match for `task_prefix`), where the run list asked for a task prefix reads every
+listed run's intents first. `complete` means every run of the window is listed
+but these.
 Workflow #469 F1 (since 0.12.62): the fold's terminal also keeps `failure_values`,
 what codes mode keeps of the terminal outcome's own values (the values whose type
 is a registered name), taken from the terminal fact it takes `failure_code` from

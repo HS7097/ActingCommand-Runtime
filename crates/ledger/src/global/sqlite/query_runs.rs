@@ -15,17 +15,20 @@
 //! - **Candidates**, each run once, from the index's rows of the window at or before the snapshot,
 //!   on the request's instance (with the dispatch intents' rows of no instance) or on every
 //!   instance. First the admissions' and terminals' rows: a run is met by its first one. Then, on
-//!   each instance (the request's, else every instance the index names), its entry facts from the
-//!   row of its newest run met by its admission on (from the window's start without one), as
-//!   `latest_runs` reads them (#422 IDLE-OV H1): they add a run in its entry phase and a run whose
-//!   entry facts are in the window and whose admission is after it. Then each run a dispatch
-//!   intent's row names and nothing met yet is met by its first entry fact in the window, read by
-//!   the run's link: a run stopped in its entry phase before a later run of its instance. An
-//!   intent's row only adds runs: neither it nor its instance drops one. These rest on runs on one
-//!   instance not overlapping while they run. A terminal may be written long after (the lease
-//!   sweep's, once a later run started), so a run met by its terminal never moves its instance's
-//!   newest run. With a prefix, a run's own rows of the index drop it unread when they show it
-//!   cannot match.
+//!   each instance (the request's, else every instance the link rows name, so that each is read
+//!   as when it is asked for), its entry facts from the row of its newest run met by its admission
+//!   on (from the window's start without one), as `latest_runs` reads them (#422 IDLE-OV H1): they
+//!   add a run in its entry phase and a run whose entry facts are in the window and whose
+//!   admission is after it. They are read by the instance link index, so an instance costs its own
+//!   records from there on and one without any one seek. Then each run a dispatch intent's row
+//!   names and nothing met yet is met by its first entry fact in the window, read by the run's
+//!   link: a run stopped in its entry phase before a later run of its instance. An intent's row
+//!   only adds runs: neither it nor its instance drops one. These rest on runs on one instance not
+//!   overlapping while they run: a run by hand waits for its instance's one lease as a scheduled
+//!   run does (runtime-host's `run_contained_task`, a `DirectTaskRun` claim). A terminal may be
+//!   written long after (the lease sweep's, once a later run started), so a run met by its
+//!   terminal never moves its instance's newest run. With a prefix, a run's own rows of the index
+//!   drop it unread when they show it cannot match.
 //! - **Rows.** The first record a candidate was met by bounds its order from above; a run is read
 //!   once its bound is the highest left: its records by its request (the run status read's types)
 //!   folded, its listing facts in the window giving its order (the first one's sequence),
@@ -48,8 +51,9 @@
 
 use super::run_facts::{self, IndexedKey, IndexedKind};
 use super::{
-    HistorySelection, LedgerEventMetadata, LedgerEventRead, PolicyTaskRuns, ReadWork,
-    dispatched_task_id, id_from_text, read_history_rows, time_start, views,
+    EVENT_COLUMNS, HistorySelection, LedgerEventMetadata, LedgerEventRead, PolicyTaskRuns,
+    ReadWork, dispatched_task_id, encode, id_from_text, read_history_rows, read_rows_bound,
+    read_statement_records, time_start, views,
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
@@ -63,10 +67,54 @@ use actingcommand_contract::{
 };
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::Connection;
+use rusqlite::types::Value as SqlValue;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 /// The operation of every failure of a `QueryRuns` page.
 const OPERATION: Location = LedgerLocation::QueryLedgerRuns.location();
+
+/// Workflow #468 S4a fix round 2: every instance the link rows name, ascending, one seek of the
+/// instance link index (`ledger_links_instance`) each; no row of it is read past its key. It
+/// names an instance that has records in the window and no row of the run index too (a new
+/// instance's first run, by hand, in its entry phase).
+const LINKED_INSTANCES: &str = "WITH RECURSIVE linked(instance_id) AS (SELECT MIN(instance_id) FROM ledger_links WHERE instance_id IS NOT NULL UNION ALL SELECT (SELECT MIN(l.instance_id) FROM ledger_links l WHERE l.instance_id>linked.instance_id) FROM linked WHERE linked.instance_id IS NOT NULL) SELECT instance_id FROM linked WHERE instance_id IS NOT NULL";
+
+/// Workflow #468 S4a fix round 2: the statement of a page of one instance's entry facts with
+/// `after < sequence <= through`, in ledger order. The instance link index drives it with that
+/// range and orders and limits it there, so it walks that instance's own records from `after` on
+/// and no other instance's; each one's type is read from its event row. Its values: the
+/// instance's canonical text, `after`, `through`, the entry fact's type and the page's rows.
+fn instance_entry_statement() -> String {
+    let columns = EVENT_COLUMNS
+        .split(',')
+        .map(|column| format!("e.{column}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "SELECT {columns} FROM ledger_events e JOIN ledger_links l INDEXED BY ledger_links_instance ON l.sequence=e.sequence WHERE l.instance_id=?1 AND l.sequence>?2 AND l.sequence<=?3 AND +e.event_type=?4 ORDER BY l.sequence LIMIT ?5"
+    )
+}
+
+/// Tests (Workflow #468 S4a fix round 2): the statements `QueryRuns` reads the link rows with,
+/// for the plan check: the instances they name, and a page of an instance's entry facts.
+#[cfg(test)]
+pub(super) fn link_statements() -> [String; 2] {
+    [LINKED_INSTANCES.to_owned(), instance_entry_statement()]
+}
+
+/// The canonical texts of the instances the link rows name, ascending (`LINKED_INSTANCES`).
+fn linked_instances(connection: &Connection) -> GlobalLedgerResult<Vec<String>> {
+    read_rows_bound(connection, LINKED_INSTANCES, &[], None, &mut 0, false)?
+        .into_iter()
+        .map(|row| match row.as_slice() {
+            [SqlValue::Text(instance)] => Ok(instance.clone()),
+            _ => Err(
+                GlobalLedgerError::request(LedgerCode::LedgerIndexMismatch.code(), OPERATION)
+                    .with_detail("table=ledger_links row=instance".to_owned()),
+            ),
+        })
+        .collect()
+}
 
 /// The record types a run's own read folds, as runtime-client's run status read reads them by
 /// the run's request: the request's origin, the run's semantic facts but its per-frame and
@@ -450,9 +498,13 @@ impl RunReader<'_> {
                 .or_insert(candidate.bound);
             *bound = (*bound).max(candidate.bound);
         }
+        // Fix round 2: without an instance asked, every instance the link rows name, not only those
+        // the index names, so each is read as when it is asked for: an instance whose window holds
+        // no row of the index (a new one's first run, by hand, in its entry phase) is listed either
+        // way. One without records from its start on costs one seek.
         let instances = match instance {
             Some(instance) => vec![instance],
-            None => run_facts::known_instances(self.connection)?,
+            None => linked_instances(self.connection)?,
         };
         for instance in instances {
             let start = newest.get(&instance).copied().unwrap_or(low).max(low);
@@ -484,7 +536,9 @@ impl RunReader<'_> {
 
     /// The entry facts of `instance` (its canonical text) in the window from `start` through the
     /// snapshot, ascending, each with its run's identity; one without it is the run status read's
-    /// `identity_missing`.
+    /// `identity_missing`. Fix round 2: read by the instance link index in statements of
+    /// `page_rows` rows (`instance_entry_statement`), so an instance costs its own records from
+    /// `start` on, whatever the other instances recorded.
     fn entry_facts(
         &self,
         instance: &str,
@@ -497,19 +551,44 @@ impl RunReader<'_> {
             to_timestamp_unix_ms: self.request.until_unix_ms,
             ..EventQuery::default()
         };
+        let selection = HistorySelection::of(&query);
+        let sql = instance_entry_statement();
+        let entry_type = SqlValue::Text(views::key(EventType::TaskEntryPreflight)?);
+        let rows = SqlValue::Integer(i64::try_from(self.page_rows).unwrap_or(i64::MAX));
         let mut found = Vec::new();
-        self.visit(&query, (start.saturating_sub(1), self.snapshot), |event| {
-            match TaskRunIdentity::from_semantic_event(event.payload(), event.links()) {
-                Some(identity) => {
-                    found.push((event.sequence(), identity));
-                    Ok(true)
+        let mut after = start.saturating_sub(1);
+        while after < self.snapshot {
+            let page = read_statement_records(
+                self.database,
+                self.connection,
+                &sql,
+                &[
+                    SqlValue::Text(instance.to_owned()),
+                    SqlValue::Integer(encode(after)),
+                    SqlValue::Integer(encode(self.snapshot)),
+                    entry_type.clone(),
+                    rows.clone(),
+                ],
+            )?;
+            for event in &page {
+                if !selection.selects(event) {
+                    continue;
                 }
-                None => Err(inconsistent(
-                    RunFactAnomaly::IdentityMissing,
-                    event.sequence(),
-                )),
+                let Some(identity) =
+                    TaskRunIdentity::from_semantic_event(event.payload(), event.links())
+                else {
+                    return Err(inconsistent(
+                        RunFactAnomaly::IdentityMissing,
+                        event.sequence(),
+                    ));
+                };
+                found.push((event.sequence(), identity));
             }
-        })?;
+            match page.last() {
+                Some(last) if page.len() >= self.page_rows => after = last.sequence(),
+                _ => break,
+            }
+        }
         Ok(found)
     }
 

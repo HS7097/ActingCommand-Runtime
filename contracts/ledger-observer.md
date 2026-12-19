@@ -1239,7 +1239,8 @@ back to, would go on extending the extent by the old rules and the rows of the t
 told apart (S2c's change was made in place only because no release had written the table yet).
 Workflow #468 S4a: `QueryRuns` reads it, the extent and the rows inside it only, in its own read
 transaction, to choose a page's runs ([global-ledger-query.md](global-ledger-query.md), "QueryRuns
-by the run index"); its rows come from each run's own records.
+by the run index"); its rows come from each run's own records, and the instances whose entry
+facts it reads from the link rows, never from this table.
 
 ## 12 Start and shutdown order (AO-6; G16 from AO-3)
 

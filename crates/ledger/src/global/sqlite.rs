@@ -4710,8 +4710,22 @@ fn read_history_rows(
     rows: usize,
 ) -> GlobalLedgerResult<Vec<LedgerEventMetadata>> {
     let (sql, values) = history_statement(selection, view, range, rows)?;
+    read_statement_records(database, connection, &sql, &values)
+}
+
+/// The records a statement selects with `values`, in its order: it selects the event rows'
+/// `EVENT_COLUMNS`, each written `e.<column>`. Each row is authenticated on its own
+/// (`RowReader::authenticate`), and its link and artifact rows must be the ones it requires, as a
+/// history page reads them (Workflow #468 S4a fix round 2: `QueryRuns` reads an instance's entry
+/// facts so, by a statement of its own).
+fn read_statement_records(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    sql: &str,
+    values: &[SqlValue],
+) -> GlobalLedgerResult<Vec<LedgerEventMetadata>> {
     let mut reader = RowReader::new(database, connection, None);
-    let selected = read_rows_bound(connection, &sql, &values, None, &mut reader.bytes, true)?;
+    let selected = read_rows_bound(connection, sql, values, None, &mut reader.bytes, true)?;
     let mut sequences = Vec::with_capacity(selected.len());
     let mut events = Vec::with_capacity(selected.len());
     let mut expected_links = Vec::with_capacity(selected.len());
