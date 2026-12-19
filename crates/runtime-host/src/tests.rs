@@ -657,6 +657,9 @@ mod gate_384_d2s5;
 mod gate_385_pm;
 // Workflow #385 PM-CFG: the monitor, its sampler and the controller read the monitor's row.
 mod gate_385_pmcfg;
+// Since 0.12.179: the shadow measurement's slow judgment of an emulator instance's touch and frame
+// signals, its three records and the status read's warnings.
+mod gate_signal_slow_s1;
 // Workflow #427-B: the shared run limits bind in every pacing mode through the policy cycle, and
 // the schedule explanation read answers their numbers.
 mod gate_427b;

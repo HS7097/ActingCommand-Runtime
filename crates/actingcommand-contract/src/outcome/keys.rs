@@ -622,6 +622,8 @@ outcome_keys! {
     signal_kind: vocab(signal_kind),
     baseline_us: integer,
     limit_us: integer,
+    // Since 0.12.179: a signal's quantile over one window of the slow judgment.
+    observed_us: integer,
     // ---- Workflow #385 P-m: end ----
     // ---- Workflow #411 B15 R0 (declared remedies, contracts/remedies.md): begin ----
     need: token,

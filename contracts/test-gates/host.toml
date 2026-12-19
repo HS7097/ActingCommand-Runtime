@@ -6771,3 +6771,26 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_526_a3a::a3a_h9_another_members_work_due_on_the_rests_key_gives_the_rest_up",
 ]
 incident = ["#526 A3a"]
+
+# gate_signal_slow_s1: since 0.12.179 (actingd-config 59; contracts/performance-control.md, "Slow judgment"), the shadow measurement's slow judgment of an emulator instance's two signals, each on its own, on a fake clock (an evaluation every 10 s, a sample of each kind every 2 s; quick samples first teach the judgment's baselines). Taps: slow for the sustain after quick ones is exactly one perf_signal_slow at warning with instance_id, signal_kind, baseline_us, limit_us, observed_us, count and held_ms (t1); one slow tap in ten records nothing (t2); unknown windows between slow ones (no tap for eight minutes) neither count nor reset, the judgment comes sustain after the first slow window (t3); a normal window between starts the span again (t4); a slow host, a pressure floor or a host whose own signal is never known records nothing (t5); an instance not registered as an emulator, or drags alone whether gestures are scored or not, record nothing (t6); an hour of taps above the limit leaves the judgment's baseline and the judgment where they were, no recovery (t7); still slow sustain after a confirmed emulator start is one perf_signal_slow_unresolved, never a second however often it starts again, and the status carries it (t8); quick after the start is one perf_signal_recovered and no unresolved (t9); the backend opened again without an emulator start records no unresolved (t10); recover_ms of normal windows is one perf_signal_recovered at info, the status carrying perf_signal_slow until then and nothing after (t11); slow.enabled false records nothing (t12); a record is made only at a known window of its kind: slow for a minute and then no tap for twenty records nothing until the next slow window, which makes the judgment with its span from the first (t13), and judged, normal for half a minute and then no tap for ten is no recovery until the next normal window (t14). Frames: frames alone, no tap, slow for the sustain are judged slow as capture_acquire against their own baseline and floor (c1); a slow signal beside a normal one records and warns only the slow one, and both slow carry two warnings (c2). The runtime-config half: tc_1 of perf_tests checks the twelve keys and their defaults
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t1_slow_taps_for_the_sustain_make_one_perf_signal_slow_with_every_value",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t2_one_slow_tap_in_ten_records_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t3_unknown_windows_between_slow_ones_neither_count_nor_reset",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t4_a_normal_window_between_starts_the_span_again",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t5_a_slow_host_a_pressure_floor_or_an_unknown_host_records_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t6_a_handset_or_drags_alone_record_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t7_an_hour_of_slow_taps_keeps_the_baseline_and_the_judgment",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t8_still_slow_after_an_emulator_restart_is_one_unresolved_only",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t9_quick_after_an_emulator_restart_recovers",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t10_a_backend_opened_again_without_an_emulator_restart_records_no_unresolved",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t11_back_under_the_limit_for_recover_ms_is_one_recovery_and_the_status_follows",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t12_disabled_records_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t13_seen_slow_and_then_not_seen_is_judged_only_when_seen_slow_again",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t14_seen_normal_and_then_not_seen_recovers_only_when_seen_normal_again",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_c1_frames_alone_slow_for_the_sustain_are_judged_slow",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_c2_only_the_slow_signal_has_a_record_and_a_warning",
+]
+incident = []

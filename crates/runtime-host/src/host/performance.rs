@@ -85,7 +85,7 @@ impl HostShared {
         // released before the monitor's lock.
         let measurement = self.performance_measurement()?;
         let instances = self.pacing_instances()?;
-        let (tick, control_observation, pipeline) = {
+        let (tick, control_observation, pipeline, slow_records) = {
             let mut performance = lock(&self.performance, HostLocation::SamplePerformance)?;
             let mut tick = if performance.counters_enabled() {
                 // The shadow evaluates first, so this tick's summary carries its views; it acts
@@ -114,15 +114,79 @@ impl HostShared {
             } else {
                 (None, None)
             };
-            (tick, observation, pipeline)
+            // Since 0.12.179: what this tick's evaluation judged of slow signals.
+            let slow_records = performance.take_slow_records();
+            (tick, observation, pipeline, slow_records)
         };
         let PerformanceTick {
             events,
             stop_sampling,
         } = tick;
         self.record_performance_events(&events)?;
+        self.record_slow_signals(slow_records)?;
         self.reconcile_tick_control(observed_at_unix_ms, control_observation, pipeline)?;
         Ok(stop_sampling)
+    }
+
+    /// Since 0.12.179 (`contracts/performance-control.md`, "Slow judgment"): each record of the
+    /// shadow measurement's slow judgment as a `runtime.failed` record at its code's category under
+    /// its instance's links (fresh system links, as the start gate's records); an instance removed
+    /// meanwhile keeps the system links alone, its alias in the outcome's `instance_id`. A record
+    /// the contract rejects degrades the monitor as a rejected observation event does; every other
+    /// failure stays fatal. Nothing else reads or acts on them here.
+    fn record_slow_signals(
+        &self,
+        records: Vec<crate::performance::SlowRecord>,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::SamplePerformance;
+        for record in records {
+            let instance_id = lock(&self.registered_instances, at)?
+                .values()
+                .find(|instance| instance.instance_alias == record.instance_alias)
+                .map(RegisteredInstance::instance_id);
+            let mut links = self.events.system_links()?;
+            if let Some(instance_id) = instance_id {
+                links = links
+                    .with_instance_id(self.events.issuer().issue_registered_instance(instance_id));
+            }
+            let severity = if record.outcome.category()
+                == actingcommand_contract::outcome::Category::Warning
+            {
+                EventSeverity::Warning
+            } else {
+                EventSeverity::Info
+            };
+            let (result, observation) = self.append_event_observed(
+                severity,
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+                links,
+                RuntimePayloadDraft::failed(
+                    DiagnosticCode::RuntimeDiagnostic,
+                    EffectDisposition::NotPerformed,
+                    record.outcome,
+                    DiagnosticDetailDraft::new(
+                        "performance_monitor",
+                        at,
+                        "runtime_host",
+                        at.as_str(),
+                    ),
+                    AuditInput::new(),
+                ),
+            );
+            if let Err(failure) = result {
+                let error = *failure.error;
+                if observation.draft.result == Some(TaskTimingResult::Err)
+                    && is_sanitization_failure(&error)
+                {
+                    self.degrade_performance_monitor(EventType::RuntimeFailed, error)?;
+                    continue;
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     /// The controller's step of one performance tick, from what the monitor read at it: its
@@ -395,6 +459,10 @@ impl HostShared {
         if event.event_type() == EventType::RuntimeLifecycleObserved {
             return self.observe_pacing_backend(event);
         }
+        // Since 0.12.179: a confirmed emulator start (no pipeline record and no sample).
+        if event.event_type() == EventType::CommandValidated {
+            return self.observe_pacing_emulator_start(event);
+        }
         self.record_pacing_sample_of(event)?;
         if !is_pipeline_event(event.event_type())
             || !lock(&self.performance, HostLocation::ReadPerformanceMonitorState)?
@@ -538,27 +606,38 @@ impl HostShared {
         let Some(instance_id) = event.links().instance_id() else {
             return Ok(());
         };
-        let Some(instance_alias) = lock(
+        // Since 0.12.179: whether the instance is an emulator (a physical instance that is no
+        // handset), the only one whose spans the slow judgment reads.
+        let Some((instance_alias, emulator)) = lock(
             &self.registered_instances,
             HostLocation::ObservePerformancePipelineEvent,
         )?
         .get(instance_id)
-        .map(|instance| instance.instance_alias.clone()) else {
+        .map(|instance| {
+            (
+                instance.instance_alias.clone(),
+                instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.handset_system().is_none(),
+            )
+        }) else {
             return Ok(());
         };
         let source = if input {
             PacingSampleSource::TouchResponse {
-                instance_alias,
+                instance_alias: instance_alias.clone(),
                 tap: event.payload().action() == EventAction::InputTap,
             }
         } else {
-            PacingSampleSource::CaptureAcquire { instance_alias }
+            PacingSampleSource::CaptureAcquire {
+                instance_alias: instance_alias.clone(),
+            }
         };
-        lock(
+        let mut performance = lock(
             &self.performance,
             HostLocation::ObservePerformancePipelineEvent,
-        )?
-        .record_pacing_sample(PacingSample {
+        )?;
+        performance.note_pacing_emulator(&instance_alias, emulator);
+        performance.record_pacing_sample(PacingSample {
             observed_at_unix_ms: event.timestamp_unix_ms(),
             source,
             value_us,
@@ -604,6 +683,39 @@ impl HostShared {
         for role in roles {
             performance.note_pacing_backend(&instance_alias, *role, selected);
         }
+        Ok(())
+    }
+
+    /// Since 0.12.179 (`contracts/performance-control.md`, "Slow judgment"): the record that ends
+    /// every emulator start the Runtime confirmed, whoever drove it (an operator's start or
+    /// restart through the Lab or the console, an agent's, the automatic start and the idle wake,
+    /// the emulator watch, the recovery ladder's emulator restart): `command.validated` of
+    /// `emulator.instance_start`, performed, under a registered instance. Its time is the start the
+    /// slow judgment reads. A backend open is no such start; neither is a start outside the Runtime.
+    fn observe_pacing_emulator_start(&self, event: &PersistedEvent) -> RuntimeHostResult<()> {
+        let EventPayload::Command(actingcommand_contract::CommandPayload::Validated(payload)) =
+            event.payload()
+        else {
+            return Ok(());
+        };
+        if event.payload().action() != EventAction::EmulatorInstanceStart
+            || payload.effect_disposition() != actingcommand_contract::EffectDisposition::Performed
+        {
+            return Ok(());
+        }
+        let Some(instance_id) = event.links().instance_id() else {
+            return Ok(());
+        };
+        let Some(instance_alias) = lock(
+            &self.registered_instances,
+            HostLocation::ObservePerformanceBackend,
+        )?
+        .get(instance_id)
+        .map(|instance| instance.instance_alias.clone()) else {
+            return Ok(());
+        };
+        lock(&self.performance, HostLocation::ObservePerformanceBackend)?
+            .note_pacing_emulator_started(&instance_alias, event.timestamp_unix_ms());
         Ok(())
     }
 

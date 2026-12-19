@@ -30,6 +30,14 @@
 //!   a deadline.
 //! - **Records** (§12.1, §12.2): each change of a scope's stage is one `perf_stage_changed`
 //!   outcome for `perf.pacing_changed`; `perf.summary` and the status read carry both views.
+//! - **Slow judgment** (since 0.12.179, `contracts/performance-control.md`, "Slow judgment"): per
+//!   emulator instance, signal (a tap's touch response, a frame's acquisition) and backend, each
+//!   evaluation's window is slow, normal or unknown; `slow.sustain_ms` of slow windows with no
+//!   normal one between judge the signal slow (`perf_signal_slow`), `slow.recover_ms` of normal
+//!   ones recover it (`perf_signal_recovered`), and still slow `slow.sustain_ms` after an emulator
+//!   start is `perf_signal_slow_unresolved`, once an episode. Its own baseline learns only from
+//!   normal windows. The host takes the records ([`PacingShadow::take_slow_records`]); the status
+//!   read carries an episode's warning. It reads nothing the pacing reads and changes nothing.
 
 use crate::codes::{PacingCause, PacingCode, PacingSignal, ProbeKind};
 use actingcommand_contract::outcome::Outcome;
@@ -45,7 +53,9 @@ use actingcommand_runtime_config::performance::PerformanceMeasurement;
 use actingcommand_runtime_config::performance::pacing::{
     CurvePointSettings, Interpolation, PacingSettings,
 };
-use actingcommand_runtime_config::performance::responsiveness::{BaselineSettings, SignalSettings};
+use actingcommand_runtime_config::performance::responsiveness::{
+    BaselineSettings, ResponsivenessSettings, SignalSettings, SlowSettings,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The highest responsiveness and the value `R_eff` starts at (§12.1).
@@ -563,11 +573,278 @@ impl Scope {
     }
 }
 
-/// The backends an instance's last opens selected (§3.5 "键：(实例, 信号, 后端)").
+/// The backends an instance's last opens selected (§3.5 "键：(实例, 信号, 后端)"), and (since
+/// 0.12.179) whether the host registered it as an emulator, the only instance whose signals the
+/// slow judgment reads (no handset, no fixture).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct InstanceBackends {
     capture: Option<String>,
     touch: Option<String>,
+    emulator: bool,
+}
+
+/// Since 0.12.179: a slow judgment's key: the instance's alias, the signal, the backend word.
+type SlowKey = (String, PacingSignal, Option<String>);
+
+/// Since 0.12.179: one record of the slow judgment, for the host to write under its instance.
+#[derive(Debug, Clone)]
+pub(crate) struct SlowRecord {
+    pub(crate) instance_alias: String,
+    pub(crate) outcome: Outcome,
+}
+
+/// Since 0.12.179: what one window of a signal's slow judgment read: the quantile of its samples,
+/// the limit it was held against, the baseline that limit came from, and how many samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SlowWindow {
+    observed_us: u64,
+    limit_us: u64,
+    baseline_us: u64,
+    count: usize,
+}
+
+/// Since 0.12.179: one window of a signal: slow, normal, or unknown (too few samples, or a host
+/// that is not calm), which counts for nothing and resets nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlowClass {
+    Slow(SlowWindow),
+    Normal(SlowWindow),
+    Unknown,
+}
+
+/// Since 0.12.179: a signal judged slow, until it recovers.
+#[derive(Debug, Clone)]
+struct SlowEpisode {
+    judged_at: u64,
+    /// The first slow window after an emulator start later than `judged_at`, with no normal one
+    /// since.
+    restarted_slow_since: Option<u64>,
+    /// `perf_signal_slow_unresolved` was recorded in this episode.
+    unresolved: bool,
+    /// What the status read carries while the episode lasts: its latest record.
+    warning: Outcome,
+}
+
+/// Since 0.12.179: the slow judgment of one signal of one instance on one backend: its samples of
+/// the window, those taken since the last evaluation, its own calm baseline (taught only by the
+/// samples of a normal window), and its spans.
+#[derive(Debug, Clone)]
+struct SlowJudgment {
+    samples: VecDeque<(u64, u64)>,
+    fresh: VecDeque<(u64, u64)>,
+    baseline: Baseline,
+    /// The first slow window since the last normal one.
+    slow_since: Option<u64>,
+    /// The first normal window since the last slow one.
+    normal_since: Option<u64>,
+    episode: Option<SlowEpisode>,
+}
+
+impl SlowJudgment {
+    fn new(initial_us: u64) -> Self {
+        Self {
+            samples: VecDeque::new(),
+            fresh: VecDeque::new(),
+            baseline: Baseline::new(initial_us),
+            slow_since: None,
+            normal_since: None,
+            episode: None,
+        }
+    }
+
+    /// Takes one sample, `value_us` observed at `at`.
+    fn take(&mut self, at: u64, value_us: u64) {
+        for kept in [&mut self.samples, &mut self.fresh] {
+            kept.push_back((at, value_us));
+            while kept.len() > MAX_WINDOW_SAMPLES {
+                kept.pop_front();
+            }
+        }
+    }
+
+    /// A clock jump: no span goes on across it; the next window starts its span anew.
+    fn clear_spans(&mut self) {
+        self.slow_since = None;
+        self.normal_since = None;
+        if let Some(episode) = self.episode.as_mut() {
+            episode.restarted_slow_since = None;
+        }
+    }
+
+    /// This evaluation's window, its samples from `from` on: unknown while the host is not calm or
+    /// it holds fewer than `min_samples`; else slow when the `slow.quantile` of its samples is at
+    /// least `max(baseline × slow.ratio_milli / 1000, slow.floor_us)`, normal below. Only a normal
+    /// window teaches the baseline, with the samples taken since the last evaluation.
+    fn classify(
+        &mut self,
+        from: u64,
+        host_calm: bool,
+        min_samples: usize,
+        slow: &SlowSettings,
+        baseline: &BaselineSettings,
+    ) -> SlowClass {
+        self.samples.retain(|(at, _)| *at >= from);
+        let fresh = std::mem::take(&mut self.fresh);
+        if !host_calm || self.samples.len() < min_samples.max(1) {
+            return SlowClass::Unknown;
+        }
+        let window = SlowWindow {
+            observed_us: quantile_of(
+                self.samples.iter().map(|(_, value_us)| *value_us),
+                slow.quantile,
+            ),
+            limit_us: scaled(self.baseline.value_us, slow.ratio_milli).max(slow.floor_us),
+            baseline_us: self.baseline.value_us,
+            count: self.samples.len(),
+        };
+        if window.observed_us >= window.limit_us {
+            return SlowClass::Slow(window);
+        }
+        for (at, value_us) in fresh {
+            if at >= from {
+                self.baseline.observe_calm(value_us, baseline);
+            }
+        }
+        SlowClass::Normal(window)
+    }
+
+    /// Follows this evaluation's window `class` at `now`; answers the record it makes, if any.
+    /// Each record is made at a known window of its own kind, never at an unknown one: a signal
+    /// seen slow (or normal) once and then not seen at all is not known to have stayed so. Not
+    /// judged: slow at a slow window `slow.sustain_ms` or more after the first slow window of a
+    /// span with no normal one. Judged: recovered at a normal window `slow.recover_ms` or more
+    /// after the first normal window of a span with no slow one; else, once the instance's
+    /// emulator was started (`started`) after the judgment, unresolved, once, at a slow window
+    /// `slow.sustain_ms` or more after the first slow window of a span from after that start.
+    fn follow(
+        &mut self,
+        now: u64,
+        class: SlowClass,
+        slow: &SlowSettings,
+        started: Option<u64>,
+        alias: &str,
+        signal: PacingSignal,
+    ) -> Option<Outcome> {
+        match class {
+            SlowClass::Slow(_) => {
+                if self.slow_since.is_none() {
+                    self.slow_since = Some(now);
+                }
+                self.normal_since = None;
+            }
+            SlowClass::Normal(_) => {
+                self.slow_since = None;
+                if self.normal_since.is_none() {
+                    self.normal_since = Some(now);
+                }
+            }
+            SlowClass::Unknown => {}
+        }
+        if self.episode.is_none() {
+            let SlowClass::Slow(window) = class else {
+                return None;
+            };
+            let held_ms = now.saturating_sub(self.slow_since?);
+            if held_ms < slow.sustain_ms {
+                return None;
+            }
+            let outcome = slow_outcome(PacingCode::SignalSlow, alias, signal, window, held_ms);
+            self.episode = Some(SlowEpisode {
+                judged_at: now,
+                restarted_slow_since: None,
+                unresolved: false,
+                warning: outcome.clone(),
+            });
+            return Some(outcome);
+        }
+        if let (SlowClass::Normal(window), Some(since)) = (class, self.normal_since) {
+            let held_ms = now.saturating_sub(since);
+            if held_ms >= slow.recover_ms {
+                self.episode = None;
+                return Some(slow_outcome(
+                    PacingCode::SignalRecovered,
+                    alias,
+                    signal,
+                    window,
+                    held_ms,
+                ));
+            }
+        }
+        let episode = self.episode.as_mut()?;
+        if episode.unresolved || !started.is_some_and(|started| started > episode.judged_at) {
+            return None;
+        }
+        match class {
+            SlowClass::Slow(_) => {
+                if episode.restarted_slow_since.is_none() {
+                    episode.restarted_slow_since = Some(now);
+                }
+            }
+            SlowClass::Normal(_) => episode.restarted_slow_since = None,
+            SlowClass::Unknown => {}
+        }
+        let SlowClass::Slow(window) = class else {
+            return None;
+        };
+        let held_ms = now.saturating_sub(episode.restarted_slow_since?);
+        if held_ms < slow.sustain_ms {
+            return None;
+        }
+        let outcome = slow_outcome(
+            PacingCode::SignalSlowUnresolved,
+            alias,
+            signal,
+            window,
+            held_ms,
+        );
+        episode.unresolved = true;
+        episode.warning = outcome.clone();
+        Some(outcome)
+    }
+}
+
+/// Since 0.12.179: the slow judgment's settings of `signal`; none for a host probe.
+fn slow_settings(
+    responsiveness: &ResponsivenessSettings,
+    signal: PacingSignal,
+) -> Option<&SlowSettings> {
+    match signal {
+        PacingSignal::TouchResponse => Some(&responsiveness.touch_response_slow),
+        PacingSignal::CaptureAcquire => Some(&responsiveness.capture_acquire_slow),
+        PacingSignal::Timer | PacingSignal::Message => None,
+    }
+}
+
+/// The `percent` quantile of `values` (the baseline's rank: the ⌈n × percent / 100⌉-th
+/// smallest, the smallest at 0); 0 for none.
+fn quantile_of(values: impl Iterator<Item = u64>, percent: u8) -> u64 {
+    let mut sorted = values.collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let rank = (sorted.len() * usize::from(percent.min(100))).div_ceil(100);
+    sorted
+        .get(rank.saturating_sub(1))
+        .or_else(|| sorted.first())
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Since 0.12.179: one record of the slow judgment, `code`, of `signal` of the instance `alias`:
+/// the window's figures and the span it held.
+fn slow_outcome(
+    code: PacingCode,
+    alias: &str,
+    signal: PacingSignal,
+    window: SlowWindow,
+    held_ms: u64,
+) -> Outcome {
+    Outcome::new(code)
+        .instance_id(alias)
+        .signal_kind(signal)
+        .baseline_us(window.baseline_us)
+        .limit_us(window.limit_us)
+        .observed_us(window.observed_us)
+        .count(window.count)
+        .held_ms(held_ms)
 }
 
 /// The shadow measurement of one Runtime (§3, §4, §4.6). The host feeds it samples as they are
@@ -583,14 +860,47 @@ pub(crate) struct PacingShadow {
     last_evaluation_unix_ms: Option<u64>,
     /// The settings of the last evaluation and what it computed; `perf.summary` reads them.
     evaluated: Option<(PerformanceMeasurement, Snapshot)>,
+    /// Since 0.12.179: the slow judgment, per instance, signal and backend word.
+    slow: BTreeMap<SlowKey, SlowJudgment>,
+    /// Since 0.12.179: the time of each instance's latest emulator start the host confirmed.
+    emulator_started: BTreeMap<String, u64>,
+    /// Since 0.12.179: the slow judgment's records the host has not taken yet.
+    slow_records: Vec<SlowRecord>,
 }
 
 impl PacingShadow {
     /// Workflow #513 B1-3a: the scope and the backends of `instance_alias`, an instance removed
-    /// while the Runtime runs.
+    /// while the Runtime runs; since 0.12.179 its slow judgment and its emulator start too.
     pub(crate) fn forget_instance(&mut self, instance_alias: &str) {
         self.instances.remove(instance_alias);
         self.backends.remove(instance_alias);
+        self.slow.retain(|(alias, _, _), _| alias != instance_alias);
+        self.emulator_started.remove(instance_alias);
+    }
+
+    /// Since 0.12.179: whether the host registered `instance_alias` as an emulator (neither a
+    /// handset nor a fixture); only an emulator's signals feed the slow judgment.
+    pub(crate) fn note_emulator(&mut self, instance_alias: &str, emulator: bool) {
+        self.backends
+            .entry(instance_alias.to_owned())
+            .or_default()
+            .emulator = emulator;
+    }
+
+    /// Since 0.12.179: the host confirmed a start of the emulator of `instance_alias` at
+    /// `started_at_unix_ms`, whoever drove it. The slow judgment's windows hold no sample from
+    /// before it, and a signal still slow `slow.sustain_ms` after it is unresolved.
+    pub(crate) fn note_emulator_started(&mut self, instance_alias: &str, started_at_unix_ms: u64) {
+        let started = self
+            .emulator_started
+            .entry(instance_alias.to_owned())
+            .or_insert(started_at_unix_ms);
+        *started = (*started).max(started_at_unix_ms);
+    }
+
+    /// Since 0.12.179: the slow judgment's records since the last call, in the order made.
+    pub(crate) fn take_slow_records(&mut self) -> Vec<SlowRecord> {
+        std::mem::take(&mut self.slow_records)
     }
 
     /// Takes one sample for the next evaluation; the oldest goes when too many wait.
@@ -666,6 +976,10 @@ impl PacingShadow {
         let registered = instances.iter().cloned().collect::<BTreeSet<_>>();
         self.instances.retain(|alias, _| registered.contains(alias));
         self.backends.retain(|alias, _| registered.contains(alias));
+        self.slow
+            .retain(|(alias, _, _), _| registered.contains(alias));
+        self.emulator_started
+            .retain(|alias, _| registered.contains(alias));
         for alias in &registered {
             self.instances.entry(alias.clone()).or_default();
         }
@@ -774,8 +1088,61 @@ impl PacingShadow {
                 entry.row.normal.share_milli == 0,
             );
         }
+        // Since 0.12.179: the slow judgment, after everything above, which it changes in nothing.
+        self.judge_slow(now, settings, clock_jump, host_smoothed);
         self.evaluated = Some((settings.clone(), snapshot));
         transitions
+    }
+
+    /// Since 0.12.179: one evaluation of the slow judgment at `now`. The host is calm when its own
+    /// responsiveness is known, the curve's stage at the lower of it and the host's tracked value
+    /// is S0, and no pressure of the floor is active; while it is not, every window is unknown.
+    /// Each judgment's window holds its samples of the last `window_ms`, none from before the
+    /// instance's latest emulator start; its records wait for the host.
+    fn judge_slow(
+        &mut self,
+        now: u64,
+        settings: &PerformanceMeasurement,
+        clock_jump: bool,
+        host_smoothed: Option<u16>,
+    ) {
+        let responsiveness = &settings.responsiveness;
+        let host_r_eff = self.host.tracker.r_eff;
+        let host_calm = self.pressure.is_none()
+            && host_smoothed.is_some_and(|host| {
+                read_curve(
+                    &settings.pacing.curve,
+                    settings.pacing.interpolate,
+                    host.min(host_r_eff),
+                )
+                .stage
+                    == PerformancePacingStage::S0
+            });
+        let oldest = now.saturating_sub(responsiveness.window_ms);
+        for ((alias, signal, _), judgment) in &mut self.slow {
+            let Some(slow) = slow_settings(responsiveness, *signal).filter(|slow| slow.enabled)
+            else {
+                continue;
+            };
+            let started = self.emulator_started.get(alias).copied();
+            let from = started.map_or(oldest, |started| started.max(oldest));
+            if clock_jump {
+                judgment.clear_spans();
+            }
+            let class = judgment.classify(
+                from,
+                host_calm,
+                responsiveness.min_window_samples,
+                slow,
+                &responsiveness.baseline,
+            );
+            if let Some(outcome) = judgment.follow(now, class, slow, started, alias, *signal) {
+                self.slow_records.push(SlowRecord {
+                    instance_alias: alias.clone(),
+                    outcome,
+                });
+            }
+        }
     }
 
     /// Scores the samples that arrived since the last evaluation, in their order.
@@ -825,6 +1192,28 @@ impl PacingShadow {
             };
             if !signal_settings.enabled {
                 continue;
+            }
+            // Since 0.12.179: a tap's or a frame's span on an emulator instance the registry holds
+            // also feeds that signal's slow judgment on its backend; a gesture's never does.
+            let judged = match &sample.source {
+                PacingSampleSource::TouchResponse { tap, .. } => *tap,
+                PacingSampleSource::CaptureAcquire { .. } => true,
+                PacingSampleSource::Probe(_) => false,
+            };
+            if judged
+                && let Some(alias) = alias
+                && self.instances.contains_key(alias)
+                && self
+                    .backends
+                    .get(alias)
+                    .is_some_and(|backends| backends.emulator)
+                && slow_settings(responsiveness, signal).is_some_and(|slow| slow.enabled)
+            {
+                let initial = signal_settings.initial_baseline_us(backend.as_deref());
+                self.slow
+                    .entry((alias.to_owned(), signal, backend.clone()))
+                    .or_insert_with(|| SlowJudgment::new(initial))
+                    .take(sample.observed_at_unix_ms, sample.value_us);
             }
             let scope = match alias {
                 None => &mut self.host,
@@ -1054,6 +1443,9 @@ impl PacingShadow {
             })
             .collect::<Vec<_>>();
         let mut warnings = self.probe_failures.values().cloned().collect::<Vec<_>>();
+        // Since 0.12.179: each signal judged slow on its instance's current backend, before the
+        // held baselines so that the bound on warnings drops them last.
+        warnings.extend(self.slow_warnings());
         warnings.extend(self.host.held_baselines(None));
         for (alias, scope) in &self.instances {
             warnings.extend(scope.held_baselines(Some(alias.as_str())));
@@ -1074,6 +1466,26 @@ impl PacingShadow {
             memory: None,
             vision: Vec::new(),
         }
+    }
+}
+
+impl PacingShadow {
+    /// Since 0.12.179: the latest record of every episode of the slow judgment on its instance's
+    /// current backend of that signal (`perf_signal_slow`, or `perf_signal_slow_unresolved` once
+    /// it was made); an episode on a backend the instance no longer uses is not shown.
+    fn slow_warnings(&self) -> impl Iterator<Item = Outcome> + '_ {
+        self.slow
+            .iter()
+            .filter_map(|((alias, signal, backend), judgment)| {
+                let episode = judgment.episode.as_ref()?;
+                let backends = self.backends.get(alias);
+                let current = match signal {
+                    PacingSignal::TouchResponse => backends.and_then(|kept| kept.touch.as_ref()),
+                    PacingSignal::CaptureAcquire => backends.and_then(|kept| kept.capture.as_ref()),
+                    PacingSignal::Timer | PacingSignal::Message => None,
+                };
+                (current == backend.as_ref()).then(|| episode.warning.clone())
+            })
     }
 }
 
