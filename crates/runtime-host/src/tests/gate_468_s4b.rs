@@ -244,15 +244,21 @@ impl Records {
         )
     }
 
-    /// `run`'s terminal ending as `outcome`; a failure carries `FAILED_CODE`.
+    /// `run`'s terminal ending as `outcome`; a failure carries `FAILED_CODE` and a cancellation the
+    /// Runtime's code of a cancelled task: a terminal that is no success names its code.
     fn ended(&mut self, run: &Run, outcome: TaskOutcome) -> PersistedEvent {
+        let code = match outcome {
+            TaskOutcome::Success => None,
+            TaskOutcome::Failure => Some(Outcome::relayed(FAILED_CODE)),
+            TaskOutcome::Cancelled => Some(Outcome::new(RuntimeErrorCode::ContainedTaskCancelled)),
+        };
         self.fact(
             run,
             TaskSemanticFact::TerminalCommitted {
                 task_result: outcome,
                 final_page: None,
                 executed_steps: Some(0),
-                outcome: (outcome == TaskOutcome::Failure).then(|| Outcome::relayed(FAILED_CODE)),
+                outcome: code,
                 failure_severe: false,
                 scheduling_disposition: None,
                 task_timing: None,
@@ -490,7 +496,7 @@ fn assert_rows_are_the_run_list(
                 before_sequence: u64::MAX,
             }),
             usize::from(MAX_QUERY_RUNS_ROWS),
-            Instant::now() + Duration::from_secs(60 * 60),
+            unreached_deadline(),
         )
         .expect("the run list at the page's snapshot");
     assert!(!listed.incomplete && listed.next.is_none(), "{listed:?}");
