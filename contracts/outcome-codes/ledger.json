@@ -2580,10 +2580,10 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.177",
-      "description": "A QueryRuns page was refused: a run it would list has records that are no one run's status, as the contract's run fold reports them (two terminals, admissions or origins, a semantic fact without its run's whole identity or with another run's, links that disagree, two terminals of its lease); the detail names the anomaly (anomaly=<kind>) and the run's index record (sequence=<n>). The ledger is not changed (Workflow #468 S4a).",
-      "common_causes": "A Runtime defect that recorded a run's facts twice or under another run's identity; production records each run's facts once, under its own identity.",
-      "handling": "Report the defect with the detail; the reader reads the window the old way (the run status read refuses the same run with its run_status code)."
+      "since": "0.12.178",
+      "description": "A QueryRuns page was refused: a run it would list has records that are no one run's status, as the contract's run fold reports them (two terminals, admissions or origins, a semantic fact without its run's whole identity or with another run's, links that disagree, two terminals of its lease), or a scheduled run it would list has two dispatch intents or one whose task link is another task's (dispatch_intent_count_invalid, dispatch_intent_task_mismatch); the detail names the anomaly (anomaly=<kind>) and the record the page met the run at (sequence=<n>). The ledger is not changed (Workflow #468 S4a).",
+      "common_causes": "A Runtime defect that recorded a run's facts or its dispatch intent twice or under another run's or task's identity; production records each once, under its own identity.",
+      "handling": "Report the defect with the detail; the reader reads the window the old way (runtime-client's run status read or run list refuses the same run with its run_status code)."
     },
     "ledger_schema_incomplete": {
       "category": "error",
@@ -6982,7 +6982,7 @@
       "layer": "store",
       "review": "pending",
       "status": "active",
-      "since": "0.12.177",
+      "since": "0.12.178",
       "description": "A QueryRuns page read by the Runtime writer's reader pool in one read transaction at the point the writer published: the run index's coverage and the runs it chooses, then each run's own records folded as the contract's run fold folds them (Workflow #468 S4a)."
     },
     "query_ledger_view": {

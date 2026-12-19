@@ -6,10 +6,10 @@
 // - (a) Under a complete coverage every row is the value set here by hand, newest first by the
 //   first listing fact in the window: a scheduled run, a run by hand, a run in its entry phase, a
 //   run whose entry check is in the window and whose admission is after it, a run that ended
-//   before its admission, two instances whose runs interleave, a run with two dispatch intents, one
-//   whose intent's task link is another task's, one whose intent links no instance; and a run
-//   before the window gives none. The instance, task prefix, package prefix, dispatch and state
-//   filters keep the rows by hand, and pages of three join to the whole.
+//   before its admission, two instances whose runs interleave, a scheduled run with no dispatch
+//   intent (no policy task id), one whose intent names another policy task, one whose intent links
+//   no instance; and a run before the window gives none. The instance, task prefix, package
+//   prefix, dispatch and state filters keep the rows by hand, and pages of three join to the whole.
 // - (b) An extent that starts after the window's first record is `partial`: the page lists only
 //   the runs whose first listing fact in the window is at or after its start, the rows below it
 //   left in the table are not read, and the policy task ids, read by the runs' links, are the same.
@@ -27,6 +27,15 @@
 //   plan rule.
 // - (h) A run whose records are no one run's status (two origins) refuses the page with
 //   `ledger_run_inconsistent` naming the anomaly and the run's index record.
+// - (i), (j) A scheduled run with two dispatch intents, and one whose one intent links another
+//   task, refuse the page with `ledger_run_inconsistent`, each with a word of its own.
+// - (k) A scheduled run stopped in its entry phase before a whole later run of its instance is
+//   listed after it, met by its dispatch intent's row (one of no instance), on every instance and
+//   on its own; a run of another instance that such a row names is not listed on this one.
+// - (l) A run whose lease expired and whose terminal the sweep wrote once a later run of its
+//   instance had started (admitted before, or still in its entry phase) is listed by its own first
+//   listing fact, with the run status read's state, terminal and lease; a newer run of that
+//   instance still in its entry phase is listed too; pages of one join to the whole.
 //
 // Real formal SQLite roots; fixed timestamps, a stepping clock, no sleep.
 
@@ -42,13 +51,14 @@ use crate::global::{
 };
 use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_contract::{
-    AuditInput, ClientPayloadDraft, CommandPayloadDraft, ContainedRunEvidence, ContainedRunState,
-    ContainedRunTerminal, EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin,
-    EventPayloadDraft, EventSeverity, EventSource, IdentifierIssuer, InstanceId, IssuedInstanceId,
-    OriginModule, PolicyDispatchEventData, PolicyPayloadDraft, PolicyReasonRecord,
-    QueryRunsCoverage, QueryRunsCoverageState, QueryRunsCursor, QueryRunsPage, QueryRunsRequest,
-    QueryRunsRow, RunBriefStatus, RunDispatch, RunOrigin, TaskEntryRecognitionPhase, TaskOutcome,
-    TaskPayloadDraft, TaskRunIdentity, TaskSemanticFact,
+    AuditInput, ClientPayloadDraft, CommandPayloadDraft, ContainedRunEvidence, ContainedRunLease,
+    ContainedRunState, ContainedRunTerminal, ContainedTaskLeaseTerminal, EffectDisposition,
+    EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventPayloadDraft,
+    EventSeverity, EventSource, IdentifierIssuer, InstanceId, IssuedInstanceId, IssuedLeaseId,
+    LeasePayloadDraft, OriginModule, PolicyDispatchEventData, PolicyPayloadDraft,
+    PolicyReasonRecord, QueryRunsCoverage, QueryRunsCoverageState, QueryRunsCursor, QueryRunsPage,
+    QueryRunsRequest, QueryRunsRow, RunBriefStatus, RunDispatch, RunOrigin,
+    TaskEntryRecognitionPhase, TaskOutcome, TaskPayloadDraft, TaskRunIdentity, TaskSemanticFact,
 };
 use actingcommand_runtime_database::MaintenanceLimits;
 use std::cell::Cell;
@@ -172,6 +182,40 @@ impl<'a> Records<'a> {
             intent_unplaced: unplaced.clone().with_task_id(task),
             intent_other_task: unplaced.with_instance_id(instance).with_task_id(other_task),
         }
+    }
+
+    /// A run on `instance` whose semantic facts link its lease, as the Runtime's records of a
+    /// run do, and that lease.
+    fn leased_run(&self, instance: IssuedInstanceId) -> (Run, IssuedLeaseId) {
+        let lease = self.ids.mint_lease_id().expect("lease");
+        let mut run = self.run(instance);
+        run.links = run.links.with_lease_id(lease);
+        (run, lease)
+    }
+
+    /// The sweep's expiry of `lease` on `instance`: it links the lease, not the run.
+    fn expired(&self, at: u64, instance: IssuedInstanceId, lease: IssuedLeaseId) -> PersistedEvent {
+        let ids = &self.ids;
+        self.append(
+            at,
+            EventOrigin::new(
+                EventSource::Scheduler,
+                OriginModule::Scheduler,
+                EventActor::Scheduler,
+            ),
+            EventLinksDraft::default()
+                .with_instance_id(instance)
+                .with_request_id(ids.mint_request_id().expect("request"))
+                .with_correlation_id(ids.mint_correlation_id().expect("correlation"))
+                .with_lease_id(lease)
+                .with_action_id(ids.mint_action_id().expect("action")),
+            LeasePayloadDraft::expired(
+                EventAction::LeaseExpire,
+                EffectDisposition::Performed,
+                AuditInput::new(),
+            )
+            .into(),
+        )
     }
 
     fn append(
@@ -346,6 +390,7 @@ struct Want {
     first_fact_unix_ms: u64,
     settled: Option<ContainedRunState>,
     opened: bool,
+    lease: Option<ContainedRunLease>,
 }
 
 impl Want {
@@ -381,7 +426,7 @@ impl Want {
                 external: Vec::new(),
                 state: self.state,
                 terminal,
-                lease: None,
+                lease: self.lease,
                 evidence: ContainedRunEvidence {
                     snapshot_ledger_position: snapshot,
                     admitted_sequence: self.admitted,
@@ -438,8 +483,8 @@ const ALL: [&str; 8] = ["r8", "r7", "r6", "r5", "r4", "r3", "r2", "r1"];
 /// - r0 on X, a whole scheduled run before the window;
 /// - r1 on X, scheduled, its entry check before its admission, its records interleaved with r2's;
 /// - r2 on Y, by hand, failed;
-/// - r3 on X, scheduled, with two dispatch intents;
-/// - r4 on Y, scheduled, its intent's task link another task's;
+/// - r3 on X, scheduled, with no dispatch intent;
+/// - r4 on Y, scheduled, its intent of another policy task;
 /// - r5 on X, by hand, failed after its entry check and before any admission;
 /// - r6 on Y, scheduled, its intent of no instance;
 /// - r7 on X, scheduled, in its entry phase;
@@ -467,13 +512,11 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
     records.started(records.tick(), &r1);
     let r1_end = records.ended(records.tick(), &r1, TaskOutcome::Success);
     let r3 = records.run(x);
-    records.intent(records.tick(), r3.intent.clone(), POLICY_TASK);
-    records.intent(records.tick(), r3.intent.clone(), OTHER_TASK);
     records.scheduled(records.tick(), &r3);
     let r3_admitted = records.admitted(records.tick(), &r3, MAIN);
     let r3_end = records.ended(records.tick(), &r3, TaskOutcome::Success);
     let r4 = records.run(y);
-    records.intent(records.tick(), r4.intent_other_task.clone(), POLICY_TASK);
+    records.intent(records.tick(), r4.intent.clone(), OTHER_TASK);
     records.scheduled(records.tick(), &r4);
     let r4_admitted = records.admitted(records.tick(), &r4, SIDE);
     let r4_end = records.ended(records.tick(), &r4, TaskOutcome::Success);
@@ -520,6 +563,7 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 // Its terminal and admission are after the window.
                 settled: None,
                 opened: false,
+                lease: None,
             },
         ),
         (
@@ -536,6 +580,7 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 first_fact_unix_ms: r7_entry.timestamp_unix_ms(),
                 settled: None,
                 opened: false,
+                lease: None,
             },
         ),
         (
@@ -554,6 +599,7 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 first_fact_unix_ms: r6_admitted.timestamp_unix_ms(),
                 settled: Some(succeeded),
                 opened: true,
+                lease: None,
             },
         ),
         (
@@ -570,6 +616,7 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 first_fact_unix_ms: r5_entry.timestamp_unix_ms(),
                 settled: None,
                 opened: false,
+                lease: None,
             },
         ),
         (
@@ -581,12 +628,13 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 state: succeeded,
                 end: Some(ended(&r4_end, TaskOutcome::Success)),
                 admitted: Some(r4_admitted.sequence()),
-                // Its one intent names another task.
-                catalog: None,
+                // Its one intent's id, another policy task's.
+                catalog: Some(OTHER_TASK),
                 order: r4_admitted.sequence(),
                 first_fact_unix_ms: r4_admitted.timestamp_unix_ms(),
                 settled: Some(succeeded),
                 opened: true,
+                lease: None,
             },
         ),
         (
@@ -598,12 +646,13 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 state: succeeded,
                 end: Some(ended(&r3_end, TaskOutcome::Success)),
                 admitted: Some(r3_admitted.sequence()),
-                // Two intents: no policy task id.
+                // No intent: no policy task id, and no refusal.
                 catalog: None,
                 order: r3_admitted.sequence(),
                 first_fact_unix_ms: r3_admitted.timestamp_unix_ms(),
                 settled: Some(succeeded),
                 opened: true,
+                lease: None,
             },
         ),
         (
@@ -620,6 +669,7 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 first_fact_unix_ms: r2_admitted.timestamp_unix_ms(),
                 settled: None,
                 opened: true,
+                lease: None,
             },
         ),
         (
@@ -637,6 +687,7 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
                 first_fact_unix_ms: r1_entry.timestamp_unix_ms(),
                 settled: Some(succeeded),
                 opened: true,
+                lease: None,
             },
         ),
     ];
@@ -734,10 +785,10 @@ fn s4a_a_a_complete_coverage_gives_each_runs_row_by_hand_and_the_filters_keep_th
         &|asked: &mut QueryRunsRequest| asked.instance_id = Some(window.y),
         &["r8", "r6", "r4", "r2"],
     );
-    // Only a scheduled run whose one intent links its own task: not r3 (two intents) nor r4.
+    // Only a scheduled run with a policy task id: not r3 (no intent).
     kept(
         &|asked: &mut QueryRunsRequest| asked.task_prefix = Some("neutral.daily.".to_owned()),
-        &["r7", "r6", "r1"],
+        &["r7", "r6", "r4", "r1"],
     );
     kept(
         &|asked: &mut QueryRunsRequest| asked.package_prefix = Some(MAIN_PREFIX.to_owned()),
@@ -1163,8 +1214,8 @@ fn s4a_g_every_statement_query_runs_adds_or_reads_with_passes_the_plan_rule() {
             "{sql}: {check:?}"
         );
     }
-    // The history statements it reads a run's records, entry facts, intents, restarts and lease
-    // with, and a record by its sequence.
+    // The history statements it reads a run's records, an instance's and a run's entry facts,
+    // intents, restarts and lease with, and a record by its sequence.
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let queries = [
         EventQuery {
@@ -1174,6 +1225,13 @@ fn s4a_g_every_statement_query_runs_adds_or_reads_with_passes_the_plan_rule() {
         },
         EventQuery {
             instance_id: Some(*ids.mint_instance_id().expect("instance").transport()),
+            event_type: Some(EventType::TaskEntryPreflight),
+            from_timestamp_unix_ms: Some(SINCE),
+            to_timestamp_unix_ms: Some(UNTIL),
+            ..EventQuery::default()
+        },
+        EventQuery {
+            run_id: Some(*ids.mint_run_id().expect("run").transport()),
             event_type: Some(EventType::TaskEntryPreflight),
             from_timestamp_unix_ms: Some(SINCE),
             to_timestamp_unix_ms: Some(UNTIL),
@@ -1230,4 +1288,332 @@ fn s4a_h_a_run_whose_records_are_no_one_runs_status_refuses_the_page() {
             false
         )
     );
+}
+
+/// The refusal of the first page on every instance of a root whose only run is scheduled, with
+/// the dispatch intents `intents` appends: `ledger_run_inconsistent` naming `word` and the run's
+/// admission, the record of the index that met it.
+fn refused_by_intents(intents: impl FnOnce(&Records<'_>, &Run), word: &str) {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger, SINCE);
+    let run = records.run(records.instance());
+    intents(&records, &run);
+    records.scheduled(records.tick(), &run);
+    let admitted = records.admitted(records.tick(), &run, MAIN);
+    records.ended(records.tick(), &run, TaskOutcome::Success);
+    let head = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+    let error = read_page(&database, head, &request(100), &ReadWork::unbounded())
+        .expect_err("a scheduled run whose dispatch intents give no policy task id");
+    let detail = format!("anomaly={word} sequence={}", admitted.sequence());
+    assert_eq!(
+        refused(&error),
+        (
+            "ledger_run_inconsistent",
+            "query_ledger_runs",
+            Some(detail.as_str()),
+            false
+        )
+    );
+}
+
+#[test]
+fn s4a_i_a_scheduled_run_with_two_dispatch_intents_refuses_the_page() {
+    refused_by_intents(
+        |records, run| {
+            records.intent(records.tick(), run.intent.clone(), POLICY_TASK);
+            records.intent(records.tick(), run.intent.clone(), OTHER_TASK);
+        },
+        "dispatch_intent_count_invalid",
+    );
+}
+
+#[test]
+fn s4a_j_a_scheduled_run_whose_intent_links_another_task_refuses_the_page() {
+    refused_by_intents(
+        |records, run| {
+            records.intent(records.tick(), run.intent_other_task.clone(), POLICY_TASK);
+        },
+        "dispatch_intent_task_mismatch",
+    );
+}
+
+/// The rows of `asked`'s pages, each read without a budget, joined, and each page's `next`.
+fn joined_pages(
+    database: &RuntimeDatabase,
+    head: u64,
+    asked: &QueryRunsRequest,
+) -> (Vec<QueryRunsRow>, Vec<Option<u64>>) {
+    let mut joined = Vec::new();
+    let mut nexts = Vec::new();
+    let mut cursor = None;
+    for _ in 0..64 {
+        let page = whole_page(
+            database,
+            head,
+            &QueryRunsRequest {
+                cursor,
+                ..asked.clone()
+            },
+        );
+        joined.extend(page.rows);
+        nexts.push(page.next.map(|next| next.before_sequence));
+        cursor = page.next;
+        if cursor.is_none() {
+            return (joined, nexts);
+        }
+    }
+    panic!("the pages do not end: {nexts:?}");
+}
+
+/// Pages of one row each join to `whole`, each `next` the order of its row.
+fn assert_pages_of_one(database: &RuntimeDatabase, head: u64, asked: &QueryRunsRequest) {
+    let whole = whole_page(database, head, asked).rows;
+    let (joined, nexts) = joined_pages(
+        database,
+        head,
+        &QueryRunsRequest {
+            limit: 1,
+            ..asked.clone()
+        },
+    );
+    assert_eq!(joined, whole, "pages of one join to the whole");
+    let expected = whole
+        .iter()
+        .map(|row| Some(row.order_sequence))
+        .take(whole.len().saturating_sub(1))
+        .chain([None])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        nexts, expected,
+        "each page one row, its next that row's order"
+    );
+}
+
+/// A scheduled run's row while it stops in its entry phase: met by `entry`, nothing else.
+fn in_entry_phase(run: &Run, entry: &PersistedEvent, head: u64) -> QueryRunsRow {
+    Want {
+        identity: run.identity,
+        scheduled: true,
+        package: None,
+        state: ContainedRunState::Running,
+        end: None,
+        admitted: None,
+        catalog: Some(POLICY_TASK),
+        order: entry.sequence(),
+        first_fact_unix_ms: entry.timestamp_unix_ms(),
+        settled: None,
+        opened: false,
+        lease: None,
+    }
+    .row(head)
+}
+
+#[test]
+fn s4a_k_a_scheduled_run_stopped_in_its_entry_phase_before_a_later_run_is_listed() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger, SINCE);
+    let x = records.instance();
+    let y = records.instance();
+    // On X `stopped` stops in its entry phase, as when the Runtime restarts there; on Y `other`
+    // alike; both intents link no instance. Then X's next run, whole.
+    let stopped = records.run(x);
+    records.intent(records.tick(), stopped.intent_unplaced.clone(), POLICY_TASK);
+    records.scheduled(records.tick(), &stopped);
+    let stopped_entry = records.entry(records.tick(), &stopped);
+    let other = records.run(y);
+    records.intent(records.tick(), other.intent_unplaced.clone(), POLICY_TASK);
+    records.scheduled(records.tick(), &other);
+    let other_entry = records.entry(records.tick(), &other);
+    let next = records.run(x);
+    records.intent(records.tick(), next.intent.clone(), POLICY_TASK);
+    records.scheduled(records.tick(), &next);
+    let next_entry = records.entry(records.tick(), &next);
+    let next_admitted = records.admitted(records.tick(), &next, MAIN);
+    records.started(records.tick(), &next);
+    let next_end = records.ended(records.tick(), &next, TaskOutcome::Success);
+    let head = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+
+    let next_row = Want {
+        identity: next.identity,
+        scheduled: true,
+        package: Some(MAIN),
+        state: ContainedRunState::Succeeded,
+        end: Some(ended(&next_end, TaskOutcome::Success)),
+        admitted: Some(next_admitted.sequence()),
+        catalog: Some(POLICY_TASK),
+        order: next_entry.sequence(),
+        first_fact_unix_ms: next_entry.timestamp_unix_ms(),
+        settled: Some(ContainedRunState::Succeeded),
+        opened: true,
+        lease: None,
+    }
+    .row(head);
+    let stopped_row = in_entry_phase(&stopped, &stopped_entry, head);
+    let other_row = in_entry_phase(&other, &other_entry, head);
+
+    // Every instance: X's stopped run after its next one, Y's run between them.
+    let page = whole_page(&database, head, &request(100));
+    assert_eq!(page.coverage, complete());
+    assert_eq!(page.next, None);
+    assert_eq!(
+        page.rows,
+        vec![next_row.clone(), other_row, stopped_row.clone()]
+    );
+    assert_pages_of_one(&database, head, &request(100));
+    // X alone: Y's run, which a row of no instance names too, is not on it.
+    let on_x = QueryRunsRequest {
+        instance_id: Some(*x.transport()),
+        ..request(100)
+    };
+    let page = whole_page(&database, head, &on_x);
+    assert_eq!(page.rows, vec![next_row, stopped_row]);
+    assert_pages_of_one(&database, head, &on_x);
+}
+
+#[test]
+fn s4a_l_a_run_whose_terminal_the_sweep_wrote_after_a_later_run_started_keeps_its_order() {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    let records = Records::new(&ledger, SINCE);
+    let x = records.instance();
+    let y = records.instance();
+    // On X: `early`, scheduled, admitted, its lease expires; `later_x`, by hand, enters and is
+    // admitted; the sweep writes early's terminal; later_x ends.
+    let (early, early_lease) = records.leased_run(x);
+    records.intent(records.tick(), early.intent.clone(), POLICY_TASK);
+    records.scheduled(records.tick(), &early);
+    let early_entry = records.entry(records.tick(), &early);
+    let early_admitted = records.admitted(records.tick(), &early, MAIN);
+    records.started(records.tick(), &early);
+    records.expired(records.tick(), x, early_lease);
+    let later_x = records.run(x);
+    records.by_hand(records.tick(), &later_x);
+    let later_x_entry = records.entry(records.tick(), &later_x);
+    let later_x_admitted = records.admitted(records.tick(), &later_x, SIDE);
+    records.started(records.tick(), &later_x);
+    let early_end = records.ended(records.tick(), &early, TaskOutcome::Failure);
+    let later_x_end = records.ended(records.tick(), &later_x, TaskOutcome::Success);
+    // On Y: `stalled`, scheduled, its lease expires in its entry phase; `later_y`, by hand, runs
+    // whole; `newest`, by hand, enters; then the sweep writes stalled's terminal.
+    let (stalled, stalled_lease) = records.leased_run(y);
+    records.intent(records.tick(), stalled.intent.clone(), POLICY_TASK);
+    records.scheduled(records.tick(), &stalled);
+    let stalled_entry = records.entry(records.tick(), &stalled);
+    records.expired(records.tick(), y, stalled_lease);
+    let later_y = records.run(y);
+    records.by_hand(records.tick(), &later_y);
+    let later_y_entry = records.entry(records.tick(), &later_y);
+    let later_y_admitted = records.admitted(records.tick(), &later_y, SIDE);
+    records.started(records.tick(), &later_y);
+    let later_y_end = records.ended(records.tick(), &later_y, TaskOutcome::Success);
+    let newest = records.run(y);
+    records.by_hand(records.tick(), &newest);
+    let newest_entry = records.entry(records.tick(), &newest);
+    let stalled_end = records.ended(records.tick(), &stalled, TaskOutcome::Failure);
+    let head = ledger.latest_sequence().expect("head");
+    ledger.close().expect("close the writer");
+    // Each late terminal follows the entry fact of a later run of its instance.
+    assert!(early_end.sequence() > later_x_entry.sequence());
+    assert!(stalled_end.sequence() > later_y_entry.sequence());
+    assert!(stalled_end.sequence() > newest_entry.sequence());
+
+    let expired = |lease: IssuedLeaseId| {
+        Some(ContainedRunLease {
+            lease_id: *lease.transport(),
+            terminal: Some(ContainedTaskLeaseTerminal::Expired),
+        })
+    };
+    let failed = ContainedRunState::Failed;
+    let succeeded = ContainedRunState::Succeeded;
+    let by_hand =
+        |run: &Run, entry: &PersistedEvent, admitted: &PersistedEvent, end: &PersistedEvent| Want {
+            identity: run.identity,
+            scheduled: false,
+            package: Some(SIDE),
+            state: succeeded,
+            end: Some(ended(end, TaskOutcome::Success)),
+            admitted: Some(admitted.sequence()),
+            catalog: None,
+            order: entry.sequence(),
+            first_fact_unix_ms: entry.timestamp_unix_ms(),
+            settled: Some(succeeded),
+            opened: true,
+            lease: None,
+        };
+    let newest_row = Want {
+        identity: newest.identity,
+        scheduled: false,
+        package: None,
+        state: ContainedRunState::Running,
+        end: None,
+        admitted: None,
+        catalog: None,
+        order: newest_entry.sequence(),
+        first_fact_unix_ms: newest_entry.timestamp_unix_ms(),
+        settled: None,
+        opened: false,
+        lease: None,
+    }
+    .row(head);
+    let later_y_row = by_hand(&later_y, &later_y_entry, &later_y_admitted, &later_y_end).row(head);
+    // Its terminal, the sweep's, gives its state and outcome; its lease expired.
+    let stalled_row = Want {
+        identity: stalled.identity,
+        scheduled: true,
+        package: None,
+        state: failed,
+        end: Some(ended(&stalled_end, TaskOutcome::Failure)),
+        admitted: None,
+        catalog: Some(POLICY_TASK),
+        order: stalled_entry.sequence(),
+        first_fact_unix_ms: stalled_entry.timestamp_unix_ms(),
+        settled: None,
+        opened: false,
+        lease: expired(stalled_lease),
+    }
+    .row(head);
+    let later_x_row = by_hand(&later_x, &later_x_entry, &later_x_admitted, &later_x_end).row(head);
+    let early_row = Want {
+        identity: early.identity,
+        scheduled: true,
+        package: Some(MAIN),
+        state: failed,
+        end: Some(ended(&early_end, TaskOutcome::Failure)),
+        admitted: Some(early_admitted.sequence()),
+        catalog: Some(POLICY_TASK),
+        order: early_entry.sequence(),
+        first_fact_unix_ms: early_entry.timestamp_unix_ms(),
+        settled: None,
+        opened: true,
+        lease: expired(early_lease),
+    }
+    .row(head);
+
+    // Every instance, each run by its own first listing fact in the window.
+    let page = whole_page(&database, head, &request(100));
+    assert_eq!(page.coverage, complete());
+    assert_eq!(page.next, None);
+    assert_eq!(
+        page.rows,
+        vec![
+            newest_row.clone(),
+            later_y_row.clone(),
+            stalled_row.clone(),
+            later_x_row,
+            early_row,
+        ]
+    );
+    assert_pages_of_one(&database, head, &request(100));
+    // Y alone.
+    let on_y = QueryRunsRequest {
+        instance_id: Some(*y.transport()),
+        ..request(100)
+    };
+    let page = whole_page(&database, head, &on_y);
+    assert_eq!(page.rows, vec![newest_row, later_y_row, stalled_row]);
+    assert_pages_of_one(&database, head, &on_y);
 }

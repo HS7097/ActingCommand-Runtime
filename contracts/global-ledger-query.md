@@ -346,7 +346,7 @@ window's runs: rows newest first by their first listing fact in the window, at
 one snapshot, under a coverage `{state, from_sequence?}`. No operation carries
 it yet.
 
-**QueryRuns by the run index** (Workflow #468 S4a, since 0.12.177; no interface
+**QueryRuns by the run index** (Workflow #468 S4a, since 0.12.178; no interface
 revision moves, no configuration key). `GlobalLedger::query_runs` reads one page
 on the Runtime writer's reader pool, in one read transaction at the point the
 writer published (a later page at its cursor's snapshot; past the head is
@@ -360,19 +360,37 @@ snapshot is `unavailable` (no row); an extent that starts at or before the
 window's first record (the first record at or after `since_unix_ms`) is
 `complete`; otherwise `partial`, and the page lists only the runs whose first
 listing fact in the window is at or after `from_sequence`, its reader listing the
-earlier ones from the ledger. The runs are the admissions' and terminals' rows of
-the window (a dispatch intent's row, and its instance, never choose one), then,
-on each instance, its entry facts from its newest such run on, as `latest_runs`
-reads them: a run in its entry phase and one whose admission is after the window
-are listed, on the ground that runs on one instance do not overlap. The order
-sequence and the cursor are as before. A scheduled run's policy task id is its
-one dispatch intent's whose task link is the run's; with no intent, two, or one of
-another task it has none (runtime-client's run list refuses its page instead), and
-`task_prefix` keeps only runs with such an id; `package_prefix` keeps the runs
-whose main package starts with it. A run whose records are no one run's status
-refuses the page with `ledger_run_inconsistent` (`anomaly=` in its detail). Once
-the read budget is spent (after the page's first examined run) the page ends with
-`next`: fewer rows, never an error. `QueryEvents` reads as before.
+earlier ones from the ledger. The runs are found from the index's rows of the
+window, each run once: the admissions' and terminals' rows; then, on each
+instance, its entry facts from its newest admitted run's admission on, as
+`latest_runs` reads them (a run in its entry phase, and one whose admission is
+after the window); then each run a dispatch intent's row names (on the
+instance, on none, or on any when no instance is asked for) and nothing found
+yet, by its first entry fact in the window, read by its run link (a scheduled
+run stopped in its entry phase before a later run of its instance). An intent's
+row and its instance only add runs, never drop one. This rests on runs on one
+instance not overlapping while they run; a terminal may be written later (the
+lease sweep's, after a later run started), so a run first found by its terminal
+does not move its instance's newest admitted run, and on a later page it is taken
+as ordered before the cursor only by an entry fact before the cursor, read by its
+run link. The order sequence and the cursor are as before. A scheduled run's
+policy task id is its one dispatch intent's at or before the snapshot; two
+intents, or one whose task link is another task's, refuse the page with
+`ledger_run_inconsistent` (`anomaly=dispatch_intent_count_invalid` or
+`anomaly=dispatch_intent_task_mismatch`), as runtime-client's run list refuses
+it; a scheduled run with no intent and a run by hand have none. `task_prefix`
+keeps only runs with such an id; `package_prefix` keeps the runs whose main
+package starts with it. A run whose records are no one run's status refuses the
+page with `ledger_run_inconsistent` (`anomaly=` and the record the run was found
+at, `sequence=`, in its detail). Once the read budget is spent (after the page's
+first examined run) the page ends with `next`: fewer rows, never an error.
+`QueryEvents` reads as before. Where it differs from runtime-client's run list: a
+run by hand stopped in its entry phase before an admitted run of its instance is
+not listed (no row of the index names it); a run's dispatch intents refuse the
+page only where its policy task id is read (a scheduled run in the window that
+the filters keep, and that its own rows of the index leave a match for
+`task_prefix`), where the run list asked for a task prefix reads every listed
+run's intents first.
 Workflow #469 F1 (since 0.12.62): the fold's terminal also keeps `failure_values`,
 what codes mode keeps of the terminal outcome's own values (the values whose type
 is a registered name), taken from the terminal fact it takes `failure_code` from

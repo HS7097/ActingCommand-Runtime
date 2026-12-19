@@ -12,29 +12,41 @@
 //!   (`time_start`, the first record at or after `since_unix_ms`) it is `complete`; otherwise
 //!   `partial`, and the page lists only the runs whose first listing fact in the window is at or
 //!   after the extent's start. Only the index's rows inside the extent are read.
-//! - **Candidates.** The admissions' and terminals' rows of the window at or before the snapshot,
-//!   on the request's instance or on every instance; a dispatch intent's row never chooses a run,
-//!   nor does its instance. Then, on each instance (the request's, else every instance the index
-//!   names), its entry facts from the first row of its newest run so chosen on (from the window's
-//!   start without one), as `latest_runs` reads them (#422 IDLE-OV H1): they add a run in its
-//!   entry phase and a run whose entry facts are in the window and whose admission is after it.
-//!   That read rests on runs on one instance not overlapping, and so does this one. With a prefix,
-//!   a run's own rows of the index drop it unread when they show it cannot match.
+//! - **Candidates**, each run once, from the index's rows of the window at or before the snapshot,
+//!   on the request's instance (with the dispatch intents' rows of no instance) or on every
+//!   instance. First the admissions' and terminals' rows: a run is met by its first one. Then, on
+//!   each instance (the request's, else every instance the index names), its entry facts from the
+//!   row of its newest run met by its admission on (from the window's start without one), as
+//!   `latest_runs` reads them (#422 IDLE-OV H1): they add a run in its entry phase and a run whose
+//!   entry facts are in the window and whose admission is after it. Then each run a dispatch
+//!   intent's row names and nothing met yet is met by its first entry fact in the window, read by
+//!   the run's link: a run stopped in its entry phase before a later run of its instance. An
+//!   intent's row only adds runs: neither it nor its instance drops one. These rest on runs on one
+//!   instance not overlapping while they run. A terminal may be written long after (the lease
+//!   sweep's, once a later run started), so a run met by its terminal never moves its instance's
+//!   newest run. With a prefix, a run's own rows of the index drop it unread when they show it
+//!   cannot match.
 //! - **Rows.** The first record a candidate was met by bounds its order from above; a run is read
 //!   once its bound is the highest left: its records by its request (the run status read's types)
 //!   folded, its listing facts in the window giving its order (the first one's sequence),
 //!   `settled` and `opened_in_window`, its Runtime restarts and its lease's terminal read as the
 //!   run status read reads them. A run first recorded before the window, and one the filters do
 //!   not keep, is examined and gives no row. A scheduled run's policy task id is the id of its one
-//!   dispatch intent whose task link is the run's (none otherwise); `task_prefix` keeps only the
-//!   runs with such an id that starts with it, `package_prefix` the runs whose main package starts
-//!   with it, both byte for byte.
+//!   dispatch intent at or before the snapshot; two intents, or one whose task link is another
+//!   task's, refuse the page (`ledger_run_inconsistent`, as runtime-client's run list refuses it);
+//!   a scheduled run with no intent and a run by hand have none. `task_prefix` keeps only the runs
+//!   with such an id that starts with it, `package_prefix` the runs whose main package starts with
+//!   it, both byte for byte.
 //! - **Pages.** Newest first by order sequence, below the cursor's; `next` is the order sequence
-//!   of the last run examined. The coverage, the candidates and the page's first examined run read
-//!   past the read budget, so every page goes past its cursor; once the budget is spent the page
-//!   ends there with `next`: fewer rows, never an error.
+//!   of the last run examined. Of the runs met at or after the cursor (examined on an earlier
+//!   page), one met by its admission or an entry fact can be ordered before it only as its
+//!   instance's first, runs on one instance not overlapping while they run; one met by its
+//!   terminal only by an entry fact before the cursor, which its link reads. The coverage, the
+//!   candidates and the page's first examined run read past the read budget, so every page goes
+//!   past its cursor; once the budget is spent the page ends there with `next`: fewer rows, never
+//!   an error.
 
-use super::run_facts::{self, IndexedKey};
+use super::run_facts::{self, IndexedKey, IndexedKind};
 use super::{
     HistorySelection, LedgerEventMetadata, LedgerEventRead, PolicyTaskRuns, ReadWork,
     dispatched_task_id, id_from_text, read_history_rows, time_start, views,
@@ -46,8 +58,8 @@ use actingcommand_contract::outcome::Location;
 use actingcommand_contract::{
     ContainedTaskLeaseTerminal, EventPayload, EventQuery, EventType, LeaseId, QueryRunsCoverage,
     QueryRunsCoverageState, QueryRunsCursor, QueryRunsPage, QueryRunsRequest, QueryRunsRow,
-    RUN_LISTING_EVENT_TYPES, RunDispatch, RunFact, RunFactAnomaly, RunFold, RunLeaseTerminals,
-    RunListingFacts, RunReads, TaskPayload, TaskRunIdentity,
+    RUN_LISTING_EVENT_TYPES, RunDispatch, RunFact, RunFactAnomaly, RunFold, RunId,
+    RunLeaseTerminals, RunListingFacts, RunReads, TaskPayload, TaskRunIdentity,
 };
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::Connection;
@@ -79,6 +91,18 @@ pub(super) const RUN_RECORD_TYPES: [EventType; 17] = [
     EventType::LeaseExpired,
 ];
 
+/// What a page met a candidate by first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Met {
+    /// Its main admission's row of the index, a record of its run while it runs.
+    Admission,
+    /// Its terminal's row of the index, which may be written long after its run stopped (the
+    /// lease sweep's, once a later run of its instance started).
+    Terminal,
+    /// One of its entry facts, a record of its run while it runs.
+    Entry,
+}
+
 /// One run a page may examine.
 struct Candidate {
     /// The run's canonical text, as the index names it.
@@ -88,6 +112,7 @@ struct Candidate {
     /// The first record of it the selection met (an admission's or a terminal's row in the
     /// window, or an entry fact): at or after its order sequence.
     bound: u64,
+    met: Met,
     /// Its identity, known when an entry fact met it; a run its row of the index met reads it
     /// from the record at `bound`.
     identity: Option<TaskRunIdentity>,
@@ -104,7 +129,24 @@ enum Reading {
     /// Not read: its bound is its place.
     Unread,
     /// Read: its order sequence is its place, and this its row, if any.
-    Read(Option<QueryRunsRow>),
+    Read(Option<Box<QueryRunsRow>>),
+}
+
+/// Why a run's records are no one run's status, as the refusal of a page names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Inconsistency {
+    /// The contract's run fold's anomaly.
+    Fold(RunFactAnomaly),
+    /// A scheduled run has two dispatch intents, or more, at or before the snapshot.
+    IntentCount,
+    /// A scheduled run's one dispatch intent links another task than the run's.
+    IntentTask,
+}
+
+impl From<RunFactAnomaly> for Inconsistency {
+    fn from(anomaly: RunFactAnomaly) -> Self {
+        Self::Fold(anomaly)
+    }
 }
 
 /// One `QueryRuns` page in the caller's read transaction on `connection`, at `head` for a first
@@ -162,17 +204,31 @@ pub(super) fn read_runs(
         from,
         page_rows: page_rows.max(1),
     };
-    let candidates = reader.candidates(window.max(from))?;
+    let low = window.max(from);
+    let mut candidates = Vec::new();
+    for candidate in reader.candidates(low)? {
+        if !reader.may_match(&candidate)? {
+            continue;
+        }
+        // A run met by its terminal at or after the cursor is ordered before it only by an entry
+        // fact before it (no row of the index names it there): its terminal may be the lease
+        // sweep's, written once later runs of its instance had started.
+        if candidate.met == Met::Terminal && candidate.bound >= before {
+            candidates.extend(reader.met_by_entry(
+                &candidate.run,
+                (low.saturating_sub(1), before.saturating_sub(1)),
+            )?);
+            continue;
+        }
+        candidates.push(candidate);
+    }
 
     // Runs ordered at or after the cursor were examined on an earlier page. Of the candidates met
-    // there, only each instance's first can be ordered before it: runs on one instance do not
-    // overlap.
+    // there by their admission or an entry fact, only each instance's first can be ordered before
+    // it: runs on one instance do not overlap while they run.
     let mut heap = BinaryHeap::new();
     let mut straddling: BTreeMap<&str, (u64, usize)> = BTreeMap::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        if !reader.may_match(candidate)? {
-            continue;
-        }
         if candidate.bound < before {
             heap.push((candidate.bound, index));
             continue;
@@ -201,7 +257,7 @@ pub(super) fn read_runs(
                 }
                 match reader.examine(&candidates[index]) {
                     Ok(Some(read)) => {
-                        readings[index] = Reading::Read(read.row);
+                        readings[index] = Reading::Read(read.row.map(Box::new));
                         heap.push((read.order, index));
                     }
                     // No listing fact of it in the window: not one of its runs.
@@ -226,7 +282,7 @@ pub(super) fn read_runs(
                 examined = Some(key);
                 work.exempt(false);
                 if let Some(row) = row {
-                    page.rows.push(row);
+                    page.rows.push(*row);
                 }
             }
         }
@@ -257,10 +313,13 @@ fn invalid(member: &str) -> GlobalLedgerError {
 }
 
 /// `ledger_run_inconsistent` of `query_ledger_runs`, not fatal: the run met at `sequence` has
-/// records that are no one run's status.
-fn inconsistent(anomaly: RunFactAnomaly, sequence: u64) -> GlobalLedgerError {
+/// records that are no one run's status (`found`).
+fn inconsistent(found: impl Into<Inconsistency>, sequence: u64) -> GlobalLedgerError {
     GlobalLedgerError::request(LedgerCode::LedgerRunInconsistent.code(), OPERATION).with_detail(
-        format!("anomaly={} sequence={sequence}", anomaly_word(anomaly)),
+        format!(
+            "anomaly={} sequence={sequence}",
+            inconsistency_word(found.into())
+        ),
     )
 }
 
@@ -271,15 +330,26 @@ fn unmatched(sequence: u64) -> GlobalLedgerError {
         .with_detail(format!("table=ledger_run_facts sequence={sequence}"))
 }
 
-/// The word of a fold's anomaly, as the run status read's code ends (`run_status_<word>`).
-const fn anomaly_word(anomaly: RunFactAnomaly) -> &'static str {
-    match anomaly {
-        RunFactAnomaly::IdentityMissing => "identity_missing",
-        RunFactAnomaly::IdentityMismatch => "identity_mismatch",
-        RunFactAnomaly::OriginInconsistent => "origin_inconsistent",
-        RunFactAnomaly::PackageFactCountInvalid => "package_fact_count_invalid",
-        RunFactAnomaly::TerminalStateInconsistent => "terminal_state_inconsistent",
-        RunFactAnomaly::LeaseTerminalInconsistent => "lease_terminal_inconsistent",
+/// The word of an inconsistency. A fold's anomaly's is how the run status read's code ends
+/// (`run_status_<word>`). A scheduled run's dispatch intents have words of their own, in the same
+/// form: runtime-client's run list refuses two intents as `run_status_identity_ambiguous` and an
+/// intent of another task as `run_status_identity_mismatch`, which is also a fold's anomaly.
+const fn inconsistency_word(found: Inconsistency) -> &'static str {
+    match found {
+        Inconsistency::Fold(RunFactAnomaly::IdentityMissing) => "identity_missing",
+        Inconsistency::Fold(RunFactAnomaly::IdentityMismatch) => "identity_mismatch",
+        Inconsistency::Fold(RunFactAnomaly::OriginInconsistent) => "origin_inconsistent",
+        Inconsistency::Fold(RunFactAnomaly::PackageFactCountInvalid) => {
+            "package_fact_count_invalid"
+        }
+        Inconsistency::Fold(RunFactAnomaly::TerminalStateInconsistent) => {
+            "terminal_state_inconsistent"
+        }
+        Inconsistency::Fold(RunFactAnomaly::LeaseTerminalInconsistent) => {
+            "lease_terminal_inconsistent"
+        }
+        Inconsistency::IntentCount => "dispatch_intent_count_invalid",
+        Inconsistency::IntentTask => "dispatch_intent_task_mismatch",
     }
 }
 
@@ -314,9 +384,19 @@ impl RunReader<'_> {
                 .is_none_or(|until| timestamp_unix_ms < until)
     }
 
+    /// Whether `event` links an instance, the request's when it names one.
+    fn placed(&self, event: &LedgerEventMetadata) -> bool {
+        event.links().instance_id().is_some_and(|instance| {
+            self.request
+                .instance_id
+                .is_none_or(|wanted| *instance == wanted)
+        })
+    }
+
     /// The page's candidates, each run once, from the index's rows at or after `low` (the
     /// window's first record or the extent's start, the later) through the snapshot, then the
-    /// entry facts of each instance from its newest run on.
+    /// entry facts of each instance from its newest admitted run on, then the runs the dispatch
+    /// intents' rows name by their first entry fact.
     fn candidates(&self, low: u64) -> GlobalLedgerResult<Vec<Candidate>> {
         let instance = self
             .request
@@ -326,28 +406,45 @@ impl RunReader<'_> {
             .transpose()?;
         let mut candidates = Vec::new();
         let mut runs: BTreeSet<String> = BTreeSet::new();
+        let mut intents = Vec::new();
         for fact in
             run_facts::window_facts(self.connection, instance.as_deref(), (low, self.snapshot))?
         {
-            if !self.in_window(fact.timestamp_unix_ms) || runs.contains(&fact.run_id) {
+            if !self.in_window(fact.timestamp_unix_ms) {
                 continue;
             }
+            let met = match fact.kind {
+                // Read once the other rows and the entry facts met their runs.
+                IndexedKind::Dispatch => {
+                    intents.push(fact.run_id);
+                    continue;
+                }
+                IndexedKind::Admitted => Met::Admission,
+                IndexedKind::Terminal => Met::Terminal,
+            };
             // An admission's and a terminal's rows always name the instance.
             let Some(fact_instance) = fact.instance_id else {
                 continue;
             };
-            runs.insert(fact.run_id.clone());
+            if !runs.insert(fact.run_id.clone()) {
+                continue;
+            }
             candidates.push(Candidate {
                 run: fact.run_id,
                 instance: fact_instance,
                 bound: fact.sequence,
+                met,
                 identity: None,
             });
         }
         // H1: on each instance, a run with no such row in the window is newer than its newest
-        // run with one, whose first such row its entry facts follow.
+        // run met by its admission, whose admission its entry facts follow. A run met by its
+        // terminal does not move it: that terminal may follow later runs' entry facts.
         let mut newest: BTreeMap<String, u64> = BTreeMap::new();
         for candidate in &candidates {
+            if candidate.met != Met::Admission {
+                continue;
+            }
             let bound = newest
                 .entry(candidate.instance.clone())
                 .or_insert(candidate.bound);
@@ -368,9 +465,19 @@ impl RunReader<'_> {
                     run,
                     instance: instance.clone(),
                     bound: sequence,
+                    met: Met::Entry,
                     identity: Some(identity),
                 });
             }
+        }
+        // A run a dispatch intent's row names and nothing met yet (one stopped in its entry
+        // phase before a later run of its instance): met by its first entry fact in the window,
+        // which decides its instance. Without one it is no run of the window.
+        for run in intents {
+            if !runs.insert(run.clone()) {
+                continue;
+            }
+            candidates.extend(self.met_by_entry(&run, (low.saturating_sub(1), self.snapshot))?);
         }
         Ok(candidates)
     }
@@ -391,11 +498,11 @@ impl RunReader<'_> {
             ..EventQuery::default()
         };
         let mut found = Vec::new();
-        self.visit(&query, start.saturating_sub(1), |event| {
+        self.visit(&query, (start.saturating_sub(1), self.snapshot), |event| {
             match TaskRunIdentity::from_semantic_event(event.payload(), event.links()) {
                 Some(identity) => {
                     found.push((event.sequence(), identity));
-                    Ok(())
+                    Ok(true)
                 }
                 None => Err(inconsistent(
                     RunFactAnomaly::IdentityMissing,
@@ -406,11 +513,53 @@ impl RunReader<'_> {
         Ok(found)
     }
 
+    /// `run` (its canonical text) as the candidate its first entry fact in the window with
+    /// `after < sequence <= through` meets, on an instance (the request's, when it names one),
+    /// read by the run's link; `None` without one. One without its run's identity is the run
+    /// status read's `identity_missing`.
+    fn met_by_entry(
+        &self,
+        run: &str,
+        (after, through): (u64, u64),
+    ) -> GlobalLedgerResult<Option<Candidate>> {
+        let run_id: RunId = id_from_text(run)?;
+        let query = EventQuery {
+            run_id: Some(run_id),
+            event_type: Some(EventType::TaskEntryPreflight),
+            from_timestamp_unix_ms: Some(self.request.since_unix_ms),
+            to_timestamp_unix_ms: self.request.until_unix_ms,
+            ..EventQuery::default()
+        };
+        let mut found = None;
+        self.visit(&query, (after, through), |event| {
+            if !self.placed(event) {
+                return Ok(true);
+            }
+            let Some(identity) =
+                TaskRunIdentity::from_semantic_event(event.payload(), event.links())
+            else {
+                return Err(inconsistent(
+                    RunFactAnomaly::IdentityMissing,
+                    event.sequence(),
+                ));
+            };
+            found = Some(Candidate {
+                run: run.to_owned(),
+                instance: views::key(identity.instance_id)?,
+                bound: event.sequence(),
+                met: Met::Entry,
+                identity: Some(identity),
+            });
+            Ok(false)
+        })?;
+        Ok(found)
+    }
+
     /// Whether the run's own rows of the index (inside the extent, at or before the snapshot)
-    /// leave it a match for the request's prefixes. A dispatch intent's id that does not start
-    /// with the task prefix leaves none (the run has no such id, or two intents); without a row,
-    /// a run the index covers whole (the extent starts at 1) has no intent, or no main
-    /// admission; else its own records decide.
+    /// leave it a match for the request's prefixes. A run none of whose dispatch intents' ids
+    /// starts with the task prefix has no such id (two intents refuse the page once it is read);
+    /// without a row, a run the index covers whole (the extent starts at 1) has no intent, or no
+    /// main admission; else its own records decide.
     fn may_match(&self, candidate: &Candidate) -> GlobalLedgerResult<bool> {
         let request = self.request;
         if request.task_prefix.is_none() && request.package_prefix.is_none() {
@@ -452,7 +601,7 @@ impl RunReader<'_> {
             event_types: RUN_RECORD_TYPES.to_vec(),
             ..EventQuery::default()
         };
-        self.visit(&query, 0, |event| {
+        self.visit(&query, (0, self.snapshot), |event| {
             let semantic = match event.payload() {
                 EventPayload::Task(TaskPayload::Semantic(payload)) => Some(payload.fact()),
                 _ => None,
@@ -475,7 +624,7 @@ impl RunReader<'_> {
                     None => RunListingFacts::first(event.sequence(), event.event_type()),
                 });
             }
-            Ok(())
+            Ok(true)
         })?;
         let Some(listing) = listing else {
             return Ok(None);
@@ -534,7 +683,7 @@ impl RunReader<'_> {
         }
         // Only a scheduled run carries a policy task id.
         let catalog_task_id = if status.dispatch == RunDispatch::Scheduled {
-            self.catalog_task_id(&identity)?
+            self.catalog_task_id(&identity, at)?
         } else {
             None
         };
@@ -559,14 +708,9 @@ impl RunReader<'_> {
     /// the window: of a listing type, of the run, on an instance (the request's, when it names
     /// one), at or before the snapshot and in the window's time.
     fn lists(&self, event: &LedgerEventMetadata, identity: &TaskRunIdentity) -> bool {
-        let links = event.links();
         RUN_LISTING_EVENT_TYPES.contains(&event.event_type())
-            && links.run_id() == Some(&identity.run_id)
-            && links.instance_id().is_some_and(|instance| {
-                self.request
-                    .instance_id
-                    .is_none_or(|wanted| *instance == wanted)
-            })
+            && event.links().run_id() == Some(&identity.run_id)
+            && self.placed(event)
             && event.sequence() <= self.snapshot
             && self.in_window(event.timestamp_unix_ms())
     }
@@ -599,12 +743,17 @@ impl RunReader<'_> {
         .pop())
     }
 
-    /// The policy task id of the scheduled run `identity` names: the `task_id` of its one
-    /// `policy.dispatch_intent` at or before the snapshot whose task link is the run's; none with
-    /// no intent, two, or one of another task. When the index covers the whole ledger (the extent
-    /// starts at 1) its rows name the run's intents and the one is read by its sequence; otherwise
-    /// they are read by the run's link, as the run list reads them.
-    fn catalog_task_id(&self, identity: &TaskRunIdentity) -> GlobalLedgerResult<Option<String>> {
+    /// The policy task id of the scheduled run `identity` names, met at `at`: the `task_id` of
+    /// its one `policy.dispatch_intent` at or before the snapshot, none without one. Two intents,
+    /// or one whose task link is not the run's, refuse the page (`ledger_run_inconsistent`). When
+    /// the index covers the whole ledger (the extent starts at 1) its rows name the run's intents
+    /// and the one is read by its sequence; otherwise they are read by the run's link, as the run
+    /// list reads them.
+    fn catalog_task_id(
+        &self,
+        identity: &TaskRunIdentity,
+        at: u64,
+    ) -> GlobalLedgerResult<Option<String>> {
         let intents = if self.from == 1 {
             let run = views::key(identity.run_id)?;
             let sequences = run_facts::run_keys(self.connection, &run, (1, self.snapshot))?
@@ -613,15 +762,17 @@ impl RunReader<'_> {
                     matches!(key, IndexedKey::Dispatch(_)).then_some(sequence)
                 })
                 .collect::<Vec<_>>();
-            let [sequence] = sequences.as_slice() else {
-                return Ok(None);
+            let sequence = match sequences.as_slice() {
+                [] => return Ok(None),
+                [sequence] => *sequence,
+                _ => return Err(inconsistent(Inconsistency::IntentCount, at)),
             };
-            let intent = self.record_at(*sequence)?.filter(|record| {
+            let intent = self.record_at(sequence)?.filter(|record| {
                 record.event_type() == EventType::PolicyDispatchIntent
                     && record.links().run_id() == Some(&identity.run_id)
             });
             let Some(intent) = intent else {
-                return Err(unmatched(*sequence));
+                return Err(unmatched(sequence));
             };
             vec![intent]
         } else {
@@ -638,11 +789,13 @@ impl RunReader<'_> {
             .filter(|event| selection.selects(event))
             .collect::<Vec<_>>()
         };
-        let [intent] = intents.as_slice() else {
-            return Ok(None);
+        let intent = match intents.as_slice() {
+            [] => return Ok(None),
+            [intent] => intent,
+            _ => return Err(inconsistent(Inconsistency::IntentCount, at)),
         };
         if intent.links().task_id() != Some(&identity.task_id) {
-            return Ok(None);
+            return Err(inconsistent(Inconsistency::IntentTask, at));
         }
         Ok(dispatched_task_id(intent).map(str::to_owned))
     }
@@ -706,28 +859,30 @@ impl RunReader<'_> {
             .map_err(|anomaly| inconsistent(anomaly, at))
     }
 
-    /// Hands `visit` every record `query` selects after `after` through the snapshot, in ledger
-    /// order, each read and authenticated on its own, in statements of `page_rows` rows.
+    /// Hands `visit` every record `query` selects with `after < sequence <= through` (never past
+    /// the snapshot), in ledger order, each read and authenticated on its own, in statements of
+    /// `page_rows` rows, until `visit` answers `false`.
     fn visit(
         &self,
         query: &EventQuery,
-        after: u64,
-        mut visit: impl FnMut(&LedgerEventMetadata) -> GlobalLedgerResult<()>,
+        (after, through): (u64, u64),
+        mut visit: impl FnMut(&LedgerEventMetadata) -> GlobalLedgerResult<bool>,
     ) -> GlobalLedgerResult<()> {
         let selection = HistorySelection::of(query);
+        let through = through.min(self.snapshot);
         let mut cursor = after;
-        while cursor < self.snapshot {
+        while cursor < through {
             let page = read_history_rows(
                 self.database,
                 self.connection,
                 (&selection, None),
-                (cursor, self.snapshot),
+                (cursor, through),
                 self.page_rows,
             )?;
             let full = page.len() >= self.page_rows;
             for event in &page {
-                if selection.selects(event) {
-                    visit(event)?;
+                if selection.selects(event) && !visit(event)? {
+                    return Ok(());
                 }
             }
             match page.last() {

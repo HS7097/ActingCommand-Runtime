@@ -452,32 +452,48 @@ fn extent_fits((from, through): (u64, u64), head: u64) -> bool {
 
 // ---------------------------------------------------------------------------------------------
 // Workflow #468 S4a: the reads of `QueryRuns` (`super::query_runs`), in the page's read
-// transaction: the extent it may trust; the admissions and terminals of a range of sequences, of
-// every instance (by the table's key) or of one (by the instance's index); a run's dispatch
-// intents and admissions in a range (by the run's index); the instances the index names, one seek
-// of the instance's index each.
+// transaction: the extent it may trust; the rows of a range of sequences, of every instance (by
+// the table's key) or of one (by the instance's index) with the dispatch intents' rows of no
+// instance (by the same index); a run's dispatch intents and admissions in a range (by the run's
+// index); the instances the index names, one seek of the instance's index each.
 
-const WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,timestamp_unix_ms FROM ledger_run_facts WHERE sequence>=?1 AND sequence<=?2 AND kind<>'dispatch' ORDER BY sequence";
-const INSTANCE_WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id=?1 AND sequence>=?2 AND sequence<=?3 AND kind<>'dispatch' ORDER BY sequence";
+const WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts WHERE sequence>=?1 AND sequence<=?2 ORDER BY sequence";
+const INSTANCE_WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id=?1 AND sequence>=?2 AND sequence<=?3 ORDER BY sequence";
+// Only a dispatch intent's row may be of no instance (S2c).
+const UNPLACED_WINDOW_INTENTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id IS NULL AND sequence>=?1 AND sequence<=?2 ORDER BY sequence";
 const RUN_KEYS: &str = "SELECT sequence,kind,key FROM ledger_run_facts INDEXED BY ledger_run_facts_run WHERE run_id=?1 AND sequence>=?2 AND sequence<=?3 AND kind IN ('dispatch','admitted') ORDER BY sequence";
 const KNOWN_INSTANCES: &str = "WITH RECURSIVE known(instance_id) AS (SELECT MIN(instance_id) FROM ledger_run_facts WHERE instance_id IS NOT NULL UNION ALL SELECT (SELECT MIN(f.instance_id) FROM ledger_run_facts f WHERE f.instance_id>known.instance_id) FROM known WHERE known.instance_id IS NOT NULL) SELECT instance_id FROM known WHERE instance_id IS NOT NULL";
 
 /// Tests (Workflow #468 S4a): every statement `QueryRuns` adds, for the plan check.
 #[cfg(test)]
-pub(super) const QUERY_STATEMENTS: [&str; 4] = [
+pub(super) const QUERY_STATEMENTS: [&str; 5] = [
     WINDOW_FACTS,
     INSTANCE_WINDOW_FACTS,
+    UNPLACED_WINDOW_INTENTS,
     RUN_KEYS,
     KNOWN_INSTANCES,
 ];
 
-/// Workflow #468 S4a: an admission's or a terminal's row of the index, as `QueryRuns` chooses
-/// its runs by them: its sequence, its run's and its instance's canonical texts, and its time.
+/// Workflow #468 S4a: what a row of the index `QueryRuns` chooses its runs by is the row of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IndexedKind {
+    /// A dispatch intent's.
+    Dispatch,
+    /// A main admission's.
+    Admitted,
+    /// A terminal's (completed, failed or cancelled).
+    Terminal,
+}
+
+/// Workflow #468 S4a: a row of the index as `QueryRuns` chooses its runs by it: its sequence, its
+/// run's and its instance's canonical texts (no instance: a dispatch intent's that links none),
+/// what it is the row of, and its time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct IndexedFact {
     pub(super) sequence: u64,
     pub(super) run_id: String,
     pub(super) instance_id: Option<String>,
+    pub(super) kind: IndexedKind,
     pub(super) timestamp_unix_ms: u64,
 }
 
@@ -521,41 +537,48 @@ pub(super) fn read_coverage(connection: &Connection) -> GlobalLedgerResult<Optio
     Ok(extent.filter(|extent| extent_fits(*extent, head)))
 }
 
-/// Workflow #468 S4a: the admissions' and terminals' rows with `low <= sequence <= high`, of
-/// `instance` (its canonical text) or of every instance, ascending.
+/// Workflow #468 S4a: the rows with `low <= sequence <= high`, ascending: of every instance, or of
+/// `instance` (its canonical text) together with the dispatch intents' rows of no instance.
 pub(super) fn window_facts(
     connection: &Connection,
     instance: Option<&str>,
     (low, high): (u64, u64),
 ) -> GlobalLedgerResult<Vec<IndexedFact>> {
+    let range = [integer(low), integer(high)];
     let rows = match instance {
-        Some(instance) => read_rows_bound(
-            connection,
-            INSTANCE_WINDOW_FACTS,
-            &[
-                SqlValue::Text(instance.to_owned()),
-                integer(low),
-                integer(high),
-            ],
-            None,
-            &mut 0,
-            false,
-        )?,
-        None => read_rows_bound(
-            connection,
-            WINDOW_FACTS,
-            &[integer(low), integer(high)],
-            None,
-            &mut 0,
-            false,
-        )?,
+        Some(instance) => {
+            let mut rows = read_rows_bound(
+                connection,
+                INSTANCE_WINDOW_FACTS,
+                &[
+                    SqlValue::Text(instance.to_owned()),
+                    integer(low),
+                    integer(high),
+                ],
+                None,
+                &mut 0,
+                false,
+            )?;
+            rows.extend(read_rows_bound(
+                connection,
+                UNPLACED_WINDOW_INTENTS,
+                &range,
+                None,
+                &mut 0,
+                false,
+            )?);
+            rows
+        }
+        None => read_rows_bound(connection, WINDOW_FACTS, &range, None, &mut 0, false)?,
     };
-    rows.into_iter()
+    let mut facts = rows
+        .into_iter()
         .map(|row| match row.as_slice() {
             [
                 SqlValue::Integer(sequence),
                 SqlValue::Text(run_id),
                 instance_id,
+                SqlValue::Text(kind),
                 SqlValue::Integer(timestamp),
             ] => Ok(IndexedFact {
                 sequence: decode(*sequence),
@@ -564,11 +587,19 @@ pub(super) fn window_facts(
                     SqlValue::Text(text) => Some(text.clone()),
                     _ => None,
                 },
+                kind: match kind.as_str() {
+                    DISPATCH => IndexedKind::Dispatch,
+                    ADMITTED => IndexedKind::Admitted,
+                    COMPLETED | FAILED | CANCELLED => IndexedKind::Terminal,
+                    _ => return Err(unreadable_row("row=window")),
+                },
                 timestamp_unix_ms: decode(*timestamp),
             }),
             _ => Err(unreadable_row("row=window")),
         })
-        .collect()
+        .collect::<GlobalLedgerResult<Vec<_>>>()?;
+    facts.sort_by_key(|fact| fact.sequence);
+    Ok(facts)
 }
 
 /// Workflow #468 S4a: the dispatch intents' and main admissions' rows of `run` (its canonical
