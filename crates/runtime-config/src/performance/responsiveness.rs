@@ -3,7 +3,8 @@
 //! `performance.responsiveness.*` (Workflow #385 P-c, PERF §10.2): the responsiveness estimate's
 //! window and smoothing, the host probes, the scored signals and their baselines. P-m reads them.
 //! Since 0.12.179 (`actingd-config` revision 59): `signals.touch_response.slow.*` and
-//! `signals.capture_acquire.slow.*`, the slow judgment of each of the two signals.
+//! `signals.capture_acquire.slow.*`, the slow judgment of each of the two signals; revision 60
+//! adds `slow.exempt_host_score` to each.
 
 use super::{AT_START, Values, at_least, between, failure, integer_within, row, rule};
 use crate::codes::ConfigValueProblem;
@@ -48,6 +49,8 @@ struct SlowKeys {
     quantile: &'static str,
     sustain_ms: &'static str,
     recover_ms: &'static str,
+    /// Since `actingd-config` revision 60.
+    exempt_host_score: &'static str,
 }
 
 const TOUCH_RESPONSE_SLOW: SlowKeys = SlowKeys {
@@ -57,6 +60,7 @@ const TOUCH_RESPONSE_SLOW: SlowKeys = SlowKeys {
     quantile: "performance.responsiveness.signals.touch_response.slow.quantile",
     sustain_ms: "performance.responsiveness.signals.touch_response.slow.sustain_ms",
     recover_ms: "performance.responsiveness.signals.touch_response.slow.recover_ms",
+    exempt_host_score: "performance.responsiveness.signals.touch_response.slow.exempt_host_score",
 };
 
 const CAPTURE_ACQUIRE_SLOW: SlowKeys = SlowKeys {
@@ -66,6 +70,7 @@ const CAPTURE_ACQUIRE_SLOW: SlowKeys = SlowKeys {
     quantile: "performance.responsiveness.signals.capture_acquire.slow.quantile",
     sustain_ms: "performance.responsiveness.signals.capture_acquire.slow.sustain_ms",
     recover_ms: "performance.responsiveness.signals.capture_acquire.slow.recover_ms",
+    exempt_host_score: "performance.responsiveness.signals.capture_acquire.slow.exempt_host_score",
 };
 
 /// The release from which the slow judgment's keys have their rows.
@@ -155,6 +160,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
     slow_row(integer(CAPTURE_ACQUIRE_SLOW.quantile, between(0, 100))),
     slow_row(duration(CAPTURE_ACQUIRE_SLOW.sustain_ms, at_least(1))),
     slow_row(duration(CAPTURE_ACQUIRE_SLOW.recover_ms, at_least(1))),
+    slow_row(flag(CAPTURE_ACQUIRE_SLOW.exempt_host_score)),
     flag("performance.responsiveness.signals.touch_response.enabled"),
     row(
         TOUCH_RESPONSE_INITIAL_BASELINE_US,
@@ -178,6 +184,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
     slow_row(integer(TOUCH_RESPONSE_SLOW.quantile, between(0, 100))),
     slow_row(duration(TOUCH_RESPONSE_SLOW.sustain_ms, at_least(1))),
     slow_row(duration(TOUCH_RESPONSE_SLOW.recover_ms, at_least(1))),
+    slow_row(flag(TOUCH_RESPONSE_SLOW.exempt_host_score)),
     flag("performance.responsiveness.signals.recognition.enabled"),
     flag("performance.responsiveness.signals.page_settle.record"),
     flag("performance.responsiveness.signals.page_settle.enabled"),
@@ -296,6 +303,11 @@ pub struct SlowSettings {
     pub quantile: u8,
     pub sustain_ms: u64,
     pub recover_ms: u64,
+    /// Since `actingd-config` revision 60: while the signal is judged slow on an instance, from
+    /// the judgment to the recovery, its spans there score no host responsiveness for the
+    /// controller (`contracts/performance-control.md`, "Responsiveness input"); false scores them
+    /// as before.
+    pub exempt_host_score: bool,
 }
 
 /// One signal's slow judgment as the configuration in effect gives it.
@@ -307,6 +319,7 @@ fn slow(values: &Values<'_>, keys: &SlowKeys) -> Result<SlowSettings, ConfigFail
         quantile: values.unsigned(keys.quantile)?,
         sustain_ms: values.unsigned(keys.sustain_ms)?,
         recover_ms: values.unsigned(keys.recover_ms)?,
+        exempt_host_score: values.flag(keys.exempt_host_score)?,
     })
 }
 

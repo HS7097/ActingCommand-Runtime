@@ -2,7 +2,7 @@
 
 //! Bounded Runtime performance monitoring and failure-context projection.
 
-use crate::codes::{HostCode, HostLocation};
+use crate::codes::{HostCode, HostLocation, PacingSignal};
 use crate::performance_control::PerformanceControlObservation;
 use crate::{RuntimeHostError, RuntimeHostResult};
 use actingcommand_contract::codes::SharedCode;
@@ -1399,6 +1399,9 @@ impl PerformanceMonitor {
             ));
         }
         let last_sample = self.last_control_sample_unix_ms;
+        // Since 0.12.179 (`actingd-config` 60): a signal the slow judgment holds slow on its
+        // instance scores nothing there until it recovers; its spans stay in the samples.
+        let exempt = self.pacing.host_score_exemptions();
         let latest_system = self.system_samples.back().filter(|sample| {
             is_fresh_control_sample(
                 sample.observed_at_unix_ms,
@@ -1421,7 +1424,7 @@ impl PerformanceMonitor {
                 )
             });
         let responsiveness = pipeline
-            .filter_map(pipeline_responsiveness_basis_points)
+            .filter_map(|sample| pipeline_responsiveness_basis_points(sample, &exempt))
             .min();
         let third_party_pressure = latest_system.and_then(|sample| {
             let process_metrics_available = !sample.unavailable_metrics.iter().any(|metric| {
@@ -1452,7 +1455,7 @@ impl PerformanceMonitor {
                             observed_at_unix_ms,
                             last_sample,
                             freshness_ms,
-                        ) && pipeline_responsiveness_basis_points(sample).is_some()
+                        ) && pipeline_responsiveness_basis_points(sample, &exempt).is_some()
                     })
                     .map(|sample| sample.observed_at_unix_ms),
             )
@@ -2246,7 +2249,10 @@ fn pressure_measurements(
     Ok(values)
 }
 
-fn pipeline_responsiveness_basis_points(signal: &PipelinePerformanceSignal) -> Option<u16> {
+fn pipeline_responsiveness_basis_points(
+    signal: &PipelinePerformanceSignal,
+    exempt: &pacing::HostScoreExemptions,
+) -> Option<u16> {
     // Frame cadence includes declared waits and idle time; only measured execution spans
     // contribute to responsiveness. A cadence-only signal therefore has no score. The
     // event-to-event capture latency includes backend open and reopen, so it stays in stutter
@@ -2256,6 +2262,11 @@ fn pipeline_responsiveness_basis_points(signal: &PipelinePerformanceSignal) -> O
     // the package's declared waits, so it scores on no instance; a gesture's touch response holds
     // its own declared duration, and a handset's touch response and acquisition the phone's
     // time. Every one of them stays in the samples, the context and the summary.
+    // Since 0.12.179 (`actingd-config` 60): neither scores the touch response or the acquisition
+    // of an instance whose signal the slow judgment holds slow (`exempt`): the instance's own
+    // channel, not the host, is slow. It stays in the samples, the context and the summary too.
+    let touch_exempt = exempt.exempts(&signal.instance_id, PacingSignal::TouchResponse);
+    let capture_exempt = exempt.exempts(&signal.instance_id, PacingSignal::CaptureAcquire);
     [
         signal
             .recognition_latency_ms
@@ -2267,11 +2278,11 @@ fn pipeline_responsiveness_basis_points(signal: &PipelinePerformanceSignal) -> O
         // Capture acquire is one backend frame acquisition alone (250 ms target).
         signal
             .touch_response_us
-            .filter(|_| signal.touch_response_scores)
+            .filter(|_| signal.touch_response_scores && !touch_exempt)
             .map(|value| latency_score(value, 100_000)),
         signal
             .capture_acquire_us
-            .filter(|_| signal.capture_acquire_scores)
+            .filter(|_| signal.capture_acquire_scores && !capture_exempt)
             .map(|value| latency_score(value, 250_000)),
     ]
     .into_iter()

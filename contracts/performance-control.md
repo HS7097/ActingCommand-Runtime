@@ -129,6 +129,26 @@ a pipeline sample (the Runtime is working, "Recovery without evidence" below)
 and stays in stutter events, `perf_context`, the summary's maxima and the
 shadow measurement, unchanged.
 
+Since 0.12.179 (`actingd-config` 60) a signal the slow judgment holds slow on an
+emulator instance ("Slow judgment" below) scores nothing either: from the
+evaluation that records its `perf_signal_slow` to the one that records its
+`perf_signal_recovered`, `perf_signal_slow_unresolved` between them included,
+that instance's tap `touch_response_us` or frame `capture_acquire_us`, the one
+judged on the backend the instance uses now (the episode the status read shows),
+is a span that scores nothing (above) and is kept the same way; from the
+recovery's evaluation on it scores again. Only that signal of that instance is
+left out: its other signal unless judged too, its `recognition_latency_ms` and
+every other instance's spans score as before. Before the judgment it scores and
+escalates as before: the judgment takes `slow.sustain_ms` of slow windows, and the
+controller can reach its highest levels meanwhile. While the host itself is slow
+(its own responsiveness unknown or below S0, or a pressure floor) no window is
+known, nothing is judged and nothing is left out, so a busy host escalates as
+before; a signal judged before stays left out until it recovers.
+`performance.responsiveness.signals.<signal>.slow.exempt_host_score` (default
+true) is the switch of each signal; false scores it as before. No code or record
+is added: the judgment's own records say which signal of which instance is left
+out.
+
 `frame_gap_ms` describes frame arrival cadence, including declared observation
 waits and time without work. `capture_latency_ms` is the event-to-event capture
 time, including backend open and reopen. Both remain in stutter events, the
@@ -389,8 +409,9 @@ the three is made at a known window of its own kind, never at an unknown one: a 
 or normal, once and then not seen is not known to have stayed so, and its span is measured from
 the first such window to the one that makes the record. Each is a
 `runtime.failed` record under the instance; the status read carries an episode's latest one among
-its warnings, after `perf_probe_unavailable`. It only observes: the pacing, the controller and the
-recovery ladder read none of it.
+its warnings, after `perf_probe_unavailable`. The pacing and the recovery ladder read none of it;
+since `actingd-config` 60 the controller leaves a signal in an episode out of host responsiveness
+("Responsiveness input" above).
 
 ## Step pacing (Workflow #385 P-k)
 

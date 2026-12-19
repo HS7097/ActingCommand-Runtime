@@ -306,7 +306,8 @@ fn model_defaults() -> [Vec<(&'static str, Value)>; 4] {
 }
 
 /// Since 0.12.179 (`actingd-config` revision 59), beside the model's keys: the slow judgment of
-/// the touch response and of the frame acquisition, with their defaults.
+/// the touch response and of the frame acquisition, with their defaults; revision 60 adds each
+/// signal's `exempt_host_score`.
 fn slow_defaults() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -334,6 +335,10 @@ fn slow_defaults() -> Vec<(&'static str, Value)> {
             json!(120_000),
         ),
         (
+            "performance.responsiveness.signals.touch_response.slow.exempt_host_score",
+            json!(true),
+        ),
+        (
             "performance.responsiveness.signals.capture_acquire.slow.enabled",
             json!(true),
         ),
@@ -357,6 +362,10 @@ fn slow_defaults() -> Vec<(&'static str, Value)> {
             "performance.responsiveness.signals.capture_acquire.slow.recover_ms",
             json!(120_000),
         ),
+        (
+            "performance.responsiveness.signals.capture_acquire.slow.exempt_host_score",
+            json!(true),
+        ),
     ]
 }
 
@@ -369,7 +378,7 @@ fn tc_1_every_performance_key_is_in_the_defaults_file_and_config_parameters_with
         model.iter().map(Vec::len).collect::<Vec<_>>(),
         [15, 37, 26, 19]
     );
-    // Since 0.12.179: the twelve keys of the slow judgment join them, defaulted the same way.
+    // Since 0.12.179: the fourteen keys of the slow judgment join them, defaulted the same way.
     let model = model
         .into_iter()
         .flatten()
