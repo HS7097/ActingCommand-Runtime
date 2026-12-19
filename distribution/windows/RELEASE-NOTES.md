@@ -9,6 +9,51 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.178
+
+预发布。`actingd-config` 抬到 58。两件：一台设备上有几个应用（设备组）时，空闲了也能回主页歇着；账本库多了一层按运行索引答「查运行」的读法，这一版还没有调用方。
+
+### 装之前要知道的
+
+- **`actingd-config` 现在是 [5, 58]。** 58 只多一种写法：设备组的成员可以把 `idle.action` 写成 `return_home`（成员自己的，或它取用的那一节的），和写 `none` 一样被接受。没有新的键、成员或取值。成员都写 `none` 的配置文件修订不变，可以直接装、直接退。
+- **退回 58 以前的版本之前**，先把写了 `return_home` 的成员改回 `none`。旧版在组装时拒绝这样的成员（`device_group_config_invalid`，`device_action_unsupported`），拒绝这样的指令（`config_value_invalid`，`section_check`），启动时丢掉恢复出来的这类指令（`config_override_dropped`）。
+- 成员上的 `close_app`、`auto`、`stop_emulator` 照旧被拒。Lab 的 `instance add` 给成员写的仍是 `none`。
+- 别的接口和 v0.12.177 一样。
+
+### 改动
+
+- **设备组按「在前面的那个成员」歇**（成员的 `idle.action` 是 `return_home` 时）。
+  - 一台设备只由一个成员歇：Runtime 记着在前面的那个（它的切换或它自己的启动留下的，只在内存里），照这个成员自己的动作。它写的是 `none` 就不歇，别的成员不替它歇。
+  - 不知道谁在前面时不歇（刚启动，或一次切换失败以后，到下一次切换为止）：不从设备上读任何东西，也不记录。
+  - 歇不歇看这台设备上各成员的计划合起来。任何一个成员有到期的任务或读数、下一件离得比 `idle.return_home_min_gap_ms` 近、或它的计划还没把它上一趟算进去，整台都不歇。这次歇记的 `next_occurrence_unix_ms` 是整台设备最早的下一个到期时刻。
+  - 被调度暂停挡着的别的成员不算在内：它的活等的是它自己的暂停，不是这台设备，所以它的计划不读进来，它的暂停也不挡这台歇。遮蔽时段不算这种暂停（它的计划本来就在时段结束时才醒）。在前面的那个成员自己被暂停或在遮蔽时段里，照单个实例的规矩不歇。
+  - 任何一个成员有围栏或被玩家占着，整台不歇；有人让任何一个成员等着，全组照旧都等。
+  - 歇的那一趟拿到设备的钥匙以后把上面这些再读一遍（同一批成员的计划也照同样的读法重读）。它拿着钥匙的时候，别的成员的活在设备队列里等（`device_group_waiting` `held`），它结束了再走。
+  - 记着的「在前面的」不准时，歇的那一趟第一下输入被前台门拒掉（`application_not_foreground`），不会按到别的成员的应用上；这次失败记成歇的失败，这一段空闲算歇过。
+  - 手机设备组里在前面的成员能不能歇，照单独一台手机的条件判（v0.12.177）。
+  - 记录和单个实例歇的时候一样（`instance_idle_action`，`idle_action` 是 `return_home`）。
+- **账本库：按运行索引答「查运行」。** `GlobalLedger::query_runs` 在写入方的读连接池上、一个读事务里读一页：由运行索引挑出窗口里的运行，再把每个运行自己的记录照合同里的折叠规则折成一行。答案带覆盖范围 `{state, from_sequence?}`（`complete`、`partial`、`unavailable`）。
+  - **这一版没有任何操作用它。** Runtime 的请求和客户端在后面的版本里，`runtime-client` 不动；`QueryEvents` 照旧。
+  - 一个运行的记录拼不成一个运行的状态时，整页以 `ledger_run_inconsistent` 拒绝，细节里带 `anomaly=` 和遇到这个运行的那条记录 `sequence=`。计划内的运行有两条派发意图、或它的意图指着别的任务时也这样拒（`dispatch_intent_count_invalid`、`dispatch_intent_task_mismatch`）。账本不改。
+  - 读的预算用完时（至少看过这一页的第一个运行以后），这一页以 `next` 结束：行少一些，不报错。
+  - 和客户端现有的运行列表不一样的地方写在合同 `global-ledger-query.md`「QueryRuns by the run index」一段里。
+
+### 已知的，这一版没改
+
+- 设备组里只有 `return_home` 这一种歇法；按设备关应用、停模拟器是后面的事。
+- Runtime 重启以后，设备组要到下一次切换才知道谁在前面，在那以前不歇。
+- 歇的总是在前面的那个成员；「总是歇在指定的那一个成员的主页上」没有做。
+
+### 接口
+
+`actingd-config` [5, 58]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 18]、`runtime-client` [18, 31]、`package` [3, 51]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。`actingd-config` 从 57 抬到 58，别的和 v0.12.177 一样。
+
+### 新的结果码
+
+- `ledger_run_inconsistent`（error）：「查运行」的一页被拒，因为它要列的某个运行的记录拼不成一个运行的状态，或它的派发意图对不上。说明是 Runtime 把某个运行的事实或派发意图记了两遍、或记在了别的运行或任务名下；带着细节报告。
+- 新的位置名：`query_ledger_runs`。
+- 设备组成员歇的那一趟没有新的码。
+
 ## v0.12.177
 
 预发布。接口没有变。两件：识别模型的请求改成先到先得；单独占一台手机的应用空闲时也能回主页歇着。
