@@ -192,14 +192,30 @@
           "enabled": true,
           "initial_baseline_us": {"default": 15000, "nemu_ipc": 15000, "adb": 400000},
           "allowance_milli": 3000,
-          "slack_us": 10000
+          "slack_us": 10000,
+          "slow": {
+            "enabled": true,
+            "ratio_milli": 5000,
+            "floor_us": 400000,
+            "quantile": 50,
+            "sustain_ms": 600000,
+            "recover_ms": 120000
+          }
         },
         "touch_response": {
           "enabled": true,
           "initial_baseline_us": {"default": 50000},
           "allowance_milli": 3000,
           "slack_us": 30000,
-          "score_gestures": false
+          "score_gestures": false,
+          "slow": {
+            "enabled": true,
+            "ratio_milli": 5000,
+            "floor_us": 300000,
+            "quantile": 50,
+            "sustain_ms": 600000,
+            "recover_ms": 120000
+          }
         },
         "recognition": {
           "enabled": false

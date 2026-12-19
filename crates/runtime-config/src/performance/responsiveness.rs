@@ -2,6 +2,8 @@
 
 //! `performance.responsiveness.*` (Workflow #385 P-c, PERF §10.2): the responsiveness estimate's
 //! window and smoothing, the host probes, the scored signals and their baselines. P-m reads them.
+//! Since 0.12.179 (`actingd-config` revision 59): `signals.touch_response.slow.*` and
+//! `signals.capture_acquire.slow.*`, the slow judgment of each of the two signals.
 
 use super::{AT_START, Values, at_least, between, failure, integer_within, row, rule};
 use crate::codes::ConfigValueProblem;
@@ -36,6 +38,45 @@ const fn integer(name: &'static str, range: KeyRange) -> KeyRow {
 
 const fn duration(name: &'static str, range: KeyRange) -> KeyRow {
     row(name, ValueType::DurationMs, range, AT_START, READER)
+}
+
+/// The keys of one signal's slow judgment (`signals.<signal>.slow.*`).
+struct SlowKeys {
+    enabled: &'static str,
+    ratio_milli: &'static str,
+    floor_us: &'static str,
+    quantile: &'static str,
+    sustain_ms: &'static str,
+    recover_ms: &'static str,
+}
+
+const TOUCH_RESPONSE_SLOW: SlowKeys = SlowKeys {
+    enabled: "performance.responsiveness.signals.touch_response.slow.enabled",
+    ratio_milli: "performance.responsiveness.signals.touch_response.slow.ratio_milli",
+    floor_us: "performance.responsiveness.signals.touch_response.slow.floor_us",
+    quantile: "performance.responsiveness.signals.touch_response.slow.quantile",
+    sustain_ms: "performance.responsiveness.signals.touch_response.slow.sustain_ms",
+    recover_ms: "performance.responsiveness.signals.touch_response.slow.recover_ms",
+};
+
+const CAPTURE_ACQUIRE_SLOW: SlowKeys = SlowKeys {
+    enabled: "performance.responsiveness.signals.capture_acquire.slow.enabled",
+    ratio_milli: "performance.responsiveness.signals.capture_acquire.slow.ratio_milli",
+    floor_us: "performance.responsiveness.signals.capture_acquire.slow.floor_us",
+    quantile: "performance.responsiveness.signals.capture_acquire.slow.quantile",
+    sustain_ms: "performance.responsiveness.signals.capture_acquire.slow.sustain_ms",
+    recover_ms: "performance.responsiveness.signals.capture_acquire.slow.recover_ms",
+};
+
+/// The release from which the slow judgment's keys have their rows.
+const SLOW_SINCE: &str = "0.12.179";
+
+/// `row` from [`SLOW_SINCE`].
+const fn slow_row(row: KeyRow) -> KeyRow {
+    KeyRow {
+        since: SLOW_SINCE,
+        ..row
+    }
 }
 
 pub(crate) static ROWS: &[KeyRow] = &[
@@ -108,6 +149,12 @@ pub(crate) static ROWS: &[KeyRow] = &[
         "performance.responsiveness.signals.capture_acquire.slack_us",
         at_least(0),
     ),
+    slow_row(flag(CAPTURE_ACQUIRE_SLOW.enabled)),
+    slow_row(integer(CAPTURE_ACQUIRE_SLOW.ratio_milli, at_least(1_000))),
+    slow_row(integer(CAPTURE_ACQUIRE_SLOW.floor_us, at_least(0))),
+    slow_row(integer(CAPTURE_ACQUIRE_SLOW.quantile, between(0, 100))),
+    slow_row(duration(CAPTURE_ACQUIRE_SLOW.sustain_ms, at_least(1))),
+    slow_row(duration(CAPTURE_ACQUIRE_SLOW.recover_ms, at_least(1))),
     flag("performance.responsiveness.signals.touch_response.enabled"),
     row(
         TOUCH_RESPONSE_INITIAL_BASELINE_US,
@@ -125,6 +172,12 @@ pub(crate) static ROWS: &[KeyRow] = &[
         at_least(0),
     ),
     flag("performance.responsiveness.signals.touch_response.score_gestures"),
+    slow_row(flag(TOUCH_RESPONSE_SLOW.enabled)),
+    slow_row(integer(TOUCH_RESPONSE_SLOW.ratio_milli, at_least(1_000))),
+    slow_row(integer(TOUCH_RESPONSE_SLOW.floor_us, at_least(0))),
+    slow_row(integer(TOUCH_RESPONSE_SLOW.quantile, between(0, 100))),
+    slow_row(duration(TOUCH_RESPONSE_SLOW.sustain_ms, at_least(1))),
+    slow_row(duration(TOUCH_RESPONSE_SLOW.recover_ms, at_least(1))),
     flag("performance.responsiveness.signals.recognition.enabled"),
     flag("performance.responsiveness.signals.page_settle.record"),
     flag("performance.responsiveness.signals.page_settle.enabled"),
@@ -230,6 +283,33 @@ pub struct BaselineSettings {
     pub clamp_max_milli: u64,
 }
 
+/// Since 0.12.179: one signal's slow judgment (`signals.<signal>.slow.*`). A window of the signal
+/// is slow when the `quantile` of its samples is at least `max(baseline × ratio_milli / 1000,
+/// floor_us)`; the signal is judged slow after `sustain_ms` of such windows with no normal one
+/// between, and recovered after `recover_ms` of normal windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlowSettings {
+    pub enabled: bool,
+    pub ratio_milli: u64,
+    pub floor_us: u64,
+    /// In percent (50: the median).
+    pub quantile: u8,
+    pub sustain_ms: u64,
+    pub recover_ms: u64,
+}
+
+/// One signal's slow judgment as the configuration in effect gives it.
+fn slow(values: &Values<'_>, keys: &SlowKeys) -> Result<SlowSettings, ConfigFailure> {
+    Ok(SlowSettings {
+        enabled: values.flag(keys.enabled)?,
+        ratio_milli: values.unsigned(keys.ratio_milli)?,
+        floor_us: values.unsigned(keys.floor_us)?,
+        quantile: values.unsigned(keys.quantile)?,
+        sustain_ms: values.unsigned(keys.sustain_ms)?,
+        recover_ms: values.unsigned(keys.recover_ms)?,
+    })
+}
+
 /// Workflow #385 P-m: `performance.responsiveness.*` as the shadow measurement reads it.
 /// `signals.recognition.enabled`, `signals.page_settle.*`, `emu_freeze_while_paused` and
 /// `baseline.persist_*` are not read here: no recognition or page-settle score exists yet, a
@@ -247,6 +327,10 @@ pub struct ResponsivenessSettings {
     /// Whether a gesture's touch response is scored too (§3.2: by default only a tap is).
     pub score_gestures: bool,
     pub baseline: BaselineSettings,
+    /// Since 0.12.179: the slow judgment of a tap's touch response.
+    pub touch_response_slow: SlowSettings,
+    /// Since 0.12.179: the slow judgment of a frame's acquisition.
+    pub capture_acquire_slow: SlowSettings,
 }
 
 /// A host probe's signal: one initial baseline (no backend), its allowance and slack.
@@ -342,6 +426,8 @@ pub(super) fn read(values: &Values<'_>) -> Result<ResponsivenessSettings, Config
             clamp_min_milli: values.unsigned(BASELINE_CLAMP_MIN_MILLI)?,
             clamp_max_milli: values.unsigned(BASELINE_CLAMP_MAX_MILLI)?,
         },
+        touch_response_slow: slow(values, &TOUCH_RESPONSE_SLOW)?,
+        capture_acquire_slow: slow(values, &CAPTURE_ACQUIRE_SLOW)?,
     })
 }
 

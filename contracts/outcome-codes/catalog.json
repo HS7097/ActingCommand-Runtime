@@ -2085,6 +2085,10 @@
       "type": "integer",
       "description": "The bound a value is held at, in microseconds (Workflow #385 P-m: a baseline's clamp)."
     },
+    "observed_us": {
+      "type": "integer",
+      "description": "A measured value in microseconds: the configured quantile of one signal's samples over one window of the shadow measurement's slow judgment (since 0.12.179)."
+    },
     "handle": {
       "type": "token",
       "description": "A device's handle in adb's device list, <transport>:<transport_id>: the adb server's session number for the device, never a device value (Workflow #398 RD-1c)."

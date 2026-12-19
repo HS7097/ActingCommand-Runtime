@@ -305,6 +305,61 @@ fn model_defaults() -> [Vec<(&'static str, Value)>; 4] {
     [monitor, responsiveness, pacing, calibration]
 }
 
+/// Since 0.12.179 (`actingd-config` revision 59), beside the model's keys: the slow judgment of
+/// the touch response and of the frame acquisition, with their defaults.
+fn slow_defaults() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "performance.responsiveness.signals.touch_response.slow.enabled",
+            json!(true),
+        ),
+        (
+            "performance.responsiveness.signals.touch_response.slow.ratio_milli",
+            json!(5_000),
+        ),
+        (
+            "performance.responsiveness.signals.touch_response.slow.floor_us",
+            json!(300_000),
+        ),
+        (
+            "performance.responsiveness.signals.touch_response.slow.quantile",
+            json!(50),
+        ),
+        (
+            "performance.responsiveness.signals.touch_response.slow.sustain_ms",
+            json!(600_000),
+        ),
+        (
+            "performance.responsiveness.signals.touch_response.slow.recover_ms",
+            json!(120_000),
+        ),
+        (
+            "performance.responsiveness.signals.capture_acquire.slow.enabled",
+            json!(true),
+        ),
+        (
+            "performance.responsiveness.signals.capture_acquire.slow.ratio_milli",
+            json!(5_000),
+        ),
+        (
+            "performance.responsiveness.signals.capture_acquire.slow.floor_us",
+            json!(400_000),
+        ),
+        (
+            "performance.responsiveness.signals.capture_acquire.slow.quantile",
+            json!(50),
+        ),
+        (
+            "performance.responsiveness.signals.capture_acquire.slow.sustain_ms",
+            json!(600_000),
+        ),
+        (
+            "performance.responsiveness.signals.capture_acquire.slow.recover_ms",
+            json!(120_000),
+        ),
+    ]
+}
+
 #[test]
 fn tc_1_every_performance_key_is_in_the_defaults_file_and_config_parameters_with_its_source() {
     let defaults = shipped();
@@ -314,7 +369,12 @@ fn tc_1_every_performance_key_is_in_the_defaults_file_and_config_parameters_with
         model.iter().map(Vec::len).collect::<Vec<_>>(),
         [15, 37, 26, 19]
     );
-    let model = model.into_iter().flatten().collect::<Vec<_>>();
+    // Since 0.12.179: the twelve keys of the slow judgment join them, defaulted the same way.
+    let model = model
+        .into_iter()
+        .flatten()
+        .chain(slow_defaults())
+        .collect::<Vec<_>>();
     // The key table has exactly the model's keys in the section, and (Workflow #427-B, approved
     // by Alice 10-28 with the whole of #427) the one optional key of the shared run limits,
     // which has no default: it is neither in the defaults file nor a row of a file that does not

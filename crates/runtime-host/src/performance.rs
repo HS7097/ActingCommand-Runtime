@@ -43,7 +43,7 @@ pub(crate) use capacity::{CapacityPreflightConfig, CapacityResampler, CapacityRo
 // Workflow #385 P-m: the shadow measurement (PERF §3, §4, §4.6).
 mod pacing;
 pub(crate) use pacing::{
-    EffectivePacing, PacingBackendRole, PacingSample, PacingSampleSource, PacingShadow,
+    EffectivePacing, PacingBackendRole, PacingSample, PacingSampleSource, PacingShadow, SlowRecord,
     action_gap_drawn, action_gap_fell_back, apply_settled_path, floor_pressure,
 };
 // #503 NOISE-A (0.12.102; register §1.552): the monitor under owned processes, the images the
@@ -1952,6 +1952,28 @@ impl PerformanceMonitor {
         selected: &str,
     ) {
         self.pacing.note_backend(instance_alias, role, selected);
+    }
+
+    /// Since 0.12.179: whether the host registered an instance as an emulator, the only one whose
+    /// signals the slow judgment reads.
+    pub(crate) fn note_pacing_emulator(&mut self, instance_alias: &str, emulator: bool) {
+        self.pacing.note_emulator(instance_alias, emulator);
+    }
+
+    /// Since 0.12.179: a start of an instance's emulator the host confirmed.
+    pub(crate) fn note_pacing_emulator_started(
+        &mut self,
+        instance_alias: &str,
+        started_at_unix_ms: u64,
+    ) {
+        self.pacing
+            .note_emulator_started(instance_alias, started_at_unix_ms);
+    }
+
+    /// Since 0.12.179: the slow judgment's records of the evaluations since the last call; none
+    /// from a monitor without counters, which evaluates nothing.
+    pub(crate) fn take_slow_records(&mut self) -> Vec<SlowRecord> {
+        self.pacing.take_slow_records()
     }
 
     /// A host probe that could not run (§3.2, §11 `perf_probe_unavailable`).

@@ -3700,7 +3700,9 @@ actingcommand_contract::outcome_codes! {
 // ---- Workflow #385 P-m (the shadow measurement, PERF §11): begin ----
 actingcommand_contract::outcome_codes! {
     /// The shadow measurement's codes (Workflow #385 P-m, PERF §11): a stage transition, which
-    /// `perf.pacing_changed` carries, and the two warnings the status read carries.
+    /// `perf.pacing_changed` carries, and the two warnings the status read carries. Since
+    /// 0.12.179, the slow judgment of an emulator instance's touch and frame signals: its three
+    /// records, the first two of which the status read carries while they hold.
     pub(crate) enum PacingCode {
         /// Info. A scope's pacing stage changed (keys `pacing_stage_from`, `pacing_stage_to`,
         /// `responsiveness_bp`, `factor_milli`, `pacing_cause`, `pacing_mode`; optional
@@ -3718,6 +3720,16 @@ actingcommand_contract::outcome_codes! {
         /// or the parts read beside it claimed more than its private bytes (keys `actual_bytes`,
         /// the parts, and `limit_bytes`, the private bytes).
         MemoryUnavailable => "perf_memory_unavailable": warning / none,
+        /// Warning. One signal (`signal_kind`: `touch_response` or `capture_acquire`) of an
+        /// emulator instance stayed at or above its slow limit for `sustain_ms` (keys
+        /// `instance_id`, `signal_kind`, `baseline_us`, `limit_us`, `observed_us`, `count`,
+        /// `held_ms`).
+        SignalSlow => "perf_signal_slow": warning / none,
+        /// Warning. The judged signal was still slow `sustain_ms` after the instance's emulator
+        /// was started again (the same keys).
+        SignalSlowUnresolved => "perf_signal_slow_unresolved": warning / none,
+        /// Info. The judged signal stayed below its slow limit for `recover_ms` (the same keys).
+        SignalRecovered => "perf_signal_recovered": info / none,
     }
 }
 
