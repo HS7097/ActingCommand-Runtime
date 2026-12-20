@@ -1061,7 +1061,8 @@ impl HostShared {
         })
     }
 
-    fn validate_lab_arrival_token(
+    /// Realtime S3: also before a realtime step's pause, after its wait.
+    pub(super) fn validate_lab_arrival_token(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,
@@ -1345,8 +1346,9 @@ impl HostShared {
     /// earlier frames, then the observation's frame, the plan's interval apart. Each capture is
     /// fenced before and after as a single frame is; no owner or instance lock is held while
     /// waiting. Answers the earlier frames, oldest first, the observation's frame and its
-    /// fence; a fence that fails after an earlier frame ends the transaction.
-    fn capture_lab_operation_transaction(
+    /// fence; a fence that fails after an earlier frame ends the transaction. Realtime S3: each
+    /// frame of a realtime judgement is one too.
+    pub(super) fn capture_lab_operation_transaction(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,
@@ -1382,11 +1384,37 @@ impl HostShared {
         &self,
         original: &RuntimeRequest,
         request: &ValidatedRuntimeRequest<'_>,
-        (observer, by_frame): (&mut PreparedPageObservation, bool),
+        observed: (&mut PreparedPageObservation, bool),
         samples: &[CompletedReadonlyObservation],
         captured: &CompletedReadonlyObservation,
         instance_id: InstanceId,
     ) -> Result<ContainedPageObservation, RequestFailure> {
+        self.evaluate_lab_frame_with_clicks(
+            original,
+            request,
+            observed,
+            (samples, captured),
+            instance_id,
+            &[],
+        )
+        .map(|evaluated| evaluated.observation)
+    }
+
+    /// Realtime S3: [`Self::evaluate_lab_operation_frame`], recorded the same way, that also
+    /// resolves `clicks` on the frame (`PreparedPageObservation::evaluate_frames_with_clicks`) and
+    /// answers the pages the observation matched beside it.
+    pub(super) fn evaluate_lab_frame_with_clicks(
+        &self,
+        original: &RuntimeRequest,
+        request: &ValidatedRuntimeRequest<'_>,
+        (observer, by_frame): (&mut PreparedPageObservation, bool),
+        (samples, captured): (
+            &[CompletedReadonlyObservation],
+            &CompletedReadonlyObservation,
+        ),
+        instance_id: InstanceId,
+        clicks: &[actingcommand_contract::RealtimeClick],
+    ) -> Result<LabEvaluatedFrame, RequestFailure> {
         let mut pngs = Vec::with_capacity(samples.len() + 1);
         for frame in samples.iter().chain(std::iter::once(captured)) {
             pngs.push(
@@ -1422,7 +1450,7 @@ impl HostShared {
                 })?;
             observer.set_safe_insets(insets);
         }
-        let evaluated = observer.evaluate_frames(
+        let evaluated = observer.evaluate_frames_with_clicks(
             &frames,
             FrameIdentity {
                 kind: FrameKind::Artifact,
@@ -1438,13 +1466,16 @@ impl HostShared {
             },
             // #411 Lab L5: a Lab operation's observations are page observations.
             ObservationMode::Page,
+            clicks,
         );
-        let evaluated = self.archive_online_ppocr_result(
+        let mut evaluated = self.archive_online_ppocr_result(
             evaluated,
             links.clone(),
             captured.artifact_links.clone(),
             "lab_page",
         )?;
+        let matched_pages = std::mem::take(&mut evaluated.matched_pages);
+        let resolved_clicks = std::mem::take(&mut evaluated.clicks);
         let evidence = ContainedObservationEvidence {
             schema_version: ONLINE_OBSERVATION_SCHEMA.to_string(),
             request_id: original.request_id(),
@@ -1502,26 +1533,39 @@ impl HostShared {
             links,
             payload,
         )?;
-        Ok(ContainedPageObservation {
-            instance_id,
-            package_label: evidence.package_label,
-            frame: evidence.frame,
-            status: evidence.status,
-            projection: evidence.projection,
-            facts: evidence.facts,
-            artifact,
-            projection_sequence: verified.sequence(),
-            projection_event_id: *verified.event_id(),
+        Ok(LabEvaluatedFrame {
+            observation: ContainedPageObservation {
+                instance_id,
+                package_label: evidence.package_label,
+                frame: evidence.frame,
+                status: evidence.status,
+                projection: evidence.projection,
+                facts: evidence.facts,
+                artifact,
+                projection_sequence: verified.sequence(),
+                projection_event_id: *verified.event_id(),
+            },
+            matched_pages,
+            clicks: resolved_clicks,
         })
     }
 }
 
 /// #411 Lab L5: one observation transaction of a Lab operation: its earlier frames, oldest first,
 /// the observation's frame, and whether the token was still valid after that frame's capture.
-struct LabObservationTransaction {
-    samples: Vec<CompletedReadonlyObservation>,
-    frame: CompletedReadonlyObservation,
-    fence: Result<(), RequestFailure>,
+pub(super) struct LabObservationTransaction {
+    pub(super) samples: Vec<CompletedReadonlyObservation>,
+    pub(super) frame: CompletedReadonlyObservation,
+    pub(super) fence: Result<(), RequestFailure>,
+}
+
+/// Realtime S3: one observation of a Lab operation's kind
+/// ([`HostShared::evaluate_lab_frame_with_clicks`]): the observation, the pages it matched as the
+/// detector names them, and the clicks it was given, each resolved on its frame or not.
+pub(super) struct LabEvaluatedFrame {
+    pub(super) observation: ContainedPageObservation,
+    pub(super) matched_pages: Vec<String>,
+    pub(super) clicks: Vec<Option<Geometry>>,
 }
 
 /// The failure of a selection the before projection does not resolve. #411 A37: on a matched
@@ -1697,8 +1741,8 @@ fn lab_frame_map(
 /// goes back in that anchor's zones alone (`lab_found_box_on_base_anchored`) and leaves with it, as
 /// a run's click that follows the target. Workflow #522 S4d: or the anchor the element's own click
 /// declares (a target's `click_display_anchor`, a declared box's `display_anchor`), with which the
-/// projection placed it.
-fn lab_selection_input(
+/// projection placed it. Realtime S3: a realtime judgement's click leaves as an element's does.
+pub(super) fn lab_selection_input(
     base: (u32, u32),
     layout: Option<&actingcommand_contract::StandardPackDisplayLayout>,
     safe_insets: Option<actingcommand_contract::CaptureInsets>,

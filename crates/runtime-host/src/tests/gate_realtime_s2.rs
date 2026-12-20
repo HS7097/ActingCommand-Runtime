@@ -6,8 +6,10 @@
 //!
 //! - a: a tool's hold of A with a deadline and a game root whose `realtime.json` holds A's server:
 //!   declaring realtime answers the declaration and writes A's one row (its hold's reason and
-//!   deadline, its game, server and package, when it was declared); after a press A is realtime,
-//!   which a later slice serves (`not_implemented`).
+//!   deadline, its game, server and package, when it was declared); after a press A is realtime.
+//!   Realtime S3: the declaration and the after-press are each judged at once, here on a screen
+//!   that shows another page of the package (`not_in_battle`, nothing pressed); `gate_realtime_s3`
+//!   gates the judgement.
 //! - b: declaring normal drops the row; after a press is answered `normal`; a resume and a step are
 //!   `realtime_not_declared`; a step's `run_ms` outside 1 to 10 000 is refused by the request's
 //!   own check (`invalid_realtime_control`).
@@ -25,11 +27,18 @@
 //! - g: a row counts for nothing once its hold is resumed (`realtime_hold_missing`), held again
 //!   with another deadline (`normal`) or displaced by a person's pause (`realtime_hold_missing`
 //!   with the person's reason); the row stays until the next write.
-//! - h: the row and the hold come back with a restart, and the row still counts.
+//! - h: the row and the hold come back with a restart, and the row still counts (S3: the package is
+//!   loaded again from the root and the after-press judged).
 //! - i: after a press under a normal takeover nothing is captured, no lease is taken and nothing is
 //!   recorded for the request.
 //!
 //! Every game, server, package, page and target is made up. A manual Runtime clock; nothing sleeps.
+//! Realtime S3: the fake devices' frames are the package's 16x9 and show, unless a test scripts
+//! otherwise, the page `result` in their first pixel; `gate_realtime_s3` builds on this harness.
+//! Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, item 7): every pack also has
+//! the template target `pause_icon`, a 4x4 icon of four flat quadrants searched at (8, 4), which the
+//! sound set's pause follows; the frames show it swapped (never matched) unless a test draws it,
+//! and a click that follows a colour probe, which gives no box to press, is `target_boxless` (d).
 
 use super::gate_369_s6c::of_request;
 use super::*;
@@ -37,19 +46,22 @@ use crate::codes::{HostCode, RealtimeCode};
 use crate::host::reference_problem;
 use actingcommand_contract::{
     FactScalar, HolderId, InstanceStuckRecovery, REALTIME_HOLDS_FACT_KEY, RealtimeAction,
-    RealtimeControlAnswer, RealtimeDeclarationView, RealtimeMode, RealtimeProblem, RealtimeSetView,
-    RuntimeFactScope, SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
-    StandardPackProblem,
+    RealtimeControlAnswer, RealtimeDeclarationView, RealtimeMode, RealtimePress, RealtimeProblem,
+    RealtimeSetView, RealtimeVerdict, RuntimeFactScope, SchedulingPauseMode, SchedulingPauseReason,
+    SchedulingPauseScope, StandardPackProblem,
 };
 use serde_json::{Value, json};
 
-const A: &str = POLICY_INSTANCE_ALIAS;
+pub(super) const A: &str = POLICY_INSTANCE_ALIAS;
 /// An instance the configuration gives no game and server.
-const C: &str = "fixture-instance-c";
+pub(super) const C: &str = "fixture-instance-c";
 const GAME: &str = "neutral";
-const SERVER: &str = "test";
+pub(super) const SERVER: &str = "test";
 /// The `recognize_only` package of the realtime declaration.
-const REALTIME_PACK: &str = "neutral.test.realtime";
+pub(super) const REALTIME_PACK: &str = "neutral.test.realtime";
+/// Realtime S3: a `recognize_only` package of two sets' pages: those of [`REALTIME_PACK`] and the
+/// set `boss`'s, told by the second pixel.
+pub(super) const DUEL_PACK: &str = "neutral.test.duel";
 /// A `navigable_route` package.
 const ROUTE_PACK: &str = "neutral.test.route";
 /// A `recognize_only` package whose control declaration names another server.
@@ -59,19 +71,29 @@ const BROKEN_PACK: &str = "neutral.test.broken";
 /// A package `bundle.json` does not list.
 const ABSENT_PACK: &str = "neutral.test.absent";
 /// The reason of the tool's holds here.
-const HOLD: &str = "neutral.hold";
+pub(super) const HOLD: &str = "neutral.hold";
 /// A reason no hold here has.
 const OTHER: &str = "neutral.other";
 /// The reason of a person's pause.
 const PERSON: &str = "person.stop";
-const MINUTE_MS: u64 = 60_000;
-const COMPLETED: &str = "request_realtime_control_completed";
+pub(super) const MINUTE_MS: u64 = 60_000;
+pub(super) const COMPLETED: &str = "request_realtime_control_completed";
+/// Realtime S3 fix round 1: the template target of every pack.
+pub(super) const PAUSE_ICON: &str = "pause_icon";
+/// The frames' width, in pixels.
+const FRAME_WIDTH: usize = 16;
+/// Where the icon is searched and drawn (its left and top pixel), and its side.
+const ICON_AT: (usize, usize) = (8, 4);
+const ICON_SIDE: usize = 4;
+const DARK: [u8; 3] = [30, 30, 30];
+const BRIGHT: [u8; 3] = [230, 230, 230];
 
 // ---- The packages and the game root.
 
 /// A pack of the game: its execution mode, the server its control declares, its entry and target
 /// page and one operation per `(id, from, to)`; its pages are the ones these name, each told by
-/// the colour of the first pixel, a colour probe `<page>_colour` that gives a box.
+/// the colour of one pixel of the frame's first row ([`mark`]), a colour probe `<page>_colour`
+/// that gives a box.
 struct Pack {
     package_id: &'static str,
     mode: &'static str,
@@ -81,14 +103,59 @@ struct Pack {
     operations: Vec<(&'static str, &'static str, &'static str)>,
 }
 
-/// The colour of the first pixel that tells `page`.
-fn colour(page: &str) -> [u8; 3] {
+/// The pixel of the frame's first row and the colour there that tell `page`: the first pixel for
+/// the set `field`'s pages and `result`, the second for the set `boss`'s (Realtime S3).
+pub(super) fn mark(page: &str) -> (usize, [u8; 3]) {
     match page {
-        "battle_field" => [0, 0, 255],
-        "battle_paused" => [255, 0, 0],
-        "result" => [255, 255, 255],
+        "battle_field" => (0, [0, 0, 255]),
+        "battle_paused" => (0, [255, 0, 0]),
+        "result" => (0, [255, 255, 255]),
+        "boss_field" => (1, [255, 0, 255]),
+        "boss_paused" => (1, [255, 255, 0]),
         other => panic!("no page {other}"),
     }
+}
+
+/// Realtime S3 fix round 1: the icon's pixel at (`across`, `down`) within it, dark on its two
+/// diagonal quadrants and bright on the others; `swapped` the other way round, which the template
+/// never matches (its four quadrants each the opposite).
+fn icon_pixel(across: usize, down: usize, swapped: bool) -> [u8; 3] {
+    if ((across < ICON_SIDE / 2) == (down < ICON_SIDE / 2)) != swapped {
+        DARK
+    } else {
+        BRIGHT
+    }
+}
+
+/// Realtime S3 fix round 1: the frame's pixels (index, RGB) that draw the icon at its place when
+/// `shown`, else its swapped form, so that its search region never shows a flat field.
+pub(super) fn icon(shown: bool) -> Vec<(usize, [u8; 3])> {
+    (0..ICON_SIDE)
+        .flat_map(|down| {
+            (0..ICON_SIDE).map(move |across| {
+                (
+                    (ICON_AT.1 + down) * FRAME_WIDTH + ICON_AT.0 + across,
+                    icon_pixel(across, down, !shown),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The icon's template, a PNG of its 4x4 pixels.
+fn icon_png() -> Vec<u8> {
+    Frame::from_pixels(
+        ICON_SIDE as u32,
+        ICON_SIDE as u32,
+        (0..ICON_SIDE)
+            .flat_map(|down| (0..ICON_SIDE).flat_map(move |across| icon_pixel(across, down, false)))
+            .collect(),
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("the icon")
+    .png_for_artifact()
+    .expect("the icon's PNG")
 }
 
 impl Pack {
@@ -123,12 +190,24 @@ impl Pack {
             "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
             "color_probes": pages
                 .iter()
-                .map(|page| json!({
-                    "id": format!("{page}_colour"),
-                    "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 1, "height": 1}},
-                    "expected": colour(page)
-                }))
+                .map(|page| {
+                    let (pixel, colour) = mark(page);
+                    let rect = json!({"x": pixel, "y": 0, "width": 1, "height": 1});
+                    json!({
+                        "id": format!("{page}_colour"),
+                        "region": {"mode": "rect", "rect": rect},
+                        "expected": colour
+                    })
+                })
                 .collect::<Vec<_>>(),
+            // Realtime S3 fix round 1: the template target a realtime click can follow.
+            "verify_templates": [{
+                "id": PAUSE_ICON,
+                "template": "assets/pause_icon.png",
+                "region": {"mode": "rect", "rect": {
+                    "x": ICON_AT.0, "y": ICON_AT.1, "width": ICON_SIDE, "height": ICON_SIDE
+                }}
+            }],
             "page_rules": pages
                 .iter()
                 .map(|page| ((*page).to_owned(), json!({"required": [format!("{page}_colour")]})))
@@ -161,6 +240,9 @@ impl Pack {
             fs::write(path, serde_json::to_vec_pretty(&value).expect("pack JSON"))
                 .expect("pack file");
         }
+        let template = directory.join("resources/operations/task/assets/pause_icon.png");
+        fs::create_dir_all(template.parent().expect("template parent")).expect("assets directory");
+        fs::write(template, icon_png()).expect("the icon's template");
     }
 }
 
@@ -176,6 +258,24 @@ fn realtime_pack(package_id: &'static str, server: &'static str) -> Pack {
         operations: vec![
             ("see_paused", "battle_paused", "battle_field"),
             ("see_result", "result", "battle_field"),
+        ],
+    }
+}
+
+/// Realtime S3: the `recognize_only` pack of [`DUEL_PACK`]: the pages of [`realtime_pack`] and the
+/// set `boss`'s `boss_field` and `boss_paused`.
+fn duel_pack() -> Pack {
+    Pack {
+        package_id: DUEL_PACK,
+        mode: "recognize_only",
+        server: SERVER,
+        entry: "battle_field",
+        target: "battle_field",
+        operations: vec![
+            ("see_paused", "battle_paused", "battle_field"),
+            ("see_result", "result", "battle_field"),
+            ("see_boss", "boss_field", "battle_field"),
+            ("see_boss_paused", "boss_paused", "battle_field"),
         ],
     }
 }
@@ -201,22 +301,29 @@ fn game_root(packs: &Path) -> PathBuf {
         realtime_pack(REALTIME_PACK, SERVER),
         realtime_pack(ELSEWHERE_PACK, "other"),
         route_pack(),
+        duel_pack(),
     ] {
         pack.write(&root.join(pack.package_id));
     }
-    let listed = [REALTIME_PACK, ELSEWHERE_PACK, ROUTE_PACK, BROKEN_PACK]
-        .iter()
-        .map(|package_id| {
-            json!({
-                "package_id": package_id,
-                "server": SERVER,
-                "entry_task_id": "task",
-                "path": format!("packs/{package_id}"),
-                "file_count": 3,
-                "byte_count": 64
-            })
+    let listed = [
+        REALTIME_PACK,
+        ELSEWHERE_PACK,
+        ROUTE_PACK,
+        BROKEN_PACK,
+        DUEL_PACK,
+    ]
+    .iter()
+    .map(|package_id| {
+        json!({
+            "package_id": package_id,
+            "server": SERVER,
+            "entry_task_id": "task",
+            "path": format!("packs/{package_id}"),
+            "file_count": 3,
+            "byte_count": 64
         })
-        .collect::<Vec<_>>();
+    })
+    .collect::<Vec<_>>();
     fs::write(
         root.join("bundle.json"),
         serde_json::to_vec_pretty(&json!({
@@ -247,24 +354,24 @@ fn battle_set(battle: &str, paused: &str, pause: Value, resume: Value) -> Value 
     })
 }
 
-/// The set that keeps every rule over the realtime pack: its pause follows a colour probe's box,
-/// its resume is a box within the base.
+/// The set that keeps every rule over the realtime pack: its pause follows the template target's
+/// box (Realtime S3 fix round 1: a colour probe gives none), its resume is a box within the base.
 fn sound_set() -> Value {
     battle_set(
         "battle_field",
         "battle_paused",
-        json!({"kind": "target", "target_id": "battle_field_colour"}),
+        json!({"kind": "target", "target_id": PAUSE_ICON}),
         json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
     )
 }
 
 /// A server's entry naming `package_id` with `set`.
-fn entry(server: &str, package_id: &str, set: Value) -> Value {
+pub(super) fn entry(server: &str, package_id: &str, set: Value) -> Value {
     json!({"server": server, "package_id": package_id, "settle_within_ms": 2000, "sets": [set]})
 }
 
 /// A `realtime.json` of `entries`.
-fn declaration(entries: Vec<Value>) -> Value {
+pub(super) fn declaration(entries: Vec<Value>) -> Value {
     json!({"schema_version": "actingcommand.realtime.v1", "game": GAME, "servers": entries})
 }
 
@@ -286,11 +393,12 @@ fn identities() -> PolicyInputSnapshot {
 }
 
 /// A and C, each alone on a bound device endpoint of its own, stuck recovery off, the resident
-/// monitor loop held, a manual Runtime clock, and a standard-pack root of the game.
-struct Realtime {
-    host: RuntimeHost,
-    clock: Arc<ManualRuntimeClock>,
-    states: BTreeMap<&'static str, Arc<FakeState>>,
+/// monitor loop held, a manual Runtime clock, and a standard-pack root of the game. Realtime S3:
+/// each device's frames are the packages' 16x9 and show `result` unless a test scripts them.
+pub(super) struct Realtime {
+    pub(super) host: RuntimeHost,
+    pub(super) clock: Arc<ManualRuntimeClock>,
+    pub(super) states: BTreeMap<&'static str, Arc<FakeState>>,
     ids: BTreeMap<&'static str, InstanceId>,
     root: TempDir,
     packs: TempDir,
@@ -298,7 +406,7 @@ struct Realtime {
 }
 
 impl Realtime {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let root = TempDir::new().expect("tempdir");
         let packs = TempDir::new().expect("packs tempdir");
         game_root(packs.path());
@@ -310,8 +418,17 @@ impl Realtime {
             .into_iter()
             .map(|alias| (alias, Arc::new(FakeState::default())))
             .collect::<BTreeMap<_, _>>();
+        let (pixel, colour) = mark("result");
         for state in states.values() {
             state.observed_open.store(true, Ordering::Release);
+            state.physical_task_geometry.store(true, Ordering::Release);
+            *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+                move |_capture: usize, _inputs: usize| -> Vec<(usize, [u8; 3])> {
+                    let mut pixels = icon(false);
+                    pixels.push((pixel, colour));
+                    pixels
+                },
+            ));
         }
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let host = Self::host(&root, &packs, &clock, &ids, &states);
@@ -335,6 +452,15 @@ impl Realtime {
     ) -> RuntimeHost {
         let config = config(root)
             .with_policy_inputs(identities())
+            // Realtime S3 fix round 1: a judgement may run to its request's bound (40 s and more on
+            // the manual clock, `gate_realtime_s3`'s t) under one lease, so the leases last the
+            // scheduler's default time, as a Runtime's do, not the test configuration's 5 s.
+            .with_scheduler(SchedulerConfig {
+                maximum_client_heartbeat_interval_ms: 20,
+                takeover_cooldown_ms: 40,
+                lease_ttl_ms: DEFAULT_LEASE_TTL_MS,
+                ..SchedulerConfig::default()
+            })
             .with_runtime_clock(clock.clone())
             .with_standard_packs_root(Some(packs.path().to_owned()))
             .with_stuck_recovery(
@@ -366,7 +492,7 @@ impl Realtime {
     }
 
     /// The host closed and started again on the same state root and the same packs.
-    fn restart(self) -> Self {
+    pub(super) fn restart(self) -> Self {
         let Self {
             host,
             clock,
@@ -393,12 +519,12 @@ impl Realtime {
         }
     }
 
-    fn now(&self) -> u64 {
+    pub(super) fn now(&self) -> u64 {
         self.clock.sample().expect("the clock").unix_ms
     }
 
     /// The game root's `realtime.json` written as `value`.
-    fn declare_file(&self, value: &Value) {
+    pub(super) fn declare_file(&self, value: &Value) {
         fs::write(
             self.packs.path().join(GAME).join("realtime.json"),
             serde_json::to_vec_pretty(value).expect("realtime JSON"),
@@ -406,11 +532,11 @@ impl Realtime {
         .expect("realtime.json");
     }
 
-    fn request(operation: RuntimeOperation) -> RuntimeRequest {
+    pub(super) fn request(operation: RuntimeOperation) -> RuntimeRequest {
         runtime_request(&IdentifierIssuer::new().expect("issuer"), operation)
     }
 
-    fn submit(&self, request: &RuntimeRequest) -> RuntimeReceipt {
+    pub(super) fn submit(&self, request: &RuntimeRequest) -> RuntimeReceipt {
         let connection = ConnectionId::new(self.next_connection.fetch_add(1, Ordering::AcqRel))
             .expect("a test connection");
         self.host
@@ -433,12 +559,17 @@ impl Realtime {
     }
 
     /// `action` on `alias` under the hold of `reason`.
-    fn control(&self, alias: &str, reason: &str, action: RealtimeAction) -> RuntimeReceipt {
+    pub(super) fn control(
+        &self,
+        alias: &str,
+        reason: &str,
+        action: RealtimeAction,
+    ) -> RuntimeReceipt {
         self.send(control(alias, reason, action))
     }
 
     /// A tool's hold of `alias` with the deadline `due`: answered Completed.
-    fn hold(&self, alias: &str, due: u64) {
+    pub(super) fn hold(&self, alias: &str, due: u64) {
         let held = self.send(pause(
             alias,
             HOLD,
@@ -471,7 +602,7 @@ impl Realtime {
     }
 
     /// The rows of `host.realtime_holds`, `None` without the fact.
-    fn rows(&self) -> Option<Vec<BTreeMap<String, FactScalar>>> {
+    pub(super) fn rows(&self) -> Option<Vec<BTreeMap<String, FactScalar>>> {
         self.host
             .runtime_fact_for_test(&RuntimeFactScope::Runtime, REALTIME_HOLDS_FACT_KEY)
             .expect("the fact store reads")
@@ -481,7 +612,7 @@ impl Realtime {
             })
     }
 
-    fn close(self) {
+    pub(super) fn close(self) {
         assert!(
             self.host.fatal_error().expect("runtime health").is_none(),
             "the Runtime keeps running"
@@ -498,7 +629,7 @@ fn holder() -> HolderId {
         .transport()
 }
 
-fn control(alias: &str, reason: &str, action: RealtimeAction) -> RuntimeOperation {
+pub(super) fn control(alias: &str, reason: &str, action: RealtimeAction) -> RuntimeOperation {
     RuntimeOperation::RealtimeControl {
         instance_alias: alias.to_owned(),
         holder_id: holder(),
@@ -524,13 +655,13 @@ fn pause(
     }
 }
 
-const fn declare(mode: RealtimeMode) -> RealtimeAction {
+pub(super) const fn declare(mode: RealtimeMode) -> RealtimeAction {
     RealtimeAction::Declare { mode }
 }
 
 /// The answer of a completed receipt.
 #[track_caller]
-fn answered(receipt: &RuntimeReceipt) -> RealtimeControlAnswer {
+pub(super) fn answered(receipt: &RuntimeReceipt) -> RealtimeControlAnswer {
     assert_eq!(
         receipt.state(),
         RuntimeReceiptState::Completed,
@@ -544,24 +675,43 @@ fn answered(receipt: &RuntimeReceipt) -> RealtimeControlAnswer {
 }
 
 /// The answer that `alias` is normal.
-fn normal(alias: &str) -> RealtimeControlAnswer {
+pub(super) fn normal(alias: &str) -> RealtimeControlAnswer {
     RealtimeControlAnswer {
         instance_alias: alias.to_owned(),
         mode: RealtimeMode::Normal,
         declaration: None,
+        judgement: None,
+        resumed: None,
+        ran_ms: None,
     }
+}
+
+/// Realtime S3: the judgement of a realtime answer on a screen that shows `result`, another page of
+/// the package: `not_in_battle` on its first frame, nothing pressed.
+#[track_caller]
+fn assert_not_in_battle(answer: &RealtimeControlAnswer) {
+    let judged = answer.judgement.as_deref().expect("a judgement");
+    assert_eq!(judged.press, RealtimePress::Pause, "{answer:?}");
+    assert_eq!(
+        judged.verdict,
+        Some(RealtimeVerdict::NotInBattle),
+        "{answer:?}"
+    );
+    assert_eq!(judged.presses, 0, "{answer:?}");
+    assert_eq!(judged.frames.len(), 1, "{answer:?}");
+    assert_eq!(judged.frames[0].pages, ["result"], "{answer:?}");
 }
 
 /// Denied with `code`, answering nothing, its operation the request's.
 #[track_caller]
-fn assert_refused(receipt: &RuntimeReceipt, code: &str) {
+pub(super) fn assert_refused(receipt: &RuntimeReceipt, code: &str) {
     assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
     assert_eq!(receipt.outcome().code().as_str(), code, "{receipt:?}");
     assert!(receipt.result().is_none(), "{receipt:?}");
 }
 
 /// The value `key` of `receipt`'s outcome.
-fn value(receipt: &RuntimeReceipt, key: &str) -> Option<Value> {
+pub(super) fn value(receipt: &RuntimeReceipt, key: &str) -> Option<Value> {
     receipt.outcome().value(key).cloned()
 }
 
@@ -608,32 +758,35 @@ fn realtime_s2_a_declaring_realtime_answers_the_declaration_and_writes_the_row()
     let due = held.now() + 10 * MINUTE_MS;
     held.hold(A, due);
     let before = held.now();
-    let declared = held.control(A, HOLD, declare(RealtimeMode::Realtime));
+    let declared = answered(&held.control(A, HOLD, declare(RealtimeMode::Realtime)));
     let after = held.now();
+    assert_eq!(declared.instance_alias, A);
+    assert_eq!(declared.mode, RealtimeMode::Realtime);
     assert_eq!(
-        answered(&declared),
-        RealtimeControlAnswer {
-            instance_alias: A.to_owned(),
-            mode: RealtimeMode::Realtime,
-            declaration: Some(RealtimeDeclarationView {
-                game: GAME.to_owned(),
-                server: SERVER.to_owned(),
-                package_id: REALTIME_PACK.to_owned(),
-                sets: vec![RealtimeSetView {
-                    id: "field".to_owned(),
-                    operable_while_paused: true,
-                    resume_lead_ms: 0,
-                }],
-            }),
-        }
+        declared.declaration,
+        Some(RealtimeDeclarationView {
+            game: GAME.to_owned(),
+            server: SERVER.to_owned(),
+            package_id: REALTIME_PACK.to_owned(),
+            sets: vec![RealtimeSetView {
+                id: "field".to_owned(),
+                operable_while_paused: true,
+                resume_lead_ms: 0,
+            }],
+        })
     );
+    // Realtime S3 (the coordinator's rulings of 12-20, item 2): judged at once.
+    assert_not_in_battle(&declared);
     assert_one_row(held.rows(), due, (before, after));
-    // A is realtime: what follows a press is a later slice's.
-    let pressed = held.control(A, HOLD, RealtimeAction::AfterPress);
-    assert_refused(&pressed, "not_implemented");
+    // A is realtime: after a press its screen is judged.
+    let pressed = answered(&held.control(A, HOLD, RealtimeAction::AfterPress));
+    assert_eq!(pressed.mode, RealtimeMode::Realtime);
+    assert_eq!(pressed.declaration, None);
+    assert_not_in_battle(&pressed);
     assert_eq!(
-        value(&pressed, "operation"),
-        Some(json!("realtime_control"))
+        held.states[A].input_count.load(Ordering::Acquire),
+        0,
+        "nothing is pressed"
     );
     held.close();
 }
@@ -751,7 +904,7 @@ fn realtime_s2_d_each_problem_of_the_declaration_is_invalid_with_its_word() {
                 battle_set(
                     "boss_field",
                     "battle_paused",
-                    json!({"kind": "target", "target_id": "battle_field_colour"}),
+                    json!({"kind": "target", "target_id": PAUSE_ICON}),
                     json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
                 ),
             )]),
@@ -776,6 +929,8 @@ fn realtime_s2_d_each_problem_of_the_declaration_is_invalid_with_its_word() {
             Some("realtime_target_unknown"),
             Some(REALTIME_PACK),
         ),
+        // Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, item 7): a click that
+        // follows a colour probe, which gives no box to press.
         (
             declaration(vec![entry(
                 SERVER,
@@ -784,6 +939,22 @@ fn realtime_s2_d_each_problem_of_the_declaration_is_invalid_with_its_word() {
                     "battle_field",
                     "battle_paused",
                     json!({"kind": "target", "target_id": "battle_field_colour"}),
+                    json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
+                ),
+            )]),
+            "target_boxless",
+            "/servers/0/sets/0/pause/target_id",
+            Some("realtime_target_boxless"),
+            Some(REALTIME_PACK),
+        ),
+        (
+            declaration(vec![entry(
+                SERVER,
+                REALTIME_PACK,
+                battle_set(
+                    "battle_field",
+                    "battle_paused",
+                    json!({"kind": "target", "target_id": PAUSE_ICON}),
                     outside,
                 ),
             )]),
@@ -957,11 +1128,11 @@ fn realtime_s2_h_the_row_and_its_hold_come_back_with_a_restart_and_the_row_still
     let written = held.rows();
     let held = held.restart();
     assert_eq!(held.rows(), written, "the fact comes back");
-    // The hold came back with its deadline, so the row counts: A is realtime.
-    assert_refused(
-        &held.control(A, HOLD, RealtimeAction::AfterPress),
-        "not_implemented",
-    );
+    // The hold came back with its deadline, so the row counts: A is realtime, its package loaded
+    // again from the root (Realtime S3) and its screen judged after a press.
+    let pressed = answered(&held.control(A, HOLD, RealtimeAction::AfterPress));
+    assert_eq!(pressed.mode, RealtimeMode::Realtime);
+    assert_not_in_battle(&pressed);
     // And declared normal under it, the row is dropped.
     assert_eq!(
         answered(&held.control(A, HOLD, declare(RealtimeMode::Normal))),

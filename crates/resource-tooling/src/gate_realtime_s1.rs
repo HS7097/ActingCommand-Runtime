@@ -8,15 +8,18 @@
 //   it among its root files, and neither tool warns of a package that recognises in one frame
 //   without a model.
 // - A file that names a page, a target or a box its package does not have, a package of another
-//   server that is not `recognize_only`, and a package `bundle.json` does not list: `package bundle`
-//   refuses the bundle with the first problem (`standard_pack_root_invalid`), naming every one, and
-//   writes no `--out`; `standard-pack check` warns of each, in file order, and checks the root.
+//   server that is not `recognize_only` whose pause follows a target that gives no box to press,
+//   and a package `bundle.json` does not list: `package bundle` refuses the bundle with the first
+//   problem (`standard_pack_root_invalid`), naming every one, and writes no `--out`;
+//   `standard-pack check` warns of each, in file order, and checks the root.
 // - A package whose recognition pack reads with a model is warned of by both tools
 //   (`package_bundle_realtime_model`), and nothing is refused.
 //
 // A synthetic `neutral` game, server `test`, 16x9. Each page is told by the colour of the first
-// pixel, a colour probe `<page>_colour` that gives a box; the realtime package recognises
-// `battle_field`, `battle_paused` and `result`.
+// pixel, a colour probe `<page>_colour`; the realtime package recognises `battle_field`,
+// `battle_paused` and `result`. Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3,
+// item 7): a colour probe declares no `click`, so it gives a realtime click no box to press, the
+// judgement the Runtime's judgement reads too (`realtime_target_boxless`).
 
 use crate::{
     PackageBundleRequest, PackageBundleResponse, StandardPackCheckRequest,
@@ -205,8 +208,8 @@ fn declaration(entries: Vec<Value>) -> Value {
     json!({"schema_version": "actingcommand.realtime.v1", "game": GAME, "servers": entries})
 }
 
-// The declaration that keeps every rule over the realtime package: its pause follows a colour
-// probe's box, its resume is a box within the base.
+// The declaration that keeps every rule over the realtime package: its pause and its resume are
+// boxes within the base (Realtime S3 fix round 1: a colour probe gives a click no box to press).
 fn accepted() -> Value {
     declaration(vec![entry(
         SERVER,
@@ -214,7 +217,7 @@ fn accepted() -> Value {
         battle_set(
             "battle_field",
             "battle_paused",
-            json!({"kind": "target", "target_id": "battle_field_colour"}),
+            json!({"kind": "rect", "x": 4, "y": 0, "width": 4, "height": 4}),
             json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
         ),
     )])
@@ -372,10 +375,11 @@ fn realtime_s1_an_accepted_file_is_laid_and_listed_without_a_warning() {
 }
 
 // A file whose first entry names a page, a target and a box its package does not have, whose
-// second names a package of another server that is not `recognize_only` and lacks a page, and
-// whose third names a package no `bundle.json` lists: `package bundle` refuses the bundle with the
-// first problem, naming all seven, and writes no `--out`; `standard-pack check` warns of each, in
-// file order, and checks the root.
+// second names a package of another server that is not `recognize_only`, lacks a page and pauses
+// on a colour probe, which gives no box to press (Realtime S3 fix round 1), and whose third names
+// a package no `bundle.json` lists: `package bundle` refuses the bundle with the first problem,
+// naming all eight, and writes no `--out`; `standard-pack check` warns of each, in file order, and
+// checks the root.
 #[test]
 fn realtime_s1_each_problem_against_the_packages_is_refused_or_warned_of_at_its_pointer() {
     let packs = [realtime_pack(false), route_pack()];
@@ -421,6 +425,10 @@ fn realtime_s1_each_problem_against_the_packages_is_refused_or_warned_of_at_its_
         ("realtime_identity_mismatch", "/servers/1/package_id"),
         ("realtime_package_ineligible", "/servers/1/package_id"),
         ("realtime_page_unknown", "/servers/1/sets/0/paused_pages/0"),
+        (
+            "realtime_target_boxless",
+            "/servers/1/sets/0/pause/target_id",
+        ),
         ("package_not_listed", "/servers/2/package_id"),
     ];
 
@@ -431,7 +439,7 @@ fn realtime_s1_each_problem_against_the_packages_is_refused_or_warned_of_at_its_
     assert_eq!(values["standard_pack_problem"], expected[0].0, "{values}");
     assert_eq!(values["json_pointer"], expected[0].1, "{values}");
     assert!(
-        error.message.contains("7 problem(s) in all"),
+        error.message.contains("8 problem(s) in all"),
         "{}",
         error.message
     );

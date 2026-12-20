@@ -17,7 +17,8 @@ use actingcommand_contract::page_projection::{
 use actingcommand_contract::{
     CaptureInsets, DisplayMapKind, MAX_OBSERVATION_FRAMES, MAX_OBSERVATION_SERIES_FRAMES,
     ObservationFacts, ObservationFramePlan, ObservationSeriesPlan, PageObservationStatus,
-    PpocrDiagnostics, RuntimeContractResult, StandardPackDisplayLayout,
+    PpocrDiagnostics, RealtimeBox, RealtimeClick, RealtimeTargetBox, RuntimeContractResult,
+    StandardPackDisplayLayout,
 };
 use actingcommand_display_adapter::{
     DisplayCode, DisplayMap, DisplayMapUnresolved, Rect as DisplayRect, RegionClass,
@@ -302,6 +303,14 @@ pub struct EvaluatedPageObservation {
     pub facts: ObservationFacts,
     pub private_facts: ObservationFacts,
     pub ppocr_diagnostics: PpocrDiagnostics,
+    /// Realtime S3: the ids of the package's pages that matched the observation's frame, as the
+    /// detector names them, in its order; read beside `status` (a partial evaluation names only the
+    /// pages it could judge).
+    pub matched_pages: Vec<String>,
+    /// Realtime S3: what each click [`PreparedPageObservation::evaluate_frames_with_clicks`] was
+    /// given resolves to on the frame, in its order (`None` where it does not resolve there);
+    /// empty for every other evaluation.
+    pub clicks: Vec<Option<Geometry>>,
 }
 
 impl PreparedPageObservation {
@@ -730,7 +739,26 @@ impl PreparedPageObservation {
         frame: FrameIdentity,
         mode: ObservationMode,
     ) -> Result<EvaluatedPageObservation, OnlineObservationError> {
-        self.evaluate_observation(frames, frame, mode, None::<&mut NoFrameSource>)
+        self.evaluate_frames_with_clicks(frames, frame, mode, &[])
+    }
+
+    /// Realtime S3 (`contracts/runtime-interface.md`, `RealtimeControl`): [`Self::evaluate_frames`]
+    /// that also resolves `clicks`, a realtime declaration's pause and resume clicks, on the
+    /// observation's frame, each as the projection resolves an element of the same click: a
+    /// `target` click the box its target's evaluation gives, an `offset` click the box at the
+    /// corner of the box its template matched, a `rect` click its declared box (placed on a
+    /// translation's scale frame); `None` where the target did not pass, gives no box or was not
+    /// read, or its evaluations disagree. The observation is otherwise the same, row for row. A
+    /// click that follows a target the package's pages do not read is read only if the
+    /// observation was loaded with that target among its explicit targets.
+    pub fn evaluate_frames_with_clicks(
+        &self,
+        frames: &[&[u8]],
+        frame: FrameIdentity,
+        mode: ObservationMode,
+        clicks: &[RealtimeClick],
+    ) -> Result<EvaluatedPageObservation, OnlineObservationError> {
+        self.evaluate_observation(frames, frame, mode, None::<&mut NoFrameSource>, clicks)
             .map_err(|error| match error {
                 ObservationSeriesError::Observation(error) => error,
                 ObservationSeriesError::Source { error, .. } => match error {},
@@ -755,7 +783,7 @@ impl PreparedPageObservation {
         frame: FrameIdentity,
         source: &mut S,
     ) -> Result<EvaluatedPageObservation, ObservationSeriesError<S::Error>> {
-        self.evaluate_observation(frames, frame, ObservationMode::Inspect, Some(source))
+        self.evaluate_observation(frames, frame, ObservationMode::Inspect, Some(source), &[])
     }
 
     /// #411 Lab L5b: whether a further transaction of a layout's series shows the observation's
@@ -805,13 +833,15 @@ impl PreparedPageObservation {
     }
 
     /// The observation of [`Self::evaluate_frames`] and [`Self::evaluate_with_series`]: with a
-    /// `source`, inspect mode takes the candidate layout series.
+    /// `source`, inspect mode takes the candidate layout series. Realtime S3: `clicks` resolved on
+    /// its frame ([`Self::evaluate_frames_with_clicks`]).
     fn evaluate_observation<S: ObservationFrameSource>(
         &self,
         frames: &[&[u8]],
         frame: FrameIdentity,
         mode: ObservationMode,
         mut source: Option<&mut S>,
+        clicks: &[RealtimeClick],
     ) -> Result<EvaluatedPageObservation, ObservationSeriesError<S::Error>> {
         let loaded = self.bundle.loaded_bundle();
         let metadata = loaded.projection_metadata().expect("admitted metadata");
@@ -1415,6 +1445,15 @@ impl PreparedPageObservation {
                 });
             }
         }
+        // Realtime S3: each click asked, on this frame, as an element of the same click resolves.
+        let mut resolved_clicks = Vec::with_capacity(clicks.len());
+        for click in clicks {
+            resolved_clicks.push(
+                realtime_click_geometry(click, &actual, evaluator, translation.as_ref())
+                    .map_err(|error| error.with_ppocr_diagnostics(ppocr_diagnostics.clone()))?,
+            );
+        }
+        let matched = matched_pages.clone();
         let fields = observation_fields(metadata, &actual, |_| true);
         let input = ProjectionInput {
             frame,
@@ -1452,6 +1491,8 @@ impl PreparedPageObservation {
             facts,
             private_facts,
             ppocr_diagnostics,
+            matched_pages: matched,
+            clicks: resolved_clicks,
         })
     }
 }
@@ -2016,6 +2057,74 @@ fn target_geometry(
         return Ok(TargetGeometry::OutsideFrame);
     }
     placed_geometry(tap, translation, anchor).map(|placed| TargetGeometry::Resolved(Some(placed)))
+}
+
+/// Realtime S3 (`contracts/runtime-interface.md`, `RealtimeControl`): a pause or resume click of a
+/// realtime declaration on an observation's frame, as the projection resolves an element of the
+/// same click. A `target` click is the box the target's evaluation gives ([`target_geometry`]), an
+/// `offset` click the box at the corner of the box its template matched
+/// ([`offset_target_geometry`]), each from the target's evaluations on the frame (`actual`); a
+/// `rect` click is its declared box, placed on a translation's scale frame as a declared box is
+/// ([`placed_geometry`]). `None` where the target did not pass, gives no box, does not lie inside
+/// the scale frame, was not evaluated, or its evaluations disagree, and for a box beyond an `i32`:
+/// such a click is not pressed on this frame. Realtime S3 fix round 1 (the coordinator's rulings of
+/// 12-20 on S3, item 7): a click that follows a target resolves only where the one judgement of a
+/// click's box, [`RealtimeClick::presses_on`] over [`crate::realtime_target_box`], gives it one,
+/// the judgement the tools' check of the declaration reads too.
+fn realtime_click_geometry(
+    click: &RealtimeClick,
+    actual: &[(Option<String>, PageTargetEvaluation)],
+    evaluator: &RecognitionEvaluator,
+    translation: Option<&DisplayMap>,
+) -> Result<Option<Geometry>, OnlineObservationError> {
+    if let Some(target_id) = click.target_id() {
+        let boxed = crate::contained_task::realtime_target_box_of(evaluator, target_id);
+        if !boxed.is_some_and(|boxed: RealtimeTargetBox| click.presses_on(boxed)) {
+            return Ok(None);
+        }
+    }
+    let pack = |value: &RealtimeBox| -> Option<PackRect> {
+        Some(PackRect {
+            x: i32::try_from(value.x).ok()?,
+            y: i32::try_from(value.y).ok()?,
+            width: i32::try_from(value.width).ok()?,
+            height: i32::try_from(value.height).ok()?,
+        })
+    };
+    let (target_id, offset) = match click {
+        RealtimeClick::Rect(declared) => {
+            let Some(rect) = pack(declared) else {
+                return Ok(None);
+            };
+            let tap = geometry(&DriveSemanticInput::Tap {
+                rect,
+                point: drive_rect_center(rect).map_err(fact_error)?,
+            })?;
+            return placed_geometry(tap, translation, None).map(Some);
+        }
+        RealtimeClick::Target { target_id } => (target_id, None),
+        RealtimeClick::Offset { target_id, offset } => match pack(offset) {
+            Some(offset) => (target_id, Some(offset)),
+            None => return Ok(None),
+        },
+    };
+    let mut resolved = Vec::new();
+    for (_, value) in actual
+        .iter()
+        .filter(|(_, value)| value.target_id == *target_id)
+    {
+        resolved.push(match offset {
+            Some(offset) => offset_target_geometry(&value.evaluation, offset)?,
+            None => match target_geometry(&value.evaluation, evaluator, translation)? {
+                TargetGeometry::Resolved(geometry) => geometry,
+                TargetGeometry::OutsideFrame => None,
+            },
+        });
+    }
+    Ok(match resolved.split_first() {
+        Some((first, rest)) if rest.iter().all(|other| other == first) => first.clone(),
+        _ => None,
+    })
 }
 
 fn redact_row(mut value: Value, metadata: &projection::VerifiedProjectionMetadata) -> Value {
