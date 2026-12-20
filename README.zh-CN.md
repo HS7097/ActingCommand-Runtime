@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
-  <img src="https://img.shields.io/badge/release-v0.12.178%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.178 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.179%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.179 pre-release">
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -48,7 +48,7 @@
 ## 制品与接口兼容
 
 <details>
-<summary><strong>v0.12.178（预发布 · 2026-12-19）制品清单与接口修订矩阵</strong></summary>
+<summary><strong>v0.12.179（预发布 · 2026-12-20）制品清单与接口修订矩阵</strong></summary>
 
 <br/>
 
@@ -57,18 +57,18 @@
 
 各组件独立发版，兼容性由声明的接口修订范围决定，不要求版本号一致（最新 UI `v0.12.84` 声明 `ledger [3, 18]`、`runtime-client [12, 31]`，与本版兼容）：
 
-| 接口 | Runtime `v0.12.178` 修订范围 | 说明 |
+| 接口 | Runtime `v0.12.179` 修订范围 | 说明 |
 |---|---|---|
-| `actingd-config` | `[5, 58]` | 主配置契约 |
+| `actingd-config` | `[5, 60]` | 主配置契约 |
 | `install-selection` | `[1, 1]` | 安装根版本选择 |
 | `install-control` | `[0, 0]` | 安装控制面 |
 | `ledger` | `[3, 18]` | SQLite 事件账本（与 UI `v0.12.84` `[3, 18]` 匹配） |
-| `runtime-client` | `[18, 31]` | 本地 IPC 客户端协议（与 UI `v0.12.84` `[12, 31]` 匹配） |
+| `runtime-client` | `[18, 32]` | 本地 IPC 客户端协议（与 UI `v0.12.84` `[12, 31]` 匹配） |
 | `package` | `[3, 51]` | 标准包与任务包格式 |
 | `runtime-outcomes` | `[1, 1]` | 标准结果码集 |
 | `external-proxy` | `[1, 1]` | 外部后端代理契约 |
 
-> `main` 上领先于 `v0.12.178` 的未发布接口修订，请以 [component-interfaces.json](distribution/windows/component-interfaces.json) 为准。
+> `main` 上领先于 `v0.12.179` 的未发布接口修订，请以 [component-interfaces.json](distribution/windows/component-interfaces.json) 为准。
 
 </details>
 
