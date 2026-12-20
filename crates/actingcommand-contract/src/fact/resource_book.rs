@@ -145,7 +145,9 @@ impl ResourceBookState {
 pub enum ResourceBookEndReason {
     /// A run that may have changed the key booked nothing on it.
     RunUnbooked,
-    /// Booking a run would have taken the booked value below zero at one of its steps.
+    /// Booking a run would have taken the booked value out of range at one of its steps: below
+    /// zero, or past the largest integer (Workflow #522 BOOK-B2, the coordinator's rulings of 12-20,
+    /// ruling 4: one word for either side).
     Underflow,
     /// A run would have booked past the declared number of runs on one base.
     MaxRuns,
@@ -202,7 +204,9 @@ pub struct ResourceBookRowEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceBookRow {
     pub state: ResourceBookState,
-    /// The `fact.published` event of the real reading the row rests on, its identifier's text.
+    /// The `fact.published` event of the record the row rests on, its identifier's text: the real
+    /// reading it opened on, or (Workflow #522 BOOK-B2) the latest adjustment write of the key whose
+    /// change the row booked; `base_value` and `base_observed_at_unix_ms` stay the reading's.
     pub base_event: String,
     /// What that reading read, 0 or more.
     pub base_value: i64,

@@ -94,7 +94,46 @@ enum ApplicationOf<'a> {
 }
 
 impl HostShared {
+    /// Every input of the host: a run's (its control in `context`), a client's `Input`, a Lab
+    /// operation's, a reset. Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 7):
+    /// an input no run sent that was not denied before its device moved the instance outside any
+    /// run: its resource book stops (`outside_input`, `HostShared::book_outside_input`), here where
+    /// every such input passes. Nothing of the book changes the input's answer.
     pub(super) fn input(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        action: &InputAction,
+        connection_id: ConnectionId,
+        execution_provenance: ExecutionBackendProvenance,
+        context: RuntimeInputContext,
+    ) -> Result<
+        (
+            OperationSuccess,
+            Option<actingcommand_device::InputSelectionContext>,
+        ),
+        RequestFailure,
+    > {
+        let outside_run = context.input_control.is_none();
+        let sent = self.send_input(
+            request,
+            token,
+            action,
+            connection_id,
+            execution_provenance,
+            context,
+        );
+        if outside_run
+            && !sent
+                .as_ref()
+                .is_err_and(|failure| failure.state == RuntimeReceiptState::Denied)
+        {
+            self.book_outside_input(token.instance_id(), request.request_id());
+        }
+        sent
+    }
+
+    fn send_input(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,

@@ -2001,6 +2001,36 @@ impl InstanceFactStore {
             .map(|stored| &stored.record)
     }
 
+    /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 6): whether the active
+    /// record under exactly this scope and key is a real reading: one the Runtime published from a
+    /// reading mark (`resource_reading:`), a package's or a recognition maintenance package's;
+    /// never an adjustment's write nor a client's publication.
+    pub(crate) fn active_is_reading(&self, scope: &FactScope, key: &str) -> bool {
+        self.active
+            .get(&(scope.clone(), key.to_owned()))
+            .is_some_and(|stored| {
+                stored.publisher == EventActor::Runtime
+                    && stored
+                        .record
+                        .source_detector
+                        .starts_with(actingcommand_contract::RESOURCE_READING_DETECTOR_PREFIX)
+            })
+    }
+
+    /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 7): every instance alias
+    /// whose own active record of `key` the store holds, whatever instance is registered.
+    pub(crate) fn instances_holding(&self, key: &str) -> BTreeSet<String> {
+        self.active
+            .values()
+            .map(|stored| &stored.record)
+            .filter(|record| record.key == key)
+            .filter_map(|record| match &record.scope {
+                FactScope::Instance { instance_id } => Some(instance_id.clone()),
+                FactScope::Server { .. } | FactScope::Game { .. } => None,
+            })
+            .collect()
+    }
+
     /// #503 ISO-A: the latest observation the store keeps for exactly this scope and key, its
     /// record active or not (an invalidated key keeps its invalidation's), which a new record of
     /// the key must be newer than while none is active (`preview_publish`); `None` for a key never

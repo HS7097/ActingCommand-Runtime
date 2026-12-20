@@ -4679,16 +4679,20 @@ impl PreparedContainedTask {
     /// `scheduling_outcome` is judged by, for a prerequisite or return-home layer (the configured
     /// return-home package too) and a request's own entry recovery package alike: the first
     /// declaration that admission accepts only together with a `scheduling_outcome` and that
-    /// keeps the package from running as a layer (resource readings and adjustments, a select
-    /// step with `on_empty`, Workflow #463 K2's ending pages of a `linear_steps` package, stage
-    /// `end_pages`, a keyed `on_max_runs` or `on_guard_refused`, a designated scheduling
-    /// operation), or `None`. A `scheduling_outcome` without any of them is
+    /// keeps the package from running as a layer (resource readings, adjustments and, Workflow
+    /// #522 BOOK-B2, bookings, a select step with `on_empty`, Workflow #463 K2's ending pages of a
+    /// `linear_steps` package, stage `end_pages`, a keyed `on_max_runs` or `on_guard_refused`, a
+    /// designated scheduling operation), or `None`. A `scheduling_outcome` without any of them is
     /// allowed there and ignored: the run's scheduling disposition maps its own package's only.
     fn scheduling_outcome_incompatibility(&self) -> Option<&'static str> {
         if self.program.resource_readings.is_some() {
             Some("resource_readings")
         } else if self.program.resource_adjustments.is_some() {
             Some("resource_adjustments")
+        } else if self.program.resource_bookings.is_some() {
+            // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 7): a layer that
+            // books is refused as readings are, never admitted with its bookings left unbooked.
+            Some("resource_bookings")
         } else if self.program.declares_list_readings() {
             // Workflow #428 S168-4: a list reading is refused as readings are.
             Some(list_reading::READ_LIST_MEMBER)

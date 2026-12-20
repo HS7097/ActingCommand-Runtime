@@ -232,7 +232,7 @@ fn book_b2_c1_each_rule_of_a_task_s_bookings_refuses_at_its_member() {
     ];
     for (value, member, detail) in cases {
         assert_eq!(
-            check(&[value.clone()], "0.9").map_err(refused),
+            check(std::slice::from_ref(&value), "0.9").map_err(refused),
             Err(entry(member, detail)),
             "{value}"
         );

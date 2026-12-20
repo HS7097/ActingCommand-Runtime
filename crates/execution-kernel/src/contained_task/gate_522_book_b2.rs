@@ -158,7 +158,8 @@ fn book_b2_k1_admission_refuses_what_the_gate_refuses() {
 // A run that confirms `buy` tells the host once, on the frame its step finished on, right after
 // its `StepFinished` and before `Finalizing`, without a reading or an adjustment of its own; a
 // booking of the run tells nothing during the run. A reading package that books is no reader
-// (`bookings`), and a host-scheduled run takes no package that books.
+// (`bookings`), a host-scheduled run takes no package that books, and neither does a layer (a
+// prerequisite, a return-home or an entry recovery package; ruling 7).
 #[test]
 fn book_b2_k2_a_run_tells_each_confirmation_of_a_counted_operation() {
     let task = prepared(
@@ -224,7 +225,8 @@ fn book_b2_k2_a_run_tells_each_confirmation_of_a_counted_operation() {
             .all(|trace| !matches!(trace, ContainedTaskTrace::ResourceBookingConfirmed { .. }))
     );
 
-    // A package that books is no reader and no host-scheduled run.
+    // A package that books is no reader, no host-scheduled run and (the coordinator's rulings of
+    // 12-20, ruling 7) no layer: no prerequisite, return-home or entry recovery package.
     let reader = prepared(
         control("navigable_route", None),
         booking_task(
@@ -240,4 +242,9 @@ fn book_b2_k2_a_run_tells_each_confirmation_of_a_counted_operation() {
         run_only.startup_incompatibility(),
         Some("resource_bookings")
     );
+    assert_eq!(
+        run_only.prerequisite_incompatibility(),
+        Some("resource_bookings")
+    );
+    assert!(!run_only.is_prerequisite_compatible());
 }

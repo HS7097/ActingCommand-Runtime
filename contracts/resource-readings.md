@@ -718,29 +718,56 @@ reads the book.
   (`resource_declaration_invalid`), admission with `contained_task_resource_reading_invalid` and
   `<id>:<member>` or `<id>:<rule>`, by one rule (`validate_resource_bookings`). A recognition
   maintenance package that books is no reader (`reader_problem` `bookings`); a startup package or
-  a ladder rung that books is refused (`contained_task_resource_reading_run_kind_unsupported`).
+  a ladder rung that books is refused (`contained_task_resource_reading_run_kind_unsupported`), and
+  so is a layer that books (a prerequisite or return-home package, a request's entry recovery
+  package: the layer's own refusal, the word `resource_bookings`), never admitted with its bookings
+  left unbooked.
 - **Counting.** A confirmation is an adjustment's: the operation's step finished on its arrival
   (`ResourceBookingConfirmed`, in memory only, on the frame it finished on); a linear step that
-  arrives on an ending page confirms nothing.
+  arrives on an ending page confirms nothing. A confirmation that does not match its frame is the
+  book's alone: the run goes on, its own bookings book nothing and their rows stop.
 - **Booking.** A run whose terminal is a success on an outcome every booking of the key lists books
   its changes in the order they were confirmed (a booking of the run at the run's end) on the row
-  in force whose base is the key's active record, else on a new row on that record when it was
-  observed since this start and no row of the key rests on it; a reading of the key the run took
-  itself is the base, and only the changes confirmed after it are booked. A run counts once even
-  with no change. Past the fewest `max_runs` of the key's bookings the row ends (`max_runs`); a step
-  below 0 ends it (`underflow`, Warning `resource_book_underflow`). An adjustment of a key whose
-  row is in force goes into the book and writes nothing to the key (ruling 10).
+  in force that rests on the record the key held before the run. A run counts once even with no
+  change. Past the fewest `max_runs` of the key's bookings the row ends (`max_runs`); a step out of
+  range, below 0 or past the largest integer, ends it (`underflow`, Warning
+  `resource_book_underflow`).
+- **Adjustments** (the coordinator's rulings of 12-20, rulings 1 and 5). An adjustment writes its
+  key exactly as without a book. When the key's row in force rests on the record it adjusted, its
+  change (the amount the screen showed) is booked on the row too, whichever package adjusts and
+  whether it books or not, and the row then rests on the write; its base stays the reading it
+  opened on. A write is never a reading: no row opens on it and no reading is compared with it. A
+  key its run's catalog task changes, or a run of no catalog task, stops the row instead.
+- **Opening a row** (rulings 2 and 6). With no such row, a run that books the key opens one only on
+  a real reading (a reading mark's record the Runtime published, never an adjustment's write or a
+  client's publication) that has not expired: the run's own reading of the key (only the changes
+  confirmed after it are booked), or a reading observed after everything else that moved on the
+  instance (this start, the begin of every other run and activity on it, the last input no run
+  sent and the last takeover, until its deadline or its resume) while no takeover holds it, and
+  after books came into use on this host. Otherwise the run books nothing and runs as without a
+  book.
 - **Stopping.** Every other end (a failure, a cancellation, an end by a condition, a reading the
-  store refused, an outcome a booking does not list), and a run of a scheduled task whose catalog
-  task consumes or produces the key's pool with no booking of it (ruling 12), ends the key's row
-  in force (`run_unbooked`) or holds its active record; a run that executed no step changes
-  nothing. The start ends every row in force (`restart`, ruling 11); a client's pause of the
-  instance (`takeover`) and its own input on it (`outside_input`) end them too and hold the others
-  on their keys' changed records.
+  store refused, an outcome a booking does not list), a run of a scheduled task whose catalog task
+  consumes or produces the key's pool with no booking of it (ruling 12) and an adjustment of a key
+  with no booking whose run cannot book it ends the row in force that rests on the record the key
+  held before the run (`run_unbooked`). A run of no catalog task (a client's, the Lab's, the
+  host's own) ends every row in force of a key its package does not book (ruling 3). A run that
+  failed at its entry (it checked its entry and its main package never started) changes nothing.
+  The start ends every row in force of every book the store holds, its instance's device attached
+  or not (`restart`, rulings 7 and 11); a client's pause of the instance (`takeover`) and every
+  input no run sent on it, a client's `Input` and a Lab operation's alike (`outside_input`), end
+  its rows in force.
 - **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
-  the book holds only what was booked, never an amount or a bound the package declared. A write the
-  store refuses short of fatal is a Warning `resource_book_unwritten`: the run's terminal never
-  changes. No record or log line names an amount.
+  the book holds only what was booked, never an amount or a bound the package declared. Nothing of
+  the book's path changes a run's terminal, its records or its readings: a write it cannot make
+  (the store's refusal, a lock, the clock, a confirmation that could not be counted, a row past
+  the format's bound) is a Warning `resource_book_unwritten` naming its cause, and only a fatal
+  failure that every other path meets too (a broken store, ledger or lock) latches the Runtime,
+  as every fact publication's does, once the run's terminal is committed. No record or log line
+  names an amount.
+- **Cost.** Until a book is in the store or a package that books is prepared, nothing of a book is
+  noted, read or written. A run of a package that books nothing on an instance that holds no book
+  reads that it holds none and nothing more.
 
 ## Scheduling connection
 ## Scheduling connection

@@ -74,6 +74,11 @@ pub(crate) struct PlannedAdjustment {
     pub(crate) fact_key: String,
     /// `None` when the adjusted value does not fit an instance fact's integer.
     pub(crate) value: Option<i64>,
+    /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 1 and 5): the change the
+    /// screen showed, its direction and the amount read, which the key's row in force books
+    /// beside the write.
+    pub(crate) direction: ResourceAdjustmentDirection,
+    pub(crate) amount: u64,
     pub(crate) confidence_milli: u16,
     pub(crate) observed_at_unix_ms: u64,
     pub(crate) expires_at_unix_ms: Option<u64>,
@@ -259,6 +264,8 @@ pub(crate) fn plan_resource_adjustments(
                                         adjustment_id: declaration.id.clone(),
                                         fact_key: key.to_owned(),
                                         value,
+                                        direction: declared.direction,
+                                        amount: amount.value,
                                         confidence_milli: confidence_milli
                                             .min(amount.confidence_milli),
                                         observed_at_unix_ms: confirmation.observed_at_unix_ms,

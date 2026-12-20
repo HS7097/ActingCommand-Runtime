@@ -8876,7 +8876,8 @@ mod tests {
     /// test `book_b2_k1_admission_refuses_what_the_gate_refuses`; `contracts/resource-readings.md`,
     /// "Bookings", "Declaration"): the task declares its booking and a task without the member
     /// passes as before. Each row of the declaration table is refused at its pointer with its
-    /// reason: the member before task schema `0.9` (`UnconsumedField`), its structure (an unknown,
+    /// reason: the member in a task of schema `0.8` the gate otherwise takes whole
+    /// (`UnconsumedField`), its structure (an unknown,
     /// missing or mistyped member, an amount of another form, a `per` of another form), the rules
     /// of the task (the count, no outcome) and each entry's rule (`InvalidValue` at the member),
     /// and the bookings together (a key counted twice alike, a booking on an adjusting operation).
@@ -8900,12 +8901,17 @@ mod tests {
             patch(&mut task["resource_bookings"][0]);
             task
         };
+        // A task of schema 0.8 that the gate takes whole (the field list's, with its required
+        // `post_admission_ocr`) is refused for its bookings alone, at the member.
+        let mut older = field_list_task();
+        field_list_gate(&older).expect("a task of schema 0.8 the gate takes");
+        older["resource_bookings"] = serde_json::json!([{
+            "id": "spent", "fact_key": "resource.neutral_a", "direction": "consume",
+            "amount": 30, "per": {"operation_id": "next"}, "on_outcomes": ["fields_recorded"],
+            "max_runs": 8
+        }]);
         let cases = [
-            (
-                task(&|task| task["schema_version"] = serde_json::json!("0.8")),
-                "/resource_bookings",
-                "unconsumed_field",
-            ),
+            (older, "/resource_bookings", "unconsumed_field"),
             (
                 task(&|task| task["resource_bookings"] = serde_json::json!({})),
                 "/resource_bookings",

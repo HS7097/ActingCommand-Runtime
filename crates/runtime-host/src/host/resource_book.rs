@@ -6,7 +6,7 @@
 //! (`actingcommand_contract::ResourceBook`).
 //!
 //! - **Write.** [`HostShared::edit_resource_book_under_gate`] reads the instance's record and the
-//!   active real record of each key it is given or the book holds, lets its caller change rows and
+//!   active record of each key it is given or the book holds, lets its caller change rows and
 //!   publishes the whole book in one `fact.published` (purpose `ResourceBook`, origin and actor
 //!   `runtime`), all in one hold of the fact write gate. Its observation is max(the Runtime clock,
 //!   the previous record's observation + 1), and the publication is judged at it, so a write is
@@ -24,69 +24,214 @@
 //!
 //! - **A run's end** ([`HostShared::book_run_under_gate`]): in the hold of the gate its terminal is
 //!   committed in, before the terminal, by what the run's control noted as it went (its package's
-//!   bookings, the confirmations they count, the adjustments that went into the book, the other
-//!   keys it may change, whether it executed a step) and the outcome its terminal selects.
-//! - **Outside a run** ([`HostShared::stop_resource_book`]): the start ends every row in force
-//!   (`restart`); a client's pause of the instance (a takeover) and its own input on it end the
-//!   rows in force and hold the others on their keys' changed records (`takeover`,
-//!   `outside_input`).
+//!   bookings and adjustments, the confirmations its bookings count, whether it is a dispatch of a
+//!   catalog task, whether it failed at its entry), the records its end published, and the outcome
+//!   its terminal selects.
+//! - **Outside a run** ([`HostShared::stop_resource_book`]): the start ends every row in force of
+//!   every instance whose book the store holds (`restart`, ruling 7); a client's pause of the
+//!   instance (a takeover, `takeover`) and every input no run sent on it (a client's `Input`, a
+//!   Lab operation's, ruling 7) end its rows in force (`outside_input`).
 //!
-//! Nothing that goes wrong in a book's write changes a run's terminal or stops the host: a store's
-//! refusal short of fatal is one Warning `resource_book_unwritten`, an underflow one Warning
-//! `resource_book_underflow`; a fatal refusal latches the Runtime as every fact publication's does.
-//! Only booked, never used: no reader of an evaluation reads the book in this slice. No record or
-//! log line names an amount.
+//! What costs nothing where no book is used: until the store holds a book or a package that books
+//! is prepared on this host ([`BookUse`]), no run notes anything for a book, no run's end, input or
+//! pause reads or takes anything for one, and no record of a run differs. Once books are in use, a
+//! run of a package that books nothing on an instance that holds no book reads whether it holds one
+//! and nothing more.
+//!
+//! Nothing that goes wrong in a book's write changes a run's terminal or stops the host (rulings 5
+//! and 8): every failure of the book's own path (a refusal of the store, a lock, the clock, a row
+//! the format cannot take, a confirmation that could not be counted) is one Warning
+//! `resource_book_unwritten` naming its cause and, where it could write, the key's row stopped;
+//! an underflow is one Warning `resource_book_underflow`. A fatal failure (a broken store, ledger
+//! or lock, which every other path meets too) latches the Runtime as every fact publication's does,
+//! after the run's terminal is committed. No record or log line names an amount.
 
 use super::facts::FactPublicationPurpose;
 use super::*;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
-use crate::resource_booking::{BookBase, RunBooking, book_run, stop_book};
+use crate::resource_booking::{
+    BookBase, KeyTrail, RunBooking, book_run, catalog_book_keys, stop_book,
+};
 use actingcommand_contract::{
     RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY, ResourceBook, ResourceBookDefect,
-    ResourceBookEndReason, ResourceBookProblem, ResourceBookState, ResourceBookWrite,
+    ResourceBookEndReason, ResourceBookProblem, ResourceBookWrite, ResourceBookingDeclaration,
     resource_book_snapshot_id,
 };
 
 /// The record's `schema_version`; the book's own version is in its header row.
 const RESOURCE_BOOK_RECORD_SCHEMA: &str = "fact.v1";
 
-/// What one edit of a book reads beside the book: each key's active real record, and whether the
+/// Workflow #522 BOOK-B2: since when books are in use on this host: the instant the start found a
+/// book in the store, a package that books was first prepared, or a book was first written; never
+/// before. Until then nothing of a book is noted, read or written, and nothing that moves an
+/// instance is noted for one; a row then opens only on a reading observed after that instant
+/// (ruling 2: what moved before it was not noted).
+#[derive(Debug, Default)]
+pub(super) struct BookUse {
+    since_unix_ms: AtomicU64,
+}
+
+impl BookUse {
+    /// The instant books came into use; `None` while they are not.
+    pub(super) fn since(&self) -> Option<u64> {
+        match self.since_unix_ms.load(Ordering::Acquire) {
+            0 => None,
+            at_unix_ms => Some(at_unix_ms),
+        }
+    }
+
+    /// Books are in use from `at_unix_ms` on, unless they already are.
+    fn begin(&self, at_unix_ms: u64) {
+        let _ = self.since_unix_ms.compare_exchange(
+            0,
+            at_unix_ms.max(1),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+}
+
+/// What a run's package says of its book, noted once before it executes.
+#[derive(Debug, Clone)]
+struct BookPackage {
+    /// The run's registered instance alias, the book's scope.
+    alias: String,
+    bookings: Vec<ResourceBookingDeclaration>,
+    /// The keys its adjustments change.
+    adjusts: BTreeSet<String>,
+}
+
+/// Workflow #522 BOOK-B2: what a run's control notes for its end's book as the run goes
+/// (`ContainedRunControl`), in memory only. Set once each but the confirmations, which only a
+/// package that books counts; nothing fails to be noted.
+#[derive(Debug, Default)]
+pub(super) struct RunBookCell {
+    package: OnceLock<BookPackage>,
+    /// Ruling 12: the catalog task the run is a dispatch of, noted while books are in use.
+    catalog_task: OnceLock<String>,
+    confirmations: Mutex<Vec<(u64, String)>>,
+    /// The review's 4(c): why the first confirmation that could not be counted was not.
+    uncounted: OnceLock<Outcome>,
+}
+
+impl RunBookCell {
+    /// Ruling 12: notes the catalog task the run is a dispatch of.
+    pub(super) fn note_catalog_task(&self, task_id: &str) {
+        let _ = self.catalog_task.set(task_id.to_owned());
+    }
+
+    /// Notes one confirmation of the operation `operation_id`, which a booking counts, at its
+    /// frame's capture instant in Unix ms.
+    pub(super) fn note_confirmation(&self, at_unix_ms: u64, operation_id: &str) {
+        self.confirmations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((at_unix_ms, operation_id.to_owned()));
+    }
+
+    /// Notes that a confirmation could not be counted (`why`): the run's own bookings book
+    /// nothing and their rows stop.
+    pub(super) fn note_uncounted(&self, why: Outcome) {
+        let _ = self.uncounted.set(why);
+    }
+
+    /// Workflow #522 BOOK-B2, test only: notes a package of the instance `alias` that books and
+    /// adjusts nothing, as its preparation notes one while books are in use.
+    #[cfg(test)]
+    pub(super) fn note_unbooked_package_for_test(&self, alias: &str) {
+        let _ = self.package.set(BookPackage {
+            alias: alias.to_owned(),
+            bookings: Vec::new(),
+            adjusts: BTreeSet::new(),
+        });
+    }
+
+    /// What the run noted, taken once by its terminal; `None` when it noted no package. `at_entry`
+    /// says the run failed at its entry, `any_key` that it is no dispatch of a catalog task.
+    pub(super) fn take(&self, at_entry: bool, any_key: bool) -> Option<RunBookNotes> {
+        let package = self.package.get()?.clone();
+        let confirmations = std::mem::take(
+            &mut *self
+                .confirmations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        Some(RunBookNotes {
+            alias: package.alias,
+            catalog_task: self.catalog_task.get().cloned(),
+            uncounted: self.uncounted.get().cloned(),
+            booking: RunBooking {
+                at_entry,
+                bookings: package.bookings,
+                confirmations,
+                uncounted: self.uncounted.get().is_some(),
+                adjusts: package.adjusts,
+                any_key,
+                ..RunBooking::default()
+            },
+        })
+    }
+}
+
+/// What a run noted for its end's book, as its terminal takes it.
+#[derive(Debug, Clone)]
+pub(super) struct RunBookNotes {
+    alias: String,
+    catalog_task: Option<String>,
+    uncounted: Option<Outcome>,
+    booking: RunBooking,
+}
+
+/// What one edit of a book reads beside the book: each key's active record, and whether the
 /// stored record could not be read (no row opens then).
 pub(super) struct BookRead {
     pub(super) bases: BTreeMap<String, BookBase>,
     pub(super) unreadable: bool,
 }
 
-/// What one edit wrote: its write's word and subject (`resource_book:<write>:<subject>`), and the
-/// keys the host warns of beside it.
+/// What one edit wrote: its write's word and subject (`resource_book:<write>:<subject>`; no word,
+/// no publication), and the keys the host warns of beside it.
 pub(super) struct BookEdit {
-    pub(super) write: ResourceBookWrite,
+    pub(super) write: Option<ResourceBookWrite>,
     pub(super) subject: String,
     pub(super) underflows: Vec<(String, u32)>,
     pub(super) unwritten: Vec<String>,
 }
 
-/// What one edit met, recorded once the gate is released ([`HostShared::record_book_notes`]).
-#[derive(Default)]
+/// What one write of a book met, recorded once the gate is released
+/// ([`HostShared::record_book_notes`]).
 pub(super) struct BookNotes {
     alias: String,
+    /// Where: a run's end, a stop outside a run, the Runtime's write itself.
+    operation: ResourceBookLocation,
     unreadable: Option<ResourceBookDefect>,
-    /// The store's refusal of the write, short of fatal.
+    /// A failure of the write short of the store's own fatal latch: a refusal, a lock, the clock.
     refused: Option<RuntimeHostError>,
     underflows: Vec<(String, u32)>,
     unwritten: Vec<String>,
+    /// Why a confirmation of the run could not be counted.
+    uncounted: Option<Outcome>,
 }
 
-/// What a run's control notes for its end's book as the run goes (`ContainedRunControl`).
-#[derive(Debug, Clone, Default)]
-pub(super) struct RunBookNotes {
-    /// The run's registered instance alias, the book's scope; empty until its package is noted.
-    pub(super) alias: String,
-    /// Its package's bookings, the confirmations they count, the adjustments that went into the
-    /// book and the other keys it may change; the run's identity and outcome are the terminal's.
-    pub(super) booking: RunBooking,
-    /// The run recorded a step: it did not fail at its entry.
-    pub(super) steps_began: bool,
+impl BookNotes {
+    fn new(alias: &str, operation: ResourceBookLocation) -> Self {
+        Self {
+            alias: alias.to_owned(),
+            operation,
+            unreadable: None,
+            refused: None,
+            underflows: Vec::new(),
+            unwritten: Vec::new(),
+            uncounted: None,
+        }
+    }
+
+    fn failed(alias: &str, operation: ResourceBookLocation, error: RuntimeHostError) -> Self {
+        Self {
+            refused: Some(error),
+            ..Self::new(alias, operation)
+        }
+    }
 }
 
 /// The canonical text of a typed identifier (`evt_<hex>`, `run_<hex>`, `req_<hex>`).
@@ -94,6 +239,15 @@ pub(super) fn book_identifier_text(identifier: &impl serde::Serialize) -> Option
     serde_json::to_value(identifier)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
+}
+
+/// The failure of an identifier with no text where a book's write needs it.
+fn identifier_untold(operation: ResourceBookLocation) -> RuntimeHostError {
+    RuntimeHostError::request(
+        SharedCode::RuntimeIdentifierIssueFailed,
+        operation,
+        RuntimeErrorCode::InvalidRequest,
+    )
 }
 
 impl HostShared {
@@ -117,13 +271,13 @@ impl HostShared {
             let _gate = lock(&self.fact_write_gate, ResourceBookLocation::Write)?;
             self.edit_resource_book_under_gate(
                 alias,
+                ResourceBookLocation::Write,
                 &BTreeSet::new(),
-                None,
                 |_| true,
                 |book, _, _| {
                     edit(book);
                     Some(BookEdit {
-                        write,
+                        write: Some(write),
                         subject: subject.to_owned(),
                         underflows: Vec::new(),
                         unwritten: Vec::new(),
@@ -140,7 +294,7 @@ impl HostShared {
             }
             Ok(notes) => {
                 if let Some(defect) = &notes.unreadable {
-                    self.record_resource_book_unreadable(alias, defect)?;
+                    self.record_resource_book_unreadable(alias, defect);
                 }
                 match notes.refused {
                     Some(error) => Err(error),
@@ -151,20 +305,19 @@ impl HostShared {
     }
 
     /// Workflow #522 BOOK-B2: the edit of the instance `alias`'s book under the fact write gate the
-    /// caller holds: the store synchronized; the book's record read (an unreadable one is no
-    /// book, noted); the active real record of each of `keys` and of each key the book holds
-    /// read ([`BookBase`], `own` when its snapshot names the run `own_run`); when `may_change`
-    /// answers that the edit can change the book read, the Runtime clock sampled once and `edit`
-    /// applied at it; and, when it answers a write, the whole book published from its snapshot,
-    /// observed at max(that instant, the previous record's observation + 1). An edit that cannot
-    /// change anything samples no clock and writes nothing. What it met is answered for
-    /// [`Self::record_book_notes`]: a refusal of the store short of fatal is noted, a fatal one
-    /// returned (the caller latches it).
+    /// caller holds: the store synchronized and the book's record read (an unreadable one is no
+    /// book, noted); when `may_change` answers that the edit can change the book read, the active
+    /// record of each of `keys` and of each key the book holds read ([`BookBase`]), the Runtime
+    /// clock sampled once and `edit` applied at it; and, when the edit names a write, the whole
+    /// book published from its snapshot, observed at max(that instant, the previous record's
+    /// observation + 1). An edit that cannot change anything reads no key, samples no clock and
+    /// writes nothing. What it met is answered for [`Self::record_book_notes`]: a refusal of the
+    /// store short of fatal is noted; any other failure is returned for the caller to note.
     pub(super) fn edit_resource_book_under_gate(
         &self,
         alias: &str,
+        operation: ResourceBookLocation,
         keys: &BTreeSet<String>,
-        own_run: Option<&str>,
         may_change: impl FnOnce(&ResourceBook) -> bool,
         edit: impl FnOnce(&mut ResourceBook, &BookRead, u64) -> Option<BookEdit>,
     ) -> RuntimeHostResult<BookNotes> {
@@ -172,11 +325,8 @@ impl HostShared {
             instance_id: alias.to_owned(),
         };
         self.synchronize_fact_store_under_gate()?;
-        let mut notes = BookNotes {
-            alias: alias.to_owned(),
-            ..BookNotes::default()
-        };
-        let (previous, mut book) = {
+        let mut notes = BookNotes::new(alias, operation);
+        let (previous, mut book, bases) = {
             let facts = lock(&self.facts, ResourceBookLocation::Write)?;
             let previous = facts
                 .active_revision(&scope, RESOURCE_BOOK_FACT_KEY)
@@ -190,11 +340,9 @@ impl HostShared {
                     })
                 }
             };
-            (previous, book)
-        };
-        let read = {
-            let facts = lock(&self.facts, ResourceBookLocation::Write)?;
-            let own_prefix = own_run.map(|run| format!("run:{run}/"));
+            if !may_change(&book) {
+                return Ok(notes);
+            }
             let bases = keys
                 .iter()
                 .cloned()
@@ -212,34 +360,34 @@ impl HostShared {
                             _ => None,
                         },
                         observed_at_unix_ms: record.observed_at_unix_ms,
-                        own: own_prefix
-                            .as_deref()
-                            .is_some_and(|prefix| record.source_snapshot_id.starts_with(prefix)),
+                        expires_at_unix_ms: record.expires_at_unix_ms,
+                        reading: facts.active_is_reading(&scope, &fact_key),
                     };
                     Some((fact_key, base))
                 })
-                .collect();
-            BookRead {
-                bases,
-                unreadable: notes.unreadable.is_some(),
-            }
+                .collect::<BTreeMap<_, _>>();
+            (previous, book, bases)
         };
-        if !may_change(&book) {
-            return Ok(notes);
-        }
+        let read = BookRead {
+            bases,
+            unreadable: notes.unreadable.is_some(),
+        };
         let now_unix_ms = self.clock.sample()?.unix_ms;
         let Some(edited) = edit(&mut book, &read, now_unix_ms) else {
             return Ok(notes);
         };
         notes.underflows = edited.underflows;
         notes.unwritten = edited.unwritten;
+        let Some(write) = edited.write else {
+            return Ok(notes);
+        };
         let observed_at_unix_ms = previous.map_or(now_unix_ms, |(_, observed_at_unix_ms)| {
             now_unix_ms.max(observed_at_unix_ms.saturating_add(1))
         });
         let record = resource_book_record(
             alias,
             book.value(alias),
-            resource_book_snapshot_id(edited.write, &edited.subject),
+            resource_book_snapshot_id(write, &edited.subject),
             observed_at_unix_ms,
         )?;
         match self.publish_facts_under_gate(
@@ -250,315 +398,468 @@ impl HostShared {
             FactPublicationPurpose::ResourceBook,
             (EventSource::Runtime, EventActor::Runtime),
         ) {
-            Ok(_) => {}
+            Ok(_) => self.book_use.begin(observed_at_unix_ms),
             Err(error) if error.is_fatal() => return Err(error),
             Err(error) => notes.refused = Some(error),
         }
         Ok(notes)
     }
 
-    /// Workflow #522 BOOK-B2: what the run of the request `request_id` noted for its end's book,
-    /// taken once from its control before its terminal takes the fact write gate; `None` for a
-    /// terminal appended for no active run.
-    pub(super) fn take_run_book_of(
+    /// Workflow #522 BOOK-B2: notes, before the run executes, what its package says of its book
+    /// (its instance alias, its bookings, the keys its adjustments change) on its control's
+    /// `cell`. A package that books brings books into use; a package that books nothing notes
+    /// nothing while they are not in use. Nothing fails here.
+    pub(super) fn note_book_package(
+        &self,
+        cell: &RunBookCell,
+        alias: &str,
+        prepared: &actingcommand_execution_kernel::PreparedContainedTask,
+    ) {
+        let bookings = prepared.resource_bookings();
+        if bookings.is_empty() && self.book_use.since().is_none() {
+            return;
+        }
+        if !bookings.is_empty() && self.book_use.since().is_none() {
+            // A clock that cannot be read brings books into use from the end of time: no reading
+            // opens a row until the next start.
+            let now_unix_ms = self
+                .clock
+                .sample()
+                .map_or(u64::MAX, |sample| sample.unix_ms);
+            self.book_use.begin(now_unix_ms);
+        }
+        let _ = cell.package.set(BookPackage {
+            alias: alias.to_owned(),
+            bookings: bookings.to_vec(),
+            adjusts: prepared.adjustment_keys().into_iter().collect(),
+        });
+    }
+
+    /// Workflow #522 BOOK-B2: what the run of the request `request_id` on the instance
+    /// `instance_id` books at its end, read before its terminal takes the fact write gate:
+    /// nothing while books are not in use or for a run that noted nothing; with `trails`, the
+    /// records its end published. A run whose package books nothing reads whether its instance
+    /// holds a book and stops there when it holds none. Ruling 12: a dispatch's catalog task's keys;
+    /// rulings 2 and 6: for a run that books, the instants after which a reading may open a row.
+    /// Nothing fails here: what could not be read is told once and books nothing.
+    pub(super) fn run_book_before_gate(
         &self,
         request_id: RequestId,
-    ) -> RuntimeHostResult<Option<RunBookNotes>> {
-        let control = lock(&self.contained_runs, ResourceBookLocation::BookRun)?
-            .get(&request_id)
-            .cloned();
-        Ok(control
-            .map(|control| control.take_run_book())
-            .transpose()?
-            .flatten())
+        instance_id: InstanceId,
+        trails: BTreeMap<String, KeyTrail>,
+    ) -> Option<RunBookNotes> {
+        let since_unix_ms = self.book_use.since()?;
+        let control = match lock(&self.contained_runs, ResourceBookLocation::BookRun) {
+            Ok(runs) => runs.get(&request_id).cloned()?,
+            Err(error) => {
+                // No alias to name: the instance's identifier stands for it.
+                let instance = book_identifier_text(&instance_id).unwrap_or_default();
+                self.record_book_notes(BookNotes::failed(
+                    &instance,
+                    ResourceBookLocation::BookRun,
+                    error,
+                ));
+                return None;
+            }
+        };
+        let mut notes = control.take_run_book()?;
+        let alias = notes.alias.clone();
+        let failed = |error: RuntimeHostError| {
+            self.record_book_notes(BookNotes::failed(
+                &alias,
+                ResourceBookLocation::BookRun,
+                error,
+            ));
+        };
+        if notes.booking.bookings.is_empty() {
+            let holds = lock(&self.facts, ResourceBookLocation::BookRun).map(|facts| {
+                facts
+                    .active_record(
+                        &FactScope::Instance {
+                            instance_id: alias.clone(),
+                        },
+                        RESOURCE_BOOK_FACT_KEY,
+                    )
+                    .is_some()
+            });
+            match holds {
+                Ok(true) => {}
+                Ok(false) => return None,
+                Err(error) => {
+                    failed(error);
+                    return None;
+                }
+            }
+        }
+        notes.booking.trails = trails;
+        if let Some(task_id) = &notes.catalog_task {
+            match self.policy().and_then(|policy| {
+                lock(policy, ResourceBookLocation::BookRun).map(|policy| {
+                    policy
+                        .active_loaded()
+                        .map(|catalog| catalog_book_keys(catalog.compiled(), task_id, &alias))
+                        .unwrap_or_default()
+                })
+            }) {
+                Ok(keys) => notes.booking.catalog = keys,
+                // The catalog's keys unread: the run stops every row of a key it does not book.
+                Err(error) => {
+                    notes.booking.any_key = true;
+                    failed(error);
+                }
+            }
+        }
+        if !notes.booking.bookings.is_empty() {
+            let start_unix_ms = self.instance_facts_loaded_at_unix_ms.max(since_unix_ms);
+            let quiet = self.instance_activities.quiet_of(instance_id, request_id);
+            let taken_over = lock(&self.scheduling_pause, ResourceBookLocation::BookRun)
+                .map(|table| table.holds_instance(&alias));
+            let (quiet_since_unix_ms, own_quiet_since_unix_ms) = match (quiet, taken_over) {
+                (Ok(Some(quiet)), Ok(taken_over)) => (
+                    if taken_over {
+                        u64::MAX
+                    } else {
+                        start_unix_ms
+                            .max(quiet.before_unix_ms)
+                            .max(quiet.during_unix_ms)
+                    },
+                    start_unix_ms.max(quiet.during_unix_ms),
+                ),
+                // The run's own begin is not on the table: no reading opens a row.
+                (Ok(None), Ok(_)) => (u64::MAX, u64::MAX),
+                (Err(error), _) | (_, Err(error)) => {
+                    failed(error);
+                    (u64::MAX, u64::MAX)
+                }
+            };
+            notes.booking.quiet_since_unix_ms = quiet_since_unix_ms;
+            notes.booking.own_quiet_since_unix_ms = own_quiet_since_unix_ms;
+        }
+        Some(notes)
     }
 
     /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the book of a run by
-    /// what its control noted (`notes`, [`Self::take_run_book_of`]), under the fact write gate the
+    /// what it noted (`notes`, [`Self::run_book_before_gate`]), under the fact write gate the
     /// caller holds, in the hold its terminal is committed in and before it. `run_id` is the run's,
-    /// `succeeded_on` the outcome key its terminal selects when it succeeded. A run with no notes,
-    /// or no key to book or stop, writes nothing. What the write met is answered for
-    /// [`Self::record_book_notes`].
+    /// `succeeded_on` the outcome key its terminal selects when it succeeded. A run that failed at
+    /// its entry, or that can change nothing of the book, writes nothing. What the write met is
+    /// answered for [`Self::record_book_notes`]; nothing of it changes the terminal.
     pub(super) fn book_run_under_gate(
         &self,
         notes: Option<RunBookNotes>,
         run_id: &impl serde::Serialize,
         succeeded_on: Option<&str>,
-    ) -> RuntimeHostResult<Option<BookNotes>> {
-        let Some(notes) = notes else {
-            return Ok(None);
-        };
-        let Some(run) = book_identifier_text(run_id) else {
-            return Ok(None);
-        };
+    ) -> Option<BookNotes> {
+        let notes = notes?;
         let mut booking = notes.booking;
+        if booking.at_entry {
+            return None;
+        }
+        let Some(run) = book_identifier_text(run_id) else {
+            return Some(BookNotes::failed(
+                &notes.alias,
+                ResourceBookLocation::BookRun,
+                identifier_untold(ResourceBookLocation::BookRun),
+            ));
+        };
         booking.run = run;
         booking.outcome_key = succeeded_on.map(str::to_owned);
-        booking.at_entry = !notes.steps_began;
-        let keys = booking.keys();
-        if notes.alias.is_empty() || keys.is_empty() {
-            return Ok(None);
-        }
-        let start_unix_ms = self.instance_facts_loaded_at_unix_ms;
-        // A run can change the book only when it books or diverts a key, or the book holds a row.
-        let books_anything = !booking.bookings.is_empty() || !booking.diverted.is_empty();
+        let books_anything = !booking.bookings.is_empty();
+        let keys = booking.read_keys();
         let edited = self.edit_resource_book_under_gate(
             &notes.alias,
+            ResourceBookLocation::BookRun,
             &keys,
-            Some(&booking.run),
             |book| books_anything || !book.is_empty(),
             |book, read, now_unix_ms| {
-                book_run(
-                    book,
-                    &booking,
-                    &read.bases,
-                    now_unix_ms,
-                    start_unix_ms,
-                    read.unreadable,
-                )
-                .map(|write| BookEdit {
-                    write: write.write,
-                    subject: booking.run.clone(),
-                    underflows: write.underflows,
-                    unwritten: write.unwritten,
+                book_run(book, &booking, &read.bases, now_unix_ms, read.unreadable).map(|write| {
+                    BookEdit {
+                        write: write.write,
+                        subject: booking.run.clone(),
+                        underflows: write.underflows,
+                        unwritten: write.unwritten,
+                    }
                 })
             },
         );
-        // A failure short of fatal is the book's alone: it is noted and the terminal goes on.
-        match edited {
-            Ok(edited) => Ok(Some(edited)),
-            Err(error) if error.is_fatal() => Err(error),
-            Err(error) => Ok(Some(BookNotes {
-                alias: notes.alias,
-                refused: Some(error),
-                ..BookNotes::default()
-            })),
-        }
+        let mut edited = edited.unwrap_or_else(|error| {
+            BookNotes::failed(&notes.alias, ResourceBookLocation::BookRun, error)
+        });
+        edited.uncounted = notes.uncounted;
+        Some(edited)
     }
 
-    /// Workflow #522 BOOK-B2 (ruling 10): the rows of the instance `alias`'s book in force, by key,
-    /// each with the event of the record it rests on (its identifier's text) and what that record
-    /// read; none without a book, or with one the format cannot read.
-    pub(super) fn resource_book_rows_in_force(
-        &self,
-        alias: &str,
-    ) -> RuntimeHostResult<BTreeMap<String, (String, i64)>> {
-        let scope = FactScope::Instance {
-            instance_id: alias.to_owned(),
-        };
-        let Some((record, _, _)) = self.active_fact_revision(&scope, RESOURCE_BOOK_FACT_KEY)?
-        else {
-            return Ok(BTreeMap::new());
-        };
-        let Ok(book) = ResourceBook::read_content(&record.content, alias) else {
-            return Ok(BTreeMap::new());
-        };
-        Ok(book
-            .rows()
-            .filter(|(_, row)| row.state == ResourceBookState::InForce)
-            .map(|(fact_key, row)| {
-                (
-                    fact_key.to_owned(),
-                    (row.base_event.clone(), row.base_value),
-                )
-            })
-            .collect())
-    }
-
-    /// Workflow #522 BOOK-B2 (ruling 12): the keys of the instance `alias`'s pools the active
-    /// catalog's task `task_id` consumes or produces (`crate::resource_booking::catalog_book_keys`);
-    /// none without an active catalog.
-    pub(super) fn catalog_book_keys(
-        &self,
-        task_id: &str,
-        alias: &str,
-    ) -> RuntimeHostResult<BTreeSet<String>> {
-        let active = lock(self.policy()?, ResourceBookLocation::BookRun)?.active_loaded();
-        Ok(active
-            .map(|catalog| {
-                crate::resource_booking::catalog_book_keys(catalog.compiled(), task_id, alias)
-            })
-            .unwrap_or_default())
-    }
-
-    /// Workflow #522 BOOK-B2: stops the instance `alias`'s book outside a run, in its own hold of
-    /// the fact write gate: each row in force ends with `reason` (by `by`, a request's identifier's
-    /// text); a takeover and a client's own input hold every other row on its key's changed record
-    /// (`crate::resource_booking::stop_book`). The write's subject is `subject`, which names it
-    /// alone. Nothing to stop writes nothing. A fatal refusal latches the Runtime and is returned;
-    /// anything else is recorded and the caller goes on.
+    /// Workflow #522 BOOK-B2 (rulings 7 and 8): stops the instance `alias`'s book outside a run,
+    /// in its own hold of the fact write gate: each row in force ends with `reason` (by `by`, a
+    /// request's identifier's text). The write's subject is `subject`, which names it alone.
+    /// Nothing to stop writes nothing. Nothing fails here: what went wrong is told once.
     pub(super) fn stop_resource_book(
         &self,
         alias: &str,
         reason: ResourceBookEndReason,
         by: Option<&str>,
         subject: &str,
-    ) -> RuntimeHostResult<()> {
+    ) {
         let result = (|| -> RuntimeHostResult<BookNotes> {
             let _gate = lock(&self.fact_write_gate, ResourceBookLocation::Stop)?;
-            let hold_others = reason != ResourceBookEndReason::Restart;
             self.edit_resource_book_under_gate(
                 alias,
+                ResourceBookLocation::Stop,
                 &BTreeSet::new(),
-                None,
                 |book| !book.is_empty(),
-                |book, read, now_unix_ms| {
-                    stop_book(book, reason, by, hold_others, &read.bases, now_unix_ms).then(|| {
-                        BookEdit {
-                            write: ResourceBookWrite::Stopped(reason),
-                            subject: subject.to_owned(),
-                            underflows: Vec::new(),
-                            unwritten: Vec::new(),
-                        }
+                |book, _, _| {
+                    let (changed, unwritten) = stop_book(book, reason, by);
+                    (changed || !unwritten.is_empty()).then(|| BookEdit {
+                        write: changed.then_some(ResourceBookWrite::Stopped(reason)),
+                        subject: subject.to_owned(),
+                        underflows: Vec::new(),
+                        unwritten,
                     })
                 },
             )
         })();
-        match result {
-            Err(error) => {
-                if error.is_fatal() {
-                    self.fatal.mark(error.clone())?;
-                }
-                Err(error)
-            }
-            Ok(notes) => self.record_book_notes(notes),
-        }
+        self.record_book_notes(
+            result.unwrap_or_else(|error| {
+                BookNotes::failed(alias, ResourceBookLocation::Stop, error)
+            }),
+        );
     }
 
-    /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 11): the start ends every
-    /// row in force of each registered instance's book (`restart`): what a run cut off by the stop
-    /// did is not known, so each booked key is read once. The write's subject names this start
-    /// (the instant it loaded the instance facts). A refusal short of fatal is recorded and the
-    /// start goes on.
+    /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 11): the start
+    /// ends every row in force of every instance whose book the store holds, its device attached
+    /// or not (`restart`): what a run cut off by the stop did is not known, so each booked key is
+    /// read once. A book in the store brings books into use from this start. The write's subject
+    /// names this start (the instant it loaded the instance facts). Only a broken store fails it.
     pub(super) fn end_resource_books_on_start(&self) -> RuntimeHostResult<()> {
-        let aliases = lock(&self.registered_instances, ResourceBookLocation::Stop)?
-            .values()
-            .map(|instance| instance.instance_alias.clone())
-            .collect::<BTreeSet<_>>();
+        let aliases = lock(&self.facts, ResourceBookLocation::Stop)?
+            .instances_holding(RESOURCE_BOOK_FACT_KEY);
+        if aliases.is_empty() {
+            return Ok(());
+        }
+        self.book_use.begin(self.instance_facts_loaded_at_unix_ms);
         let subject = format!("start-{}", self.instance_facts_loaded_at_unix_ms);
         for alias in aliases {
-            match self.stop_resource_book(&alias, ResourceBookEndReason::Restart, None, &subject) {
-                Ok(()) => {}
-                Err(error) if error.is_fatal() => return Err(error),
-                Err(_) => {}
-            }
+            self.stop_resource_book(&alias, ResourceBookEndReason::Restart, None, &subject);
         }
         Ok(())
     }
 
-    /// Workflow #522 BOOK-B2: a client's own act on the instance `instance_id` outside a run (an
-    /// input, `outside_input`; a pause of it, `takeover`) stops its book, from the request
-    /// `request_id` (the write's subject and its rows' `end_by`). An instance the host does not
-    /// hold, or an identifier with no text, stops nothing.
-    pub(super) fn stop_resource_book_of_instance(
-        &self,
-        instance_id: InstanceId,
-        reason: ResourceBookEndReason,
-        request_id: RequestId,
-    ) -> RuntimeHostResult<()> {
-        let alias = lock(&self.registered_instances, ResourceBookLocation::Stop)?
-            .get(&instance_id)
-            .map(|instance| instance.instance_alias.clone());
-        let (Some(alias), Some(request)) = (alias, book_identifier_text(&request_id)) else {
-            return Ok(());
+    /// Workflow #522 BOOK-B2 (ruling 7): an input no run sent (a client's `Input`, a Lab
+    /// operation's, the Runtime's reset of a stopped run) on the instance `instance_id`, from the
+    /// request `request_id`, reached its device: while books are in use, the instance moved (no
+    /// reading before now opens a row) and its book stops (`outside_input`). Nothing fails here.
+    pub(super) fn book_outside_input(&self, instance_id: InstanceId, request_id: RequestId) {
+        if self.book_use.since().is_none() {
+            return;
+        }
+        let alias = match lock(&self.registered_instances, ResourceBookLocation::Stop) {
+            Ok(instances) => instances
+                .get(&instance_id)
+                .map(|instance| instance.instance_alias.clone()),
+            Err(error) => {
+                // No alias to name: the instance's identifier stands for it.
+                let instance = book_identifier_text(&instance_id).unwrap_or_default();
+                self.record_book_notes(BookNotes::failed(
+                    &instance,
+                    ResourceBookLocation::Stop,
+                    error,
+                ));
+                return;
+            }
         };
-        self.stop_resource_book(&alias, reason, Some(&request), &request)
+        let Some(alias) = alias else {
+            return;
+        };
+        self.note_instance_moved(&alias, instance_id, None);
+        match book_identifier_text(&request_id) {
+            Some(request) => self.stop_resource_book(
+                &alias,
+                ResourceBookEndReason::OutsideInput,
+                Some(&request),
+                &request,
+            ),
+            None => self.record_book_notes(BookNotes::failed(
+                &alias,
+                ResourceBookLocation::Stop,
+                identifier_untold(ResourceBookLocation::Stop),
+            )),
+        }
     }
 
-    /// Workflow #522 BOOK-B2: [`Self::stop_resource_book_of_instance`] for an instance named by its
-    /// alias.
-    pub(super) fn stop_resource_book_of_alias(
+    /// Workflow #522 BOOK-B2: a client's pause of the instance `alias` (a takeover), until
+    /// `expires_at_unix_ms` when it has a deadline, from the request `request_id`: while books are
+    /// in use, the instance moved until the pause ends (its deadline at the latest; a resume says
+    /// when) and its book stops (`takeover`). Nothing fails here.
+    pub(super) fn book_takeover(
         &self,
         alias: &str,
-        reason: ResourceBookEndReason,
+        expires_at_unix_ms: Option<u64>,
         request_id: RequestId,
-    ) -> RuntimeHostResult<()> {
-        let Some(request) = book_identifier_text(&request_id) else {
-            return Ok(());
-        };
-        self.stop_resource_book(alias, reason, Some(&request), &request)
+    ) {
+        if self.book_use.since().is_none() {
+            return;
+        }
+        self.note_alias_moved(alias, expires_at_unix_ms);
+        match book_identifier_text(&request_id) {
+            Some(request) => self.stop_resource_book(
+                alias,
+                ResourceBookEndReason::Takeover,
+                Some(&request),
+                &request,
+            ),
+            None => self.record_book_notes(BookNotes::failed(
+                alias,
+                ResourceBookLocation::Stop,
+                identifier_untold(ResourceBookLocation::Stop),
+            )),
+        }
     }
 
-    /// Workflow #522 BOOK-B2: what one edit of a book met, recorded once its gate is released: the
-    /// unreadable record it replaced (`resource_book_record_unreadable`), each key whose row ended
-    /// `underflow` (`resource_book_underflow`), and a write the store refused short of fatal or a
-    /// row the format could not take (`resource_book_unwritten`). Each is one Warning
-    /// `runtime.failed` with system links and the same line in the daemon's log; none names an
-    /// amount.
-    pub(super) fn record_book_notes(&self, notes: BookNotes) -> RuntimeHostResult<()> {
+    /// Workflow #522 BOOK-B2: a takeover of the instance `alias` ended (a client's resume of it):
+    /// while books are in use, no reading before now opens a row. Nothing fails here.
+    pub(super) fn book_takeover_ended(&self, alias: &str) {
+        if self.book_use.since().is_none() {
+            return;
+        }
+        self.note_alias_moved(alias, None);
+    }
+
+    /// [`Self::note_instance_moved`] of the instance registered as `alias`; one no longer
+    /// registered has nothing to open.
+    fn note_alias_moved(&self, alias: &str, until_unix_ms: Option<u64>) {
+        let instance_id = match lock(&self.registered_instances, ResourceBookLocation::Stop) {
+            Ok(instances) => instances
+                .iter()
+                .find(|(_, instance)| instance.instance_alias == alias)
+                .map(|(instance_id, _)| *instance_id),
+            Err(error) => {
+                self.record_book_notes(BookNotes::failed(alias, ResourceBookLocation::Stop, error));
+                return;
+            }
+        };
+        if let Some(instance_id) = instance_id {
+            self.note_instance_moved(alias, instance_id, until_unix_ms);
+        }
+    }
+
+    /// Notes on the activity table that the instance `instance_id` moved now, or until
+    /// `until_unix_ms` when that is later. A clock that cannot be read notes the end of time: no
+    /// reading opens a row on the instance until the next start.
+    fn note_instance_moved(
+        &self,
+        alias: &str,
+        instance_id: InstanceId,
+        until_unix_ms: Option<u64>,
+    ) {
+        let now_unix_ms = match self.clock.sample() {
+            Ok(sample) => sample.unix_ms,
+            Err(error) => {
+                self.record_book_notes(BookNotes::failed(alias, ResourceBookLocation::Stop, error));
+                u64::MAX
+            }
+        };
+        let moved_at_unix_ms = until_unix_ms.map_or(now_unix_ms, |until| until.max(now_unix_ms));
+        if let Err(error) = self
+            .instance_activities
+            .note_moved(instance_id, moved_at_unix_ms)
+        {
+            self.record_book_notes(BookNotes::failed(alias, ResourceBookLocation::Stop, error));
+        }
+    }
+
+    /// Workflow #522 BOOK-B2 (rulings 5 and 8): what one write of a book met, recorded once its
+    /// gate is released: the unreadable record it replaced (`resource_book_record_unreadable`),
+    /// each key whose row ended `underflow` (`resource_book_underflow`), and each failure of the
+    /// write (a refusal of the store, a lock, the clock, a row the format could not take, a
+    /// confirmation that could not be counted: `resource_book_unwritten` with its cause). Each is
+    /// one Warning `runtime.failed` with system links and the same line in the daemon's log; none
+    /// names an amount. Nothing fails here: a warning that cannot be recorded is still in the log.
+    pub(super) fn record_book_notes(&self, notes: BookNotes) {
+        let operation = notes.operation;
         if let Some(defect) = &notes.unreadable {
-            self.record_resource_book_unreadable(&notes.alias, defect)?;
+            self.record_resource_book_unreadable(&notes.alias, defect);
         }
         for (fact_key, runs) in &notes.underflows {
             self.record_resource_book_warning(
                 Outcome::new(ResourceBookCode::Underflow)
-                    .operation(ResourceBookLocation::BookRun)
+                    .operation(operation)
                     .alias(notes.alias.as_str())
                     .fact_key(fact_key.as_str())
                     .booked_runs(*runs),
-                ResourceBookLocation::BookRun,
-            )?;
+                operation,
+            );
         }
         for fact_key in &notes.unwritten {
             self.record_resource_book_warning(
                 Outcome::new(ResourceBookCode::Unwritten)
-                    .operation(ResourceBookLocation::BookRun)
+                    .operation(operation)
                     .alias(notes.alias.as_str())
                     .fact_key(fact_key.as_str())
                     .resource_book_problem(ResourceBookProblem::KeysExceeded),
-                ResourceBookLocation::BookRun,
-            )?;
+                operation,
+            );
         }
-        if let Some(refusal) = &notes.refused {
+        if let Some(why) = &notes.uncounted {
             self.record_resource_book_warning(
                 Outcome::new(ResourceBookCode::Unwritten)
-                    .operation(ResourceBookLocation::Write)
+                    .operation(operation)
+                    .alias(notes.alias.as_str())
+                    .caused_by(why.clone()),
+                operation,
+            );
+        }
+        if let Some(refusal) = &notes.refused {
+            // A fatal failure (a broken store, ledger or lock, which every other path of the
+            // Runtime meets too) latches the Runtime as every fact publication's does, once the
+            // run's terminal is committed; the warning still says where it was met.
+            if refusal.is_fatal() {
+                let _ = self.fatal.mark(refusal.clone());
+            }
+            self.record_resource_book_warning(
+                Outcome::new(ResourceBookCode::Unwritten)
+                    .operation(operation)
                     .alias(notes.alias.as_str())
                     .caused_by(refusal.outcome()),
-                ResourceBookLocation::Write,
-            )?;
+                operation,
+            );
         }
-        Ok(())
     }
 
     /// One Warning `runtime.failed` with system links carrying `outcome`, a book's warning at
-    /// `location`, handed to the daemon's log too.
-    fn record_resource_book_warning(
-        &self,
-        outcome: Outcome,
-        location: ResourceBookLocation,
-    ) -> RuntimeHostResult<()> {
-        self.append_event_raw(
-            EventSeverity::Warning,
-            EventSource::Runtime,
-            OriginModule::Runtime,
-            EventActor::Runtime,
-            self.events.system_links()?,
-            RuntimePayloadDraft::failed(
-                DiagnosticCode::RuntimeDiagnostic,
-                EffectDisposition::NotPerformed,
-                outcome.clone(),
-                DiagnosticDetailDraft::new(
-                    "resource_book",
-                    HostLocation::CommitFact,
-                    "runtime_host",
-                    location.as_str(),
+    /// `location`, handed to the daemon's log too. A warning the ledger cannot take is still in
+    /// the log, beside the failure that kept it out.
+    fn record_resource_book_warning(&self, outcome: Outcome, location: ResourceBookLocation) {
+        let recorded = self.events.system_links().and_then(|links| {
+            self.append_event_raw(
+                EventSeverity::Warning,
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+                links,
+                RuntimePayloadDraft::failed(
+                    DiagnosticCode::RuntimeDiagnostic,
+                    EffectDisposition::NotPerformed,
+                    outcome.clone(),
+                    DiagnosticDetailDraft::new(
+                        "resource_book",
+                        HostLocation::CommitFact,
+                        "runtime_host",
+                        location.as_str(),
+                    ),
+                    AuditInput::new(),
                 ),
-                AuditInput::new(),
-            ),
-        )?;
+            )
+        });
         self.fatal.report_warning(&outcome);
-        Ok(())
+        if let Err(error) = recorded {
+            self.fatal.report_warning(&error.outcome());
+        }
     }
 
     /// One Warning `runtime.failed` with system links carrying `resource_book_record_unreadable`
     /// for the instance `alias`'s record and why it cannot be read, handed to the daemon's log
     /// too; it names no amount.
-    fn record_resource_book_unreadable(
-        &self,
-        alias: &str,
-        defect: &ResourceBookDefect,
-    ) -> RuntimeHostResult<()> {
+    fn record_resource_book_unreadable(&self, alias: &str, defect: &ResourceBookDefect) {
         let mut outcome = Outcome::new(ResourceBookCode::RecordUnreadable)
             .operation(ResourceBookLocation::Write)
             .alias(alias)
@@ -572,7 +873,7 @@ impl HostShared {
         if let Some(schema_version) = &defect.schema_version {
             outcome = outcome.schema_version(schema_version.as_str());
         }
-        self.record_resource_book_warning(outcome, ResourceBookLocation::Write)
+        self.record_resource_book_warning(outcome, ResourceBookLocation::Write);
     }
 }
 
@@ -688,15 +989,20 @@ impl RuntimeHost {
             .map(|_| ())
     }
 
-    /// Workflow #522 BOOK-B2, test only: the instance `alias`'s book stopped outside a run, from
-    /// `subject`, as a start, a takeover or a client's input stops it.
-    pub(crate) fn stop_resource_book_for_test(
-        &self,
-        alias: &str,
-        reason: ResourceBookEndReason,
-        subject: &str,
-    ) -> RuntimeHostResult<()> {
+    /// Workflow #522 BOOK-B2, test only: since when books are in use on this host.
+    pub(crate) fn book_use_since_for_test(&self) -> RuntimeHostResult<Option<u64>> {
+        Ok(self
+            .shared_ref(ResourceBookLocation::Stop)?
+            .book_use
+            .since())
+    }
+
+    /// Workflow #522 BOOK-B2, test only: books come into use on this host from `at_unix_ms`, as
+    /// they do at a start that finds a book in the store.
+    pub(crate) fn begin_book_use_for_test(&self, at_unix_ms: u64) -> RuntimeHostResult<()> {
         self.shared_ref(ResourceBookLocation::Stop)?
-            .stop_resource_book(alias, reason, Some(subject), subject)
+            .book_use
+            .begin(at_unix_ms);
+        Ok(())
     }
 }

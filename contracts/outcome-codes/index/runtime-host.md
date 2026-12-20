@@ -1072,8 +1072,8 @@ hand. The [summary](README.md) says what each column means. 1276 codes.
 | `request_terminal_event_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports request terminal event missing. |
 | `resource_book_key_reserved` | error | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which… |
 | `resource_book_record_unreadable` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation… |
-| `resource_book_underflow` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B2 (contracts/resource-readings.md, Bookings): booking a run's changes of fact_key on the instance's resource book (alias) would have taken… |
-| `resource_book_unwritten` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B2 (Fail Loud; contracts/resource-readings.md, Bookings): an instance's resource book session.book (alias the instance) could not take a… |
+| `resource_book_underflow` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 4; contracts/resource-readings.md, Bookings): booking a run's changes of fact_key on the… |
+| `resource_book_unwritten` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B2 (Fail Loud; the coordinator's rulings of 12-20, rulings 5 and 8; contracts/resource-readings.md, Bookings): an instance's resource book… |
 | `resource_close_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource close instance missing. |
 | `resource_target_view_instance_unconfigured` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view instance unconfigured. |
 | `resource_target_view_internal` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view internal. |

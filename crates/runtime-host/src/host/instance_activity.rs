@@ -137,17 +137,54 @@ struct ActivityEntry {
     token: Arc<()>,
     key: KeyHold,
     activity: InstanceActivity,
+    /// Workflow #522 BOOK-B2: what had moved on the instance before this activity began.
+    moved_before: Moves,
+}
+
+/// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 2): what moved on one
+/// instance since this start: the latest instant (the begin of an activity, an input no run sent,
+/// a takeover until it ends) and how many moves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Moves {
+    at_unix_ms: u64,
+    count: u64,
+}
+
+impl Moves {
+    fn moved(self, at_unix_ms: u64) -> Self {
+        Self {
+            at_unix_ms: self.at_unix_ms.max(at_unix_ms),
+            count: self.count.saturating_add(1),
+        }
+    }
+}
+
+/// Workflow #522 BOOK-B2 (ruling 2): what moved on an instance around one activity of it: the
+/// latest instant before it began, and the latest after (0 when nothing moved since).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Quiet {
+    pub(super) before_unix_ms: u64,
+    pub(super) during_unix_ms: u64,
+}
+
+/// The activities of every instance, each instance's in the order they began, and what moved on
+/// each instance since this start.
+#[derive(Default)]
+struct ActivityTable {
+    entries: BTreeMap<InstanceId, Vec<ActivityEntry>>,
+    moves: BTreeMap<InstanceId, Moves>,
 }
 
 /// The activities of every instance, each instance's in the order they began.
 #[derive(Default)]
 pub(super) struct InstanceActivities {
-    table: Mutex<BTreeMap<InstanceId, Vec<ActivityEntry>>>,
+    table: Mutex<ActivityTable>,
 }
 
 impl InstanceActivities {
     /// Registers `start` on `instance_id`, begun at `since_unix_ms` (the host's clock). The
-    /// activity shows until the returned guard drops.
+    /// activity shows until the returned guard drops. Workflow #522 BOOK-B2: its begin is a move
+    /// of the instance, noted in the same hold of the table.
     pub(super) fn begin(
         &self,
         instance_id: InstanceId,
@@ -156,14 +193,22 @@ impl InstanceActivities {
     ) -> RuntimeHostResult<InstanceActivityGuard<'_>> {
         let (activity, key) = start.into_activity(since_unix_ms);
         let token = Arc::new(());
-        lock(&self.table, HostLocation::BeginInstanceActivity)?
+        let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
+        let moved_before = table.moves.get(&instance_id).copied().unwrap_or_default();
+        table
+            .moves
+            .insert(instance_id, moved_before.moved(since_unix_ms));
+        table
+            .entries
             .entry(instance_id)
             .or_default()
             .push(ActivityEntry {
                 token: Arc::clone(&token),
                 key,
                 activity,
+                moved_before,
             });
+        drop(table);
         Ok(InstanceActivityGuard {
             activities: self,
             instance_id,
@@ -171,11 +216,51 @@ impl InstanceActivities {
         })
     }
 
+    /// Workflow #522 BOOK-B2 (ruling 2): notes that the instance `instance_id` moved at
+    /// `at_unix_ms` outside any activity (an input no run sent, a takeover until it ends).
+    pub(super) fn note_moved(
+        &self,
+        instance_id: InstanceId,
+        at_unix_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
+        let moves = table.moves.get(&instance_id).copied().unwrap_or_default();
+        table.moves.insert(instance_id, moves.moved(at_unix_ms));
+        Ok(())
+    }
+
+    /// Workflow #522 BOOK-B2 (ruling 2): what moved on the instance `instance_id` around its
+    /// activity of the request `request_id` that shows now: the latest instant before it began,
+    /// and the latest after (0 when nothing else moved since); `None` when no such activity shows.
+    pub(super) fn quiet_of(
+        &self,
+        instance_id: InstanceId,
+        request_id: RequestId,
+    ) -> RuntimeHostResult<Option<Quiet>> {
+        let table = lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?;
+        let Some(entry) = table.entries.get(&instance_id).and_then(|entries| {
+            entries
+                .iter()
+                .rev()
+                .find(|entry| entry.activity.request_id == Some(request_id))
+        }) else {
+            return Ok(None);
+        };
+        let now = table.moves.get(&instance_id).copied().unwrap_or_default();
+        // Its own begin is one move: anything past it moved while it went on.
+        let others = now.count > entry.moved_before.count.saturating_add(1);
+        Ok(Some(Quiet {
+            before_unix_ms: entry.moved_before.at_unix_ms,
+            during_unix_ms: if others { now.at_unix_ms } else { 0 },
+        }))
+    }
+
     /// The activity each instance shows now, by instance; an instance doing none of them has no
     /// entry. Reads only this table.
     pub(super) fn shown(&self) -> RuntimeHostResult<BTreeMap<InstanceId, InstanceActivity>> {
         Ok(
             lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?
+                .entries
                 .iter()
                 .filter_map(|(instance_id, entries)| {
                     shown_of(entries).map(|activity| (*instance_id, activity.clone()))
@@ -193,6 +278,7 @@ impl InstanceActivities {
     ) -> RuntimeHostResult<Vec<(InstanceActivityKind, bool)>> {
         Ok(
             lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?
+                .entries
                 .get(&instance_id)
                 .map(|entries| {
                     entries
@@ -207,10 +293,10 @@ impl InstanceActivities {
     fn end(&self, instance_id: InstanceId, token: &Arc<()>) {
         // A poisoned table still loses the entry; the next status read reports the poison.
         let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = table.get_mut(&instance_id) {
+        if let Some(entries) = table.entries.get_mut(&instance_id) {
             entries.retain(|entry| !Arc::ptr_eq(&entry.token, token));
             if entries.is_empty() {
-                table.remove(&instance_id);
+                table.entries.remove(&instance_id);
             }
         }
     }
