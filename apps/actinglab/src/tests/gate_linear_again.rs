@@ -5,8 +5,8 @@
 // `linear_steps` pack is refused by every Runtime before it at its declaration gate (`UnknownField`
 // at `/again`), so such a pack takes the `package` revision 45, which `standard-pack build`'s
 // revision table (`apps/actinglab/src/resource_verify/revision.rs`) counts for it and for no other;
-// this build declares [3, 53] since Workflow #522 S4d. The zip entries are built in memory as the
-// table reads them; every name is made up.
+// this build declares [3, 53] since a drag's pause written as a range. The zip entries are built
+// in memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};
@@ -74,8 +74,8 @@ fn revision_of(entries: &[Entry]) -> u64 {
 // `navigable_route` pack (refused by every build, `again requires linear_steps` in this one) needs
 // nothing either. This build's range, [3, 53] (READ-LOUD raised it from [3, 45], Workflow #501 S3
 // to [3, 47], an OCR region between two templates to [3, 48], Workflow #522 S4b to [3, 49],
-// Workflow #463 SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51]), holds it, and one that ends
-// at 44 does not.
+// Workflow #463 SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51], a drag's pause written as a
+// range to [3, 52]), holds it, and one that ends at 44 does not.
 #[test]
 fn again_a_block_of_a_linear_steps_pack_needs_revision_45_and_nothing_else_does() {
     let linear = control("linear_steps");

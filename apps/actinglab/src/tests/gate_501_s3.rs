@@ -7,8 +7,9 @@
 // `package` revision 47, which `standard-pack build`'s revision table
 // (`apps/actinglab/src/resource_verify/revision.rs`) counts for it and for no other; this build
 // declares [3, 53] (an OCR region between two templates raised it from [3, 47], Workflow #522 S4b
-// to [3, 49], Workflow #463 SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51]). The zip entries
-// are built in memory as the table reads them; every name is made up.
+// to [3, 49], Workflow #463 SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51], a drag's pause
+// written as a range to [3, 52]). The zip entries are built in memory as the table reads them;
+// every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};

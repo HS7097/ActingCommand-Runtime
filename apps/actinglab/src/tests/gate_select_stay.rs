@@ -7,8 +7,8 @@
 // admission (`reason=to_equals_from`), so such a pack takes the `package` revision 50, which
 // `standard-pack build`'s revision table (`apps/actinglab/src/resource_verify/revision.rs`) counts
 // for it in a `linear_steps` pack, and for nothing else. This build declares [3, 53] (Workflow #522
-// S4d raised it from [3, 50]). The zip entries are built in memory as the table reads them; every
-// name is made up.
+// S4d raised it from [3, 50] to [3, 51], a drag's pause written as a range to [3, 52]). The zip
+// entries are built in memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};

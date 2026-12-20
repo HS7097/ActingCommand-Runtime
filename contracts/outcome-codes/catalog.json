@@ -10895,32 +10895,32 @@
       }
     },
     "player_hold_unconfirmed_observed": {
-      "description": "What an unconfirmed player hold settlement saw; the first three are not final (Workflow #429 R-7a, contracts/player-hold.md).",
-      "review": "pending",
+      "description": "What status established about an unconfirmed player hold. In-progress attempts, releases by another caller still in progress and unreadable status are not final for this read. Keep the original attempt for A9, A10 and R6 even when marked final. Settle it again if later status in the same epoch shows its request record or, for acquisition, a hold with that request ID. Never resend the request to check its effect.",
+      "review": "settled",
       "tokens": {
         "in_progress": {
-          "description": "Its own record is running. Not final."
+          "description": "The matching acquire or release record is running; this observation is not final."
         },
         "in_progress_other": {
-          "description": "Another counter's release is under way. Not final."
+          "description": "A different attempt is releasing the expected hold; this observation is not final."
         },
         "status_unreadable": {
-          "description": "Status could not be read. Not final."
+          "description": "No status could be read for this settlement check; the result is not final."
         },
         "superseded": {
-          "description": "Another operation's record stands. Final."
+          "description": "A10 found another operation record and no matching acquisition hold or release. Final for this read only: keep the original attempt and settle it again if status in the same epoch later shows its request record or a hold identified by this acquisition request. Do not resend."
         },
         "epoch_changed": {
-          "description": "The Runtime restarted and nothing shows the request. Final."
+          "description": "The owner epoch changed and neither the requested acquisition nor a matching release was found. Final for this attempt."
         },
         "instance_not_listed": {
-          "description": "Status does not list the instance. Final."
+          "description": "Status was available but did not include the requested instance. Final for this attempt."
         },
         "inconsistent": {
-          "description": "The hold is the request's own but in its acquire without its record. Final."
+          "description": "The matching acquisition has a hold but no own operation record and is neither held nor releasing. Final for this attempt."
         },
         "not_registered": {
-          "description": "No record: refused at entry or not yet read. Final, though a later Status may still show it."
+          "description": "The same-epoch request may be late (timed_out or reopened, not dropped). A9 found no acquisition record or matching hold or release. R6 found the expected hold still present and not releasing; the release may still take effect. Final for this read. Keep the attempt and settle it again if later status in the same epoch shows its request record or, for acquisition, a hold with that request ID. Do not resend."
         }
       }
     },

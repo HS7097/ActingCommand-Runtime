@@ -506,6 +506,10 @@ mod gate_select_stay;
 // target's `click_display_anchor` as `package` 51, in a pack of either mode, and nothing else so.
 #[path = "gate_522_s4d.rs"]
 mod gate_522_s4d;
+// The coordinator's work order of 12-20: the revision table counts a scan's drag whose `pause_ms`
+// is written as a range as `package` 52, in a pack of either mode, and a whole number not so.
+#[path = "gate_scan_hold_range.rs"]
+mod gate_scan_hold_range;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

@@ -8,8 +8,8 @@
 // (`UnknownField` at the member), so a pack that writes either takes the `package` revision 51,
 // which `standard-pack build`'s revision table (`apps/actinglab/src/resource_verify/revision.rs`)
 // counts for it, in a pack of either mode, whatever it holds; a pack without them keeps its
-// revision. This build declares [3, 53]. The zip entries are built in memory as the table reads
-// them; every name is made up.
+// revision. This build declares [3, 53] (a drag's pause written as a range raised it from
+// [3, 51]). The zip entries are built in memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};

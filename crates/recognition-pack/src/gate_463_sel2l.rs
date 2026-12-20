@@ -834,8 +834,8 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // it gives no reading, Workflow #501 S3 to 47, a `linear_steps` external step, 48, an OCR
     // region between two templates, Workflow #522 S4b to 49, a box's display anchor, Workflow #463
     // SELECT-STAY to 50, a `linear_steps` select step that stays on its page, Workflow #522 S4d to
-    // 51, an input's own display anchor, and Realtime S1 to 53, a game root's `realtime.json`; 20
-    // stays within it.
+    // 51, an input's own display anchor, 52, a scan's drag whose pause is written as a range, and
+    // Realtime S1 to 53, a game root's `realtime.json`; 20 stays within it.
     assert_eq!(own, [3, SHARED_READ_REVISION + 33]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));

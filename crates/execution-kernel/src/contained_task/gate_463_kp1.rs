@@ -704,9 +704,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // 45, a `linear_steps` task's block gone through again, READ-LOUD 46, a list that only warns
     // when it gives no reading, Workflow #501 S3 47, a `linear_steps` external step, 48, an OCR
     // region between two templates, Workflow #522 S4b 49, a box's display anchor, Workflow #463
-    // SELECT-STAY 50, a `linear_steps` select step that stays on its page, Workflow #522 S4d 51, an
-    // input's own display anchor, and Realtime S1 53, a game root's `realtime.json` (52 is another
-    // slice's).
+    // SELECT-STAY 50, a `linear_steps` select step that stays on its page, Workflow #522 S4d 51,
+    // an input's own display anchor, 52, a scan's drag whose pause is written as a range, and
+    // Realtime S1 53, a game root's `realtime.json`.
     assert_eq!(own, [3, KEY_REVISION + 36]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));

@@ -530,8 +530,7 @@ fn rr1_lab_both_files_need_package_28_and_a_bundle_below_it_is_refused() {
     // sought page and OCR-BAND to [3, 42], LINEAR-IDENTITY to [3, 43], MAINT-HOLD to [3, 44],
     // LINEAR-AGAIN to [3, 45], READ-LOUD to [3, 46], Workflow #501 S3 to [3, 47], an OCR region
     // between two templates to [3, 48], Workflow #522 S4b to [3, 49], Workflow #463 SELECT-STAY
-    // to [3, 50], Workflow #522 S4d to [3, 51], and Realtime S1 to [3, 53] (52 is another
-    // slice's).
+    // to [3, 50], Workflow #522 S4d to [3, 51], and a drag's pause written as a range to [3, 52].
     let own = own_package();
     assert_eq!(own, [3, 53]);
     let needed = [GOAL_TABLES_PACKAGE_REVISION, GOAL_TABLES_PACKAGE_REVISION];
@@ -589,8 +588,8 @@ fn named_tables(class: &str) -> Value {
 // LINEAR-IDENTITY to [3, 43], MAINT-HOLD to [3, 44], LINEAR-AGAIN to [3, 45], READ-LOUD to
 // [3, 46], Workflow #501 S3 to [3, 47], an OCR region between two templates to [3, 48],
 // Workflow #522 S4b to [3, 49], Workflow #463 SELECT-STAY to [3, 50], Workflow #522 S4d to
-// [3, 51], and Realtime S1 to [3, 53]) and places such a zip; an installer of [3, 31] refuses it at
-// its `package` edge and places the zip of 28.
+// [3, 51], and a drag's pause written as a range to [3, 52]) and places such a zip; an installer
+// of [3, 31] refuses it at its `package` edge and places the zip of 28.
 #[test]
 fn rr4a_lab_a_tables_file_that_writes_names_needs_package_32_and_one_without_keeps_28() {
     let revision_of = |value: &Value| {

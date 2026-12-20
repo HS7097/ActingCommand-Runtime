@@ -53,8 +53,8 @@ fn own_package_range() -> [u64; 2] {
 /// within a sought page and OCR-BAND to 42, and LINEAR-IDENTITY to 43, and MAINT-HOLD to 44, and
 /// LINEAR-AGAIN to 45, and READ-LOUD to 46, and Workflow #501 S3 to 47, and an OCR region between
 /// two templates to 48, and Workflow #522 S4b to 49, and Workflow #463 SELECT-STAY to 50, and
-/// Workflow #522 S4d to 51) and places both; an installer of [3, 23] refuses the zip of 24 at its
-/// edge and places the zip of 16.
+/// Workflow #522 S4d to 51, and a drag's pause written as a range to 52) and places both; an
+/// installer of [3, 23] refuses the zip of 24 at its edge and places the zip of 16.
 #[test]
 fn cv1_a_zip_with_a_version_2_catalog_needs_package_24_and_one_with_version_1_keeps_16() {
     let version_1 =

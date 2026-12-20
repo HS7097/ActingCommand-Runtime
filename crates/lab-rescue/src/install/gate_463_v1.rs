@@ -108,7 +108,8 @@ fn v1_the_build_declares_package_through_revision_14() {
     // 41, the drag within a sought page and OCR-BAND to 42, LINEAR-IDENTITY to 43, MAINT-HOLD to
     // 44, LINEAR-AGAIN to 45, READ-LOUD to 46, Workflow #501 S3 to 47, an OCR region between two
     // templates to 48, Workflow #522 S4b to 49, Workflow #463 SELECT-STAY to 50, Workflow #522
-    // S4d to 51 and Realtime S1 to 53; the revision this test is about, 14, stays read.
+    // S4d to 51, a drag's pause written as a range (0.12.180) to 52 and Realtime S1 to 53; the
+    // revision this test is about, 14, stays read.
     assert_eq!(speaks.get("package"), Some(&[3, 53]));
     assert!(
         speaks
