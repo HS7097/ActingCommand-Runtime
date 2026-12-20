@@ -1197,6 +1197,10 @@ impl RunBench {
             .transition_capture_after_inputs
             .store(inputs + 1, Ordering::Release);
         let mut client = TestClient::connect(&self.host);
+        // #71: the run's receipt is waited for with the support's 10 s receipt budget, as
+        // `run_directly`'s is; the 2 s of `TestClient::connect` ran out on slow CI runners
+        // (`test_receipt_missing`, Idle).
+        client.set_receipt_read_timeout();
         let correlation = client.ids.mint_correlation_id().expect("correlation");
         let correlation_id = *correlation.transport();
         let request = client.request_with_correlation(
@@ -1432,6 +1436,7 @@ fn run_content(
 ) -> Value {
     let mut names = BTreeMap::new();
     let mut client = TestClient::connect(&bench.host);
+    client.set_receipt_read_timeout();
     let events = projected_events(
         &mut client,
         EventQuery {
@@ -1968,6 +1973,7 @@ fn book_b2_e4_a_takeover_and_an_input_stop_the_book() {
 
     bench.at(at + 1_000);
     let mut client = TestClient::connect(&host);
+    client.set_receipt_read_timeout();
     let pause = client.request(RuntimeOperation::PauseScheduling {
         scope: actingcommand_contract::SchedulingPauseScope::Instance {
             instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
@@ -2012,6 +2018,7 @@ fn book_b2_e4_a_takeover_and_an_input_stop_the_book() {
         &[(KEY_A, live.clone())],
     );
     let mut input_client = TestClient::connect(&host);
+    input_client.set_receipt_read_timeout();
     let (_, token) = input_client.acquire(POLICY_INSTANCE_ALIAS);
     let input = input_client.request(RuntimeOperation::Input {
         frame: None,
@@ -2053,6 +2060,7 @@ fn terminal_of(
     correlation_id: actingcommand_contract::CorrelationId,
 ) -> (TaskOutcome, Option<String>, bool) {
     let mut client = TestClient::connect(&bench.host);
+    client.set_receipt_read_timeout();
     projected_events(
         &mut client,
         EventQuery {
