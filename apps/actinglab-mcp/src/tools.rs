@@ -118,7 +118,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// process (`lab_ops::core_ops`).
 /// Realtime S4 (`REALTIME-S4`): its row `takeover mode` (`ac_takeover_mode`), served in this
 /// process (`lab_ops::core_ops`).
-pub(crate) const ACTINGLAB_SLICES: [&str; 26] = [
+/// A pause lifted by hand (`TASK-LIFT`): its row `task lift` (`ac_task_lift`), served in this
+/// process (`lab_ops::core_ops`).
+pub(crate) const ACTINGLAB_SLICES: [&str; 27] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -145,6 +147,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 26] = [
     "REC-ARCH",
     "RPT-1",
     "SP-ADOPT",
+    "TASK-LIFT",
 ];
 /// The slice whose planned rows this server offers itself (§9.2): `record draft`, `mcp config`,
 /// `mcp entries` and, since LAB-5G5b, `mcp plan` (Workflow #434 LAB-5G2b, second part: the three

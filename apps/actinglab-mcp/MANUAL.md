@@ -334,6 +334,14 @@ naming this file.
   what it saw and pressed. A judgement that fell short still leaves the takeover realtime, with
   `warnings` holding `realtime_not_pressed` or `realtime_unconfirmed`: the game may still run, so
   look before you think long. Neither the hand-back nor the deadline resumes the game.
+- `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
+  holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
+  `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or
+  `repaired_elsewhere`. Give `decision` (the paused dispatch `ac_diagnose` or `actingd suspended`
+  shows) to lift that pause only: a later pause is refused (`policy_task_pause_decision_mismatch`).
+  The answer names the dispatch, its `pause_cause`, its `failure_code`, the word and `recorded`
+  (`false`: lifted before). The same failure afterwards pauses the task again. A Runtime whose
+  root does not declare `runtime-client` 36 refuses it before anything is sent.
 
 ## 7 What is listed and what is refused
 

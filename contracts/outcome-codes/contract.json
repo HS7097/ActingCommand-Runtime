@@ -19040,6 +19040,20 @@
       "description": "The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime read the view a LiveViewStatus names, or every view the request's connection opened, ended ones included until that connection closes: each view's state with its pause or end, its cap and counts. Nothing is recorded.",
       "common_causes": "The console read the state of its views.",
       "handling": "Nothing to do; read each view's state."
+    },
+    "request_lift_task_pause_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "A pause lifted by hand (runtime-client 36; contracts/policy-suspension.md, \"Lifting (R19)\"): the Runtime lifted the pause that held the pair a LiftTaskPause named: the answer names the paused dispatch, why it paused, its failure, the closed word of the lift and whether this request recorded it (false: an earlier request had, and its word is answered). The pair is admitted again at its next due evaluation. Workflow #378 A4: one success code per request kind.",
+      "common_causes": "The request succeeded.",
+      "handling": "Nothing to do; the result carries the answer."
     }
   },
   "locations": {
@@ -19323,6 +19337,14 @@
       "status": "active",
       "since": "0.12.181",
       "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a LiveViewStatus, the read of a view's state or of the views a connection opened, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
+    },
+    "task_pause_lift": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "A pause lifted by hand (runtime-client 36): a LiftTaskPause, as the client's request, the host's handling of it (the read of the pair's pause, the lift's record) and the Lab's row task lift name it, its refusal by a Lab whose install root's Runtime does not serve it included."
     },
     "queue_lease": {
       "owner": "contract",

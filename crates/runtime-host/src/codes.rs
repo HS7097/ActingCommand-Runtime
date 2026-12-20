@@ -2178,6 +2178,31 @@ actingcommand_contract::outcome_codes! {
         /// daemon's log say so (keys `task_id`, `instance_id` the alias, `decision_id`).
         PolicyTaskPauseUnread => "policy_task_pause_unread": info / none,
         // ---- PAUSE-LOUD: end
+        // ---- A pause lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"; the
+        // coordinator's rulings of 12-20 on lifting a pause by hand): begin
+        /// Info (since 0.12.183). A person lifted the pause that held the pair (task, instance) by
+        /// the dispatch `decision_id` (`LiftTaskPause`): written once per paused dispatch as a
+        /// `goal_missed` planning signal `signal:task_pause:released:<hex>`, the `<hex>` of the
+        /// pause's `signal:task_pause:held:` record, and a line of the daemon's log (keys
+        /// `task_id`, `instance_id` the alias, `decision_id`, `pause_cause`, `failure_code`,
+        /// `lift_reason`). The pair is admitted again at its next due evaluation.
+        PolicyTaskPauseReleased => "policy_task_pause_released": info / none,
+        /// A `LiftTaskPause` names a pair no pause holds now (no failure paused it, a later run
+        /// cleared it, or the first interrupted settlement in a row, which the restart lifted):
+        /// refused, nothing written (keys `task_id`, `instance_id`).
+        PolicyTaskPauseNotHeld => "policy_task_pause_not_held": error / none,
+        /// A `LiftTaskPause` names a dispatch whose pause is not the one that holds the pair now:
+        /// refused, nothing written (keys `task_id`, `instance_id`, `decision_id` the dispatch
+        /// whose pause holds it).
+        PolicyTaskPauseDecisionMismatch => "policy_task_pause_decision_mismatch": error / none,
+        /// A `LiftTaskPause` names the fact refresh, whose pair no pause holds: refused, nothing
+        /// written (keys `task_id`, `instance_id`).
+        PolicyTaskPauseFactRefresh => "policy_task_pause_fact_refresh": error / none,
+        /// A `LiftTaskPause` names a pair whose pause the dispatch journal cannot tie to the
+        /// execution record that paused it, so why it paused is not known: refused, nothing
+        /// written (keys `task_id`, `instance_id`, `decision_id`).
+        PolicyTaskPauseUnidentified => "policy_task_pause_unidentified": error / none,
+        // ---- A pause lifted by hand: end
         // ---- RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"): begin
         /// Info (since 0.12.164). The resume of a member of a device group of several whose
         /// reconnect claim was not granted within its wait while another member held the device:

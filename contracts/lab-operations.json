@@ -57,6 +57,7 @@
     {"kind": "RenewLiveView", "class": "read", "console_today": false},
     {"kind": "CloseLiveView", "class": "read", "console_today": false},
     {"kind": "LiveViewStatus", "class": "read", "console_today": false},
+    {"kind": "LiftTaskPause", "class": "write", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
     {"kind": "ReleasePlayerHold", "class": "write", "console_today": false},
@@ -1089,6 +1090,27 @@
       "slice": "R-6",
       "status": "planned",
       "notes": "#429 R-6 first slice (0.12.53): a client's direct run; #429 R-6b (since 0.12.55, register 1.314 and 1.316, with ledger 8): a policy run too, a fact refresh read included, settled as a stop, neither a success nor a failure of its task; only a run the Runtime started for itself is refused, with run_origin host. A stop ends this run only: a task whose trigger still holds is dispatched again once its cooldown has passed, at the next evaluation when the stopped run outlasted it; a closing row (pack-schedule set) or a pause keeps it from running. Requests add Status, the read that resolves <inst>"
+    },
+    {
+      "name": "task lift",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
+        {"name": "task", "form": "positional", "type": "string", "required": true, "note": "the paused pair's task id, as actingd suspended and ac_diagnose name it"},
+        {"name": "decision", "form": "option", "type": "string", "required": false, "note": "the paused dispatch's decision_id; given, only that pause is lifted and any other is refused; absent: the pause that holds the pair now"},
+        {"name": "reason", "form": "option", "type": "enum:checked|screen_passed|person_dealt_with|repaired_elsewhere", "required": false, "note": "the word of why; absent: checked; another word is refused before the Runtime is reached"}
+      ],
+      "help": "Lifts the pause that holds a task on an application once a person checked it; the same failure afterwards pauses it again.",
+      "output": "the lift (TaskPauseLifted): instance_alias, task_id, decision_id, pause_cause, failure_code (absent for a spelling the catalog does not register), lift_reason and recorded (false: lifted before, with that lift's word)",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LiftTaskPause", "Status"],
+      "new": "a pause lifted by hand (LiftTaskPause; the owner's direction of 12-20, the coordinator's rulings of 12-20 on lifting a pause by hand)",
+      "slice": "TASK-LIFT",
+      "status": "planned",
+      "notes": "0.12.183 (runtime-client 36): requests add Status, the read that resolves <inst>. The Runtime records the lift once per paused dispatch (policy.planning_signal_observed, signal:task_pause:released:<hex>, policy_task_pause_released) and admits the pair again at its next due evaluation, as a changed package lifts it; a second lift of the same pause records nothing and answers recorded false. Refused, nothing written: a pair no pause holds (policy_task_pause_not_held), the fact refresh (policy_task_pause_fact_refresh), a decision that is not the pause's (policy_task_pause_decision_mismatch, decision_id the one that holds it), a pause the dispatch journal cannot tie to its execution record (policy_task_pause_unidentified). A root whose manifest does not declare runtime-client 36, or no root, is refused runtime_operation_unsupported (operation task_pause_lift) before anything is sent"
     },
     {
       "name": "pack-schedule",

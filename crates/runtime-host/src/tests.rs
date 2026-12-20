@@ -545,6 +545,11 @@ mod gate_469_h2;
 // told (the daemon's log, a Warning `runtime.failed` of the instance); a start tells a pause it
 // restores whose record is missing, a lift tells nothing.
 mod gate_pause_loud;
+// A pause lifted by hand (0.12.183): `LiftTaskPause` records a person's lift of a pair's pause once
+// and the pair is admitted again; both starts and `actingd suspended` take it as lifted, the same
+// failure after it pauses again under a new dispatch, and a pair not held, the fact refresh and
+// another dispatch are refused.
+mod gate_task_lift;
 // Workflow #469 H1 (0.12.62; register §1.397): an unavailable application's `instance_unavailable`
 // reason says who withdrew its availability.
 mod gate_469_h1;
