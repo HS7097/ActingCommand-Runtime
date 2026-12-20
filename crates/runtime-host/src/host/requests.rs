@@ -936,13 +936,24 @@ impl HostShared {
             }
             // Realtime S2 (`runtime-client` 33; `realtime.rs`): a takeover's realtime state under
             // its hold: a declaration written to `host.realtime_holds`, an after-press answer of a
-            // normal takeover; what a realtime takeover presses is a later slice's.
+            // normal takeover. Realtime S3: under a realtime takeover the judgement after a press,
+            // at the declaration, on a resume and on a step, under the request's own lease.
             RuntimeOperation::RealtimeControl {
                 instance_alias,
+                holder_id,
                 hold_reason,
                 action,
-                ..
-            } => self.realtime_control(instance_alias, hold_reason, *action),
+            } => self.realtime_control(
+                super::realtime::RealtimeRequest {
+                    original: request,
+                    request: validated,
+                    holder_id: *holder_id,
+                    connection_id,
+                },
+                instance_alias,
+                hold_reason,
+                *action,
+            ),
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
             // 12-20): the four requests of a view have their wire shapes; later slices serve them.
             // Until then each is refused on every channel, records nothing and checks only what
@@ -1050,6 +1061,13 @@ impl OperationSuccess {
             result @ RuntimeResult::SchedulingResumed { .. } => {
                 RuntimeReceipt::scheduling_resumed(request, result, self.failure_outcome)
             }
+            // Realtime S3: a judgement that fell short fails, its answer on the receipt.
+            RuntimeResult::RealtimeControlled { answer } => RuntimeReceipt::realtime_controlled(
+                request,
+                self.terminal,
+                answer,
+                self.failure_outcome,
+            ),
             result => RuntimeReceipt::success(request, self.state, self.terminal, result),
         }
         .map_err(|_| receipt_error())

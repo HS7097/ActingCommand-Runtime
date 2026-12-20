@@ -299,6 +299,7 @@ mod read_events;
 mod reading_misses;
 // Realtime S2 (`runtime-client` 33): `RealtimeControl`, a takeover's realtime state: the hold
 // check, the declaration read from the game root and the runtime fact `host.realtime_holds`.
+// Realtime S3: what a realtime takeover judges and presses after a press, on a resume and a step.
 mod realtime;
 #[cfg(test)]
 pub(crate) use realtime::reference_problem;
@@ -2458,6 +2459,7 @@ impl RuntimeHost {
             scheduling_pause: Mutex::new(SchedulingPauseTable::default()),
             scheduling_pause_persist_gate: Mutex::new(()),
             pause_expiry_attempts: Mutex::new(BTreeMap::new()),
+            realtime_observers: Mutex::new(BTreeMap::new()),
             instance_table: Mutex::new(instance_table::InstanceTable::default()),
             instance_reassembler: config.instance_reassembler.clone(),
             instance_registry: OnceLock::new(),
@@ -8154,6 +8156,11 @@ struct HostShared {
     /// PAUSE-EXPIRY (`pause_expiry.rs`): the attempts of the lifts of the instance pauses whose
     /// deadline has come, memory only. A leaf lock.
     pause_expiry_attempts: Mutex<pause_expiry::PauseExpiryAttempts>,
+    /// Realtime S3 (`realtime.rs`): the package a realtime declaration of an application judges
+    /// by, loaded for the row it was declared under, by alias; a cache in memory only, never state
+    /// (dropped with its row, loaded again when wanted). A leaf lock: a request takes its entry out
+    /// for its time and puts it back.
+    realtime_observers: Mutex<BTreeMap<String, realtime::RealtimeObserver>>,
     // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each registered
     // instance (slice #316-B3: its startup package; #369 S6c: whether the daemon starts its
     // emulator, in configuration order; #316-B4: its stuck-recovery settings; #324-r1: its

@@ -26587,7 +26587,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.181",
-      "description": "Realtime S2 (runtime-client 33; the coordinator's rulings of 12-20, item 9): a takeover of the application (alias) was declared realtime and its game root's realtime.json (path), or the package (package_id) its entry of the application's server names, does not serve: realtime_problem says why (file_invalid, package_not_listed, package_unreadable, identity_mismatch, package_ineligible, page_unknown, target_unknown, target_boxless, click_outside), at json_pointer in the file, with standard_pack_problem where the contract crate's reader or its check of the references named the problem. Only the entry of the application's server is held to its package. Denied (operation realtime_control); nothing is written, and the takeover stays as it was.",
+      "description": "Realtime S2 (runtime-client 33; the coordinator's rulings of 12-20, item 9): a takeover of the application (alias) was declared realtime and its game root's realtime.json (path), or the package (package_id) its entry of the application's server names, does not serve: realtime_problem says why (file_invalid, package_not_listed, package_unreadable, identity_mismatch, package_ineligible, page_unknown, target_unknown, target_boxless, click_outside), at json_pointer in the file, with standard_pack_problem where the contract crate's reader or its check of the references named the problem. Only the entry of the application's server is held to its package. Denied (operation realtime_control); nothing is written, and the takeover stays as it was. Realtime S3 fix round 1 (0.12.182; the coordinator's rulings of 12-20 on S3, item 6): a realtime takeover's judgement whose package is loaded again (after a restart) and is not the one its row names (the declaration of the server names another, package_id, or the package read declares another id) is refused so with package_changed at the entry's package_id: the row stays, and the takeover is declared again.",
       "common_causes": "realtime.json edited by hand or for another version of its package, a package not placed with the bundle, or a package whose pages or targets were renamed.",
       "handling": "Fix the file or the package at json_pointer (actinglab standard-pack check and package bundle --realtime show every problem), place the root again and declare again; take the application over in normal mode meanwhile."
     },
@@ -26612,6 +26612,60 @@
       "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed.",
       "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
       "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume."
+    },
+    "realtime_not_pressed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "realtime_press": "required",
+        "realtime_evidence": "required",
+        "captures": "required",
+        "waited_ms": "required",
+        "realtime_set": "optional",
+        "realtime_limit": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Realtime S3 (runtime-client 35; the coordinator's rulings of 12-20, items 1, 7 and 9, and on S3, items 2 to 5; contracts/runtime-interface.md, RealtimeControl): a realtime judgement of the application (alias) about its set's pause or resume click (realtime_press) found no evidence within the declaration's settle_within_ms that the click could be pressed safely, over captures frames and waited_ms: realtime_evidence says what the screen lacked (unrecognized: no frame showed a page of the declaration's package that decides it, which is never read as not in battle; target_missing: the last frame showed the set's page to press on and the click's target did not resolve on it; ambiguous: a frame showed pages of two sets, or a set's page beside another page of the package; pressed_recently: the last frame showed the set's page to press on, begun before the set's repress_after_ms had passed since the application's last press of the same click, in this request or an earlier one), realtime_set the set where one was seen, realtime_limit the bound that ended it (settle, or total for the request's own bound; absent when a frame of two sets did). Nothing was pressed; the game may still be running. Failed (operation realtime_control); the answer, with the last frames read and the pages each showed, rides on the failed receipt and is written as the request's terminal record. A realtime declaration that ends so still stands, its answer naming the declaration.",
+      "common_causes": "A cut-scene, an effect or a fade over the battle for longer than settle_within_ms; a screen the declaration's package has no page for; a pause button its template does not find on that frame; two sets whose pages can both match one frame; a press sent again too soon after the last one, its menu not shown yet.",
+      "handling": "Look at the frames of the answer, then judge again (a resume or a step) or take the screen by hand; give the package the pages and targets the screen showed, or settle_within_ms the time the screen takes to settle. Do not read it as the battle having ended."
+    },
+    "realtime_unconfirmed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "realtime_press": "required",
+        "realtime_set": "required",
+        "presses": "required",
+        "captures": "required",
+        "waited_ms": "required",
+        "realtime_limit": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Realtime S3 (runtime-client 35; the coordinator's rulings of 12-20, item 1, and on S3, items 1, 3, 4 and 5; contracts/runtime-interface.md, RealtimeControl): a realtime judgement of the application (alias) pressed its set's (realtime_set) pause or resume click (realtime_press) presses times and did not see the page the click leads to (the set's paused page after a pause; its battle page without a paused page after a resume) within the set's confirm_within_ms after the last press (realtime_limit confirm) or the request's own bound (total), over captures frames and waited_ms; for a step, a paused page of the set still shown at the entry's settle_within_ms after its resume was pressed; or a failure came after the press (a capture, an evaluation, an input, the lease or the hold; its own outcome the caused_by link, realtime_limit absent). The press was sent and must not be sent again blindly; the game's state is not known. Failed (operation realtime_control); the answer, with the last frames read, rides on the failed receipt and is written as the request's terminal record. A realtime declaration that ends so still stands, its answer naming the declaration.",
+      "common_causes": "A pause menu or a countdown that takes longer than confirm_within_ms to show; a paused page or a battle page the declaration's package does not recognise on this device; a click that lands beside its button, or a battle that takes no press while paused; a frame or the device failing right after the press.",
+      "handling": "Look at the frames of the answer and its caused_by before pressing anything; if the game runs, judge again (a press of the same click within repress_after_ms waits) or pause it by hand. Give the set the confirm_within_ms its screens need, or the package a paused page that is recognised; repress_after_ms and max_presses bound a press sent again."
     }
   },
   "locations": {

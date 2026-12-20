@@ -92,7 +92,7 @@ pub struct NavigationPackageDescriptor {
     /// Workflow #453 S8: [`PreparedContainedTask::recognition_models`].
     recognition_models: Vec<(String, String)>,
     /// Realtime S1: [`PreparedContainedTask::recognition_target_boxes`].
-    recognition_targets: BTreeMap<String, bool>,
+    recognition_targets: BTreeMap<String, actingcommand_contract::RealtimeTargetBox>,
     /// Realtime S1: [`PreparedContainedTask::target_sample_frames`].
     target_sample_frames: usize,
 }
@@ -175,9 +175,11 @@ impl NavigationPackageDescriptor {
     pub fn recognition_models(&self) -> &[(String, String)] {
         &self.recognition_models
     }
-    /// Realtime S1: its recognition targets by id, each with whether it gives a box to press (a
-    /// template, colour, colour digest, OCR or NN target does).
-    pub fn recognition_targets(&self) -> &BTreeMap<String, bool> {
+    /// Realtime S1: its recognition targets by id, each with the box it gives a realtime click
+    /// (`realtime_target_box`; Realtime S3 fix round 1).
+    pub fn recognition_targets(
+        &self,
+    ) -> &BTreeMap<String, actingcommand_contract::RealtimeTargetBox> {
         &self.recognition_targets
     }
     /// Realtime S1: the frames one recognition of it takes, its target consensus's largest

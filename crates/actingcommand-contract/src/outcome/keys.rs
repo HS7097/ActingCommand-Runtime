@@ -1095,4 +1095,16 @@ outcome_keys! {
     // why a game root's `realtime.json` or the package it names does not serve a realtime
     // declaration (`realtime_declaration_invalid`). ----
     realtime_problem: vocab(realtime_problem),
+    // ---- Realtime S3 (contracts/runtime-interface.md, `RealtimeControl`): a realtime judgement
+    // that pressed nothing for want of safe evidence or pressed without seeing its page in time
+    // (`realtime_not_pressed`, `realtime_unconfirmed`): the click it was about, what the screen
+    // lacked, the set, how many presses it sent and how many frames it read. ----
+    realtime_press: vocab(realtime_press),
+    realtime_evidence: vocab(realtime_evidence),
+    realtime_set: id,
+    presses: integer,
+    captures: integer,
+    // Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, items 3 and 4): the bound
+    // that ended such a judgement.
+    realtime_limit: vocab(realtime_limit),
 }
