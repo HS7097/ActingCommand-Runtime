@@ -1,64 +1,91 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The console's live view, slice S2 (since 0.12.182; `runtime-client` 34, `actingd-config` 61;
-//! the owner's direction that the console shows a device's screen live, in memory only; the
-//! coordinator's rulings of 12-20, and of 12-20 on S2; `contracts/live-view.md`): the hub. It
-//! serves the four requests of a view, keeps the table of views in memory and gives each view one
-//! writer thread, which copies the frames the device's sessions take into the view's shared memory
-//! surface (`actingcommand-live-view-surface`).
+//! The console's live view, slices S2 and S3 (since 0.12.182; `runtime-client` 34, `actingd-config`
+//! 61; the owner's direction that the console shows a device's screen live, in memory only; the
+//! coordinator's rulings of 12-20, of 12-20 on S2 and of 12-20 on S3; `contracts/live-view.md`):
+//! the hub. It serves the four requests of a view, keeps the table of views in memory and gives
+//! each view one writer thread, which writes the device's pictures into the view's shared memory
+//! surface (`actingcommand-live-view-surface`): the frames the device's sessions take, or the
+//! pictures of the device's stream.
 //!
 //! - **One view, one device** (the rulings of 12-20, item 8). `OpenLiveView` names any application
-//!   of the device; the view's mailbox is subscribed to the frame tap of every application of the
-//!   device (`ExecutionKernel::frame_tap`), so a frame any of their sessions takes reaches the
-//!   view, and its slot names the session's alias.
+//!   of the device; the view reads the frame tap point of every application of the device
+//!   (`ExecutionKernel::frame_tap`), the named one's first, so a frame any of their sessions takes,
+//!   or the stream any of them handed, reaches the view, and its slot names that application.
 //! - **Nothing is recorded or kept.** No request of a view writes a record; a frame goes from the
-//!   tap's mailbox, resampled to RGBA8, into the surface and nowhere else: no file, frame store,
-//!   artifact, record or log. The table lives in memory and ends with the Runtime. The daemon's log
-//!   has one line at each open and end of a view (`live_view_surface_mapped`,
-//!   `live_view_surface_released`): how many views are open and the bytes their surfaces map,
-//!   numbers alone (the rulings on S2, item 3).
+//!   tap's mailbox, or a picture from the stream, resampled to RGBA8, into the surface and nowhere
+//!   else: no file, frame store, artifact, record or log. The table lives in memory and ends with
+//!   the Runtime. The daemon's log has one line at each open and end of a view
+//!   (`live_view_surface_mapped`, `live_view_surface_released`): how many views are open and the
+//!   bytes their surfaces map, numbers alone (the rulings on S2, item 3).
+//! - **The stream** (S3). A tap point holds the live stream its application's session handed
+//!   (`FrameTapPoint::stream`); the hub reads it there and never a session. While one of the
+//!   device's points holds a stream that has not ended, the view follows it: its mailbox leaves
+//!   every tap point of the device (the rulings on S3, item 4), so no session copies a frame for
+//!   it, and its writer waits on the stream for a picture newer than the one it wrote, at most
+//!   [`WAKE_INTERVAL`] at a time, and writes the newest within the cap: resampled straight from the
+//!   stream's picture into RGBA8 by the hub's own rule (item 9), in one buffer the view keeps. A
+//!   picture the stream numbered past the one written last, the cap's or the writer's, is counted
+//!   in `frames_dropped` (item 8). Once no point holds a live stream (withdrawn by its worker's
+//!   end, or ended), the mailbox joins the tap points again and the view goes on with the frames
+//!   sessions take: it never ends for that (item 4), and a stream handed later is followed again.
 //! - **The spares** (the rulings on S2, item 1). A session's worker copies a frame only into a
 //!   spare frame its view's mailbox holds; the open and then the writer make them, sized by the
 //!   largest latest frame of the device's applications (`FrameMailbox::keep_ready`), and a frame
-//!   the writer has written goes back to them (`TappedFrame::give_back`).
+//!   the writer has written goes back to them (`TappedFrame::give_back`). A view that follows a
+//!   stream makes none.
 //! - **The state** (`contracts/live-view.md`, "The words of a view"), read at each wake of the
-//!   writer and at each request: `paused` `instance_fenced` while an application of the device is
-//!   fenced, `device_lent` while one is lent, `host_busy` while the frames a second the device's
-//!   performance level allows (`live_view.fps_by_level`) are 0; otherwise `following_work` while a
-//!   lease holds the device, else `paused` `backend_not_streaming` (no work holds it and nothing is
-//!   taken for the view in this slice). A pause means the view's own source gives nothing; a frame
-//!   another reader takes meanwhile (an observation, a monitor probe) is still shown, within the
-//!   cap (the rulings on S2, item 6), so only `host_busy`'s cap of 0 shows none.
-//! - **The cap.** The view takes one frame each time its mailbox's gate is open; the writer opens
-//!   the gate again once a second divided by the cap has passed since the frame it wrote. The cap
-//!   is the request's `max_fps`, or the level's when that is lower (`performance_level`).
-//! - **The answer's sizes and backend.** An original view is sized by the latest frame any session
-//!   of the device took since the Runtime started, which every session notes with or without a
-//!   view (the rulings on S2, item 5). `capture_backend` is the backend the named application's
-//!   session uses, read off its latest frame as a run's record names it, or, before its first, the
-//!   one its session's open selects (item 4).
+//!   writer and at each request. While the device's stream lives: `live`, but `paused`
+//!   `host_busy` while the frames a second the device's performance level allows
+//!   (`live_view.fps_by_level`) are 0, when the stream is not read (the rulings on S3, item 3).
+//!   Without a stream: `paused` `instance_fenced` while an application of the device is fenced,
+//!   `device_lent` while one is lent, `host_busy` at a level of 0 frames; otherwise
+//!   `following_work` while a lease holds the device, else `paused` `session_closed` when the named
+//!   application's latest frame (before its first, the backend its open answered) is scrcpy's,
+//!   whose session has a stream while it is open (item 5), and `backend_not_streaming` for any
+//!   other. A pause means the view's own source gives nothing; a frame another reader takes
+//!   meanwhile (an observation, a monitor probe) is still shown, within the cap (the rulings on
+//!   S2, item 6), so only `host_busy`'s cap of 0 shows none.
+//! - **The cap.** The view takes one frame or picture once a second divided by the cap has passed
+//!   since the one it wrote: a mailbox through its gate, which the writer opens again then; a
+//!   stream by reading it only then. The cap is the request's `max_fps`, or the level's when that
+//!   is lower (`performance_level`).
+//! - **The answer's source, sizes and backend.** `source` is `stream` when the device has a live
+//!   stream as the view opens, else `work` (the rulings on S3, item 6). An original view is sized
+//!   by the stream's current video size when there is a stream (item 7), else by the latest frame
+//!   any session of the device took since the Runtime started, which every session notes with or
+//!   without a view (the rulings on S2, item 5). `capture_backend` is the backend the named
+//!   application's session uses, read off its latest frame as a run's record names it, or, before
+//!   its first, the one its session's open selects (item 4).
 //! - **The lease.** A view ends `expired` once the Runtime clock passes its lease unrenewed,
 //!   `connection_closed` when the connection that opened it closes (`cleanup_connection`),
 //!   `closed` by `CloseLiveView`, `instance_removed` once the application it named is removed,
-//!   `geometry_outgrew` when a frame needs more than a slot holds, `runtime_stopping` at the
-//!   shutdown and `internal_failure` when its mailbox, its spares, its writer or its thread failed.
-//!   Only the connection that opened a view renews or closes it; another one's request finds it
-//!   unknown (item 8). An ended view is told to `LiveViewStatus` until the connection that opened
-//!   it closes.
+//!   `geometry_outgrew` when a frame or a picture needs more than a slot holds, `runtime_stopping`
+//!   at the shutdown and `internal_failure` when its mailbox, its spares, its buffer, its writer or
+//!   its thread failed. `stream_failed` is not used: a stream that ends is no end of the view (the
+//!   rulings on S3, item 4). Only the connection that opened a view renews or closes it; another
+//!   one's request finds it unknown (the rulings on S2, item 8). An ended view is told to
+//!   `LiveViewStatus` until the connection that opened it closes.
 //!
 //! A view's failure ends that view alone: the frames, answers and records of the work, every
 //! other view and the Runtime go on.
 //!
 //! **Locks** (the rulings on S2, item 10). Every lock of the host a view reads (the registry, the
-//! instance table, fences, lends, the performance directives, the scheduler) is taken alone, each
-//! released before the next and before any lock below. The table lock is not a leaf: an open holds
-//! it while it subscribes the view's mailbox to the device's tap points (each point's list of
-//! mailboxes, a leaf) and, when the view's writer does not start, while it ends the view (the
-//! view's state lock, then the mailbox's own locks). A view's state lock is taken with no table
-//! lock held, and under it only the mailbox's own locks (its slot and its spares, leaves). An end
-//! takes the view's state lock and releases it, then the tap points' lists and the mailbox's
-//! locks, then the state lock again, then the table lock. The writer threads' list is taken alone.
-//! No path takes the table lock under any of these, so no two of them wait on each other.
+//! instance table, fences, lends, the performance directives, the scheduler) and each tap point's
+//! stream are taken alone, each released before the next and before any lock below. The table lock
+//! is not a leaf: an open holds it while it subscribes the view's mailbox to the device's tap
+//! points (each point's list of mailboxes, a leaf) and, when the view's writer does not start,
+//! while it ends the view (the view's state lock, then the mailbox's own locks). A view's follow
+//! lock (the stream it follows, its buffer) is taken by a serve that reads the stream, with no
+//! other lock held, and under it the view's state lock and the stream's own; nothing else waits
+//! for it (an end and a serve of the tap only try it, to let the buffer go), so ending a view never
+//! waits for its writer, and the writer holds no lock while it waits on the stream. A view's state
+//! lock is taken with no table lock held, and under it only the tap points' lists of mailboxes (to
+//! subscribe or unsubscribe the view) and the mailbox's own locks (its slot and its spares,
+//! leaves). An end takes the view's state lock and releases it, then the tap points' lists and the
+//! mailbox's locks, then the state lock again, then the table lock. The writer threads' list is
+//! taken alone. No path takes the table lock under any of these, so no two of them wait on each
+//! other.
 
 use super::*;
 use crate::codes::{HostCode, LiveViewCode, LiveViewSurfaceStep};
@@ -71,7 +98,9 @@ use actingcommand_contract::{
     LiveViewSource, LiveViewState, LiveViewStatusEntry, LiveViewStatusRead, LiveViewSurface,
     PerformanceControlLevel, RuntimeCaptureBackend,
 };
-use actingcommand_device::{CaptureBackendChoice, PixelFormat};
+use actingcommand_device::{
+    CaptureBackendChoice, LiveStream, LiveStreamGeometry, LiveStreamWait, PixelFormat,
+};
 use actingcommand_execution_kernel::{
     FrameMailbox, FrameTapPoint, LatestFrame, TappedFrame, TappedGeometry,
 };
@@ -79,15 +108,14 @@ use actingcommand_runtime_config::LiveViewConfig;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// The longest a view's writer sleeps without a frame: its heartbeat and its checks of the
-/// lease and the state. An implementation detail, not a bound of the view.
+/// The longest a view's writer sleeps or waits on a stream without serving the view: its
+/// heartbeat and its checks of the lease and the state. An implementation detail, not a bound of
+/// the view.
 const WAKE_INTERVAL: Duration = Duration::from_millis(250);
 /// The ended views a connection is still told, the newest kept.
 const ENDED_KEPT_PER_CONNECTION: usize = 8;
-/// Where the frames of this slice come from: the work's (and every other reader's) own.
-const SOURCE: LiveViewSource = LiveViewSource::Work;
 
 /// The hub's memory (a field of the host): the table of views and the writer threads.
 #[derive(Default)]
@@ -126,6 +154,7 @@ impl ViewTable {
 /// What a view's state says, besides its counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
+    Live,
     FollowingWork,
     Paused(LiveViewPause),
     Ended(LiveViewEnd),
@@ -163,9 +192,14 @@ enum WriteRefusal {
     Failed,
 }
 
-/// One frame resampled for a view: RGBA8, top row first.
-struct ScaledFrame {
-    session_alias: String,
+/// One picture for a view's surface, RGBA8 top row first, with what places it.
+struct Picture<'a> {
+    /// `work` for a frame a session took, `stream` for a picture of the device's stream.
+    source: LiveViewSource,
+    /// The stream's own number of a stream's picture.
+    source_seq: Option<u64>,
+    /// The application whose session took the frame or handed the stream.
+    session_alias: &'a str,
     captured_at_unix_ms: u64,
     written_at_unix_ms: u64,
     device: CaptureExtent,
@@ -173,7 +207,7 @@ struct ScaledFrame {
     /// Device pixels per picture pixel: numerator and denominator.
     scale: (u32, u32),
     geometry: Option<TappedGeometry>,
-    pixels: Vec<u8>,
+    pixels: &'a [u8],
 }
 
 /// One view.
@@ -183,13 +217,17 @@ struct View {
     /// The application `OpenLiveView` named, and its id.
     instance_alias: String,
     instance_id: InstanceId,
-    /// The tap points of the device's applications, which the mailbox is subscribed to.
+    /// The tap points of the device's applications, the named application's first.
     taps: Vec<Arc<FrameTapPoint>>,
     mailbox: Arc<FrameMailbox>,
     request: LiveViewRequest,
     settings: LiveViewConfig,
     mapped_bytes: u64,
+    /// The backend the open answered (`capture_backend`).
+    capture_backend: RuntimeCaptureBackend,
     state: Mutex<ViewState>,
+    /// What a serve that reads the device's stream keeps; see the module's locks.
+    follow: Mutex<Follow>,
 }
 
 /// A view's own state.
@@ -203,6 +241,46 @@ struct ViewState {
     delivered: u64,
     dropped: u64,
     last_frame_unix_ms: Option<u64>,
+    /// The heartbeat the surface shows: the latest time any serve read, so it never goes back when
+    /// the writer and a request serve the view at once.
+    heartbeat_unix_ms: u64,
+    /// Whether the mailbox is subscribed to the device's tap points: while the device has no live
+    /// stream (the rulings on S3, item 4).
+    subscribed: bool,
+}
+
+impl ViewState {
+    /// The heartbeat of a serve at `now_unix_ms`, never earlier than one written before.
+    fn beat(&mut self, now_unix_ms: u64) {
+        self.heartbeat_unix_ms = self.heartbeat_unix_ms.max(now_unix_ms);
+        if let Some(surface) = self.surface.as_mut() {
+            surface.heartbeat(self.heartbeat_unix_ms);
+        }
+    }
+}
+
+/// What a view's serves of the device's stream keep between them.
+#[derive(Default)]
+struct Follow {
+    /// The stream followed.
+    stream: Option<LiveStream>,
+    /// The sequence of its picture written last; `None` before the first.
+    last_sequence: Option<u64>,
+    /// The RGBA8 pixels of the picture being written: one buffer, made anew only when a picture
+    /// needs more (the rulings on S3, item 9).
+    pixels: Vec<u8>,
+}
+
+/// What a view's writer waits for before it serves the view again.
+enum Wake {
+    /// Its mailbox: a frame, a failure, a frame that found no spare or the end; at most this long.
+    Mailbox(Duration),
+    /// A picture of `stream` newer than `after_sequence`, at most `wait`.
+    Stream {
+        stream: LiveStream,
+        after_sequence: u64,
+        wait: Duration,
+    },
 }
 
 /// What a view's state follows, read from the host before the view's lock is taken.
@@ -280,12 +358,27 @@ fn cap_of(request: &LiveViewRequest, level_cap: u32) -> (u32, LiveViewFpsCapReas
     }
 }
 
-/// The status `conditions` give a view of `request`.
-fn shown_of(conditions: &Conditions, request: &LiveViewRequest) -> ShownStatus {
-    let phase = match conditions.pause {
-        Some(pause) => Phase::Paused(pause),
-        None if conditions.working => Phase::FollowingWork,
-        None => Phase::Paused(LiveViewPause::BackendNotStreaming),
+/// The status `conditions` give a view of `request`: while the device streams (`streaming`),
+/// `live`, or `paused` `host_busy` at a cap of 0 (the rulings on S3, item 3); without a stream,
+/// the pause they name, `following_work` while a lease holds the device, else `idle` (item 5).
+fn shown_of(
+    conditions: &Conditions,
+    request: &LiveViewRequest,
+    streaming: bool,
+    idle: LiveViewPause,
+) -> ShownStatus {
+    let phase = if streaming {
+        if conditions.level_cap == 0 {
+            Phase::Paused(LiveViewPause::HostBusy)
+        } else {
+            Phase::Live
+        }
+    } else {
+        match conditions.pause {
+            Some(pause) => Phase::Paused(pause),
+            None if conditions.working => Phase::FollowingWork,
+            None => Phase::Paused(idle),
+        }
     };
     let (fps_cap, fps_cap_reason) = cap_of(request, conditions.level_cap);
     ShownStatus {
@@ -359,6 +452,31 @@ fn view_capture_backend(
     backend_named(&resolved.configuration()?.capture_backend)
 }
 
+/// The pause of a view whose device has no stream and no work (the rulings on S3, item 5):
+/// `session_closed` when the named application's latest frame (`latest`; before its first, the
+/// backend its open answered, `answered`) is scrcpy's, whose session has a stream while it is open;
+/// `backend_not_streaming` for any other backend.
+fn idle_pause(latest: Option<LatestFrame>, answered: RuntimeCaptureBackend) -> LiveViewPause {
+    let backend = latest.map_or(Some(answered), |latest| runtime_backend(latest.backend));
+    if matches!(backend, Some(RuntimeCaptureBackend::Scrcpy)) {
+        LiveViewPause::SessionClosed
+    } else {
+        LiveViewPause::BackendNotStreaming
+    }
+}
+
+/// The device's live stream (S3): the first stream a session of the device handed its tap point
+/// that has not ended, the named application's first, with that point.
+fn device_stream(taps: &[Arc<FrameTapPoint>]) -> Option<(LiveStream, Arc<FrameTapPoint>)> {
+    taps.iter().find_map(|tap| {
+        let stream = tap.stream()?;
+        stream
+            .video_size()
+            .is_ok()
+            .then(|| (stream, Arc::clone(tap)))
+    })
+}
+
 /// The latest frame any of `taps` noted since the Runtime started.
 fn device_latest(taps: &[Arc<FrameTapPoint>]) -> Option<LatestFrame> {
     taps.iter()
@@ -402,6 +520,15 @@ fn fitted(width: u32, height: u32, max_edge: u32) -> (u32, u32, (u32, u32)) {
     )
 }
 
+/// The picture of a `width` × `height` frame in a view of `edge`: its width, its height and the
+/// scale.
+fn picture_size(width: u32, height: u32, edge: LiveViewEdge) -> (u32, u32, (u32, u32)) {
+    match edge {
+        LiveViewEdge::Scaled { max_edge } => fitted(width, height, max_edge),
+        LiveViewEdge::Original {} => (width, height, (1, 1)),
+    }
+}
+
 /// `frame`'s pixels resampled to `width` × `height` RGBA8 (nearest neighbour); `None` when its
 /// pixels do not fit its size and format, or the memory is not given.
 fn resampled(frame: &TappedFrame, width: u32, height: u32) -> Option<Vec<u8>> {
@@ -436,30 +563,43 @@ fn resampled(frame: &TappedFrame, width: u32, height: u32) -> Option<Vec<u8>> {
     Some(pixels)
 }
 
-/// `frame` resampled for a view of `edge`, written at `written_at_unix_ms`; `None` when it cannot
-/// be (the view ends `internal_failure`).
-fn scaled(frame: &TappedFrame, edge: LiveViewEdge, written_at_unix_ms: u64) -> Option<ScaledFrame> {
-    let device = CaptureExtent::new(frame.width, frame.height)?;
-    let (width, height, scale) = match edge {
-        LiveViewEdge::Scaled { max_edge } => fitted(frame.width, frame.height, max_edge),
-        LiveViewEdge::Original {} => (frame.width, frame.height, (1, 1)),
+/// Makes `pixels` hold a `width` × `height` RGBA8 picture's bytes, its memory reused: it is made
+/// anew only when a picture needs more than it holds. `false` when the size overflows or the memory
+/// is not given.
+fn rgba_buffer(pixels: &mut Vec<u8>, width: u32, height: u32) -> bool {
+    let Some(bytes) = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+    else {
+        return false;
     };
-    let image = CaptureExtent::new(width, height)?;
-    Some(ScaledFrame {
-        session_alias: frame.session_alias.to_string(),
-        captured_at_unix_ms: frame
-            .captured_at
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|since| u64::try_from(since.as_millis()).ok())
-            .unwrap_or(0),
-        written_at_unix_ms,
-        device,
-        image,
-        scale,
-        geometry: frame.geometry,
-        pixels: resampled(frame, width, height)?,
-    })
+    if pixels.len() != bytes {
+        pixels.clear();
+        if pixels.try_reserve_exact(bytes).is_err() {
+            return false;
+        }
+        pixels.resize(bytes, 0);
+    }
+    true
+}
+
+/// `at` in Unix milliseconds; 0 before the epoch.
+fn unix_ms_of(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// The placing parts of a stream picture's geometry, as a slot carries them: only what the backend
+/// knows without asking the device (the rulings on S3, item 10), no rotation and no insets.
+const fn placed_by_stream(geometry: LiveStreamGeometry) -> TappedGeometry {
+    TappedGeometry {
+        logical_display: geometry.logical_display,
+        rotation: None,
+        transform: Some(geometry.transform),
+        safe_insets: None,
+    }
 }
 
 impl LiveViews {
@@ -487,9 +627,38 @@ impl View {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn follow(&self) -> MutexGuard<'_, Follow> {
+        self.follow.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The pause of the view when its device has no stream and no work (`idle_pause`).
+    fn idle_pause(&self) -> LiveViewPause {
+        idle_pause(
+            self.taps.first().and_then(|tap| tap.latest()),
+            self.capture_backend,
+        )
+    }
+
+    /// Subscribes the mailbox to the device's tap points when `subscribe`, else takes it off them
+    /// (the rulings on S3, item 4), under the view's state lock (`state`), which keeps the mark.
+    fn set_subscribed(&self, state: &mut ViewState, subscribe: bool) {
+        if state.subscribed == subscribe {
+            return;
+        }
+        for tap in &self.taps {
+            if subscribe {
+                tap.subscribe(&self.mailbox);
+            } else {
+                tap.unsubscribe(&self.mailbox);
+            }
+        }
+        state.subscribed = subscribe;
+    }
+
     /// The view's entry of `LiveViewStatus` from `state`, at `now_unix_ms`.
     fn entry(&self, state: &ViewState, now_unix_ms: u64) -> LiveViewStatusEntry {
         let (view_state, pause, end) = match state.shown.phase {
+            Phase::Live => (LiveViewState::Live, None, None),
             Phase::FollowingWork => (LiveViewState::FollowingWork, None, None),
             Phase::Paused(pause) => (LiveViewState::Paused, Some(pause), None),
             Phase::Ended(end) => (LiveViewState::Ended, None, Some(end)),
@@ -512,17 +681,17 @@ impl View {
     }
 }
 
-/// The writer thread of `view`: it serves the view (`HostShared::pump_live_view`) at each frame,
-/// at each frame that found no spare, and at least every [`WAKE_INTERVAL`], until the view ends or
-/// the host is gone. A panic of a pump ends the view `internal_failure` and nothing else.
+/// The writer thread of `view`: it serves the view (`HostShared::pump_live_view`) and waits as the
+/// serve says, on the mailbox or on the device's stream, at most [`WAKE_INTERVAL`], until the view
+/// ends or the host is gone. A panic of a serve ends the view `internal_failure` and nothing else.
 fn serve_view(host: &Weak<HostShared>, view: &Arc<View>) {
     loop {
         let Some(shared) = host.upgrade() else {
             return;
         };
-        let served = catch_unwind(AssertUnwindSafe(|| shared.pump_live_view(view)));
-        let wait = match served {
-            Ok(Some(wait)) => wait,
+        let served = catch_unwind(AssertUnwindSafe(|| shared.pump_live_view(view, true)));
+        let wake = match served {
+            Ok(Some(wake)) => wake,
             Ok(None) => return,
             Err(_) => {
                 let at = shared.clock.sample().map_or(0, |now| now.unix_ms);
@@ -531,7 +700,17 @@ fn serve_view(host: &Weak<HostShared>, view: &Arc<View>) {
             }
         };
         drop(shared);
-        view.mailbox.wait(wait);
+        match wake {
+            Wake::Mailbox(wait) => view.mailbox.wait(wait),
+            // The picture is read again by the next serve, which writes it within the cap.
+            Wake::Stream {
+                stream,
+                after_sequence,
+                wait,
+            } => {
+                let _ = stream.wait_newer(after_sequence, wait);
+            }
+        }
     }
 }
 
@@ -551,7 +730,8 @@ impl HostShared {
         let registered = self.resolve_instance(instance_alias)?;
         let resolved = self.resolve_registered_backend(&registered)?;
         let kernel = self.execution().map_err(failed)?;
-        let named_latest = kernel.frame_tap(instance_alias).latest();
+        let named_tap = kernel.frame_tap(instance_alias);
+        let named_latest = named_tap.latest();
         let capture_backend = view_capture_backend(named_latest, &resolved).ok_or_else(|| {
             denied(
                 refusal(LiveViewCode::Unsupported, operation)
@@ -560,22 +740,34 @@ impl HostShared {
         })?;
         let settings = self.live_view_settings().map_err(failed)?;
         let instance_id = registered.instance_id();
-        let taps = self
-            .device_aliases(instance_id)
-            .map_err(failed)?
-            .iter()
-            .map(|alias| kernel.frame_tap(alias))
-            .collect::<Vec<_>>();
+        let mut taps = vec![named_tap];
+        taps.extend(
+            self.device_aliases(instance_id)
+                .map_err(failed)?
+                .iter()
+                .filter(|alias| alias.as_str() != instance_alias)
+                .map(|alias| kernel.frame_tap(alias)),
+        );
+        // The rulings on S3, item 6: `stream` when the device has a live stream now; and its
+        // video size as it is now, for an original view (item 7).
+        let streamed = device_stream(&taps);
+        let streaming = streamed.is_some();
+        let stream_size = streamed
+            .and_then(|(stream, _)| stream.video_size().ok().flatten())
+            .map(|video| (video.width(), video.height()));
         let bound = match request.edge {
             LiveViewEdge::Scaled { max_edge } => SurfaceBound::LongestEdge(max_edge),
             LiveViewEdge::Original {} => {
-                let latest = device_latest(&taps).ok_or_else(|| {
-                    denied(
-                        refusal(LiveViewCode::FrameSizeUnknown, operation)
-                            .with_outcome_values(|outcome| outcome.alias(instance_alias)),
-                    )
-                })?;
-                let (width, height) = (latest.width, latest.height);
+                // The rulings on S3, item 7: the stream's video size while there is a stream,
+                // else the latest frame's (the rulings on S2, item 5).
+                let (width, height) = stream_size
+                    .or_else(|| device_latest(&taps).map(|latest| (latest.width, latest.height)))
+                    .ok_or_else(|| {
+                        denied(
+                            refusal(LiveViewCode::FrameSizeUnknown, operation)
+                                .with_outcome_values(|outcome| outcome.alias(instance_alias)),
+                        )
+                    })?;
                 if width.max(height) > settings.original_max_edge {
                     return Err(denied(
                         refusal(LiveViewCode::FrameTooLarge, operation).with_outcome_values(
@@ -602,12 +794,18 @@ impl HostShared {
         let conditions = self
             .live_view_conditions(instance_id, instance_alias, &settings)
             .map_err(failed)?;
-        let shown = shown_of(&conditions, request);
+        let shown = shown_of(
+            &conditions,
+            request,
+            streaming,
+            idle_pause(named_latest, capture_backend),
+        );
         let now = self.clock.sample().map_err(failed)?;
         // The spares the first copies go into, made here, never on a session's worker; when the
-        // device took no frame yet, its first frame finds none and the writer makes them.
+        // device took no frame yet, its first frame finds none and the writer makes them. A view
+        // that follows the device's stream takes no frame of the tap and makes none.
         let mailbox = Arc::new(FrameMailbox::new());
-        if let Some(bytes) = spare_bytes(&taps) {
+        if !streaming && let Some(bytes) = spare_bytes(&taps) {
             // One the memory is not given for now is made by the writer, or the view ends.
             let _ = mailbox.keep_ready(bytes);
         }
@@ -644,6 +842,7 @@ impl HostShared {
             request: *request,
             settings,
             mapped_bytes: answered.bytes,
+            capture_backend,
             state: Mutex::new(ViewState {
                 surface: Some(surface),
                 shown,
@@ -652,10 +851,15 @@ impl HostShared {
                 delivered: 0,
                 dropped: 0,
                 last_frame_unix_ms: None,
+                heartbeat_unix_ms: now.unix_ms,
+                subscribed: !streaming,
             }),
+            follow: Mutex::new(Follow::default()),
         });
-        for tap in &view.taps {
-            tap.subscribe(&view.mailbox);
+        if !streaming {
+            for tap in &view.taps {
+                tap.subscribe(&view.mailbox);
+            }
         }
         if shown.fps_cap > 0 {
             view.mailbox.open_gate();
@@ -697,7 +901,11 @@ impl HostShared {
                 opened: Box::new(LiveViewOpened {
                     view_id,
                     surface: answered,
-                    source: SOURCE,
+                    source: if streaming {
+                        LiveViewSource::Stream
+                    } else {
+                        LiveViewSource::Work
+                    },
                     capture_backend,
                     fps_cap: shown.fps_cap,
                     fps_cap_reason: shown.fps_cap_reason,
@@ -720,7 +928,7 @@ impl HostShared {
         let view = self
             .open_live_view_of(connection_id, view_id)
             .ok_or_else(|| unknown(operation))?;
-        self.pump_live_view(&view);
+        self.pump_live_view(&view, true);
         let now = self.clock.sample().map_err(failed)?;
         let expires_at_unix_ms = {
             let mut state = view.state();
@@ -744,8 +952,9 @@ impl HostShared {
     }
 
     /// `CloseLiveView`: the view's frame waiting in its mailbox is written, then the view ends
-    /// `closed`; the answer carries its counts, which its surface's header holds too. A view not
-    /// open for `connection_id` is `live_view_unknown`.
+    /// `closed`; the answer carries its counts, which its surface's header holds too. A close never
+    /// reads the device's stream, so it never waits for the view's writer. A view not open for
+    /// `connection_id` is `live_view_unknown`.
     pub(super) fn close_live_view(
         &self,
         connection_id: ConnectionId,
@@ -755,7 +964,7 @@ impl HostShared {
         let view = self
             .open_live_view_of(connection_id, view_id)
             .ok_or_else(|| unknown(operation))?;
-        self.pump_live_view(&view);
+        self.pump_live_view(&view, false);
         let now = self.clock.sample().map_err(failed)?;
         let (frames_delivered, frames_dropped) = self
             .end_live_view(&view, LiveViewEnd::Closed, now.unix_ms, true)
@@ -816,7 +1025,7 @@ impl HostShared {
             }
         };
         for view in &open {
-            self.pump_live_view(view);
+            self.pump_live_view(view, true);
         }
         let now = self.clock.sample().map_err(failed)?;
         let mut views = open
@@ -860,7 +1069,7 @@ impl HostShared {
     }
 
     /// The shutdown: no view opens any more, every open view ends `runtime_stopping`, and the
-    /// writer threads are joined.
+    /// writer threads are joined (a writer waiting on a stream wakes within [`WAKE_INTERVAL`]).
     pub(super) fn stop_live_views(&self) {
         let views = {
             let mut table = self.live_views.table();
@@ -951,10 +1160,12 @@ impl HostShared {
         })
     }
 
-    /// Serves `view` now: its lease, its state, the frame and the frames left out in its mailbox,
-    /// its heartbeat, its spares and its gate. Returns how long its writer may sleep before the
+    /// Serves `view` now: its lease, its state, whether it follows the device's stream or the
+    /// tap, the frame or the picture due, its counts, its heartbeat, its spares and its gate.
+    /// `reads_stream`: whether this serve may read the device's stream (the writer and a request
+    /// that reads the view; never a close). Returns what the view's writer waits for before the
     /// next serve, or `None` once the view has ended (by this serve or before).
-    fn pump_live_view(&self, view: &View) -> Option<Duration> {
+    fn pump_live_view(&self, view: &View, reads_stream: bool) -> Option<Wake> {
         if matches!(view.state().shown.phase, Phase::Ended(_)) {
             return None;
         }
@@ -978,8 +1189,17 @@ impl HostShared {
             self.end_live_view(view, LiveViewEnd::InstanceRemoved, now.unix_ms, true);
             return None;
         }
-        match self.serve_live_view(view, &conditions, now) {
-            Ok(wait) => wait,
+        let idle = view.idle_pause();
+        let streamed = device_stream(&view.taps);
+        let served = match streamed {
+            // At a cap of 0 the stream is not read (the rulings on S3, item 3).
+            Some(streamed) if reads_stream && conditions.level_cap > 0 => {
+                self.follow_live_stream(view, &conditions, idle, &streamed, now)
+            }
+            streamed => self.serve_live_view(view, &conditions, idle, streamed.is_some(), now),
+        };
+        match served {
+            Ok(wake) => wake,
             Err(end) => {
                 self.end_live_view(view, end, now.unix_ms, true);
                 None
@@ -987,13 +1207,22 @@ impl HostShared {
         }
     }
 
-    /// [`Self::pump_live_view`] under the view's lock: `Err` with the end the view meets.
+    /// [`Self::pump_live_view`] of the frame tap, under the view's lock: `Err` with the end the
+    /// view meets. `streaming`: the device has a live stream, which this serve does not read; the
+    /// view stays off the tap points then.
     fn serve_live_view(
         &self,
         view: &View,
         conditions: &Conditions,
+        idle: LiveViewPause,
+        streaming: bool,
         now: RuntimeClockSample,
-    ) -> Result<Option<Duration>, LiveViewEnd> {
+    ) -> Result<Option<Wake>, LiveViewEnd> {
+        // With no stream, the stream followed last (and the last picture it holds) and the buffer
+        // are let go, unless a serve that reads a stream holds them now; never waited for.
+        if !streaming && let Ok(mut follow) = view.follow.try_lock() {
+            *follow = Follow::default();
+        }
         let mut state = view.state();
         if matches!(state.shown.phase, Phase::Ended(_)) {
             return Ok(None);
@@ -1001,11 +1230,12 @@ impl HostShared {
         if now.unix_ms >= state.expires_at_unix_ms {
             return Err(LiveViewEnd::Expired);
         }
+        view.set_subscribed(&mut state, !streaming);
         let taken = view.mailbox.take();
         if taken.failed {
             return Err(LiveViewEnd::InternalFailure);
         }
-        let shown = shown_of(conditions, &view.request);
+        let shown = shown_of(conditions, &view.request, streaming, idle);
         let state = &mut *state;
         let surface = state.surface.as_mut().ok_or(LiveViewEnd::InternalFailure)?;
         if shown != state.shown {
@@ -1021,8 +1251,23 @@ impl HostShared {
             if shown.fps_cap == 0 {
                 left_out = left_out.saturating_add(1);
             } else {
-                let picture = scaled(&frame, view.request.edge, now.unix_ms)
-                    .ok_or(LiveViewEnd::InternalFailure)?;
+                let (width, height, scale) =
+                    picture_size(frame.width, frame.height, view.request.edge);
+                let pixels =
+                    resampled(&frame, width, height).ok_or(LiveViewEnd::InternalFailure)?;
+                let picture = Picture {
+                    source: LiveViewSource::Work,
+                    source_seq: None,
+                    session_alias: &frame.session_alias,
+                    captured_at_unix_ms: unix_ms_of(frame.captured_at),
+                    written_at_unix_ms: now.unix_ms,
+                    device: CaptureExtent::new(frame.width, frame.height)
+                        .ok_or(LiveViewEnd::InternalFailure)?,
+                    image: CaptureExtent::new(width, height).ok_or(LiveViewEnd::InternalFailure)?,
+                    scale,
+                    geometry: frame.geometry,
+                    pixels: &pixels,
+                };
                 surface.write(&picture).map_err(|refused| match refused {
                     WriteRefusal::Outgrew => LiveViewEnd::GeometryOutgrew,
                     WriteRefusal::Failed => LiveViewEnd::InternalFailure,
@@ -1039,34 +1284,176 @@ impl HostShared {
             surface.add_dropped(left_out);
             state.dropped = state.dropped.saturating_add(left_out);
         }
-        surface.heartbeat(now.unix_ms);
+        state.beat(now.unix_ms);
         // The spares the next copies go into, made here: never on a session's worker.
-        if let Some(bytes) = spare_bytes(&view.taps)
+        if state.subscribed
+            && let Some(bytes) = spare_bytes(&view.taps)
             && !view.mailbox.keep_ready(bytes)
         {
             return Err(LiveViewEnd::InternalFailure);
         }
-        if shown.fps_cap == 0 {
+        if shown.fps_cap == 0 || !state.subscribed {
             view.mailbox.shut_gate();
-            return Ok(Some(WAKE_INTERVAL));
+            return Ok(Some(Wake::Mailbox(WAKE_INTERVAL)));
         }
         let due_in_ms = state
             .next_frame_at_monotonic_ms
             .saturating_sub(now.monotonic_ms);
         if due_in_ms == 0 {
             view.mailbox.open_gate();
-            Ok(Some(WAKE_INTERVAL))
+            Ok(Some(Wake::Mailbox(WAKE_INTERVAL)))
         } else {
             view.mailbox.shut_gate();
-            Ok(Some(WAKE_INTERVAL.min(Duration::from_millis(due_in_ms))))
+            Ok(Some(Wake::Mailbox(
+                WAKE_INTERVAL.min(Duration::from_millis(due_in_ms)),
+            )))
         }
     }
 
+    /// [`Self::pump_live_view`] of a view whose device has a live stream this serve reads
+    /// (`streamed`, the stream and the tap point it was handed to; the rulings on S3, items 3, 4,
+    /// 8, 9 and 11): `Err` with the end the view meets. Under the view's follow lock the view stays
+    /// off the tap points, shows `live`, and once the cap lets the next picture in, takes the
+    /// stream's newest picture newer than the one it wrote, if any, resamples it into its own
+    /// buffer outside the view's state lock and writes it, counting the pictures the stream
+    /// numbered in between as dropped. A stream that ended meanwhile hands the serve to the tap.
+    fn follow_live_stream(
+        &self,
+        view: &View,
+        conditions: &Conditions,
+        idle: LiveViewPause,
+        streamed: &(LiveStream, Arc<FrameTapPoint>),
+        now: RuntimeClockSample,
+    ) -> Result<Option<Wake>, LiveViewEnd> {
+        let (stream, tap) = streamed;
+        let mut follow = view.follow();
+        if !follow
+            .stream
+            .as_ref()
+            .is_some_and(|followed| followed.same_stream(stream))
+        {
+            follow.stream = Some(stream.clone());
+            follow.last_sequence = None;
+        }
+        let shown = shown_of(conditions, &view.request, true, idle);
+        let due_in_ms = {
+            let mut state = view.state();
+            if matches!(state.shown.phase, Phase::Ended(_)) {
+                *follow = Follow::default();
+                return Ok(None);
+            }
+            if now.unix_ms >= state.expires_at_unix_ms {
+                return Err(LiveViewEnd::Expired);
+            }
+            view.set_subscribed(&mut state, false);
+            // A frame the tap gave before the view left it is not written.
+            let taken = view.mailbox.take();
+            if taken.failed {
+                return Err(LiveViewEnd::InternalFailure);
+            }
+            let mut left_out = taken.left_out;
+            if let Some(frame) = taken.frame {
+                left_out = left_out.saturating_add(1);
+                TappedFrame::give_back(frame);
+            }
+            let state = &mut *state;
+            let surface = state.surface.as_mut().ok_or(LiveViewEnd::InternalFailure)?;
+            if shown != state.shown {
+                surface
+                    .set_status(shown)
+                    .map_err(|_| LiveViewEnd::InternalFailure)?;
+                state.shown = shown;
+            }
+            if left_out > 0 {
+                surface.add_dropped(left_out);
+                state.dropped = state.dropped.saturating_add(left_out);
+            }
+            state.beat(now.unix_ms);
+            state
+                .next_frame_at_monotonic_ms
+                .saturating_sub(now.monotonic_ms)
+        };
+        if due_in_ms > 0 {
+            return Ok(Some(Wake::Mailbox(
+                WAKE_INTERVAL.min(Duration::from_millis(due_in_ms)),
+            )));
+        }
+        let after_sequence = follow.last_sequence.unwrap_or(0);
+        let picture = match stream.wait_newer(after_sequence, Duration::ZERO) {
+            LiveStreamWait::Picture(picture) => picture,
+            LiveStreamWait::Unchanged => {
+                return Ok(Some(Wake::Stream {
+                    stream: stream.clone(),
+                    after_sequence,
+                    wait: WAKE_INTERVAL,
+                }));
+            }
+            LiveStreamWait::Ended => {
+                drop(follow);
+                return self.serve_live_view(view, conditions, idle, false, now);
+            }
+        };
+        let follow = &mut *follow;
+        let sequence = picture.sequence();
+        let (source_width, source_height) = picture.size();
+        let device =
+            CaptureExtent::new(source_width, source_height).ok_or(LiveViewEnd::InternalFailure)?;
+        let (width, height, scale) = picture_size(source_width, source_height, view.request.edge);
+        let image = CaptureExtent::new(width, height).ok_or(LiveViewEnd::InternalFailure)?;
+        if !rgba_buffer(&mut follow.pixels, width, height)
+            || !picture.write_rgba8(width, height, &mut follow.pixels)
+        {
+            return Err(LiveViewEnd::InternalFailure);
+        }
+        let written = Picture {
+            source: LiveViewSource::Stream,
+            source_seq: Some(sequence),
+            session_alias: tap.alias(),
+            captured_at_unix_ms: unix_ms_of(picture.captured_at()),
+            written_at_unix_ms: now.unix_ms,
+            device,
+            image,
+            scale,
+            geometry: picture.geometry().map(placed_by_stream),
+            pixels: &follow.pixels,
+        };
+        let mut state = view.state();
+        if matches!(state.shown.phase, Phase::Ended(_)) {
+            drop(state);
+            *follow = Follow::default();
+            return Ok(None);
+        }
+        let state = &mut *state;
+        let surface = state.surface.as_mut().ok_or(LiveViewEnd::InternalFailure)?;
+        surface.write(&written).map_err(|refused| match refused {
+            WriteRefusal::Outgrew => LiveViewEnd::GeometryOutgrew,
+            WriteRefusal::Failed => LiveViewEnd::InternalFailure,
+        })?;
+        // The pictures the stream numbered past the one written last: the cap's and the
+        // writer's, dropped (the rulings on S3, item 8).
+        let skipped = follow
+            .last_sequence
+            .map_or(0, |last| sequence.saturating_sub(last).saturating_sub(1));
+        if skipped > 0 {
+            surface.add_dropped(skipped);
+            state.dropped = state.dropped.saturating_add(skipped);
+        }
+        state.delivered = state.delivered.saturating_add(1);
+        state.last_frame_unix_ms = Some(now.unix_ms);
+        let interval_ms = frame_interval_ms(shown.fps_cap);
+        state.next_frame_at_monotonic_ms = now.monotonic_ms.saturating_add(interval_ms);
+        follow.last_sequence = Some(sequence);
+        Ok(Some(Wake::Mailbox(
+            WAKE_INTERVAL.min(Duration::from_millis(interval_ms)),
+        )))
+    }
+
     /// Ends `view` with `end`: it is unsubscribed from every tap, its mailbox closed (a frame
-    /// still in it counted left out, its spares freed), its surface ended with the last heartbeat
+    /// still in it counted left out, its spares freed), its buffer of stream pixels freed unless a
+    /// serve holds it (that serve frees it), its surface ended with the last heartbeat
     /// `heartbeat_unix_ms`, and it leaves the open views (kept among the ended ones when
-    /// `keep_ended`), which the daemon's log says. Returns its final counts, `None` when it had
-    /// ended already.
+    /// `keep_ended`), which the daemon's log says. Never waits for the view's writer. Returns its
+    /// final counts, `None` when it had ended already.
     fn end_live_view(
         &self,
         view: &View,
@@ -1086,6 +1473,9 @@ impl HostShared {
             tap.unsubscribe(&view.mailbox);
         }
         let rest = view.mailbox.close();
+        if let Ok(mut follow) = view.follow.try_lock() {
+            *follow = Follow::default();
+        }
         let left_out = rest
             .left_out
             .saturating_add(u64::from(rest.frame.is_some()));
@@ -1129,14 +1519,52 @@ impl HostShared {
     }
 }
 
+/// The console's live view, S3, test builds: the frame tap and the session of an application, as
+/// the hub's gate needs them.
+#[cfg(test)]
+impl RuntimeHost {
+    /// Whether any view's mailbox is subscribed to the frame tap point of `instance_alias` now.
+    pub(crate) fn frame_tap_subscribed_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(ContractLocation::LiveViewStatus)?;
+        Ok(shared
+            .execution()?
+            .frame_tap(instance_alias)
+            .is_subscribed())
+    }
+
+    /// Closes the execution kernel's session of `instance_alias`, so its worker ends and withdraws
+    /// the stream it handed.
+    pub(crate) fn close_session_for_test(&self, instance_alias: &str) -> RuntimeHostResult<()> {
+        let operation = ContractLocation::LiveViewStatus;
+        let shared = self.shared_ref(operation)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        shared
+            .execution()?
+            .close_instance(
+                instance_id,
+                actingcommand_device::DeviceCloseAuthority::LocalOnly,
+            )
+            .map(|_| ())
+            .map_err(|error| RuntimeHostError::execution(operation, &error))
+    }
+}
+
 /// The surface of a view, through `actingcommand-live-view-surface` (Windows only).
 #[cfg(windows)]
 mod surface {
     use super::{
-        LiveViewSurfaceStep, Phase, ScaledFrame, ShownStatus, SurfaceBound, SurfaceRefusal,
+        LiveViewSurfaceStep, Phase, Picture, ShownStatus, SurfaceBound, SurfaceRefusal,
         WriteRefusal,
     };
-    use actingcommand_contract::{LiveViewEnd, LiveViewFpsCapReason, LiveViewPause};
+    use actingcommand_contract::{
+        LiveViewEnd, LiveViewFpsCapReason, LiveViewPause, LiveViewSource,
+    };
     use actingcommand_execution_kernel::TappedGeometry;
     use actingcommand_live_view_surface::{
         EndWord, FpsCapReason, FrameGeometry, FrameMeta, FrameSource, ImageBound, ImageScale,
@@ -1224,9 +1652,18 @@ mod surface {
         }
     }
 
+    const fn source_word(source: LiveViewSource) -> FrameSource {
+        match source {
+            LiveViewSource::Work => FrameSource::Work,
+            LiveViewSource::Stream => FrameSource::Stream,
+            LiveViewSource::Idle => FrameSource::Idle,
+        }
+    }
+
     fn status(shown: ShownStatus) -> ViewStatus {
         ViewStatus {
             state: match shown.phase {
+                Phase::Live => ViewState::Live,
                 Phase::FollowingWork => ViewState::FollowingWork {
                     until_unix_ms: None,
                 },
@@ -1304,22 +1741,22 @@ mod surface {
             self.writer.add_dropped(frames);
         }
 
-        /// Writes `frame` into the next slot.
-        pub(super) fn write(&mut self, frame: &ScaledFrame) -> Result<(), WriteRefusal> {
-            let (num, den) = frame.scale;
+        /// Writes `picture` into the next slot.
+        pub(super) fn write(&mut self, picture: &Picture<'_>) -> Result<(), WriteRefusal> {
+            let (num, den) = picture.scale;
             let meta = FrameMeta {
-                source: FrameSource::Work,
-                source_seq: None,
-                captured_at_unix_ms: frame.captured_at_unix_ms,
-                written_at_unix_ms: frame.written_at_unix_ms,
-                device: frame.device,
-                image: frame.image,
+                source: source_word(picture.source),
+                source_seq: picture.source_seq,
+                captured_at_unix_ms: picture.captured_at_unix_ms,
+                written_at_unix_ms: picture.written_at_unix_ms,
+                device: picture.device,
+                image: picture.image,
                 scale: ImageScale { num, den },
-                geometry: frame.geometry.map(geometry),
-                session_alias: Some(frame.session_alias.clone()),
+                geometry: picture.geometry.map(geometry),
+                session_alias: Some(picture.session_alias.to_owned()),
             };
             self.writer
-                .write_frame(&meta, &frame.pixels)
+                .write_frame(&meta, picture.pixels)
                 .map(|_| ())
                 .map_err(|error| match error {
                     WriteError::OverCapacity { .. } => WriteRefusal::Outgrew,
@@ -1338,7 +1775,7 @@ mod surface {
 #[cfg(not(windows))]
 mod surface {
     use super::{
-        LiveViewSurfaceStep, ScaledFrame, ShownStatus, SurfaceBound, SurfaceRefusal, WriteRefusal,
+        LiveViewSurfaceStep, Picture, ShownStatus, SurfaceBound, SurfaceRefusal, WriteRefusal,
     };
     use actingcommand_contract::LiveViewEnd;
 
@@ -1385,7 +1822,7 @@ mod surface {
             match *self {}
         }
 
-        pub(super) fn write(&mut self, _frame: &ScaledFrame) -> Result<(), WriteRefusal> {
+        pub(super) fn write(&mut self, _picture: &Picture<'_>) -> Result<(), WriteRefusal> {
             match *self {}
         }
 

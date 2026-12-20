@@ -924,6 +924,12 @@ mod gate_live_view_s0;
 // is the same with a view open or without, and each end, pause and refusal of a view.
 #[cfg(windows)]
 mod gate_live_view_s2;
+// The console's live view, S3: a device's stream on a fake device, read through the surface's
+// reader (Windows only): a view follows the stream off the tap, the whole ledger is the same with a
+// streaming view open or without, the stream withdrawn or ended hands the view back to the tap,
+// and the cap, the still screen, the pauses and the original tier's size.
+#[cfg(windows)]
+mod gate_live_view_s3;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
@@ -1182,6 +1188,10 @@ mod gate_522_book_b1;
 // Workflow #522 BOOK-B2: what a run's end books on its instance's book and what stops the book:
 // the plan of each end, a run that books, only booked and never used, a restart, a takeover.
 mod gate_522_book_b2;
+// Workflow #522 BOOK-B3: a real reading compared with the row in force on the record it replaced:
+// a key read exactly or within a regenerating range, a drift, what is not compared, and a rule
+// that cannot be read.
+mod gate_522_book_b3;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

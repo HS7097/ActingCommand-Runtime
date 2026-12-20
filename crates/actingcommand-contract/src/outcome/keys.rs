@@ -226,6 +226,14 @@ outcome_keys! {
     resource_book_problem: vocab(resource_book_problem),
     // Workflow #522 BOOK-B2: how many runs a resource book's row of a key had booked.
     booked_runs: integer,
+    // Workflow #522 BOOK-B3: a real reading that lay outside what a resource book's row expected:
+    // when the row's base was observed and its value set, its first and latest runs, and how far
+    // outside the reading lay (positive above, negative below), never the reading itself.
+    base_observed_at_unix_ms: unix_ms,
+    book_as_of_unix_ms: unix_ms,
+    first_run_id: id,
+    last_run_id: id,
+    drift_by: integer,
     // Workflow #450 FL-1b: the fields report's frames a field list's miss names.
     frame_indices: list(integer),
     // Workflow #384 D2-S3: why a confirmed resource adjustment wrote nothing.
