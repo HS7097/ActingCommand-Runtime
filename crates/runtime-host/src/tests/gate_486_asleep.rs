@@ -2977,6 +2977,197 @@ fn asleep2_r6_none_and_an_awake_close_app_instance_decide_and_plan_as_before() {
     awake.close();
 }
 
+// ---- Idle plan first slice (0.12.181; the coordinator's ruling of 12-20; `runtime-config.md`,
+// "What wakes an idle instance"): a cooldown's end is a time named, kept by the plan of an
+// instance its idle action can put to sleep.
+//
+// Production: an instance its idle action had just put to sleep was woken a few minutes later. The
+// task that woke it was one whose trigger reads a regenerating pool held above its line, in its
+// cooldown: the evaluator's wake for it is the earlier of its trigger's next time (the pool's next
+// step) and the cooldown's end, and the sleeper's plan dropped that wake as a pool's step (ruling
+// 7), the cooldown's end with it. The replays run on the `close_app` instance of the tests above,
+// every idle check the host's own on its own plan; the evaluator's own wake stays the pool's step.
+// - r1: a cooldown ending within `idle.min_gap_ms`: the plan's wake is its end, so the application
+//   is never closed, and the task is dispatched at that end.
+// - r2: a cooldown of two hours: the application is closed once, its wake at the cooldown's end
+//   less the lead; across the pool's steps nothing wakes it; at that time one wake at its planned
+//   time (`planned_time_reached`), and the task is dispatched at the cooldown's end.
+
+/// The fixture pool's line [`cooling_sources`]' task reads: reached at 03:00 of day 1 (430 at 06:00),
+/// so its trigger is true through the replays while the pool gains a unit every six minutes.
+const COOLING_LINE: u64 = 400;
+/// r1's cooldown, within `idle.min_gap_ms` (30 minutes), and r2's.
+const SHORT_COOLDOWN_MS: u64 = 20 * MINUTE_MS;
+const LONG_COOLDOWN_MS: u64 = 2 * HOUR_MS;
+
+/// [`sources`] of [`TASK`], judged, producing 5 of the valued pool, triggered while the fixture's
+/// pool (which may hold 1000, so it regenerates through the day) is at least [`COOLING_LINE`], and
+/// cooling down `cooldown_ms` after each dispatch.
+fn cooling_sources(cooldown_ms: u64) -> CatalogSources {
+    let mut sources = sources(&[SlotTask {
+        id: TASK,
+        priority: 100,
+        trigger: json!({
+            "kind": "resource_projection",
+            "pool_id": FIXTURE_POOL,
+            "comparison": "greater_than_or_equal",
+            "value": COOLING_LINE
+        }),
+        daily_limit: 4,
+    }]);
+    let mut tasks: Value = serde_json::from_slice(&sources.tasks.bytes).expect("the tasks");
+    for spec in tasks["tasks"].as_array_mut().expect("the task list") {
+        spec["benefit_judged"] = json!(true);
+        spec["consumes"] = json!([]);
+        spec["produces"] = json!([effect(OUT, "produce", 5)]);
+        spec["cooldown_ms"] = json!(cooldown_ms);
+    }
+    sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("the tasks' bytes");
+    let mut pools: Value = serde_json::from_slice(&sources.pools.bytes).expect("the pools");
+    let entries = pools["pools"].as_array_mut().expect("the pool list");
+    for pool in entries.iter_mut() {
+        if pool["id"] == json!(FIXTURE_POOL) {
+            pool["capacity"] = json!(1000);
+        }
+    }
+    entries.push(valued_pool(OUT, 1_000_000));
+    sources.pools.bytes = serde_json::to_vec_pretty(&pools).expect("the pools' bytes");
+    sources
+}
+
+/// The cooldown's end `cycle`'s decision of [`TASK`] carries beside its own wake: `cooldown_ms`
+/// after the dispatch evaluated at `dispatched_at` (its admission takes the clock's milliseconds,
+/// as captures do, so within a minute after it).
+fn cooldown_end(cycle: &PolicyCycle, dispatched_at: u64, cooldown_ms: u64) -> u64 {
+    let until = decision(cycle, TASK)
+        .cooldown_until_unix_ms
+        .expect("the decision carries its cooldown's end");
+    assert!(
+        (dispatched_at + cooldown_ms..dispatched_at + cooldown_ms + MINUTE_MS).contains(&until),
+        "the cooldown's end {until}: {cooldown_ms} ms after the dispatch at {dispatched_at}"
+    );
+    until
+}
+
+#[test]
+fn idle_cool_r1_a_cooldown_ending_within_the_minimum_gap_keeps_the_application_open() {
+    let mut replay = Replay::closing(
+        at(1, 6, 0),
+        IdleAction::CloseApp,
+        &cooling_sources(SHORT_COOLDOWN_MS),
+    );
+    let before = head(&replay.host);
+    replay.dispatch(at(1, 6, 10));
+
+    // 06:11: the task cools down for twenty minutes; the evaluator's own wake is the pool's next
+    // step, 06:12, which ruling 7 drops. The plan's wake is the cooldown's end, closer than
+    // `idle.min_gap_ms`: no idle action. Before the slice the plan named no wake, the application
+    // was closed and woken again at the cooldown's end less the lead.
+    let cycle = replay.cycle(at(1, 6, 11));
+    assert_eq!(
+        deferred_by(&cycle, TASK, PolicyCode::TaskCooldownActive.as_str()),
+        Some(at(1, 6, 12)),
+        "the evaluator's own wake: the pool's next step"
+    );
+    let until = cooldown_end(&cycle, at(1, 6, 10), SHORT_COOLDOWN_MS);
+    let plan = replay.plan();
+    assert!(!plan.due_now, "{plan:?}");
+    assert_eq!(
+        plan.next_wake_unix_ms,
+        Some(until),
+        "the cooldown's end: {plan:?}"
+    );
+    assert!(replay.claims_free(), "no idle action");
+    for moment in [at(1, 6, 13), at(1, 6, 19), at(1, 6, 25)] {
+        replay.cycle(moment);
+        assert_eq!(
+            replay.plan().next_wake_unix_ms,
+            Some(until),
+            "the cooldown's end at {moment}"
+        );
+        assert!(replay.claims_free(), "no idle action at {moment}");
+    }
+    assert!(replay.records(before).is_empty(), "nothing recorded");
+
+    // At the cooldown's end the task is dispatched on the open instance, never closed.
+    replay.dispatch(until);
+    assert_eq!(closes(&replay.state), 0, "never closed");
+    assert!(replay.records(before).is_empty(), "nothing recorded");
+    replay.close();
+}
+
+#[test]
+fn idle_cool_r2_a_long_cooldown_closes_the_application_until_its_end_and_the_task_runs() {
+    let mut replay = Replay::closing(
+        at(1, 6, 0),
+        IdleAction::CloseApp,
+        &cooling_sources(LONG_COOLDOWN_MS),
+    );
+    let before = head(&replay.host);
+    replay.dispatch(at(1, 6, 10));
+
+    // 06:11: the plan's wake is the cooldown's end, two hours ahead; the host's own check closes
+    // the application, its wake at that end less the lead.
+    let cycle = replay.cycle(at(1, 6, 11));
+    assert_eq!(
+        deferred_by(&cycle, TASK, PolicyCode::TaskCooldownActive.as_str()),
+        Some(at(1, 6, 12)),
+        "the evaluator's own wake: the pool's next step"
+    );
+    let until = cooldown_end(&cycle, at(1, 6, 10), LONG_COOLDOWN_MS);
+    assert_eq!(replay.plan().next_wake_unix_ms, Some(until));
+    assert_eq!(
+        replay.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "the close ended"
+    );
+    assert_eq!(closes(&replay.state), 1, "the host's own check closed it");
+    assert_eq!(
+        kept_rows(&replay.host),
+        Some(vec![closed_row(until - LEAD_MS)]),
+        "its wake: the cooldown's end less the lead"
+    );
+
+    // Asleep across the pool's steps: the plan's wake stays the cooldown's end, nothing wakes it.
+    for moment in [
+        at(1, 6, 13),
+        at(1, 6, 19),
+        at(1, 7, 1),
+        until - LEAD_MS - MINUTE_MS,
+    ] {
+        replay.cycle(moment);
+        assert_eq!(
+            replay.plan().next_wake_unix_ms,
+            Some(until),
+            "the cooldown's end at {moment}"
+        );
+    }
+    assert_eq!(
+        replay.records(before),
+        [stop_record()],
+        "one close, no wake before its time"
+    );
+
+    // The cooldown's end less the lead: one wake at its planned time; its startup package runs,
+    // and at the cooldown's end the task is dispatched.
+    let woken_at = head(&replay.host);
+    replay.cycle(until - LEAD_MS);
+    assert_eq!(
+        replay.records(before),
+        [stop_record(), wake_record()],
+        "woken once, at its planned time"
+    );
+    replay.await_free(woken_at);
+    replay.dispatch(until);
+    assert_eq!(
+        replay.records(before),
+        [stop_record(), wake_record()],
+        "woken once"
+    );
+    assert_eq!(closes(&replay.state), 1, "closed once");
+    replay.close();
+}
+
 // ---- #486 ASLEEP-3 (0.12.79; register §1.512): a stop withheld after a wake that no scheduled
 // run answered expires by itself; a task its pack's closed schedule holds back wakes nothing at a
 // start (the coordinator's rulings 1 to 5 of 11-22).

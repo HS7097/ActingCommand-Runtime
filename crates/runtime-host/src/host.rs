@@ -309,6 +309,9 @@ pub(crate) use recovery_binding::{
 mod recovery_ladder;
 pub use recovery_ladder::recovery_ladder_device_bounds;
 mod requests;
+// Workflow #522 BOOK-B1: an instance's resource book `session.book`, its one write and its test
+// entries; no writer outside tests until the booking slice.
+mod resource_book;
 mod resource_close;
 // Workflow #403: an unconfirmed close of one instance's resources fences only that instance.
 mod resource_fence;

@@ -14,16 +14,16 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1809
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1810
 locations are not in it, and 11 of the header's 40 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4055 |
+| active | 4059 |
 | retired | 164 |
-| all | 4219 |
+| all | 4223 |
 
 ## Active codes by category
 
@@ -31,26 +31,26 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 |---|---:|
 | success | 121 |
 | info | 268 |
-| warning | 239 |
-| error | 3412 |
+| warning | 241 |
+| error | 3414 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 1438 |
+| `common_causes` and `handling` both written | 1442 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 2613 |
 | `settled` | 636 |
-| `pending` | 3419 |
-| all active codes | 4055 |
+| `pending` | 3423 |
+| all active codes | 4059 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 211 | 196 | 196 | 196 |
+| [actingctl](actingctl.md) | 213 | 198 | 198 | 196 |
 | [actingd](actingd.md) | 157 | 149 | 149 | 149 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
@@ -74,9 +74,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1272 | 1188 | 363 | 12 |
+| [runtime-host](runtime-host.md) | 1274 | 1190 | 365 | 12 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4219 | 4055 | 1438 | 636 |
+| all | 4223 | 4059 | 1442 | 636 |

@@ -483,6 +483,7 @@ dependencies = [
  "actingcommand-display-adapter",
  "actingcommand-execution-kernel",
  "actingcommand-host-metrics",
+ "actingcommand-lab-ops",
  "actingcommand-ledger",
  "actingcommand-ledger-forensics",
  "actingcommand-pack-containment",

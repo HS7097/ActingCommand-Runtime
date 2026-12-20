@@ -34,8 +34,9 @@ const EVIDENCE_AGE: &str = "frame_retention_evidence_max_age_days";
 /// V3 (register §1.383, since 0.12.61, adapted) adds `GoalView` and `EditGoal`; Workflow #455
 /// RR4b-1 (register §1.557, since 0.12.104, adapted) adds `GoalPageView`; Workflow #392 (since
 /// 0.12.137, adapted; the coordinator's rulings of 12-05) adds `DisplayRuleView`; POOL-VIEW
-/// (`runtime-client` 23, adapted) adds `PoolView`.
-const UI_LIST: [Kind; 36] = [
+/// (`runtime-client` 23, adapted) adds `PoolView`; Workflow #468 S5 (since 0.12.181, adapted; the
+/// coordinator's ruling of 12-20) adds `QueryRuns`.
+const UI_LIST: [Kind; 37] = [
     Kind::Status,
     Kind::RuntimeFactSnapshot,
     Kind::ScheduleExplanation,
@@ -67,6 +68,7 @@ const UI_LIST: [Kind; 36] = [
     Kind::GoalPageView,
     Kind::DisplayRuleView,
     Kind::PoolView,
+    Kind::QueryRuns,
     Kind::RunInstanceTask,
     Kind::EditResourceTarget,
     Kind::AcquirePlayerHold,

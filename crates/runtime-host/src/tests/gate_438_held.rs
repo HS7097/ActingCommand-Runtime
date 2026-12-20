@@ -78,6 +78,7 @@ fn row_on(
             detail: String::new(),
         }],
         next_wake_unix_ms: None,
+        cooldown_until_unix_ms: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn selected(task_id: &str) -> TaskDecision {
         detection_suggestions: Vec::new(),
         reasons: Vec::new(),
         next_wake_unix_ms: None,
+        cooldown_until_unix_ms: None,
     }
 }
 

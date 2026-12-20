@@ -1054,6 +1054,7 @@ fn deferred(last: Outcome, next_wake_unix_ms: Option<u64>) -> TaskDecision {
         detection_suggestions: Vec::new(),
         reasons: vec![reason_of(last)],
         next_wake_unix_ms,
+        cooldown_until_unix_ms: None,
     }
 }
 
