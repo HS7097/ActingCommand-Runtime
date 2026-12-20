@@ -6831,6 +6831,19 @@ tests = [
 ]
 incident = ["#526 rest plan"]
 
+# gate_signal_slow_s3: since 0.12.181 (the coordinator's ruling of 12-19; contracts/performance-control.md, "Slow judgment"; the catalog descriptions of contained_task_step_unconfirmed and page_confirmation_failed), a contained run that ends on a step it did not confirm names, on its terminal and on its receipt, the value touch_response_us: the backend's span of the last input that step committed, the span that input's input.committed records. A neutral 16 x 9 package run directly on the manual Runtime clock, the span of each committed input scripted in place of the kernel's measurement. A tap whose step was not confirmed, its operation deciding to fail (contained_task_step_unconfirmed), names the tap's span (t1); a tap whose operation declares no retries (page_confirmation_failed) names its span too (t2); a drag (input.swipe) names its span as it is (t3); a step tried three times names its third tap's span, neither the first nor the largest, with attempts 3 (t4); a step that committed no input names none though the run's step before it committed a slow tap: a wait step whose max_ms ran out on its own page (contained_task_step_unconfirmed), and a step whose guard refused before its input (contained_task_guard_refused) (t5); a run that succeeds records the span on its input.committed alone, on no other record and not on its receipt (t6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s3::s3_t1_an_unconfirmed_tap_names_its_span",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s3::s3_t2_a_page_not_confirmed_after_a_tap_names_its_span",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s3::s3_t3_an_unconfirmed_drag_names_its_span_as_it_is",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s3::s3_t4_a_retried_step_names_its_last_inputs_span",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s3::s3_t5_a_step_that_sent_no_input_names_no_span",
+    "actingcommand-runtime-host::lib::tests::gate_signal_slow_s3::s3_t6_a_successful_run_records_the_span_on_its_input_alone",
+]
+incident = []
+
 # gate_signal_slow_s2: since 0.12.179 (actingd-config 60; contracts/performance-control.md, "Responsiveness input"), a signal the slow judgment holds slow on an emulator instance scores no host responsiveness for the controller until it recovers, on a fake clock (the monitor and the controller driven as the host's performance tick drives them, a tick every 2 s; quick ticks first, then the emulator instance A's taps slow beside B's quick taps, A's quick frames and a calm host probe). Before the judgment A's taps score and raise the controller to ShutdownRequested as before; from the judgment's own tick they score nothing, the controller comes down to Normal level by level and A's slow taps raise nothing more, also through a confirmed emulator start and its perf_signal_slow_unresolved; the spans stay in A's context and the summary's maximum (t1). After perf_signal_recovered A's taps score again: slow ones raise the controller at once (t2). With A's taps judged, A's frames (only the taps were judged), A's recognition and B's taps still score with their own values and raise it (t3). The host's own probe slow too: nothing is judged and A's taps raise and hold ShutdownRequested as before (t4). slow.exempt_host_score false: the judgment is made and the controller reads the same scores and makes the same transitions, tick by tick, as with no judgment of the taps at all (t5). A handset's slow taps, which never score, judge and raise nothing with the switch on or off (t6). The runtime-config half: tc_1 of perf_tests checks the two exempt_host_score keys and their defaults
 [[gate]]
 coverage = "Y"

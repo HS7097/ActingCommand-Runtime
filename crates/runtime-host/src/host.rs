@@ -2587,6 +2587,8 @@ impl RuntimeHost {
             #[cfg(test)]
             linear_detail_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
+            touch_responses_for_test: Mutex::new(std::collections::VecDeque::new()),
+            #[cfg(test)]
             run_failure_detail_sync_failure_for_test: AtomicBool::new(false),
             #[cfg(test)]
             held_package_windows_for_test: Mutex::new(None),
@@ -6440,6 +6442,24 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// Since 0.12.181, tests only: the backend's span of each next committed input, in order, in
+    /// place of the kernel's measurement of it, as a backend that answered in that time: the
+    /// input's `input.committed` and a contained run's step take it
+    /// (`HostShared::committed_touch_response`). An input past the list keeps the measurement.
+    #[cfg(test)]
+    pub(crate) fn script_touch_responses_for_test(
+        &self,
+        spans: impl IntoIterator<Item = u64>,
+    ) -> RuntimeHostResult<()> {
+        let location = crate::codes::test_spellings::TestLocation::ScriptTouchResponsesForTest;
+        lock(
+            &self.shared_ref(location)?.touch_responses_for_test,
+            location,
+        )?
+        .extend(spans);
+        Ok(())
+    }
+
     /// REC-CONTENT (the coordinator's revision of 12-10, W2), tests only: the fact store's
     /// synchronization after the next run's linear failure detail was written fails with the
     /// content check's own code and operation (`invalid_lifecycle_native_detail` at
@@ -8394,6 +8414,10 @@ struct HostShared {
     // content check refuses.
     #[cfg(test)]
     linear_detail_refusal_for_test: AtomicBool,
+    // Since 0.12.181, test only: the backend's span of each next committed input, in order, in
+    // place of the kernel's measurement (`HostShared::committed_touch_response`).
+    #[cfg(test)]
+    touch_responses_for_test: Mutex<std::collections::VecDeque<u64>>,
     // REC-CONTENT (revision W2), test only: the fact store's synchronization after the next run's
     // linear failure detail was written fails as a refusal of the content check would answer.
     #[cfg(test)]
