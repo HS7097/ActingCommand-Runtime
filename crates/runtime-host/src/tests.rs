@@ -881,6 +881,9 @@ mod gate_526_a3a;
 // steps; a task due within the threshold keeps it from resting; a rest whose payload is lost on its
 // worker leaves the member free to rest in its next stretch.
 mod gate_526_rest;
+// Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): on an instance that can sleep
+// or rest, a decision its cooldown defers wakes the plan at the cooldown's end; elsewhere as before.
+mod gate_idle_cool_plan;
 // Workflow #468 S4b: `QueryRuns` through runtime-client on a real host answers the ledger's page,
 // its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
 // them; the console's connection is refused, and a window past the bound refused whole.
@@ -1137,6 +1140,9 @@ mod gate_e4;
 // SCH-M ED-2 (frozen model v1.0 §3.4, §6 row ED-2): the run-duration samples of the instance store
 // record `health.run_duration` and the expected duration E in the evaluation and its admission.
 mod gate_ed2;
+// Workflow #522 BOOK-B1: an instance's resource book `session.book`, the record only the Runtime
+// writes: its write, a record it cannot read, the reserved key, the projection and a restart.
+mod gate_522_book_b1;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

@@ -66,20 +66,42 @@
 //! begins, not eight: eight fell on one of the pool's six-minute steps, and a resting member's plan
 //! takes no wake that equals a pool's next step, so from the stretch's third cycle on it would no
 //! longer have kept the group from resting. What r1, r2 and r3 assert is as before.
+//!
+//! Idle plan first slice (0.12.181; the coordinator's ruling of 12-20): the plan a rest is decided
+//! by is read as a sleeper's in full, on the same fixture varied (`Variant`; r1 to r3 take `PLAIN`).
+//! - s1b: each member's round task triggered by a local interval clock of 1 ms, as the third round
+//!   found it, while it cools down four hours: its own wake is the clock's next occurrence, a
+//!   millisecond away, but it carries its cooldown's end, which is the plan's wake. The member in
+//!   front rests once, its next due time the earliest cooldown's end (the clock task five hours
+//!   ahead). Before, the occurrence kept the group from ever resting.
+//! - s1c: M2's clock task triggered since noon, its package suspended by the admission after start
+//!   (`gate_386_sr3`'s refused package, bound to its own procedure): eligible and deferred with no
+//!   wake, it is held back with no time for the plan (#486 ASLEEP-3), and the member in front rests
+//!   once, its next due time the earliest cooldown's end. Before, it was due and the group never
+//!   rested.
+//! - s1d: each member alone on its device under `auto` with no startup package, which can only
+//!   rest: each is one whose plan a rest is decided by; once its first check has said that `auto`
+//!   lacks its startup package, each rests once within the stretch's first two cycles: M1 with its
+//!   round task's cooldown's end as its next due time (no wake from its pool task's step), M2 with
+//!   its clock task's time. Before, the pool's step kept M1 from resting.
 
 use super::gate_369_s6c::{claims_after, head};
 use super::gate_373_nav3a::{AWAY, MENU, RETURN_HOME, screens};
+use super::gate_386_sr3::{refused_package, write_package};
 use super::gate_idle2_auto_host::{admitted, idle_outcomes, packs, rest_record};
 use super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use crate::codes::{HostCode, IdleCode};
 use crate::idle_action::{MemberRest, device_plan};
+use crate::pack_admission::PackAdmissionHold;
 use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, FactScalar, InstanceStuckRecovery,
     RuntimeConfigManifest, RuntimeLifecyclePhase,
 };
-use actingcommand_policy::PolicyEvaluation;
+use actingcommand_policy::{
+    EligibilityState, PolicyEvaluation, SchedulingDecisionState, TaskDecision,
+};
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, instance_key, mechanism_rows, render_parameters,
 };
@@ -137,6 +159,36 @@ const CLOCK_AHEAD_MS: u64 = 90 * MINUTE_MS;
 /// The cycles of r1's stretch after its first, one a minute: eleven minutes, past the threshold.
 const STRETCH_CYCLES: u64 = 11;
 const GATE_WAIT: Duration = Duration::from_secs(60);
+/// s1b's clock task: five hours after the first round, past every member's cooldown and inside the
+/// activity profile.
+const CLOCK_PAST_COOLDOWNS_MS: u64 = 5 * HOUR_MS;
+/// s1c: the procedure M2's clock task runs, bound to the package the admission after start
+/// suspends.
+const SUSPENDED_PROCEDURE: &str = "procedure.observe-b";
+const TASK_COOLDOWN_ACTIVE: &str = "task_cooldown_active";
+const PACK_ADMISSION_SUSPENDED: &str = "pack_admission_suspended";
+
+/// Idle plan first slice: what the group's fixture varies.
+#[derive(Debug, Clone, Copy)]
+struct Variant {
+    /// s1b: each member's round task triggered by a local interval clock of 1 ms (true at every
+    /// evaluation, its next occurrence a millisecond away) instead of the far clock.
+    short_clock: bool,
+    /// s1c: M2's clock task runs [`SUSPENDED_PROCEDURE`], whose package the admission after start
+    /// suspends.
+    clock_suspended: bool,
+    /// s1d: each member alone on its device (a member of a group of several needs its startup
+    /// package for the switch before its run), its own idle action `auto` and no startup package,
+    /// instead of `return_home`, the neutral startup package and the device group.
+    auto_alone: bool,
+}
+
+/// r1 to r3's fixture.
+const PLAIN: Variant = Variant {
+    short_clock: false,
+    clock_suspended: false,
+    auto_alone: false,
+};
 
 // ---- The catalog.
 
@@ -204,11 +256,25 @@ fn clock_task(base: &Value, at_ms: u64) -> Value {
     spec
 }
 
+/// s1b: a local interval clock of 1 ms, true at every evaluation, naming its next occurrence a
+/// millisecond away.
+fn short_clock() -> Value {
+    json!({
+        "kind": "clock",
+        "schedule": {
+            "kind": "interval",
+            "clock_source": {"kind": "local"},
+            "every_ms": 1,
+            "anchor_ms": 0
+        }
+    })
+}
+
 /// The fixture catalog declared V2 (each timeline event with its explicit unbounded validity), its
 /// tasks the members' tasks, M1's pool task and M2's clock task at `clock_at_ms`, under its
 /// game-wide activity profile (08:00 to 22:00 UTC) scoped to `GAME`, with no interval between
-/// dispatches.
-fn sources(clock_at_ms: u64) -> CatalogSources {
+/// dispatches; as `variant` varies it (idle plan first slice).
+fn sources(clock_at_ms: u64, variant: Variant) -> CatalogSources {
     let mut sources = policy_sources(1);
     for source in [
         &mut sources.tasks,
@@ -233,8 +299,17 @@ fn sources(clock_at_ms: u64) -> CatalogSources {
         .zip(ROUND_PRIORITIES)
         .map(|((member, id), priority)| round_task(&base, id, member, priority))
         .collect::<Vec<_>>();
+    if variant.short_clock {
+        for task in &mut tasks {
+            task["trigger"] = short_clock();
+        }
+    }
     tasks.push(pool_task(&base));
-    tasks.push(clock_task(&base, clock_at_ms));
+    let mut clock = clock_task(&base, clock_at_ms);
+    if variant.clock_suspended {
+        clock["procedure_ref"] = json!(SUSPENDED_PROCEDURE);
+    }
+    tasks.push(clock);
     document["tasks"] = Value::Array(tasks);
     sources.tasks.bytes = serde_json::to_vec_pretty(&document).expect("task bytes");
     let mut activity: Value =
@@ -322,10 +397,33 @@ fn startup_package(root: &TempDir) -> PathBuf {
     path
 }
 
+/// s1c: the fixture's procedures as `config` binds them, [`SUSPENDED_PROCEDURE`] at the package
+/// `refused`, as actingd binds a scheduled procedure.
+fn bound_procedures(refused: &Path) -> ProcedureManifest {
+    ProcedureManifest::new(
+        ["procedure.observe", SUSPENDED_PROCEDURE, "procedure.detect"]
+            .into_iter()
+            .map(|procedure_ref| {
+                let binding = ProcedureBinding::new(
+                    procedure_ref,
+                    "operation.observe",
+                    vec!["after_observation".to_owned()],
+                )
+                .expect("a procedure binding");
+                if procedure_ref == SUSPENDED_PROCEDURE {
+                    binding.with_package_path(refused.to_string_lossy())
+                } else {
+                    binding
+                }
+            }),
+    )
+    .expect("the procedure manifest")
+}
+
 /// The configuration in effect: the `idle` section's keys as the assembly renders them from the
-/// shipped defaults file, and each member's own `idle.action` `return_home` (its threshold the
-/// section's).
-fn manifest(members: &[InstanceId]) -> RuntimeConfigManifest {
+/// shipped defaults file, and each member's own `idle.action` `action` (`return_home`, or s1d's
+/// `auto`; its thresholds the section's).
+fn manifest(members: &[InstanceId], action: &str) -> RuntimeConfigManifest {
     let (_, defaults) = DefaultsFile::shipped().expect("the shipped defaults file parses");
     let section = actingcommand_runtime_config::idle::SECTION;
     let mut parameters =
@@ -340,7 +438,7 @@ fn manifest(members: &[InstanceId]) -> RuntimeConfigManifest {
                 &crate::failure_identity::identifier_text(member),
                 actingcommand_runtime_config::idle::ACTION,
             ),
-            value: FactScalar::String("return_home".to_owned()),
+            value: FactScalar::String(action.to_owned()),
             source: ConfigParameterSource::Explicit,
             settable: false,
         });
@@ -425,6 +523,63 @@ fn decision_wake(cycle: &PolicyCycle, task_id: &str, alias: &str) -> Option<u64>
         .next_wake_unix_ms
 }
 
+/// Idle plan first slice: the decision of `task_id` on `alias` in `cycle`'s evaluation.
+fn decision_on<'a>(cycle: &'a PolicyCycle, task_id: &str, alias: &str) -> &'a TaskDecision {
+    let evaluation = cycle.evaluation.as_ref().expect("an evaluated cycle");
+    evaluation
+        .decisions
+        .iter()
+        .find(|decision| {
+            decision.task_id == task_id && decision.instance_id.as_deref() == Some(alias)
+        })
+        .unwrap_or_else(|| panic!("a decision of {task_id} on {alias}: {evaluation:#?}"))
+}
+
+/// Idle plan first slice: each member's round task in `cycle` (evaluated at `at`) is deferred by its
+/// cooldown and carries the cooldown's end beside its own wake, four hours after its round; its own
+/// wake is that end with the far clock and (`short`) its clock's next occurrence, within the rest's
+/// threshold, with the short one. The earliest of their ends.
+fn earliest_cooldown_end(cycle: &PolicyCycle, at: u64, short: bool) -> u64 {
+    MEMBERS
+        .into_iter()
+        .zip(ROUND_TASKS)
+        .map(|(member, task_id)| {
+            let cooling = decision_on(cycle, task_id, member);
+            assert_eq!(
+                cooling
+                    .reasons
+                    .last()
+                    .map(|reason| reason.outcome.code().as_str()),
+                Some(TASK_COOLDOWN_ACTIVE),
+                "{task_id} on {member}: {cooling:?}"
+            );
+            let until = cooling
+                .cooldown_until_unix_ms
+                .unwrap_or_else(|| panic!("{task_id} on {member} carries its end: {cooling:?}"));
+            assert!(
+                (T0 + COOLDOWN_MS..STRETCH + COOLDOWN_MS).contains(&until),
+                "{task_id} on {member}: four hours after its round: {until}"
+            );
+            if short {
+                assert!(
+                    cooling
+                        .next_wake_unix_ms
+                        .is_some_and(|wake| wake < at + HOME_MS),
+                    "{task_id} on {member}: its clock's next occurrence: {cooling:?}"
+                );
+            } else {
+                assert_eq!(
+                    cooling.next_wake_unix_ms,
+                    Some(until),
+                    "{task_id} on {member}: {cooling:?}"
+                );
+            }
+            until
+        })
+        .min()
+        .expect("three members")
+}
+
 /// The group's started host and what its rounds are run with.
 struct Group {
     host: RuntimeHost,
@@ -440,6 +595,13 @@ impl Group {
     /// The group's host at the fixture's noon, its catalog active with M2's clock task at
     /// `clock_at_ms`; each member's stuck recovery off.
     fn start(clock_at_ms: u64) -> Self {
+        Self::start_with(clock_at_ms, PLAIN)
+    }
+
+    /// [`Self::start`] on the fixture as `variant` varies it (idle plan first slice). With
+    /// `clock_suspended` the admission after start has finished when this returns: it suspended the
+    /// package [`SUSPENDED_PROCEDURE`] is bound to.
+    fn start_with(clock_at_ms: u64, variant: Variant) -> Self {
         let root = TempDir::new().expect("tempdir");
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let package = startup_package(&root);
@@ -461,38 +623,64 @@ impl Group {
         };
         let device = ids.values().copied().min().expect("the group's members");
         let (facts, resources) = (facts(), resources());
-        let host = RuntimeHost::start(
-            config(&root)
-                .with_policy_inputs(PolicyInputSnapshot::new(facts.clone(), resources.clone()))
-                .with_runtime_clock(clock.clone())
-                .with_stuck_recovery(
-                    MEMBERS
-                        .into_iter()
-                        .map(|alias| (alias.to_owned(), off))
-                        .collect(),
-                )
+        let action = if variant.auto_alone {
+            "auto"
+        } else {
+            "return_home"
+        };
+        let mut config = config(&root)
+            .with_policy_inputs(PolicyInputSnapshot::new(facts.clone(), resources.clone()))
+            .with_runtime_clock(clock.clone())
+            .with_stuck_recovery(
+                MEMBERS
+                    .into_iter()
+                    .map(|alias| (alias.to_owned(), off))
+                    .collect(),
+            )
+            .with_standard_packs_root(Some(packs(root.path(), true)))
+            .with_config_manifest(manifest(&ids.values().copied().collect::<Vec<_>>(), action));
+        if !variant.auto_alone {
+            config = config
                 .with_startup_packages(
                     MEMBERS
                         .into_iter()
                         .map(|alias| (alias.to_owned(), startup.clone()))
                         .collect(),
                 )
-                .with_standard_packs_root(Some(packs(root.path(), true)))
-                .with_config_manifest(manifest(&ids.values().copied().collect::<Vec<_>>()))
                 .with_device_keys(ids.values().map(|id| (*id, device)).collect())
                 .with_device_group_names(
                     MEMBERS
                         .into_iter()
                         .map(|alias| (alias.to_owned(), GROUP.to_owned()))
                         .collect(),
-                ),
+                );
+        }
+        let admission = if variant.clock_suspended {
+            let refused = root.path().join("rest-refused-package.zip");
+            write_package(&refused, &refused_package(100));
+            let (hold, release, finished) = PackAdmissionHold::open();
+            config = config
+                .with_procedure_manifest(bound_procedures(&refused))
+                .with_pack_admission_hold_for_test(hold);
+            Some((release, finished))
+        } else {
+            None
+        };
+        let host = RuntimeHost::start(
+            config,
             Arc::new(FakeProvider::from_entries(MEMBERS.into_iter().map(
                 |alias| (alias.to_owned(), ids[alias], Arc::clone(&states[alias])),
             ))),
         )
         .expect("the group's host");
-        host.activate_policy_catalog(&sources(clock_at_ms))
+        host.activate_policy_catalog(&sources(clock_at_ms, variant))
             .expect("activate the catalog");
+        if let Some((release, finished)) = admission {
+            release.send(()).expect("release the admission after start");
+            finished
+                .recv_timeout(GATE_WAIT)
+                .expect("the admission after start finishes");
+        }
         Self {
             host,
             clock,
@@ -612,6 +800,71 @@ impl Group {
             "each member's task picked once, one a round: {picked:?}"
         );
         picked.last().expect("three rounds").clone()
+    }
+
+    /// s1d: one round at `unix_ms` on members alone on their devices (an evaluation may pick one
+    /// task on each): the first pick admitted, run and settled a success. Returns its task and
+    /// instance.
+    fn dispatch_first(&self, unix_ms: u64) -> (String, String) {
+        let evaluation = self.evaluate(unix_ms);
+        let intent = evaluation
+            .dispatch_intents
+            .first()
+            .unwrap_or_else(|| panic!("at {unix_ms}: a pick: {evaluation:#?}"))
+            .clone();
+        let chain = evaluation
+            .reason_chains
+            .iter()
+            .find(|chain| chain.id == intent.reason_chain_id)
+            .expect("the intent's reason chain")
+            .clone();
+        record_policy_approval(&self.host, &intent);
+        self.sample_capacity();
+        let context = match self
+            .host
+            .admit_scheduled_policy_dispatch(
+                &intent,
+                &chain,
+                &policy_context(&self.host, &intent),
+                &self.request(),
+            )
+            .unwrap_or_else(|error| panic!("admit {}: {error}", intent.task_id))
+        {
+            PolicyDispatchAdmission::Granted { context } => context,
+            other => panic!("{}'s dispatch is granted: {other:?}", intent.task_id),
+        };
+        let receipt = self
+            .host
+            .run_scheduled_contained_task(&context, &self.request())
+            .unwrap_or_else(|error| panic!("{}'s run succeeds: {error:?}", intent.task_id));
+        let (execution, _) = self
+            .host
+            .complete_scheduled_policy_run(&context, &receipt)
+            .expect("the run settles");
+        assert!(
+            matches!(execution.outcome, PolicyExecutionOutcome::Succeeded { .. }),
+            "{:?}",
+            execution.outcome
+        );
+        (intent.task_id, intent.instance_id)
+    }
+
+    /// s1d: three rounds of members alone on their devices, one a minute from `T0`, each the
+    /// first pick of its evaluation: each member's round task runs once (one that ran cools down
+    /// and is picked no more).
+    fn dispatch_alone(&self) {
+        let picked = (0..3_u64)
+            .map(|round| self.dispatch_first(T0 + round * MINUTE_MS))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            picked,
+            ROUND_TASKS
+                .into_iter()
+                .zip(MEMBERS)
+                .map(|(task_id, alias)| (task_id.to_owned(), alias.to_owned()))
+                .collect::<BTreeSet<_>>(),
+            "each member's round task once"
+        );
     }
 
     /// The member the host holds in front of `alias`'s device.
@@ -991,5 +1244,165 @@ fn rest_r3_a_rest_whose_payload_is_lost_leaves_the_member_to_rest_in_its_next_st
         group.claims()
     );
     group.assert_rested_once(&front, after_work);
+    group.close();
+}
+
+// s1b (idle plan first slice, item 1): each member's round task on a local interval clock of 1 ms
+// while it cools down four hours, the clock task five hours ahead. Each round task's own wake is
+// its clock's next occurrence, a millisecond away, as the evaluator gives it, and it carries its
+// cooldown's end, which is the plan's wake on a member whose rest reads it: the member in front
+// rests exactly once, its next due time the earliest cooldown's end.
+#[test]
+fn rest_s1b_a_short_clock_in_a_long_cooldown_keeps_the_group_from_resting_no_more() {
+    let group = Group::start_with(
+        T0 + CLOCK_PAST_COOLDOWNS_MS,
+        Variant {
+            short_clock: true,
+            ..PLAIN
+        },
+    );
+    let front = group.dispatch_rounds();
+    let before = head(&group.host);
+
+    let cycle = group.cycle_with_the_pool_step_ahead(STRETCH);
+    let earliest = earliest_cooldown_end(&cycle, STRETCH, true);
+    group.assert_rest_claimed(&cycle, &front, before, STRETCH);
+    assert_eq!(
+        group.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "the rest ended; the claims: {}",
+        group.claims()
+    );
+    for minute in 1..=2 {
+        group.cycle_with_the_pool_step_ahead(STRETCH + minute * MINUTE_MS);
+    }
+    group.assert_rested_once(&front, before);
+    assert_eq!(
+        group.next_due(&front, before),
+        [Some(earliest)],
+        "the rest's next due time: the earliest cooldown's end"
+    );
+    group.close();
+}
+
+// s1c (idle plan first slice, item 3): M2's clock task, triggered since noon and never served, runs
+// a package the admission after start suspended: eligible and deferred with no wake of its own, it
+// is held back with no time for the plan of a member whose rest reads it (#486 ASLEEP-3), not due.
+// The member in front rests exactly once, its next due time the earliest cooldown's end.
+#[test]
+fn rest_s1c_a_task_its_suspended_package_holds_keeps_the_group_from_resting_no_more() {
+    let group = Group::start_with(
+        POLICY_NOW_UNIX_MS,
+        Variant {
+            clock_suspended: true,
+            ..PLAIN
+        },
+    );
+    let front = group.dispatch_rounds();
+    let before = head(&group.host);
+
+    let cycle = group.cycle_with_the_pool_step_ahead(STRETCH);
+    let held = decision_on(&cycle, CLOCK_TASK, M2);
+    assert_eq!(held.state, SchedulingDecisionState::Deferred, "{held:?}");
+    assert_eq!(held.eligibility, EligibilityState::True, "{held:?}");
+    assert_eq!(held.next_wake_unix_ms, None, "no wake of its own: {held:?}");
+    assert_eq!(
+        held.reasons
+            .last()
+            .map(|reason| reason.outcome.code().as_str()),
+        Some(PACK_ADMISSION_SUSPENDED),
+        "held back by its suspended package: {held:?}"
+    );
+    let earliest = earliest_cooldown_end(&cycle, STRETCH, false);
+    group.assert_rest_claimed(&cycle, &front, before, STRETCH);
+    assert_eq!(
+        group.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "the rest ended; the claims: {}",
+        group.claims()
+    );
+    for minute in 1..=2 {
+        group.cycle_with_the_pool_step_ahead(STRETCH + minute * MINUTE_MS);
+    }
+    group.assert_rested_once(&front, before);
+    assert_eq!(
+        group.next_due(&front, before),
+        [Some(earliest)],
+        "the rest's next due time: the earliest cooldown's end"
+    );
+    group.close();
+}
+
+// s1d (idle plan first slice, item 4): each member alone on its device under `auto` with no startup
+// package, which can only rest: each is one whose plan a rest is decided by, none a sleeper. Once
+// its first check has said that `auto` lacks its startup package, each rests exactly once by the
+// declared package within the stretch's first two cycles: M1, whose pool task names the pool's next
+// step closer than the threshold, with its round task's cooldown's end as its next due time, M2
+// with its clock task's time.
+#[test]
+fn rest_s1d_auto_without_a_startup_package_rests_as_a_rest_is_decided() {
+    let clock_at = T0 + CLOCK_AHEAD_MS;
+    let group = Group::start_with(
+        clock_at,
+        Variant {
+            auto_alone: true,
+            ..PLAIN
+        },
+    );
+    let inputs = group
+        .host
+        .idle_policy_inputs_for_test()
+        .expect("what the idle side hands a cycle");
+    assert!(
+        inputs.sleepers.is_empty(),
+        "no member can sleep: {inputs:?}"
+    );
+    assert_eq!(
+        inputs.resters,
+        BTreeSet::from(MEMBERS.map(str::to_owned)),
+        "every member's plan read as one a rest is decided by: {inputs:?}"
+    );
+    group.dispatch_alone();
+    let before = head(&group.host);
+
+    // A member's first check says that `auto` lacks its startup package (the lease sweep's first
+    // check may have said it already); a check after it rests the member.
+    group.cycle_with_the_pool_step_ahead(STRETCH);
+    let cycle = group.cycle_with_the_pool_step_ahead(STRETCH + MINUTE_MS);
+    let m1_end = decision_on(&cycle, ROUND_TASKS[0], M1)
+        .cooldown_until_unix_ms
+        .expect("M1's round task carries its cooldown's end");
+    for alias in MEMBERS {
+        wait_until("each member's rest told to the idle planner", || {
+            group.rested(alias)
+        });
+    }
+    let rest = rest_record();
+    for alias in MEMBERS {
+        assert_eq!(
+            claims_after(&group.host, group.ids[alias], before).len(),
+            1,
+            "{alias}: its rest's claim"
+        );
+        let rests = idle_outcomes(&group.host, group.ids[alias], before)
+            .iter()
+            .filter(|record| **record == rest)
+            .count();
+        assert_eq!(rests, 1, "{alias} rested once");
+    }
+    assert!(
+        admitted(&group.host, before, RETURN_HOME),
+        "the rests ran the return-home package the game declares"
+    );
+    assert_eq!(
+        group.next_due(M1, before),
+        [Some(m1_end)],
+        "M1's next due time: its round task's cooldown's end, not its pool's step"
+    );
+    assert_eq!(
+        group.next_due(M2, before),
+        [Some(clock_at)],
+        "M2's next due time: its clock task's"
+    );
     group.close();
 }

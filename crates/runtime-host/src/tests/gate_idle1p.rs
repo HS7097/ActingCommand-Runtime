@@ -1485,6 +1485,7 @@ fn decision(
         detection_suggestions: Vec::new(),
         reasons: Vec::new(),
         next_wake_unix_ms,
+        cooldown_until_unix_ms: None,
     }
 }
 

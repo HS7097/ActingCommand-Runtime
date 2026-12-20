@@ -1263,6 +1263,14 @@ pub struct TaskDecision {
     /// evaluation's bytes are unchanged; a decision read back has none.
     #[serde(skip)]
     pub next_wake_unix_ms: Option<u64>,
+    /// Idle plan first slice (0.12.181, the coordinator's ruling of 12-20;
+    /// `contracts/runtime-config.md`, "What wakes an idle instance"): the end of the task's dispatch
+    /// cooldown, set only on a decision deferred because that cooldown has not elapsed
+    /// (`task_cooldown_active`), whose `next_wake_unix_ms` is the earlier of it and its trigger's
+    /// next time. Only the host's idle plan reads it; never serialized, so an evaluation's bytes
+    /// are unchanged and a decision read back has none.
+    #[serde(skip)]
+    pub cooldown_until_unix_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3488,6 +3496,10 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                                 ));
                                 task_work.next_wake_unix_ms =
                                     min_wake(task_work.next_wake_unix_ms, cooldown_until);
+                                // Idle plan first slice (the coordinator's ruling of 12-20): the
+                                // cooldown's end itself, for the idle plan alone; the wake above
+                                // is unchanged.
+                                task_work.cooldown_until_unix_ms = cooldown_until;
                             } else if let Some(held) = no_progress_hold {
                                 // No wake: a reading of the basis wakes the scheduler.
                                 task_work.state = SchedulingDecisionState::Deferred;
@@ -4192,6 +4204,10 @@ struct TaskWork {
     /// `next_wake_unix_ms` with every regenerating pool's projection step left out by where it
     /// comes from, whatever its value. Only the asleep release reads it; never serialized.
     chance_end_unix_ms: Option<u64>,
+    /// Idle plan first slice (the coordinator's ruling of 12-20): the end of the dispatch cooldown
+    /// that defers it (`task_cooldown_active`), carried to [`TaskDecision::cooldown_until_unix_ms`];
+    /// none on every other decision.
+    cooldown_until_unix_ms: Option<u64>,
     /// The score breakdown of a candidate that reached the ranking; never serialized.
     record: Option<RankRecord>,
 }
@@ -4208,6 +4224,7 @@ impl TaskWork {
             reasons: Vec::new(),
             next_wake_unix_ms: None,
             chance_end_unix_ms: None,
+            cooldown_until_unix_ms: None,
             record: None,
         }
     }
@@ -4223,6 +4240,7 @@ impl TaskWork {
             reasons: vec![blocked_reason],
             next_wake_unix_ms: None,
             chance_end_unix_ms: None,
+            cooldown_until_unix_ms: None,
             record: None,
         }
     }
@@ -4240,6 +4258,7 @@ impl From<TaskWork> for TaskDecision {
             detection_suggestions: value.suggestions,
             reasons: value.reasons,
             next_wake_unix_ms: value.next_wake_unix_ms,
+            cooldown_until_unix_ms: value.cooldown_until_unix_ms,
         }
     }
 }

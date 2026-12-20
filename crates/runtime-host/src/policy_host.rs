@@ -760,8 +760,9 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// plan a rest is decided by (`HostShared::idle_resters_for_policy`: `return_home`, and every
     /// member of such a member's device of several). Their idle plan, as a sleeper's, takes no wake
     /// from a decision a gate without a time holds nor from one whose wake is only a regenerating
-    /// pool's next projection step; nothing else reads it (the look ahead's `idle_sleepers` and
-    /// the evaluation's `asleep` do not name them for it).
+    /// pool's next projection step; the evaluation's `asleep` does not name them. Idle plan first
+    /// slice (0.12.181, the coordinator's ruling of 12-20): the look ahead of #486 ASLEEP-3 and
+    /// ASLEEP-4 names them beside `idle_sleepers`, for the idle plan alone; nothing else reads it.
     pub(crate) idle_resters: &'a BTreeSet<String>,
     /// Workflow #490 ENTRY-A (`scheduling-blackout.md`, "Order of the deferrals", position 4b):
     /// each instance a scheduled run's failure at its entry blocked, by alias, as the host held them
@@ -2063,7 +2064,8 @@ fn names_no_time(eligibility: &CandidateEligibility) -> bool {
 
 /// #486 ASLEEP-3 fix round 1 (ruling 3) and ASLEEP-4: whether the idle plan of `instance_id` counts a
 /// candidate that a later position holds back with no time: an instance asleep (`sleepers.0`) or
-/// one whose idle action can put it to sleep (`sleepers.1`).
+/// one whose idle action can put it to sleep (`sleepers.1`; idle plan first slice, the
+/// coordinator's ruling of 12-20: or whose plan a rest is decided by).
 fn sleeps_for_idle(sleepers: (&BTreeSet<String>, &BTreeSet<String>), instance_id: &str) -> bool {
     let (asleep, idle_sleepers) = sleepers;
     asleep.contains(instance_id) || idle_sleepers.contains(instance_id)
@@ -5104,10 +5106,18 @@ impl PolicyHost {
         // cycle says in the daemon's log.
         let mut held_ahead = crate::schedule_explanation::IdleHeldAhead::new();
         let mut look_ahead_failures = Vec::new();
+        // #486 ASLEEP-1 fix round 1 (#486 ASLEEP-2, rulings 2 and 7): the instances whose idle plan
+        // takes no wake from a decision a gate without a time holds, nor from one whose wake is
+        // only a regenerating pool's next step: those whose idle action can put them to sleep and
+        // (Workflow #526 rest plan, 0.12.180) those whose plan a rest is decided by.
+        let plan_sleepers = idle_sleepers | idle_resters;
         // #486 ASLEEP-3 (register §1.512, ruling 3; fix round 1): the instances on which a later
         // position that names no time holds a candidate back for the idle plan, outside any hold
-        // (`hold_back_untimed`): the asleep ones and every one whose idle action can sleep.
-        let sleepers = (asleep, idle_sleepers);
+        // (`hold_back_untimed`): the asleep ones and every one whose idle action can sleep. Idle
+        // plan first slice (0.12.181, the coordinator's ruling of 12-20): and every one whose plan a
+        // rest is decided by, so that such a position keeps no rest from coming either (ASLEEP-4's
+        // look ahead below reads the same pair); for the idle plan alone.
+        let sleepers = (asleep, &plan_sleepers);
         let look_ahead = |intent: &DispatchIntent| -> RuntimeHostResult<Option<Option<u64>>> {
             // Fix round 1, tests: the look ahead fails as a position that cannot answer fails.
             #[cfg(test)]
@@ -5875,11 +5885,6 @@ impl PolicyHost {
                 Err(error) => self.idle_look_ahead_failures.push(error.outcome()),
             }
         }
-        // #486 ASLEEP-1 fix round 1 (#486 ASLEEP-2, rulings 2 and 7): the instances whose idle plan
-        // takes no wake from a decision a gate without a time holds, nor from one whose wake is
-        // only a regenerating pool's next step: those whose idle action can put them to sleep and
-        // (Workflow #526 rest plan, 0.12.180) those whose plan a rest is decided by.
-        let plan_sleepers = idle_sleepers | idle_resters;
         // #486 ASLEEP-2 (register §1.506, ruling 7): the next projection step of each regenerating
         // pool this evaluation read, as the evaluator finds them, for the idle plan of those
         // instances; none is read while there is no such instance.

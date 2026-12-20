@@ -938,6 +938,7 @@ fn deferred(code: HostCode, wake: u64) -> TaskDecision {
             detail: code.as_str().to_owned(),
         }],
         next_wake_unix_ms: Some(wake),
+        cooldown_until_unix_ms: None,
     }
 }
 

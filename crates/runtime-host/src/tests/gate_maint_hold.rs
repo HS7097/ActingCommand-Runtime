@@ -1325,6 +1325,7 @@ fn idle_decision(task_id: &str, reasons: Vec<Outcome>, wake: Option<u64>) -> Tas
             })
             .collect(),
         next_wake_unix_ms: wake,
+        cooldown_until_unix_ms: None,
     }
 }
 

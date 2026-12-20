@@ -78,7 +78,8 @@ pub(crate) struct IdleSleepers<'a> {
     /// the evaluation's own next reading of that pool, no time a task is due, so on such an
     /// instance it is no wake of the plan. A wake a time names (a clock or timeline time, a
     /// cooldown's end, a budget's release, an activity window's opening, a deadline) is another
-    /// time and stays.
+    /// time and stays; a cooldown's end is read from the decision itself (idle plan first slice,
+    /// the coordinator's ruling of 12-20), whichever step it equals.
     pub(crate) pool_steps: &'a BTreeSet<u64>,
 }
 
@@ -223,7 +224,10 @@ struct InstanceRows {
 /// (`return_home`, and every member of such a member's device of several), whose rest the time
 /// would keep from ever coming; the application stays open, and the evaluation in which a task can
 /// be dispatched dispatches it. On every other instance (its idle action `none`, or none it can
-/// take) the plan is as before.
+/// take) the plan is as before. Idle plan first slice (0.12.181, the coordinator's ruling of
+/// 12-20): on those same instances a decision a cooldown defers wakes at the cooldown's end
+/// (`TaskDecision::cooldown_until_unix_ms`), kept as a time named, not at the earlier trigger time
+/// the evaluation's wake carries.
 ///
 /// #503 WAKE (0.12.101; register §1.549; `contracts/runtime-config.md`, "What wakes an idle
 /// instance"): a consumer an asleep instance holds below its pool's trigger line is not due, and
@@ -333,13 +337,24 @@ impl IdleDraft {
                 .outcome
                 .is(PolicyCode::InstanceAsleepBelowTriggerLine)
         });
+        // Idle plan first slice (0.12.181, the coordinator's ruling of 12-20;
+        // `contracts/runtime-config.md`, "What wakes an idle instance"): on an instance whose idle
+        // action can put it to sleep or whose plan a rest is decided by (`sleeper`), a decision a
+        // cooldown defers (`task_cooldown_active`) wakes at that cooldown's end, the time it names
+        // (`TaskDecision::cooldown_until_unix_ms`), not at the earlier of it and its trigger's next
+        // time that the evaluation's own wake is (a regenerating pool's next step, a short
+        // clock's next occurrence): the task cannot run before it, and ruling 7, which drops a
+        // pool's step, dropped the cooldown's end with it. Every other instance, and every other
+        // decision, reads the evaluation's wake as before.
+        let wake = match (sleeper, decision.cooldown_until_unix_ms) {
+            (Some(_), Some(until)) => Some(until),
+            _ => decision.next_wake_unix_ms,
+        };
         let due = decision.state == SchedulingDecisionState::Selected
             || (eligible
                 && !benefit_held
                 && !waits_for_line
-                && decision
-                    .next_wake_unix_ms
-                    .is_none_or(|wake| wake <= evaluated_at_unix_ms));
+                && wake.is_none_or(|wake| wake <= evaluated_at_unix_ms));
         if decision.task_id != FACT_REFRESH_TASK_ID
             && decision.state != SchedulingDecisionState::Selected
             && due
@@ -360,10 +375,7 @@ impl IdleDraft {
         if waits_for_line && let Some(through) = held_until(held_back, held_ahead) {
             self.task_wake = earliest(
                 self.task_wake,
-                decision
-                    .next_wake_unix_ms
-                    .zip(through)
-                    .map(|(release, gate)| release.max(gate)),
+                wake.zip(through).map(|(release, gate)| release.max(gate)),
             );
             return;
         }
@@ -378,10 +390,7 @@ impl IdleDraft {
         {
             self.task_wake = earliest(
                 self.task_wake,
-                decision
-                    .next_wake_unix_ms
-                    .zip(release)
-                    .map(|(own, later)| own.max(later)),
+                wake.zip(release).map(|(own, later)| own.max(later)),
             );
             return;
         }
@@ -389,7 +398,7 @@ impl IdleDraft {
             let at = if due {
                 Some(evaluated_at_unix_ms)
             } else if eligible {
-                decision.next_wake_unix_ms
+                wake
             } else {
                 None
             };
@@ -408,16 +417,16 @@ impl IdleDraft {
             // nor does one whose wake is only the evaluation's next reading of a regenerating
             // pool (a pool's next projection step, whatever the decision's code): no task is due
             // then, and the evaluation in which the candidate can be dispatched wakes the
-            // instance for it.
+            // instance for it. Idle plan first slice (the coordinator's ruling of 12-20): a
+            // cooldown's end is a time named, kept whatever pool's step it equals.
             let wakes_nothing = sleeper.is_some_and(|pool_steps| {
                 benefit_held
                     || (!waits_for_line
-                        && decision
-                            .next_wake_unix_ms
-                            .is_some_and(|wake| pool_steps.contains(&wake)))
+                        && decision.cooldown_until_unix_ms.is_none()
+                        && wake.is_some_and(|wake| pool_steps.contains(&wake)))
             });
             if !wakes_nothing {
-                self.task_wake = earliest(self.task_wake, decision.next_wake_unix_ms);
+                self.task_wake = earliest(self.task_wake, wake);
             }
             if due {
                 let selected = decision.state == SchedulingDecisionState::Selected;
