@@ -3461,6 +3461,8 @@ pub(crate) mod test_spellings {
             PersistContainedTaskStabilityComparison => "persist_contained_task_stability_comparison",
             // #385 P-k: a test pins the pacing factor an instance's runs are handed.
             PinPacingFactorForTest => "pin_pacing_factor_for_test",
+            // Since 0.12.181: a test scripts the backend's span of the next committed inputs.
+            ScriptTouchResponsesForTest => "script_touch_responses_for_test",
             PolicyOutcomeKeySnapshotForTest => "policy_outcome_key_snapshot_for_test",
             ProcessTestRequest => "process_test_request",
             QueryTestPersistedEvents => "query_test_persisted_events",

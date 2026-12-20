@@ -2313,6 +2313,14 @@ pub(super) struct RuntimeContainedTask<'a> {
     last_no_picture: Option<Outcome>,
     input_step_action_id: Option<ActionId>,
     post_input_action_id: Option<ActionId>,
+    /// Since 0.12.181 (the coordinator's ruling of 12-19): the backend's span of the last input
+    /// committed since the run's latest `StepStarted` (its own or a layer's), as its
+    /// `input.committed` records it; `None` while the step committed none (a wait or application
+    /// step, a step that ended before its input) or its last one was not measured. Unlike
+    /// `post_input_action_id` it outlives the step's `StepFinished`, which comes before the
+    /// failure the step ends with; a run that ends `contained_task_step_unconfirmed` or
+    /// `page_confirmation_failed` names it (`touch_response_us`).
+    step_touch_response_us: Option<u64>,
     /// #398 R1 §5.2 (RD-3i): when the last input completed; the next capture's floor. Unlike
     /// `post_input_action_id` it outlives the step, because the first frame after an input may
     /// be the next step's.
@@ -6906,7 +6914,11 @@ impl RuntimeContainedTask<'_> {
                 self.connection_id,
                 self.control.is_idle_rest(),
             )?;
-            let (success, selection) = self.host.input(
+            let super::input::InputAnswer {
+                success,
+                selection,
+                touch_response_us,
+            } = self.host.input_answer(
                 self.request,
                 self.token,
                 &action,
@@ -6926,6 +6938,9 @@ impl RuntimeContainedTask<'_> {
                 self.post_input_action_id = Some(action_id);
                 self.pending_input_floor = Some(Instant::now());
                 self.diagnostic_physical = Some(action_id);
+                // Since 0.12.181 (the coordinator's ruling of 12-19): the step's last committed
+                // input is this one, its span as its `input.committed` records it.
+                self.step_touch_response_us = touch_response_us;
                 if self.configuration_records > 0 && !self.configuration_input_recorded {
                     self.record_configuration(
                         EffectiveConfigurationFacts::Input {
@@ -8156,6 +8171,10 @@ impl RuntimeContainedTask<'_> {
                 from_page,
                 phase,
             } => {
+                // Since 0.12.181 (the coordinator's ruling of 12-19): a step (each attempt of one
+                // too) starts with no committed input of its own, so a step that sends none names
+                // no earlier step's span.
+                self.step_touch_response_us = None;
                 let diagnostic_started = self
                     .host
                     .monotonic_ms()
@@ -11667,6 +11686,7 @@ impl HostShared {
             last_no_picture: None,
             input_step_action_id: None,
             post_input_action_id: None,
+            step_touch_response_us: None,
             pending_input_floor: None,
             last_frame_sequence: None,
             last_capture_input_action_id: None,
@@ -12121,6 +12141,9 @@ impl HostShared {
         // Workflow #501 S4 (LD4): the result of the external step the run ended in, when its
         // program did not exit by itself; a failed or cancelled terminal carries it.
         let external_result = runtime.external_terminal_result.take();
+        // Since 0.12.181 (the coordinator's ruling of 12-19): the span of the last input the
+        // run's last step committed, which an unconfirmed step's failure names.
+        let step_touch_response_us = runtime.step_touch_response_us;
         drop(runtime);
         // #411 A64 (ruling C-43): the terminal and the lease end use the renewed token.
         let token = end_token;
@@ -12644,10 +12667,28 @@ impl HostShared {
                                 crate::failure_identity::identifier_text(artifact.artifact_id())
                             })
                     });
+                    // Since 0.12.181 (the coordinator's ruling of 12-19): a step that was not
+                    // confirmed names the backend's span of the last input it committed
+                    // (`touch_response_us`), so a slow touch shows in the failure beside a page
+                    // the package does not know; a step that committed none names none. The
+                    // detail, the failure identity and every decision stay as they are.
+                    let touch_response = step_touch_response_us.filter(|_| {
+                        spelled(
+                            error.code().as_str(),
+                            &[
+                                ExecutionKernelCode::ContainedTaskStepUnconfirmed.code(),
+                                ExecutionKernelCode::PageConfirmationFailed.code(),
+                            ],
+                        )
+                    });
                     task_error = task_error.with_outcome_values(|_| {
                         let values = values.operation(ContractLocation::RunContainedTask);
-                        match failure_frame {
+                        let values = match failure_frame {
                             Some(artifact_id) => values.artifact_id(artifact_id),
+                            None => values,
+                        };
+                        match touch_response {
+                            Some(span) => values.touch_response_us(span),
                             None => values,
                         }
                     });

@@ -48,6 +48,12 @@ Family scope is enforced by `EventPayload::validate`:
 - `capture_acquire_us` present on any payload other than `capture.completed`
   fails with `invalid_capture_acquire_scope`.
 
+The outcome value `touch_response_us` (since 0.12.181) is no payload field and
+this scope does not apply to it: a contained run that ends on a step it did not
+confirm names there the span of the last input that step committed, copied from
+that input's `input.committed` ([performance-control.md](performance-control.md),
+"Slow judgment").
+
 The public projection does not expose either field (read-face changes are a
 separate slice). Existing `capture_latency_ms` semantics, derived from the
 `capture.requested` → `capture.completed` timestamps, are unchanged; the new
