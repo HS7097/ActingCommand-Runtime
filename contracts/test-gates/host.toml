@@ -6733,6 +6733,8 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_468_s5::s5_d_package_and_task_prefix_keep_their_runs_alone_and_together_either_way",
     "actingcommand-runtime-host::lib::tests::gate_468_s5::s5_e_a_window_past_the_bound_is_refused_as_the_runtime_refuses_it",
     "actingcommand-runtime-host::lib::tests::gate_468_s5::s5_f_a_cursor_of_the_old_way_goes_on_run_by_run",
+    "actingcommand-runtime-host::lib::tests::gate_468_s5::s5_g_the_old_way_reads_on_for_package_until_the_page_is_full_or_its_deadline",
+    "actingcommand-runtime-host::lib::tests::gate_468_s5::s5_h_a_mismatched_index_row_sends_the_first_page_the_old_way_and_refuses_a_later_one",
 ]
 incident = ["#468 S5"]
 

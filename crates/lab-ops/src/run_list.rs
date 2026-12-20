@@ -16,11 +16,15 @@
 //! covers the window the page is the index's and its cursor `r2`, else the whole question is read
 //! run by run as before, its cursor `r1`, with the warning `run_index_not_covering`. `package`
 //! keeps the runs whose main package starts with it, byte for byte: the request's
-//! `package_prefix` on the index, the rows' own main package on the old way.
+//! `package_prefix` on the index, the rows' own main package on the old way. Either way a page
+//! reads on until it holds `limit` rows (the coordinator's ruling of 12-20 on the review, the
+//! first): one with fewer has read the window through or is `incomplete`, and only a caller's
+//! budget cuts it further (`truncated`).
 
 use crate::budget::{self, Budget};
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem};
+use crate::diagnose::{Clock, SystemClock};
 use crate::front::Connection;
 use crate::instance_selector::{self, SelectorMiss};
 use crate::run_index::{self, First, Later};
@@ -359,7 +363,8 @@ pub struct RunsAnswer {
     /// Workflow #468 S5: the way the page was read, which its cursor names.
     way: Way,
     /// Workflow #468 S5: `run_index_not_covering` when the question was read the old way because
-    /// the run index does not answer it, or a page of such a question kept by `package`.
+    /// the run index does not answer it, with the index's coverage or its failure; without values
+    /// on a later page (an `r1` cursor) of such a question kept by `package`.
     not_covering: Option<Outcome>,
 }
 
@@ -470,8 +475,10 @@ impl RunsAnswer {
     /// it was read (next_cursor continues after the last one read). Each side renders it as its
     /// warning `{outcome}` (Workflow #378 A5, D3). Workflow #468 S5: before it,
     /// `run_index_not_covering` when the page was read the old way because the run index does not
-    /// answer its question (on its first page, with the coverage the index gave), or kept by
-    /// `package` on that way.
+    /// answer its question (on its first page, with the coverage the index gave or the failure
+    /// that sent it there as `caused_by`), or kept by `package` on that way: on a later page of
+    /// such a question it comes again without values, since that page too was read run by run and
+    /// kept by the Lab, and it says nothing of the index's coverage now.
     pub fn warnings(&self) -> Vec<Outcome> {
         let mut warnings = Vec::new();
         if let Some(not_covering) = &self.not_covering {
@@ -492,6 +499,21 @@ enum Read {
     Listing(Option<Outcome>),
 }
 
+/// The coordinator's ruling of 12-20 on the review (the first): a page's deadline on the clock the
+/// Lab checks it on between the Runtime's pages of one page (the system's monotonic clock, a
+/// test's own in tests; `diagnose::Clock`). runtime-client's reads check it on the system's clock.
+struct Deadline<'a> {
+    at: Instant,
+    clock: &'a dyn Clock,
+}
+
+impl Deadline<'_> {
+    /// Whether the deadline has come: no further page of the Runtime is asked for.
+    fn reached(&self) -> bool {
+        self.clock.now() >= self.at
+    }
+}
+
 /// One page of the run list `request` asks for, read by `client` before `deadline`. Workflow #468
 /// S5 (the coordinator's ruling of 12-20, `run_index`): a question without a cursor asks the run
 /// index first; where the index covers its window the page is the index's (cursor `r2`), else it is
@@ -505,6 +527,23 @@ pub fn read(
     now_unix_ms: u64,
     deadline: Instant,
 ) -> Result<RunsAnswer, Failure> {
+    read_with_clock(client, request, now_unix_ms, deadline, &SystemClock)
+}
+
+/// [`read`], its deadline checked between the Runtime's pages of the page on `clock` (the
+/// coordinator's ruling of 12-20 on the review, the first: a test reaches it between two chosen
+/// pages without a sleep).
+pub fn read_with_clock(
+    client: &RuntimeClient,
+    request: &RunsRequest,
+    now_unix_ms: u64,
+    deadline: Instant,
+    clock: &dyn Clock,
+) -> Result<RunsAnswer, Failure> {
+    let time = Deadline {
+        at: deadline,
+        clock,
+    };
     let resumed = request.cursor.as_deref().map(Cursor::decode).transpose()?;
     // A cursor carries its window: since and until may be left out when it is sent back.
     let since_unix_ms = request
@@ -593,36 +632,36 @@ pub fn read(
     };
     let (page, way, not_covering) = match reading {
         Read::Index(first) => (
-            indexed_page(client, &asked, first, limit, deadline)?,
+            indexed_page(client, &asked, first, limit, &time)?,
             Way::Index,
             None,
         ),
         Read::Listing(not_covering) => {
-            let mut page = client
-                .list_contained_runs(
-                    since_unix_ms,
-                    until_unix_ms,
-                    &filter,
-                    resumed.as_ref().map(|cursor| cursor.position),
-                    limit,
-                    deadline,
-                )
-                .map_err(Failure::Runtime)?;
-            // Workflow #468 S5: the old way keeps `package` here, by each row's main package;
-            // every page of such a question says that it was read without the index.
-            let not_covering = match &request.package_prefix {
-                Some(prefix) => {
-                    page.runs.retain(|run| {
-                        run.status
-                            .package_label
-                            .as_deref()
-                            .is_some_and(|label| label.starts_with(prefix.as_str()))
-                    });
-                    not_covering.or_else(|| Some(run_index::not_covering(None, None)))
-                }
-                None => not_covering,
+            let from = resumed.as_ref().map(|cursor| cursor.position);
+            let list = |from: Option<RunListPosition>| {
+                client
+                    .list_contained_runs(
+                        since_unix_ms,
+                        until_unix_ms,
+                        &filter,
+                        from,
+                        limit,
+                        deadline,
+                    )
+                    .map_err(Failure::Runtime)
             };
-            (page, Way::Listing, not_covering)
+            match &request.package_prefix {
+                // Workflow #468 S5: the old way keeps `package` here, by each row's main package,
+                // reading on until the page is full (the coordinator's ruling of 12-20 on the
+                // review, the first); every page of such a question says that it was read
+                // without the index.
+                Some(prefix) => (
+                    kept_by_package(list, from, prefix, limit, &time)?,
+                    Way::Listing,
+                    not_covering.or_else(|| Some(run_index::not_covering(None, None))),
+                ),
+                None => (list(from)?, Way::Listing, not_covering),
+            }
         }
     };
     // The rows name their instance by alias: one status read, and only when a row needs it.
@@ -663,16 +702,17 @@ pub fn read(
 
 /// Workflow #468 S5: one page of the run list read by the run index from `first` on, at `first`'s
 /// snapshot: its rows, then the index's next pages, each asked for the rows still wanted, until
-/// the page holds `limit` rows or the window's runs are all examined; `deadline`, checked between
-/// the index's pages, ends it `incomplete` with `next` where the index would go on. A later page
-/// the index no longer covers is refused (`run_index_coverage_changed`), as is any of its pages the
-/// Runtime refuses.
+/// the page holds `limit` rows or the window's runs are all examined; `time`, checked between the
+/// index's pages, ends it `incomplete` with `next` where the index would go on. A later page the
+/// index no longer covers, or that the Runtime denies as an index that cannot answer, is refused
+/// (`run_index_coverage_changed`), the first page of `runs` too when it asks on; any other refusal
+/// of the Runtime is the answer.
 fn indexed_page(
     client: &RuntimeClient,
     asked: &QueryRunsRequest,
     first: QueryRunsPage,
     limit: usize,
-    deadline: Instant,
+    time: &Deadline<'_>,
 ) -> Result<ContainedRunPage, Failure> {
     let snapshot = first.snapshot_ledger_position;
     let mut runs = Vec::new();
@@ -688,7 +728,7 @@ fn indexed_page(
                 snapshot_ledger_position: snapshot,
             });
         };
-        if Instant::now() >= deadline {
+        if time.reached() {
             return Ok(ContainedRunPage {
                 runs,
                 next: Some(listed_position(cursor)),
@@ -706,6 +746,75 @@ fn indexed_page(
             },
         )
         .map_err(Failure::later)?;
+    }
+}
+
+/// The coordinator's ruling of 12-20 on the review (the first): one page of the old way kept by
+/// `package` (`prefix`), read as [`indexed_page`] reads the index's. `list` reads one page of the
+/// run list from a position, at the first one's snapshot, each asked for `limit` runs however few
+/// are still wanted (so that a rare package does not cost a page a run); its runs whose main
+/// package starts with `prefix` are kept, and the next page is read from where it ended, until
+/// `limit` rows are kept, the window is read through (no `next`) or the run list's own read was
+/// cut by the deadline (`incomplete`, its `next` where it stopped). `time`, checked between the
+/// pages, ends it `incomplete` with `next` where the last page ended. A page that keeps more than
+/// `limit` rows is cut at its `limit`-th, `next` just after that row (`before_sequence` its order
+/// sequence: the run list lists the runs ordered below it), so no row is lost or given twice.
+fn kept_by_package(
+    list: impl Fn(Option<RunListPosition>) -> Result<ContainedRunPage, Failure>,
+    from: Option<RunListPosition>,
+    prefix: &str,
+    limit: usize,
+    time: &Deadline<'_>,
+) -> Result<ContainedRunPage, Failure> {
+    let mut runs = Vec::new();
+    let mut page = list(from)?;
+    loop {
+        let ContainedRunPage {
+            runs: read,
+            next,
+            incomplete,
+            snapshot_ledger_position: snapshot,
+        } = page;
+        runs.extend(read.into_iter().filter(|run| {
+            run.status
+                .package_label
+                .as_deref()
+                .is_some_and(|label| label.starts_with(prefix))
+        }));
+        if runs.len() >= limit {
+            let next = if runs.len() > limit {
+                runs.truncate(limit);
+                runs.last().map(|run| RunListPosition {
+                    snapshot_ledger_position: snapshot,
+                    before_sequence: run.order_sequence,
+                })
+            } else {
+                next
+            };
+            return Ok(ContainedRunPage {
+                runs,
+                next,
+                incomplete: false,
+                snapshot_ledger_position: snapshot,
+            });
+        }
+        let Some(at) = next.filter(|_| !incomplete) else {
+            return Ok(ContainedRunPage {
+                runs,
+                next,
+                incomplete,
+                snapshot_ledger_position: snapshot,
+            });
+        };
+        if time.reached() {
+            return Ok(ContainedRunPage {
+                runs,
+                next: Some(at),
+                incomplete: true,
+                snapshot_ledger_position: snapshot,
+            });
+        }
+        page = list(Some(at))?;
     }
 }
 

@@ -123,7 +123,7 @@ column means. 213 codes.
 | `resource_targets_document_too_large` | error | none | 0.12.0 | active | settled | written | The resource-target policy passed to the Lab targets operation exceeds the document bound. |
 | `resource_targets_file_invalid` | error | none | 0.12.0 | active | settled | written | The resource-target policy could not be read within the file reader's size and UTF-8 requirements. |
 | `run_evidence_reported` | success | none | 0.12.0 | active | settled | written | The Lab returned one page of evidence from the selected contained run. |
-| `run_index_coverage_changed` | error | none | 0.12.181 | active | pending | written | A later page of a question the Runtime's run index answered was refused because the index no longer covers the question's window whole (Workflow #468 S5, the… |
+| `run_index_coverage_changed` | error | none | 0.12.181 | active | pending | written | A later page of a question the Runtime's run index answered was refused because the index no longer covers the question's window whole, or (the coordinator's… |
 | `run_index_not_covering` | warning | none | 0.12.181 | active | pending | written | A run reader's answer was read the old way, run by run, because the Runtime's run index does not answer its question (Workflow #468 S5, the coordinator's ruling… |
 | `run_list_reported` | success | none | 0.12.0 | active | settled | written | The Lab produced one page of the requested run listing. |
 | `run_unknown` | error | none | 0.12.0 | active | settled | written | The caller could not resolve a run in the required scope. |

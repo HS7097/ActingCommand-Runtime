@@ -452,20 +452,48 @@ of 12-20; no interface revision moves): the Lab's `runs`, the run sections of
 `diagnose` and each instance's run listing of `report export` ask a question's
 first `QueryRuns` page and read the question one way. Under `complete` its rows
 answer it and its later pages are asked at its snapshot (`runs`' cursor `r2`);
-under `partial` or `unavailable`, or from a Runtime that does not know the
-request (`runtime_operation_unsupported`), the whole question is read run by run
-as before (cursor `r1`) with the warning `run_index_not_covering`
-(`ledger_sequence`, the coverage's `from_sequence` when partial). A later page no
-longer `complete` is refused, `run_index_coverage_changed`, never answered short
-nor read on the other way; any other refusal, `query_runs_window_too_wide` among
-them, is the reader's answer as the Runtime gave it. `runs --package` is the
-request's `package_prefix`; read run by run, the Lab keeps the rows whose main
-package starts with it. A scheduled run with two dispatch intents refuses the
-index's page with the ledger's code, where the run-by-run read refused with
-runtime-client's (`run_status_identity_ambiguous`) only when it read that run's
-intents. `QueryRuns` is on the UI list since this slice (the coordinator's ruling
-of 12-20; [lab-two-entries.md](lab-two-entries.md) §3), so that the three rows,
-whose entries are `lab` and `ui`, stay whole on the console's entry.
+under `partial` or `unavailable`, from a Runtime that does not know the request
+(`runtime_operation_unsupported`), or (the coordinator's ruling of 12-20 on the
+review) denied by a Runtime that still answers with one of the two codes of an
+index that cannot answer where the run-by-run read can, `ledger_index_mismatch`
+(a row of the index does not match the record it names; the scrub has the fill
+reset the index) or `writer_unavailable` (no reader pool serves, while event
+pages are read on the writer), the whole question is read run by run as before
+(cursor `r1`) with the warning `run_index_not_covering` (`ledger_sequence`, the
+coverage's `from_sequence` when partial; the client's failure or the denial as
+its `caused_by`). A later page no longer `complete`, or denied so, is refused,
+`run_index_coverage_changed` (the denial its `caused_by`), never answered short
+nor read on the other way: also within a page of `runs`, its first among them,
+when it asks the index on to fill `limit`. Any other refusal,
+`query_runs_window_too_wide` among them, and a fatal failure (the Runtime
+stopped) are the reader's answer as the Runtime gave them; an `r2` cursor past
+the head of a ledger restored to an earlier point is `invalid_query_runs`
+(`cursor`). `runs --package` is the request's `package_prefix`; read run by run,
+the Lab keeps the rows whose main package starts with it and (the same ruling)
+reads on, each page of the run list `limit` runs at the first one's snapshot,
+until it keeps `limit` rows, the window is read through or the deadline, checked
+between those pages, ends the page `incomplete` with its cursor where the run
+list was read to; a page past `limit` is cut at its `limit`-th row, the cursor
+just after it. So either way a page holds fewer than `limit` rows only at the
+window's end or `incomplete` (or `truncated` to an MCP answer's budget). Each
+later page of such a question (an `r1` cursor with `package`) carries
+`run_index_not_covering` again without values: it too was read run by run, and
+it says nothing of the index's coverage then. Where the two ways answer
+differently, each rare: the runs the index does not list (above) are listed the
+old way only, so a run stopped in its entry phase without a terminal before a
+later admitted run of its instance (a Runtime stopped hard in that phase) is in
+`runs`', `diagnose`'s and `report export`'s answers only the old way, the last
+two looking for such `interrupted_unterminated` runs; a scheduled run with
+two dispatch intents refuses the index's page with the ledger's code, where the
+run-by-run read refused with runtime-client's (`run_status_identity_ambiguous`)
+only when it read that run's intents (`runs`) or that run (`diagnose`); and
+`diagnose`'s 10 most recent runs count, the old way, an unshown run whose entry
+check was before the window and whose admission and success or cancellation are
+in it, which the index does not list (first recorded before the window), so the
+index's 10 reach one run further. Otherwise both ways give the same rows in the
+same order. `QueryRuns` is on the UI list since this slice (the coordinator's
+ruling of 12-20; [lab-two-entries.md](lab-two-entries.md) §3), so that the three
+rows, whose entries are `lab` and `ui`, stay whole on the console's entry.
 Workflow #469 F1 (since 0.12.62): the fold's terminal also keeps `failure_values`,
 what codes mode keeps of the terminal outcome's own values (the values whose type
 is a registered name), taken from the terminal fact it takes `failure_code` from

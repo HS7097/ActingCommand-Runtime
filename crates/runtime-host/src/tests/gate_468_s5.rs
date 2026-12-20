@@ -23,8 +23,18 @@
 // - (e) A window that holds more rows of the run index than the host's bound is refused as the
 //   Runtime refuses it, `query_runs_window_too_wide` of `query_runtime_runs`, by the three readers.
 // - (f) An `r1` cursor goes on run by run: its pages join to the window's runs, with no warning.
+// - (g) (the coordinator's ruling of 12-20 on the review, the first) Read the old way, `package`
+//   reads on: with the runs it keeps in three pages of the run list, one page of `runs` holds
+//   `limit` of them, cut after its `limit`-th with the rest on the next page; with the deadline
+//   reached between the run list's pages, the page is `incomplete` with what it kept, and the next
+//   page goes on from there: the pages join to the runs it keeps, none lost or given twice.
+// - (h) (the same ruling, the second) A run index whose row names another run than its record's:
+//   the first page denied `ledger_index_mismatch` sends `runs` and `diagnose` the old way, the
+//   warning caused by that denial; an `r2` cursor's page so denied is `run_index_coverage_changed`
+//   caused by it.
 //
-// Real formal roots, fixed record times, no sleep; the readers' deadline is the never reached one.
+// Real formal roots, fixed record times, no sleep; the readers' deadline is the never reached one,
+// but (g)'s clock that stands at the deadline.
 
 use super::lean_scale::{OWNER, SALT, formal_root, scale_instance_id};
 use super::*;
@@ -37,7 +47,7 @@ use actingcommand_contract::{
 };
 use actingcommand_lab_ops::codes::ReportPartReason;
 use actingcommand_lab_ops::diagnose::{
-    self, DiagnoseRequest, Diagnosis, Section, SuspensionReport, SystemClock,
+    self, Clock, DiagnoseRequest, Diagnosis, Section, SuspensionReport, SystemClock,
 };
 use actingcommand_lab_ops::overview::Warning;
 use actingcommand_lab_ops::report::{
@@ -66,6 +76,10 @@ const TASK_PREFIX: &str = "neutral.daily";
 const MAIN: &str = "neutral.main";
 const MAIN_PREFIX: &str = "neutral.ma";
 const OTHER_PREFIX: &str = "neutral.mb";
+// A neutral package `MAIN_PREFIX` does not keep.
+const SIDE: &str = "neutral.side";
+// A run id no run of the fixture has, for a row of the run index that names none of them.
+const UNMATCHED_RUN: &str = "run_00000000000000000000000000000468";
 const TASK_LABEL: &str = "fixture-task-468-s5";
 const HOME: &str = "neutral/home";
 // A registered code of a failed terminal.
@@ -252,10 +266,15 @@ impl Records {
 
     /// `run`'s main admission of `MAIN`.
     fn admitted(&mut self, run: &Run) -> PersistedEvent {
+        self.admitted_as(run, MAIN)
+    }
+
+    /// `run`'s main admission of `package`.
+    fn admitted_as(&mut self, run: &Run, package: &str) -> PersistedEvent {
         self.fact(
             run,
             TaskSemanticFact::PackageAdmitted {
-                package_label: MAIN.to_owned(),
+                package_label: package.to_owned(),
                 task_label: TASK_LABEL.to_owned(),
                 response_deadline_monotonic_ms: None,
                 content_hash: None,
@@ -341,21 +360,7 @@ impl Fixture {
 /// store; the ledger holds the fixture's records alone.
 fn seeded_root() -> Fixture {
     let root = TempDir::new().expect("the state root");
-    formal_root(root.path());
-    let catalog = published_generation(root.path());
-    let database =
-        Arc::new(RuntimeStateStore::open_database(root.path(), SALT).expect("the State database"));
-    let limits = MaintenanceLimits::default();
-    let ledger = LedgerMaintenance::acquire(
-        root.path(),
-        false,
-        limits,
-        limits.deadline().expect("deadline"),
-    )
-    .expect("the maintenance owner")
-    .open_writer(Arc::clone(&database), OWNER.into())
-    .expect("the fixture's writer");
-    let mut records = Records::new(ledger, catalog);
+    let (mut records, database) = open_records(&root);
     let x = records.instance();
     let y = records.instance();
 
@@ -424,6 +429,58 @@ fn seeded_root() -> Fixture {
         x: *x.transport(),
         y: *y.transport(),
     }
+}
+
+/// A writer of the formal root made in `root`, its dispatch intents pinning the generation
+/// `published_generation` puts in the root's catalog store, and the State database it writes; the
+/// fixture closes the writer and drops the database once its records are appended.
+fn open_records(root: &TempDir) -> (Records, Arc<RuntimeDatabase>) {
+    formal_root(root.path());
+    let catalog = published_generation(root.path());
+    let database =
+        Arc::new(RuntimeStateStore::open_database(root.path(), SALT).expect("the State database"));
+    let limits = MaintenanceLimits::default();
+    let ledger = LedgerMaintenance::acquire(
+        root.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("the maintenance owner")
+    .open_writer(Arc::clone(&database), OWNER.into())
+    .expect("the fixture's writer");
+    (Records::new(ledger, catalog), database)
+}
+
+/// The coordinator's ruling of 12-20 on the review (the first): the main packages of nine runs by
+/// hand on one instance, the oldest first, each whole in the window (its entry check, its main
+/// admission and its success). Newest first and three at a time, as the old way reads them for a
+/// page of three, `MAIN`'s runs fall one in the first three, one in the second and two in the
+/// third.
+const PACKAGED: [&str; 9] = [MAIN, SIDE, MAIN, SIDE, MAIN, SIDE, SIDE, MAIN, SIDE];
+
+/// A closed formal root holding the runs of [`PACKAGED`], and the requests of `MAIN`'s runs,
+/// newest first.
+fn packaged_root() -> (TempDir, Vec<Value>) {
+    let root = TempDir::new().expect("the state root");
+    let (mut records, database) = open_records(&root);
+    let x = records.instance();
+    records.set_time(SINCE);
+    let mut kept = Vec::new();
+    for package in PACKAGED {
+        let run = records.run(x);
+        records.by_hand(&run);
+        records.entry(&run);
+        records.admitted_as(&run, package);
+        records.ended(&run, TaskOutcome::Success);
+        if package == MAIN {
+            kept.push(json!(run.request));
+        }
+    }
+    records.ledger.close().expect("close the fixture's writer");
+    drop(database);
+    kept.reverse();
+    (root, kept)
 }
 
 /// The catalog generation the fixture's dispatch intents pin, published in `root`'s catalog store
@@ -503,6 +560,19 @@ fn index_of_nothing(root: &TempDir) {
                 .to_owned(),
             "DELETE FROM ledger_run_facts".to_owned(),
         ],
+    );
+}
+
+/// The closed root's row of the run index at `sequence` made to name `UNMATCHED_RUN`, not the run
+/// its record is of: a page that meets the row is denied `ledger_index_mismatch` (until the scrub
+/// has the fill reset the index, which `hold_fill` holds).
+fn unmatched_row(root: &TempDir, sequence: u64) {
+    rewrite_run_index(
+        root,
+        &[format!(
+            "UPDATE ledger_run_facts SET run_id='{UNMATCHED_RUN}' WHERE sequence={}",
+            stored(sequence)
+        )],
     );
 }
 
@@ -693,6 +763,25 @@ fn listed_runs(listed: &Listed) -> Vec<Value> {
 /// The first sequence a warning or a refusal says the index covers.
 fn first_covered(outcome: &Outcome) -> Option<&Value> {
     outcome.value("ledger_sequence")
+}
+
+/// The links of a warning or a refusal: each one's relation and code.
+fn causes(outcome: &Outcome) -> Vec<(&str, &str)> {
+    outcome
+        .causes()
+        .iter()
+        .map(|link| (link.relation().as_str(), link.outcome().code().as_str()))
+        .collect()
+}
+
+/// A clock that stands at the deadline it holds: `runs` finds the deadline reached at its first
+/// check, between the Runtime's first page of a page and its second.
+struct AtDeadline(Instant);
+
+impl Clock for AtDeadline {
+    fn now(&self) -> Instant {
+        self.0
+    }
 }
 
 #[test]
@@ -1073,6 +1162,133 @@ fn s5_f_a_cursor_of_the_old_way_goes_on_run_by_run() {
     }
     assert!(pages > 1, "the run list was paged: {pages}");
     assert_eq!(joined, fixture.requests(&[R6, R5, R4, R3, R2, R1]));
+    drop(client);
+    host.close().expect("close the Runtime host");
+    drop(held);
+}
+
+#[test]
+fn s5_g_the_old_way_reads_on_for_package_until_the_page_is_full_or_its_deadline() {
+    // The old way: the index covers nothing. `MAIN`'s four runs lie in three pages of three of the
+    // run list: one, one, two.
+    let (root, kept) = packaged_root();
+    assert_eq!(kept.len(), 4, "{kept:?}");
+    index_of_nothing(&root);
+    let held = hold_fill(&root);
+    let host = start(&root, |config| config);
+    let client = connect_lab(&root);
+    let packaged = |cursor: Option<String>| RunsRequest {
+        package_prefix: Some(MAIN_PREFIX.to_owned()),
+        cursor,
+        ..asked(3)
+    };
+
+    // One page of `runs` reads the three pages and holds three rows, the third page's second kept
+    // run left for the next page, which starts just after the third row.
+    let full = answered(&client, &packaged(None));
+    assert_eq!(listed(&full), kept[..3].to_vec());
+    let page = whole(&full);
+    assert!(
+        page.get("incomplete").is_none() && page.get("truncated").is_none(),
+        "{page}"
+    );
+    let warnings = full.warnings();
+    assert_eq!(codes(&warnings), ["run_index_not_covering"]);
+    assert_eq!(first_covered(&warnings[0]), None, "{:?}", warnings[0]);
+    let cursor = next_cursor(&full).expect("a cursor after the third row");
+    assert!(cursor.starts_with("r1."), "{cursor}");
+    let rest = answered(&client, &packaged(Some(cursor)));
+    assert_eq!(listed(&rest), kept[3..].to_vec());
+    assert_eq!(next_cursor(&rest), None, "the window is read through");
+    // A later page of the question says again that it was read the old way, without values.
+    let warnings = rest.warnings();
+    assert_eq!(codes(&warnings), ["run_index_not_covering"]);
+    assert!(warnings[0].values().is_empty(), "{:?}", warnings[0]);
+
+    // The deadline reached after the run list's first page: the page holds the one run it kept,
+    // `incomplete`, and the next page goes on after that first page of the run list.
+    let deadline = unreached_deadline();
+    let short = run_list::read_with_clock(
+        &client,
+        &packaged(None),
+        NOW,
+        deadline,
+        &AtDeadline(deadline),
+    )
+    .unwrap_or_else(|failure| panic!("the run list: {}", failure.outcome()));
+    assert_eq!(listed(&short), kept[..1].to_vec());
+    assert_eq!(whole(&short)["incomplete"], json!(true));
+    assert_eq!(
+        codes(&short.warnings()),
+        ["run_index_not_covering", "call_budget_exhausted"]
+    );
+    let cursor = next_cursor(&short).expect("a cursor where the page was read to");
+    assert!(cursor.starts_with("r1."), "{cursor}");
+    let rest = answered(&client, &packaged(Some(cursor)));
+    assert_eq!(listed(&rest), kept[1..].to_vec());
+    assert_eq!(next_cursor(&rest), None, "the window is read through");
+    assert!(whole(&rest).get("incomplete").is_none(), "{}", whole(&rest));
+    drop(client);
+    host.close().expect("close the Runtime host");
+    drop(held);
+}
+
+#[test]
+fn s5_h_a_mismatched_index_row_sends_the_first_page_the_old_way_and_refuses_a_later_one() {
+    // A cursor of the index, given while its rows matched their records.
+    let fixture = seeded_root();
+    let host = start(&fixture.root, |config| config);
+    let client = connect_lab(&fixture.root);
+    let first = answered(&client, &asked(2));
+    assert_eq!(listed(&first), fixture.requests(&[R6, R5]));
+    let cursor = next_cursor(&first).expect("a cursor to the next page");
+    assert!(cursor.starts_with("r2."), "{cursor}");
+    drop(client);
+    host.close().expect("close the Runtime host");
+
+    // r4's admission row then names another run: a page that meets it is denied, the index's
+    // coverage still complete.
+    unmatched_row(&fixture.root, fixture.runs[R4].order);
+    let held = hold_fill(&fixture.root);
+    let host = start(&fixture.root, |config| config);
+    let client = connect_lab(&fixture.root);
+    let denied = [("caused_by", "ledger_index_mismatch")];
+
+    // A first page so denied (one that examines the window's every run, r4's row among them): the
+    // whole question the old way, the warning caused by the denial.
+    let all = answered(&client, &asked(100));
+    let warnings = all.warnings();
+    assert_eq!(codes(&warnings), ["run_index_not_covering"]);
+    assert_eq!(first_covered(&warnings[0]), None, "{:?}", warnings[0]);
+    assert_eq!(causes(&warnings[0]), denied, "{:?}", warnings[0]);
+    assert_eq!(listed(&all), fixture.requests(&[R6, R5, R4, R3, R2, R1]));
+    let diagnosis = diagnosed(&client);
+    let warnings = diagnosis_warnings(&diagnosis);
+    let warning = warnings
+        .iter()
+        .find(|warning| warning.code().as_str() == "run_index_not_covering")
+        .unwrap_or_else(|| panic!("the warning: {warnings:?}"));
+    assert_eq!(causes(warning), denied, "{warning:?}");
+    assert_eq!(
+        diagnosis
+            .runs
+            .iter()
+            .map(|run| run["request_id"].clone())
+            .collect::<Vec<_>>(),
+        fixture.requests(&[R6, R3, R2])
+    );
+
+    // A later page so denied: refused, caused by the denial, no row.
+    let refusal = refused(
+        &client,
+        &RunsRequest {
+            cursor: Some(cursor),
+            ..asked(2)
+        },
+    );
+    assert_eq!(refusal.code().as_str(), "run_index_coverage_changed");
+    assert_eq!(first_covered(&refusal), None, "{refusal:?}");
+    assert_eq!(causes(&refusal), denied, "{refusal:?}");
     drop(client);
     host.close().expect("close the Runtime host");
     drop(held);

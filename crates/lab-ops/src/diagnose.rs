@@ -47,8 +47,14 @@
 //! Workflow #468 S5 (the coordinator's ruling of 12-20; the module `run_index`): the window's
 //! runs of `runs` and `runs_grouped` are read by the Runtime's run index (`QueryRuns`, which
 //! records nothing) where it covers the window, each run's brief status, policy task id and order
-//! from its row; where it does not, the window is listed and its runs read as before, with the
-//! warning `run_index_not_covering`. The two sections answer the same either way.
+//! from its row; where it does not (or its first page is denied as an index that cannot answer,
+//! the coordinator's ruling of 12-20 on the review), the window is listed and its runs read as
+//! before, with the warning `run_index_not_covering`. The two sections answer the same either way
+//! but where the two reads differ (`contracts/global-ledger-query.md`, "The Lab's readers"): a run
+//! stopped in its entry phase before a later admitted run of its instance is listed only the old
+//! way; a scheduled run with two dispatch intents refuses the index's page whole; and the old way
+//! counts among the 10 most recent, unshown, a run whose entry check was before the window, which
+//! the index does not list.
 
 // Workflow #434 LAB-5D: the caller's answer budget, by its module's path: `Budget` here is the
 // call's deadline (#422 QR-2b).
@@ -602,11 +608,13 @@ struct WindowReads {
 /// Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): the window's runs for `runs`
 /// and `runs_grouped`, on `instance_id` or on every instance. The run index's first page of the
 /// window (no filter, so that the 10 most recent are among its rows) decides the way: where the
-/// index covers the window the runs are its rows ([`indexed_window_runs`]); where it does not, or
-/// the Runtime does not know `QueryRuns`, they are listed and read as before
-/// ([`listed_window_runs`]) with the warning `run_index_not_covering`. A first page the Runtime
-/// refuses or that fails, `query_runs_window_too_wide` among them, leaves both sections unread with
-/// its failure as the warning, as a failed listing does.
+/// index covers the window the runs are its rows ([`indexed_window_runs`]); where it does not, the
+/// Runtime does not know `QueryRuns`, or it denies the page as an index that cannot answer
+/// (`ledger_index_mismatch`, `writer_unavailable`; the coordinator's ruling of 12-20 on the
+/// review), they are listed and read as before ([`listed_window_runs`]) with the warning
+/// `run_index_not_covering`. A first page the Runtime refuses otherwise or that fails,
+/// `query_runs_window_too_wide` among them, leaves both sections unread with its failure as the
+/// warning, as a failed listing does.
 fn window_runs(
     client: &RuntimeClient,
     instance_id: Option<InstanceId>,
@@ -669,9 +677,10 @@ fn window_runs(
 /// alias: one status read before the first run grouped, when none was read for the instance.
 ///
 /// Every read starts only before the deadline: a cut leaves `runs_grouped` incomplete, and `runs`
-/// too until its 10 runs are found. A later page the index no longer covers is refused
-/// (`run_index_coverage_changed`, the warning) and one the Runtime refuses or that fails is its
-/// failure, each ending the run reads as a cut does.
+/// too until its 10 runs are found. A later page the index no longer covers, or that the Runtime
+/// denies as an index that cannot answer, is refused (`run_index_coverage_changed`, the warning)
+/// and one the Runtime refuses otherwise or that fails is its failure, each ending the run reads
+/// as a cut does.
 fn indexed_window_runs(
     client: &RuntimeClient,
     asked: &QueryRunsRequest,

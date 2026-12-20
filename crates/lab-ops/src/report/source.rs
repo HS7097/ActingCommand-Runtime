@@ -580,11 +580,13 @@ impl Source for RuntimeSource<'_> {
     /// Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): the run index first,
     /// the instance and the window, the states `which` keeps, at most `limit` runs; where it covers
     /// the window the runs are its rows, read on from its pages at one snapshot until `limit` or
-    /// the window's last run, the step's time ending it cut short. Where it does not, or the Runtime
-    /// does not know `QueryRuns`, the runs are listed as before and the listing carries the
-    /// warning `run_index_not_covering` with the instance's alias. A page the Runtime refuses is
-    /// that refusal (`query_runs_window_too_wide` among them); a later page the index no longer
-    /// covers is a failed read caused by `run_index_coverage_changed`.
+    /// the window's last run, the step's time ending it cut short. Where it does not, the Runtime
+    /// does not know `QueryRuns`, or it denies the first page as an index that cannot answer (the
+    /// coordinator's ruling of 12-20 on the review), the runs are listed as before and the listing
+    /// carries the warning `run_index_not_covering` with the instance's alias. A page the Runtime
+    /// refuses otherwise is that refusal (`query_runs_window_too_wide` among them); a later page
+    /// the index no longer covers, or that the Runtime denies so, is a failed read caused by
+    /// `run_index_coverage_changed`.
     fn runs(
         &self,
         instance: &Instance,

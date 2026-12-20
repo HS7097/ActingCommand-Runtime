@@ -1572,7 +1572,8 @@ fn rpt1_the_report_only_reads_and_confirms_no_evidence() {
     }
     // The module's code names no confirmation that evidence was read, no client action and no
     // capture; the Runtime source hands its client only to the reads of `status`, the run
-    // listing, event pages, `run show`, `run evidence` and `material`.
+    // listing, event pages, `run show`, `run evidence` and `material`, and (Workflow #468 S5) of
+    // the run index, `QueryRuns`, which records nothing either.
     let sources = [
         ("report.rs", include_str!("report.rs")),
         ("report/source.rs", include_str!("report/source.rs")),
@@ -1606,6 +1607,10 @@ fn rpt1_the_report_only_reads_and_confirms_no_evidence() {
         .collect::<String>();
     // Fix round 1, item 7: the errors view through the search for the newest records `events`
     // has; fix round 2, item 4: through `errors_view`, which holds that search to its time.
+    // Workflow #468 S5: the two more an instance's run listing has, its asks of the run index
+    // (`run_index`'s two reads of a `QueryRuns` page): the first page of the listing, which decides
+    // whether the index answers it or the listing above does, and each later page while the
+    // index's rows are fewer than the listing's limit.
     let reaching = [
         "self.client.status(",
         "self.client.list_contained_runs(",
@@ -1615,6 +1620,8 @@ fn rpt1_the_report_only_reads_and_confirms_no_evidence() {
         "run_evidence::read(self.client,",
         "material::resolve(self.client,",
         "material::read_whole(self.client,",
+        "run_index::first_page(self.client,",
+        "run_index::later_page(self.client,",
     ]
     .iter()
     .map(|pattern| compact.matches(pattern).count())
