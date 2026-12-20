@@ -2319,6 +2319,13 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // Realtime S2 (`runtime-client` 33): a takeover's realtime state, a debugging operation that
     // takes no origin gate here; the channel decides at the door (the UI list does not hold it).
     "RealtimeControl",
+    // The console's live view, S0 (`runtime-client` 34): the four requests of a view, general
+    // reads that take no origin gate here; the channel decides at the door (the UI list holds
+    // them).
+    "OpenLiveView",
+    "RenewLiveView",
+    "CloseLiveView",
+    "LiveViewStatus",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

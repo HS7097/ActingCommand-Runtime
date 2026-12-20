@@ -18964,6 +18964,26 @@
       "description": "Realtime S2 (runtime-client 33): a RealtimeControl request or answer of the wrong shape: a step whose run_ms is outside 1 to 10000 (MAX_REALTIME_STEP_MS), or an answer whose mode and declaration disagree (a declaration only with realtime) or whose declaration does not hold together. The Runtime denies such a request before anything is read; runtime-client refuses to send it and fails on such an answer. An alias or a hold reason that breaks its form keeps its own code (invalid_instance_alias, invalid_scheduling_pause_reason).",
       "common_causes": "A client that built the request by hand with a step of no time or longer than ten seconds, or a peer of another build.",
       "handling": "Send a step's run_ms within 1 to 10000, or step several times; report an answer of the wrong shape as a defect of the Runtime."
+    },
+    "invalid_live_view_request": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView whose request is past a bound the contract writes: a scaled edge whose max_edge is outside 320 to 1280, a max_fps outside 1 to 60, or a ttl_ms outside 2000 to 30000. The Runtime denies such a request before anything is read; runtime-client refuses to send it, and its contract type names the member (LiveViewRequestInvalid::member: edge.max_edge, max_fps or ttl_ms). An alias that breaks its form keeps its own code (invalid_instance_alias).",
+      "common_causes": "A client that built the request by hand with an edge, a frame rate or a lease past its bound, or a peer of another build.",
+      "handling": "Ask for a scaled edge of 320 to 1280 pixels (or the original tier), 1 to 60 frames a second and a lease of 2000 to 30000 ms, then open the view again."
     }
   },
   "locations": {
@@ -19215,6 +19235,38 @@
       "status": "active",
       "since": "0.12.181",
       "description": "Realtime S2 (runtime-client 33): a RealtimeControl, a takeover's realtime state under its hold, as the client's request and the host's handling of it name it: the hold check, the read of the game root's realtime.json and of the package it names, and the write of host.realtime_holds."
+    },
+    "live_view_open": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView, a live view of a device opened over the door, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
+    },
+    "live_view_renew": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a RenewLiveView, the renewal of a view's lease, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
+    },
+    "live_view_close": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a CloseLiveView, the close of a view, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
+    },
+    "live_view_status": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a LiveViewStatus, the read of a view's state or of the views a connection opened, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
     },
     "queue_lease": {
       "owner": "contract",
