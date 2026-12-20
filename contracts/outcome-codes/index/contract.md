@@ -698,7 +698,7 @@ column means. 950 codes.
 | `proposal_patch_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: proposal patch budget exceeded. |
 | `protocol_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): protocol invalid. |
 | `provider_startup_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: provider startup failed. |
-| `query_runs_window_too_wide` | error | none | 0.12.179 | active | settled | written | The Runtime refused the entire QueryRuns page because its indexed search window exceeded the row limit. |
+| `query_runs_window_too_wide` | error | none | 0.12.179 | active | settled | written | The Runtime refused the entire QueryRuns page because every applicable route to find its runs exceeded the index row limit. |
 | `queue_connection_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue connection mismatch. |
 | `queue_expired` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue expired. |
 | `queue_full` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue full. |
