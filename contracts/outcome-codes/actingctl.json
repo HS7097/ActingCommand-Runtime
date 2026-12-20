@@ -1650,11 +1650,12 @@
         "mcp_blocker": "required"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "mcp-serve was called for a Lab option tool whose option is not installed: a tool that tools/list did not list, or one whose option was switched off after the session listed it (each call checks the options again). No actinglab child process starts. lab_option names the option; mcp_blocker is installer_lab_option.",
-      "common_causes": "The Lab option was not ticked in the installer, or was removed while an agent session was open.",
-      "handling": "Tick the option on the installer's Lab page. The tool list changes from the next MCP session."
+      "retired_in": "0.12.180",
+      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's option gate in actingctl mcp-serve, which was not built (contracts/lab-two-entries.md section 11); Workflow #434 LAB-7 deleted mcp-serve, and the Lab's MCP server has no option gate, so nothing ever emitted this code. Was: mcp-serve was called for a Lab option tool whose option is not installed: a tool that tools/list did not list, or one whose option was switched off after the session listed it (each call checks the options again). No actinglab child process starts. lab_option names the option; mcp_blocker is installer_lab_option.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "mcp_tier_retired": {
       "category": "warning",
@@ -1666,11 +1667,12 @@
         "operation": "required"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "mcp-serve was started with the retired --tier argument. MCP has no tiers from #389 U-3 on: the server starts as usual with every general tool and the tools of the installed Lab options, and reports this once on stderr and in the tools/list warnings.",
-      "common_causes": "A harness configuration written before #389 U-3.",
-      "handling": "Remove --tier from the harness configuration; the Lab's mcp config prints the current form."
+      "retired_in": "0.12.180",
+      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's mcp-serve, which was not built (contracts/lab-two-entries.md section 11), so nothing ever emitted it; the Lab's MCP server refuses --tier as actingctl_usage_invalid (argument_problem unknown) instead of starting with a warning. Was: mcp-serve was started with the retired --tier argument. MCP has no tiers from #389 U-3 on: the server starts as usual with every general tool and the tools of the installed Lab options, and reports this once on stderr and in the tools/list warnings.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "package_binding_unreadable": {
       "category": "warning",
@@ -3594,9 +3596,11 @@
       "owner": "actingctl",
       "layer": "process",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install pack plan (Workflow #421 INST-4; contracts/install-cli.md)."
+      "retired_in": "0.12.180",
+      "replaced_by": "install_pack_place",
+      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): the installer's install pack plan was not built and nothing ever named this location; the Lab rescue module's place --plan does that work and answers install_pack_place (contracts/install-cli.md). Was: the operation of the installer's command install pack plan (Workflow #421 INST-4; contracts/install-cli.md)."
     },
     "install_pack_place": {
       "owner": "actingctl",

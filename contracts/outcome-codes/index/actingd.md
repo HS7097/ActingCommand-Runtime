@@ -112,8 +112,8 @@ column means. 157 codes.
 | `policy_recompute_trigger_missing` | error | none | 0.12.0 | active | settled | written | The driver had recompute work but no associated trigger. |
 | `policy_recompute_wake_budget_exceeded` | error | none | 0.12.0 | active | settled | written | The policy driver exceeded its recompute-wake allowance. |
 | `policy_recompute_wake_identity_conflict` | error | none | 0.12.0 | active | settled | written | The recompute wake or its recorded execution conflicts with the identity or ledger position expected for this work. |
-| `policy_subscription_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | The policy monitor's first event page request is invalid. |
-| `policy_subscription_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The policy monitor's subscription request is invalid. |
+| `policy_subscription_cursor_invalid` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): since Workflow #383 AO-7, before any release, the policy monitor sends its Runtime no… |
+| `policy_subscription_request_invalid` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): since Workflow #383 AO-7, before any release, the policy monitor subscribes to nothing… |
 | `port_conflict` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under instance_discovery_conflict when a discovery-bound instance's declared port differs from the port discovery reports:… |
 | `port_unverifiable` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under instance_discovery_conflict when a discovery-bound instance declares a port but its instance is stopped, so discovery… |
 | `procedure_binding_invalid` | error | none | 0.12.0 | active | settled | written | The procedure binding did not satisfy the binding constructor. |
