@@ -3210,6 +3210,17 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
             let decision_scope = ScopeSelector::Instance {
                 instance_id: instance.instance_id.clone(),
             };
+            // The coordinator's ruling of 12-20: the window a `once_per_window` of the task reads,
+            // read only for a task that writes one, so that every other task evaluates as before.
+            let own_window = if names_once_per_window(task) {
+                current_activity_window(&catalog_bundle.activity.profiles, instance, time)?
+            } else {
+                None
+            };
+            let own = OwnWindow {
+                window: own_window.as_ref(),
+                state,
+            };
             let mut task_work = TaskWork::new(task.id.clone(), instance.instance_id.clone());
             // SCHED-C1f1 (SC1F-4): a consumption record that is present and current but not
             // usable is the first reason of every decision of the task on the instance.
@@ -3219,6 +3230,7 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
             let mut trigger = evaluate_predicate(
                 &task.trigger,
                 last_result,
+                own,
                 &decision_scope,
                 facts,
                 &pool_specs,
@@ -3319,19 +3331,10 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                 }
                 PredicateTruth::True => {
                     let window =
-                        select_activity_profile(&catalog_bundle.activity.profiles, instance)
-                            .map(|profile| activity_window_at(profile, time.unix_ms))
-                            .transpose()?
-                            .flatten();
+                        current_activity_window(&catalog_bundle.activity.profiles, instance, time)?;
                     let has_window_result = window.as_ref().is_some_and(|window| {
                         if referenced_outcome_keys.is_empty() {
-                            state
-                                .filter(|state| state.terminal_state.is_some())
-                                .and_then(|state| state.completed_window.as_ref())
-                                .is_some_and(|result| {
-                                    result.window_id == window.window_id
-                                        && window.contains(result.completed_at_unix_ms)
-                                })
+                            settled_in_window(state, window).is_some()
                         } else {
                             facts.outcomes.iter().any(|outcome| {
                                 outcome.task_id == task.id
@@ -3350,6 +3353,7 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                         evaluate_predicate(
                             &task.feedback_stop,
                             last_result,
+                            own,
                             &decision_scope,
                             facts,
                             &pool_specs,
@@ -3473,6 +3477,7 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                                     &instance.instance_id,
                                     &NoProgressDecision {
                                         task_state: last_result,
+                                        own,
                                         scope: &decision_scope,
                                         facts,
                                         pool_specs: &pool_specs,
@@ -7487,6 +7492,106 @@ pub fn activity_window_at(
     Ok(None)
 }
 
+/// The activity window open on `instance` at `time`: the window of the profile the instance
+/// selects, as the window result before `feedback_stop` reads it. `None` when no profile matches
+/// the instance or none of its windows is open.
+fn current_activity_window(
+    profiles: &[ActivityProfile],
+    instance: &InstanceSnapshot,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<Option<ActivityWindowOccurrence>> {
+    Ok(select_activity_profile(profiles, instance)
+        .map(|profile| activity_window_at(profile, time.unix_ms))
+        .transpose()?
+        .flatten())
+}
+
+/// The pair's snapshot `state` (the facts as the resets leave them) when its latest run settled in
+/// `window`: a terminal state, and a completion that names the window and lies inside it. The one
+/// reading of a settled run's window, which the window result before `feedback_stop` and a
+/// `once_per_window` predicate both make.
+fn settled_in_window<'a>(
+    state: Option<&'a TaskRuntimeSnapshot>,
+    window: &ActivityWindowOccurrence,
+) -> Option<&'a TaskRuntimeSnapshot> {
+    state.filter(|state| {
+        state.terminal_state.is_some()
+            && state.completed_window.as_ref().is_some_and(|result| {
+                result.window_id == window.window_id && window.contains(result.completed_at_unix_ms)
+            })
+    })
+}
+
+/// The coordinator's ruling of 12-20 (`contracts/scheduling/README.md`, "Once per activity
+/// window"): what a `once_per_window` predicate reads of the pair it is evaluated for: the
+/// instance's current activity window ([`current_activity_window`]) and the pair's snapshot as the
+/// resets leave it, which the window result before `feedback_stop` reads. Without a window (none
+/// was read, no profile matches, none is open) and without a snapshot, the pair did not end
+/// successfully in the window.
+#[derive(Debug, Clone, Copy, Default)]
+struct OwnWindow<'a> {
+    window: Option<&'a ActivityWindowOccurrence>,
+    state: Option<&'a TaskRuntimeSnapshot>,
+}
+
+impl OwnWindow<'_> {
+    /// The window in which the pair's latest run settled as a success, whatever its outcome key:
+    /// the current one, when it did ([`settled_in_window`]).
+    fn succeeded_in(&self) -> Option<&ActivityWindowOccurrence> {
+        let window = self.window?;
+        settled_in_window(self.state, window)
+            .filter(|state| state.terminal_state == Some(TaskTerminalState::Succeeded))
+            .map(|_| window)
+    }
+}
+
+/// Whether `task`'s trigger or `feedback_stop` writes a `once_per_window` predicate, at any depth.
+fn names_once_per_window(task: &TaskSpec) -> bool {
+    predicate_names_once_per_window(&task.trigger)
+        || predicate_names_once_per_window(&task.feedback_stop)
+}
+
+fn predicate_names_once_per_window(predicate: &PredicateSpec) -> bool {
+    match predicate {
+        PredicateSpec::All { predicates } | PredicateSpec::Any { predicates } => {
+            predicates.iter().any(predicate_names_once_per_window)
+        }
+        PredicateSpec::Not { predicate } => predicate_names_once_per_window(predicate),
+        PredicateSpec::OncePerWindow {} => true,
+        PredicateSpec::Clock { .. }
+        | PredicateSpec::TimelineActive { .. }
+        | PredicateSpec::ResourceProjection { .. }
+        | PredicateSpec::Fact { .. }
+        | PredicateSpec::RecordDeadline { .. }
+        | PredicateSpec::FactTimeReached { .. }
+        | PredicateSpec::DependencyCompleted { .. }
+        | PredicateSpec::Outcome { .. } => false,
+    }
+}
+
+/// The coordinator's ruling of 12-20 (`contracts/scheduling/README.md`, "No-progress guard"):
+/// whether `predicate` holds by a `once_per_window` alone, whatever the other predicates read: a
+/// `once_per_window`, an `all` each of whose members does, an `any` one of whose members does.
+/// Nothing under a `not` does (a `once_per_window` there is refused).
+fn holds_by_once_per_window(predicate: &PredicateSpec) -> bool {
+    match predicate {
+        PredicateSpec::OncePerWindow {} => true,
+        PredicateSpec::All { predicates } => {
+            !predicates.is_empty() && predicates.iter().all(holds_by_once_per_window)
+        }
+        PredicateSpec::Any { predicates } => predicates.iter().any(holds_by_once_per_window),
+        PredicateSpec::Not { .. }
+        | PredicateSpec::Clock { .. }
+        | PredicateSpec::TimelineActive { .. }
+        | PredicateSpec::ResourceProjection { .. }
+        | PredicateSpec::Fact { .. }
+        | PredicateSpec::RecordDeadline { .. }
+        | PredicateSpec::FactTimeReached { .. }
+        | PredicateSpec::DependencyCompleted { .. }
+        | PredicateSpec::Outcome { .. } => false,
+    }
+}
+
 pub(crate) const fn activity_scope_specificity(scope: &ScopeSelector) -> u8 {
     match scope {
         ScopeSelector::Instance { .. } => 3,
@@ -7853,11 +7958,14 @@ impl PredicateEvaluation {
 /// `task_state`. Workflow #411 P19: `task_state` is the task's own last result as the input holds
 /// it, which no timeline reset clears: a `clock` reads its latest dispatch, `once_per_reading`'s
 /// served check and `since_own_run`'s own run read it, and so does a `dependency_completed` that
-/// names the task itself. Every other task is read from `facts`, as the resets leave it.
+/// names the task itself. Every other task is read from `facts`, as the resets leave it. The
+/// coordinator's ruling of 12-20: a `once_per_window` reads `own`, the pair's current activity
+/// window and its snapshot as the resets leave it.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_predicate(
     predicate: &PredicateSpec,
     task_state: Option<&TaskRuntimeSnapshot>,
+    own: OwnWindow<'_>,
     decision_scope: &ScopeSelector,
     facts: &EvaluationFacts,
     pool_specs: &BTreeMap<&str, &PoolSpec>,
@@ -7877,6 +7985,7 @@ fn evaluate_predicate(
                 let result = evaluate_predicate(
                     child,
                     task_state,
+                    own,
                     decision_scope,
                     facts,
                     pool_specs,
@@ -7922,6 +8031,7 @@ fn evaluate_predicate(
                 let result = evaluate_predicate(
                     child,
                     task_state,
+                    own,
                     decision_scope,
                     facts,
                     pool_specs,
@@ -7965,6 +8075,7 @@ fn evaluate_predicate(
             let mut result = evaluate_predicate(
                 predicate,
                 task_state,
+                own,
                 decision_scope,
                 facts,
                 pool_specs,
@@ -8449,6 +8560,19 @@ fn evaluate_predicate(
                 return Ok(PredicateEvaluation::known(false, None));
             }
             Ok(PredicateEvaluation::known(true, None))
+        }
+        // The coordinator's ruling of 12-20: false once the pair's latest run settled as a success
+        // in the current activity window, whatever its outcome key, read as the window result
+        // before `feedback_stop` reads it; true otherwise (never run, failed, cancelled, settled in
+        // another window, no window open). False, it wakes at the window's end, when the next
+        // window may begin; it names no time of its own.
+        PredicateSpec::OncePerWindow {} => {
+            let Some(window) = own.succeeded_in() else {
+                return Ok(PredicateEvaluation::known(true, None));
+            };
+            let mut result = PredicateEvaluation::known(false, Some(window.until_unix_ms));
+            result.fresh_until_unix_ms = window.until_unix_ms.checked_sub(1);
+            Ok(result)
         }
         PredicateSpec::Outcome {
             task_id,
@@ -9353,9 +9477,29 @@ pub fn clock_slot_live(
         .iter()
         .map(|event| (event.id.as_str(), event))
         .collect();
+    // The coordinator's ruling of 12-20: a `once_per_window` reads the instance's window and the
+    // pair's snapshot as the resets leave it, as `evaluate` reads them.
+    let own_window = match facts
+        .instances
+        .iter()
+        .find(|instance| instance.instance_id == instance_id)
+    {
+        Some(instance) if names_once_per_window(task) => {
+            current_activity_window(&bundle.activity.profiles, instance, time)?
+        }
+        _ => None,
+    };
+    let own = OwnWindow {
+        window: own_window.as_ref(),
+        state: facts
+            .tasks
+            .iter()
+            .find(|state| state.task_id == task.id && state.instance_id == instance_id),
+    };
     let trigger = evaluate_predicate(
         &counted_clocks_due(&task.trigger),
         last_result,
+        own,
         &ScopeSelector::Instance {
             instance_id: instance_id.to_owned(),
         },
@@ -9398,6 +9542,7 @@ fn collect_clock_schedules<'a>(predicate: &'a PredicateSpec, clocks: &mut Vec<Co
             clocks.push(CountedClock { schedule, missed });
         }
         PredicateSpec::Not { .. }
+        | PredicateSpec::OncePerWindow {}
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::ResourceProjection { .. }
         | PredicateSpec::Fact { .. }
@@ -9422,6 +9567,7 @@ fn counted_clocks_due(trigger: &PredicateSpec) -> PredicateSpec {
             predicates: Vec::new(),
         },
         PredicateSpec::Not { .. }
+        | PredicateSpec::OncePerWindow {}
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::ResourceProjection { .. }
         | PredicateSpec::Fact { .. }
@@ -12833,6 +12979,7 @@ pub(crate) mod tests {
         let result = evaluate_predicate(
             predicate,
             Some(&r7_state(last_dispatched_unix_ms)),
+            OwnWindow::default(),
             &ScopeSelector::Instance {
                 instance_id: "fixture-instance-a".to_owned(),
             },

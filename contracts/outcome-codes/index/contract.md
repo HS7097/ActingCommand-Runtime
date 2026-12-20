@@ -6,147 +6,147 @@ column means. 955 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `agent_dispatcher_config_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, actingd-config revision 46): the section agent_dispatcher is retired, so no value of it is checked; a configuration that… |
-| `agent_response_session_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): agent response session mismatch. |
-| `agent_session_not_active` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): agent session not active. |
-| `application_backend_operation_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): application backend operation failed. |
-| `application_effect_requires_assigned_application` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): application effect requires assigned application. |
-| `application_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: application failed. |
-| `approval_decision_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): approval decision invalid. |
-| `approval_projection_order_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): approval projection order invalid. |
-| `approval_projection_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): approval projection origin invalid. |
-| `approval_projection_payload_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): approval projection payload mismatch. |
-| `approval_projection_record_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): approval projection record invalid. |
-| `approval_target_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): approval target identity conflict. |
-| `artifact_export_failed` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: artifact export failed. |
-| `artifact_id_issuance_failed` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: artifact id issuance failed. |
-| `artifact_object_key_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): artifact object key missing. |
-| `artifact_pinned_frame_missing` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: artifact pinned frame missing. |
-| `artifact_read_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): artifact read failed. |
-| `artifact_read_range_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): artifact read range invalid. |
-| `artifact_reference_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): artifact reference invalid. |
-| `artifact_retention_draft_invalid` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: artifact retention draft invalid. |
-| `artifact_retention_link_conflict` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: artifact retention link conflict. |
-| `artifact_verification_failed` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: artifact verification failed. |
-| `artifact_verify_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): artifact verify failed. |
-| `artifact_write_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): artifact write failed. |
-| `backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): backend open failed. |
-| `backend_operation_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): backend operation failed. |
-| `bundle_maintenance_pack_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: bundle maintenance pack missing. |
-| `candidate_projection_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | The candidate projection contract refused a value: candidate projection budget exceeded. |
-| `candidate_sets_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | The candidate projection contract refused a value: candidate sets budget exceeded. |
-| `capacity_admission_refused` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): capacity admission refused. |
-| `capacity_owner_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): capacity owner missing. |
-| `capture_backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | written | Opening an instance's capture backend failed, in a device self-check, a preparation or a contained task's capture, and its temporary resources were released. |
-| `capture_backend_operation_failed` | error | environment_fault | 0.12.0 | active | pending | written | A capture on an open capture backend session failed. |
-| `capture_check_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | A device self-check failed: capture check failed. |
-| `capture_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): capture failed. |
-| `capture_frame_invalid` | error | environment_fault | 0.12.0 | active | pending | written | The capture backend delivered a frame that is not a usable image of the instance's display, so the frame is not used. |
-| `capture_sequence_wait_overflow` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: capture sequence wait overflow. |
-| `capture_summary_bound_exceeded` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): capture summary bound exceeded. |
-| `capture_summary_completeness_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: capture summary completeness mismatch. |
-| `capture_summary_count_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: capture summary count mismatch. |
-| `capture_summary_count_overflow` | error | none | 0.12.0 | active | pending | written | A run's count of captured or stored frames went past its bound (a breach of one run's own account; contracts/runtime-outcomes.md, "A breach of one run's own… |
-| `capture_summary_frame_conflict` | error | none | 0.12.0 | active | pending | written | A run stored a frame under an index it had stored one under already (a breach of one run's own account; contracts/runtime-outcomes.md, "A breach of one run's… |
-| `capture_summary_pin_artifact_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: capture summary pin artifact mismatch. |
-| `capture_summary_pin_conflict` | error | none | 0.12.0 | active | pending | written | A run pinned another picture under a pin it had made already (a breach of one run's own account; contracts/runtime-outcomes.md, "A breach of one run's own… |
-| `catalog_transition_failed` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: catalog transition failed. |
-| `client_action_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): client action invalid. |
-| `command_rejected` | error | none | 0.12.0 | active | pending | written | The diagnostic code of a command.rejected record: a request the Runtime refused, or a Lab operation that failed. |
-| `command_wait_expired` | error | none | 0.12.0 | active | pending | TBD | A command's --wait (actinglab emu start, stop, restart and run start) ended before its request did: the command stopped waiting after waited_ms and the request… |
-| `config_decode_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, #389 MCP-11 ruling Q6, from actingd): the configuration file does not decode as actingd's… |
-| `config_manifest_parameters_too_many` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: config manifest parameters too many. |
-| `config_manifest_subsystems_too_many` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: config manifest subsystems too many. |
-| `config_read_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, #389 MCP-11 ruling Q6, from actingd): reading the configuration file failed. |
-| `connection_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): connection mismatch. |
-| `consecutive_unchanged_threshold_reached` | info | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2 train): a contained task's stability termination stopped because the screen stayed unchanged for… |
-| `contained_task_busy` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): contained task busy. |
-| `contained_task_cancelled` | error | planned_stop | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): contained task cancelled. |
-| `contained_task_deadline_exceeded` | error | budget_or_permission | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): contained task deadline exceeded. |
-| `contained_task_entry_pages_missing` | error | declaration_error | 0.12.8 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, #411 A45): an entry check was asked of a package that declares no entry page it can check, an… |
-| `contained_task_guard_evaluation_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): contained task guard evaluation failed. |
-| `contained_task_home_entry_not_matched` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): contained task home entry not matched. |
-| `contained_task_home_recovery_package_incompatible` | error | declaration_error | 0.12.0 | active | pending | written | A run whose required entry page was not on the screen named a recovery package of its own, and that package declares what a home recovery package may not run… |
-| `contained_task_ocr_fields_unresolved` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): contained task ocr fields unresolved. |
-| `contained_task_page_unknown` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | No frame of a contained task's wait for a page of its package matched one of its pages. |
-| `contained_task_paused` | error | planned_stop | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): contained task paused. |
-| `contained_task_post_admission_ocr_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): contained task post admission ocr failed. |
-| `contained_task_prerequisite_incompatible` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): contained task prerequisite incompatible. |
-| `contained_task_prerequisite_step_limit` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): contained task prerequisite step limit. |
-| `contained_task_recognition_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A recognition evaluation of a contained task ended in an error: a page evaluation of its frame, or the evaluation of a when, select, scan or expected identity… |
-| `contained_task_state_invalid` | error | none | 0.12.0 | active | pending | written | A code several owners emit with one meaning (contract-owned, A2a D3): a contained task's run reached a state from which it cannot go on, and ended there. |
-| `current_page_unknown` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): current page unknown. |
-| `dangling_reference` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): dangling reference. |
-| `device_diagnostic_owner_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: device diagnostic owner mismatch. |
-| `device_error` | error | environment_fault | 0.12.0 | active | pending | TBD | A Lab error the contract's Lab error constructors name: device error. |
-| `document_too_large` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): document too large. |
-| `due_task_missing` | info | none | 0.12.0 | active | pending | written | The instance has no task due in this evaluation; its not-running row names the earliest wake (next_eligible_unix_ms) when one is known. |
-| `duplicate_bundle_maintenance_role` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: duplicate bundle maintenance role. |
-| `duplicate_bundle_pack` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: duplicate bundle pack. |
-| `duplicate_capture_sequence_artifact_identity` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: duplicate capture sequence artifact identity. |
-| `duplicate_id` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): duplicate id. |
-| `duplicate_key` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): duplicate key. |
-| `dynamic_target_not_evaluated` | error | none | 0.12.0 | active | pending | TBD | The page projection's reason for a blocked element or a missing target: dynamic target not evaluated. |
-| `effective_configuration_too_large` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): effective configuration too large. |
-| `empty_fact_observation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: empty fact observation. |
-| `event_issuer_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): event issuer failed. |
-| `evidence_capture_summary_conflict` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): evidence capture summary conflict. |
-| `evidence_capture_summary_duplicate` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): evidence capture summary duplicate. |
-| `evidence_capture_summary_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): evidence capture summary invalid. |
-| `evidence_capture_summary_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): evidence capture summary missing. |
-| `evidence_capture_summary_not_ready` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): evidence capture summary not ready. |
-| `evidence_export_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): evidence export failed. |
-| `execution_backend_registry_incomplete` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): execution backend registry incomplete. |
-| `external_proxy_backend_unsupported` | error | declaration_error | 0.12.169 | active | pending | written | Workflow #501 P2 (contracts/linear-steps.md, "External steps", "The runner" and "The host"; contracts/runtime-config.md, "External runners"): the result: a… |
-| `external_proxy_input_frame_stale` | error | declaration_error | 0.12.169 | active | pending | written | Workflow #501 P2 (contracts/external-proxy.md, "Frames and coordinates"; contracts/linear-steps.md, "External steps", "The host"): the result: a proxy program… |
-| `external_proxy_protocol_invalid` | error | declaration_error | 0.12.165 | active | pending | written | The result: an external runner's standard output, or what it sent there, broke the line protocol of contracts/external-proxy.md (Workflow #501 P1, interface… |
-| `external_proxy_request_unsupported` | warning | none | 0.12.165 | active | pending | written | The result: a proxy runner asked for an action of the protocol's closed set that the Runtime does not do on this instance, a key outside its key vocabulary or… |
-| `external_runner_hash_mismatch` | error | declaration_error | 0.12.165 | active | pending | written | A code two owners emit with one meaning (contract-owned, Workflow #501 S2 and S3; contracts/runtime-config.md "External runners", contracts/linear-steps.md… |
-| `external_runner_unknown` | error | declaration_error | 0.12.165 | active | pending | written | A code two owners emit with one meaning (contract-owned, Workflow #501 S2 and S3; contracts/runtime-config.md "External runners", contracts/linear-steps.md… |
-| `fact_field_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fact field limit exceeded. |
-| `fact_invalidation_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): fact invalidation identity conflict. |
-| `fact_invalidation_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): fact invalidation source mismatch. |
-| `fact_invalidation_target_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): fact invalidation target mismatch. |
-| `fact_observation_too_large` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fact observation too large. |
-| `fact_origin_mixed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: fact origin mixed. |
-| `fact_record_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fact record limit exceeded. |
-| `fact_tombstone_projection_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): fact tombstone projection missing. |
-| `fact_tombstone_projection_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): fact tombstone projection source mismatch. |
-| `fact_ttl_expiry_invalid` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fact ttl expiry invalid. |
-| `fact_ttl_out_of_bounds` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fact ttl out of bounds. |
-| `fact_ttl_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fact ttl policy invalid. |
-| `fact_ttl_policy_missing` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fact ttl policy missing. |
-| `fingerprinter_failed` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: fingerprinter failed. |
-| `foreign_adb_error` | error | environment_fault | 0.12.0 | active | pending | TBD | adb failed or printed a failure; raw_text keeps its output, with every bound device serial replaced by its label token (raw_text_redacted). |
-| `foreign_data_error` | error | none | 0.12.0 | active | pending | TBD | A JSON, zip or TOML parser rejected its input; raw_text keeps the parser's message. |
-| `foreign_http_error` | error | none | 0.12.0 | active | pending | TBD | An HTTP request failed; raw_text keeps the client's message. |
-| `foreign_mumu_manager_error` | error | environment_fault | 0.12.0 | active | pending | TBD | MuMuManager failed or printed a failure; raw_text keeps its output, exit_code its exit code when it exited. |
-| `foreign_nemu_error` | error | environment_fault | 0.12.0 | active | pending | TBD | A call into the MuMu external renderer DLL failed; raw_code is the DLL's return value. |
-| `foreign_os_error` | error | none | 0.12.0 | active | pending | TBD | An operating-system or file-system call failed; raw_text keeps the system's text. |
-| `foreign_other_error` | error | none | 0.12.0 | active | pending | TBD | Any other third-party component failed; raw_text keeps its message. |
-| `foreign_sqlite_error` | error | none | 0.12.0 | active | pending | TBD | A SQLite call failed; raw_code is SQLite's extended result code. |
-| `foreign_vision_error` | error | environment_fault | 0.12.0 | active | pending | TBD | The ONNX or OCR vision provider failed; raw_text keeps its message. |
-| `frame_memory_accounting_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): frame memory accounting invalid. |
-| `frame_memory_budget_source_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): frame memory budget source failed. |
-| `frame_memory_owner_missing_or_mismatched` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): frame memory owner missing or mismatched. |
-| `frame_workspace_unavailable` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): frame workspace unavailable. |
-| `gesture_not_projectable` | error | none | 0.12.3 | active | pending | written | A page-projection element whose click is a gesture the projection cannot describe as a tap or a plain drag (a segmented drag); the element is listed but not… |
-| `governance_client_not_allowed` | error | none | 0.12.0 | active | pending | TBD | Kept for records written before 0.12.63, and raised by nothing since (Workflow #434 LAB-6S4a: DeclareGovernanceIdentity went): the verdict of a… |
-| `governance_identity_already_declared` | error | none | 0.12.0 | active | pending | TBD | Kept for records written before 0.12.63, and raised by nothing since (Workflow #434 LAB-6S4a: DeclareGovernanceIdentity went): the verdict of a… |
-| `governance_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | Kept for records written before 0.12.63, and raised by nothing since (Workflow #434 LAB-6S4a: DeclareGovernanceIdentity went): the verdict of a… |
-| `holder_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): holder mismatch. |
-| `identifier_clock_invalid` | error | none | 0.12.0 | active | pending | TBD | Identifier issuance failed: identifier clock invalid. |
-| `identifier_contract_invalid` | error | none | 0.12.0 | active | pending | TBD | Identifier issuance failed: identifier contract invalid. |
-| `identifier_issuer_exhausted` | error | none | 0.12.0 | active | pending | TBD | Identifier issuance failed: identifier issuer exhausted. |
-| `identifier_sequence_exhausted` | error | none | 0.12.0 | active | pending | TBD | Identifier issuance failed: identifier sequence exhausted. |
-| `incomplete_lab_operation_success` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: incomplete lab operation success. |
-| `incomplete_resource_close_context` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: incomplete resource close context. |
-| `inconsistent_fact_observation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: inconsistent fact observation. |
-| `input_backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | written | A device self-check failed: input backend open failed. |
-| `input_backend_operation_failed` | error | environment_fault | 0.12.0 | active | pending | written | An input action on an instance's open input backend session failed. |
-| `input_check_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | A device self-check failed: input check failed. |
-| `input_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: input failed. |
-| `input_frame_dimensions_invalid` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: input frame dimensions invalid. |
+| `agent_dispatcher_config_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.137. |
+| `agent_response_session_mismatch` | error | none | 0.12.0 | active | settled | written | An agent response belongs to a different session from the reported status. |
+| `agent_session_not_active` | error | none | 0.12.0 | active | settled | written | A guard on transitions from an active agent session. |
+| `application_backend_operation_failed` | error | environment_fault | 0.12.0 | active | settled | written | The application backend could not complete the requested lifecycle operation. |
+| `application_effect_requires_assigned_application` | error | declaration_error | 0.12.0 | active | settled | written | An application effect requires an assigned application that was not available. |
+| `application_failed` | error | environment_fault | 0.12.0 | active | settled | written | A ledger diagnostic label for an application lifecycle failure. |
+| `approval_decision_invalid` | error | none | 0.12.0 | active | settled | written | The approval decision does not satisfy the decision contract. |
+| `approval_projection_order_invalid` | error | none | 0.12.0 | active | settled | written | The approval projection cannot maintain its required order. |
+| `approval_projection_origin_invalid` | error | none | 0.12.0 | active | settled | written | An approval event came from an origin that cannot supply this projection. |
+| `approval_projection_payload_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger payload does not match the approval decision being projected. |
+| `approval_projection_record_invalid` | error | none | 0.12.0 | active | settled | written | An approval record failed validation during projection. |
+| `approval_target_identity_conflict` | error | none | 0.12.0 | active | settled | written | One approval identity is associated with conflicting targets. |
+| `artifact_export_failed` | error | none | 0.12.0 | active | settled | written | The diagnostic record identifies a failed artifact export. |
+| `artifact_id_issuance_failed` | error | none | 0.12.0 | active | settled | written | A new artifact ID could not be issued. |
+| `artifact_object_key_missing` | error | none | 0.12.0 | active | settled | written | A stored artifact is required but the reference has no object key. |
+| `artifact_pinned_frame_missing` | error | none | 0.12.0 | active | settled | written | The capture pipeline could not persist a pinned frame and reported it missing in a store-failure diagnostic. |
+| `artifact_read_failed` | error | none | 0.12.0 | active | settled | written | The requested artifact bytes could not be read. |
+| `artifact_read_range_invalid` | error | none | 0.12.0 | active | settled | written | A defensive check rejected an artifact read range or a read-position calculation. |
+| `artifact_reference_invalid` | error | none | 0.12.0 | active | settled | written | A projected artifact reference failed its own metadata checks. |
+| `artifact_retention_draft_invalid` | error | none | 0.12.0 | active | settled | written | Retention source links were supplied for a draft without a retention fact. |
+| `artifact_retention_link_conflict` | error | none | 0.12.0 | active | settled | written | The retention source and event draft cannot be linked consistently. |
+| `artifact_verification_failed` | error | none | 0.12.0 | active | settled | written | Existing material does not match its artifact projection. |
+| `artifact_verify_failed` | error | none | 0.12.0 | active | settled | written | The artifact did not pass verification. |
+| `artifact_write_failed` | error | none | 0.12.0 | active | settled | written | The artifact could not be written as required. |
+| `backend_open_failed` | error | environment_fault | 0.12.0 | active | settled | written | The requested backend could not be made available. |
+| `backend_operation_failed` | error | environment_fault | 0.12.0 | active | settled | written | The Runtime reports an operation or execution failure through its backend-operation error class. |
+| `bundle_maintenance_pack_missing` | error | none | 0.12.0 | active | settled | written | A maintenance assignment names no package on the indicated server. |
+| `candidate_projection_budget_exceeded` | error | none | 0.12.0 | active | settled | written | A candidate projection exceeds a supported computation or representation bound. |
+| `candidate_sets_budget_exceeded` | error | none | 0.12.0 | active | settled | written | The public candidate sets for one observation exceed their combined size allowance. |
+| `capacity_admission_refused` | error | none | 0.12.0 | active | settled | written | A storage capacity decision did not permit the requested work. |
+| `capacity_owner_missing` | error | none | 0.12.0 | active | settled | written | The operation could not find the capacity authority required for its storage work. |
+| `capture_backend_open_failed` | error | environment_fault | 0.12.0 | active | settled | written | A capture backend could not be opened for the instance's check or execution path. |
+| `capture_backend_operation_failed` | error | environment_fault | 0.12.0 | active | settled | written | A capture attempt failed on an open backend session. |
+| `capture_check_failed` | error | environment_fault | 0.12.0 | active | settled | written | The device self-check reported failure on its capture path. |
+| `capture_failed` | error | environment_fault | 0.12.0 | active | settled | written | The Runtime could not complete a capture or obtain the required frame or geometry evidence. |
+| `capture_frame_invalid` | error | environment_fault | 0.12.0 | active | settled | written | A capture frame cannot be used as a valid image of the selected display. |
+| `capture_sequence_wait_overflow` | error | none | 0.12.0 | active | settled | written | Guard for overflow of the planned delay between capture frames. |
+| `capture_summary_bound_exceeded` | error | none | 0.12.0 | active | settled | written | A capture summary exceeds a supported representation bound. |
+| `capture_summary_completeness_mismatch` | error | none | 0.12.0 | active | settled | written | The declared capture evidence completeness disagrees with the counts or pins. |
+| `capture_summary_count_mismatch` | error | none | 0.12.0 | active | settled | written | The capture summary's frame and accounting counts disagree. |
+| `capture_summary_count_overflow` | error | none | 0.12.0 | active | settled | written | Capture accounting could not represent a count or combined total for this run. |
+| `capture_summary_frame_conflict` | error | none | 0.12.0 | active | settled | written | A persisted frame entry violates the capture summary's index or uniqueness rules. |
+| `capture_summary_pin_artifact_mismatch` | error | none | 0.12.0 | active | settled | written | A pinned capture artifact differs from the persisted evidence at that frame. |
+| `capture_summary_pin_conflict` | error | none | 0.12.0 | active | settled | written | A capture pin violates its index, ordering or consistency rules. |
+| `catalog_transition_failed` | error | none | 0.12.0 | active | settled | written | The ledger diagnostic identifies a failed catalog transition. |
+| `client_action_invalid` | error | none | 0.12.0 | active | settled | written | The client action cannot be accepted as a valid action record. |
+| `command_rejected` | error | none | 0.12.0 | active | settled | written | The ledger records a command refusal or failed Lab operation under the command-rejected diagnostic. |
+| `command_wait_expired` | error | none | 0.12.0 | active | settled | written | The caller's wait for the command ended before a conclusive answer was available. |
+| `config_decode_failed` | error | none | 0.12.0 | active | settled | written | The configuration reader could not decode or interpret the supplied configuration. |
+| `config_manifest_parameters_too_many` | error | none | 0.12.0 | active | settled | written | The manifest exceeds its parameter allowance. |
+| `config_manifest_subsystems_too_many` | error | none | 0.12.0 | active | settled | written | The configuration manifest contains too many subsystems. |
+| `config_read_failed` | error | none | 0.12.0 | active | settled | written | The selected configuration could not be read. |
+| `connection_mismatch` | error | none | 0.12.0 | active | settled | written | The connection does not match the operation's bound connection. |
+| `consecutive_unchanged_threshold_reached` | info | none | 0.12.0 | active | settled | written | The stability check reached its declared consecutive unchanged threshold. |
+| `contained_task_busy` | error | none | 0.12.0 | active | settled | written | The Runtime could not finish a pause drain or reconcile a contained run while its lease was still busy. |
+| `contained_task_cancelled` | error | planned_stop | 0.12.0 | active | settled | written | The Runtime reported a cancellation of the contained task. |
+| `contained_task_deadline_exceeded` | error | budget_or_permission | 0.12.0 | active | settled | written | The contained task did not have enough time to begin or finish within its allowed deadline. |
+| `contained_task_entry_pages_missing` | error | declaration_error | 0.12.8 | active | settled | written | The contained task has no required entry page declaration for this path. |
+| `contained_task_guard_evaluation_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The contained task could not establish the result required by a guard. |
+| `contained_task_home_entry_not_matched` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | A contained run could not confirm its required home entry. |
+| `contained_task_home_recovery_package_incompatible` | error | declaration_error | 0.12.0 | active | settled | written | A task's selected home recovery package is not eligible for the required entry recovery. |
+| `contained_task_ocr_fields_unresolved` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | A contained task could not resolve its required OCR fields. |
+| `contained_task_page_unknown` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | A contained operation could not confirm a usable package page when needed. |
+| `contained_task_paused` | error | planned_stop | 0.12.0 | active | settled | written | The contained task was stopped by a scheduling pause. |
+| `contained_task_post_admission_ocr_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | A contained task's post-admission OCR evaluation failed. |
+| `contained_task_prerequisite_incompatible` | error | declaration_error | 0.12.0 | active | settled | written | A prerequisite or maintenance layer cannot run under the required task contract. |
+| `contained_task_prerequisite_step_limit` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | Execution reached the step limit for a gated task layer. |
+| `contained_task_recognition_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | Recognition failed while evaluating contained-task evidence. |
+| `contained_task_state_invalid` | error | none | 0.12.0 | active | settled | written | A contained task or its supporting layer reached an inconsistent execution state. |
+| `current_page_unknown` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The Lab could not identify the current page for detection, ensure or navigation. |
+| `dangling_reference` | error | none | 0.12.0 | active | settled | written | A policy or selection document references a missing declaration. |
+| `device_diagnostic_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The device diagnostic budget and lifecycle event name different owners. |
+| `device_error` | error | environment_fault | 0.12.0 | active | settled | written | The Lab reported a device-side problem for an instance operation. |
+| `document_too_large` | error | none | 0.12.0 | active | settled | written | A policy or selection document exceeds its input size limit. |
+| `due_task_missing` | info | none | 0.12.0 | active | settled | written | No task is due for this instance in the reported scheduling evaluation. |
+| `duplicate_bundle_maintenance_role` | error | none | 0.12.0 | active | settled | written | The same server and maintenance purpose are assigned more than once. |
+| `duplicate_bundle_pack` | error | none | 0.12.0 | active | settled | written | The bundle lists the same package ID more than once. |
+| `duplicate_capture_sequence_artifact_identity` | error | none | 0.12.0 | active | settled | written | A capture sequence contains duplicate artifact or frame identities. |
+| `duplicate_id` | error | none | 0.12.0 | active | settled | written | The policy or selection schema encountered a duplicate identifier. |
+| `duplicate_key` | error | none | 0.12.0 | active | settled | written | A policy or selection document repeats a key. |
+| `dynamic_target_not_evaluated` | error | none | 0.12.0 | active | settled | written | The observation did not evaluate this dynamic target. |
+| `effective_configuration_too_large` | error | none | 0.12.0 | active | settled | written | Effective configuration evidence exceeds the diagnostic read bound. |
+| `empty_fact_observation` | error | none | 0.12.0 | active | settled | written | A fact observation contains no records. |
+| `event_issuer_failed` | error | none | 0.12.0 | active | settled | written | An identifier issuer required for event production could not be initialized. |
+| `evidence_capture_summary_conflict` | error | none | 0.12.0 | active | settled | written | The capture summary conflicts with the evidence selected for this run. |
+| `evidence_capture_summary_duplicate` | error | none | 0.12.0 | active | settled | written | More than one capture summary claims the authoritative role for this export. |
+| `evidence_capture_summary_invalid` | error | none | 0.12.0 | active | settled | written | The selected evidence does not contain a valid capture summary for the requested use. |
+| `evidence_capture_summary_missing` | error | none | 0.12.0 | active | settled | written | The export cannot locate its required authoritative capture summary. |
+| `evidence_capture_summary_not_ready` | error | none | 0.12.0 | active | settled | written | The required capture summary is not ready at the selected evidence position. |
+| `evidence_export_failed` | error | none | 0.12.0 | active | settled | written | The Runtime could not accept or complete an evidence export. |
+| `execution_backend_registry_incomplete` | error | none | 0.12.0 | active | settled | written | The execution backend registry cannot supply a consistent instance entry. |
+| `external_proxy_backend_unsupported` | error | declaration_error | 0.12.169 | active | settled | written | The selected instance does not support the external step's proxy access mode. |
+| `external_proxy_input_frame_stale` | error | declaration_error | 0.12.169 | active | settled | written | The external runner asked for input without a current matching frame. |
+| `external_proxy_protocol_invalid` | error | declaration_error | 0.12.165 | active | settled | written | The external runner's stream does not meet the proxy protocol. |
+| `external_proxy_request_unsupported` | warning | none | 0.12.165 | active | settled | written | The external step encountered unsupported proxy requests. |
+| `external_runner_hash_mismatch` | error | declaration_error | 0.12.165 | active | settled | written | A declared external runner file could not be verified against its configured identity. |
+| `external_runner_unknown` | error | declaration_error | 0.12.165 | active | settled | written | The requested external runner is not available under its declared name. |
+| `fact_field_limit_exceeded` | error | none | 0.12.0 | active | settled | written | A record in a fact contains too many fields. |
+| `fact_invalidation_identity_conflict` | error | none | 0.12.0 | active | settled | written | The same invalidation identity describes different fact changes. |
+| `fact_invalidation_source_mismatch` | error | none | 0.12.0 | active | settled | written | The replayed fact invalidation does not agree with its source. |
+| `fact_invalidation_target_mismatch` | error | none | 0.12.0 | active | settled | written | An invalidation cannot be applied to the targeted active fact under its source and trigger rules. |
+| `fact_observation_too_large` | error | none | 0.12.0 | active | settled | written | The encoded fact observation exceeds its permitted size. |
+| `fact_origin_mixed` | error | none | 0.12.0 | active | settled | written | A single publication mixes incompatible fact-origin families. |
+| `fact_record_limit_exceeded` | error | none | 0.12.0 | active | settled | written | A fact contains too many record-list rows. |
+| `fact_tombstone_projection_missing` | error | none | 0.12.0 | active | settled | written | Replay requires a fact tombstone that is absent from the persisted projection. |
+| `fact_tombstone_projection_source_mismatch` | error | none | 0.12.0 | active | settled | written | A persisted tombstone cannot account for its source event. |
+| `fact_ttl_expiry_invalid` | error | none | 0.12.0 | active | settled | written | A fact's expiry cannot establish a valid lifetime. |
+| `fact_ttl_out_of_bounds` | error | none | 0.12.0 | active | settled | written | The fact lifetime falls outside the applicable policy interval. |
+| `fact_ttl_policy_invalid` | error | none | 0.12.0 | active | settled | written | The fact lifetime policy is invalid. |
+| `fact_ttl_policy_missing` | error | none | 0.12.0 | active | settled | written | The fact's lifetime information lacks the required policy context. |
+| `fingerprinter_failed` | error | none | 0.12.0 | active | settled | written | A secret fingerprinter could not be initialized or failed to produce a fingerprint. |
+| `foreign_adb_error` | error | environment_fault | 0.12.0 | active | settled | written | An ADB command failed or returned failure output for the device operation. |
+| `foreign_data_error` | error | none | 0.12.0 | active | settled | written | A data reader or encoder reported a representation error, such as an invalid JSON, archive or TOML input. |
+| `foreign_http_error` | error | none | 0.12.0 | active | settled | written | Reserved for an HTTP client failure attached as a cause. |
+| `foreign_mumu_manager_error` | error | environment_fault | 0.12.0 | active | settled | written | A MuMuManager call reported a command or output failure, with exit status when available. |
+| `foreign_nemu_error` | error | environment_fault | 0.12.0 | active | settled | written | Reserved for a MuMu external renderer failure attached as a cause. |
+| `foreign_os_error` | error | none | 0.12.0 | active | settled | written | An operating-system or I/O error was reported as the operation's result or as a cause of another failure. |
+| `foreign_other_error` | error | none | 0.12.0 | active | settled | written | A third-party failure was recorded without a more specific foreign cause. |
+| `foreign_sqlite_error` | error | none | 0.12.0 | active | settled | written | Reserved for a SQLite failure attached as a cause. |
+| `foreign_vision_error` | error | environment_fault | 0.12.0 | active | settled | written | An ONNX or OCR provider reported a vision processing failure. |
+| `frame_memory_accounting_invalid` | error | none | 0.12.0 | active | settled | written | Frame-memory accounting reached an invalid state. |
+| `frame_memory_budget_source_failed` | error | none | 0.12.0 | active | settled | written | The frame memory manager could not obtain its budget. |
+| `frame_memory_owner_missing_or_mismatched` | error | none | 0.12.0 | active | settled | written | Frame memory cannot be attributed to the required owner. |
+| `frame_workspace_unavailable` | error | none | 0.12.0 | active | settled | written | The operation could not obtain a usable frame workspace. |
+| `gesture_not_projectable` | error | none | 0.12.3 | active | settled | written | The projected element's gesture cannot be expressed as a supported projected action. |
+| `governance_client_not_allowed` | error | none | 0.12.0 | active | settled | written | Historical governance refusal: the declaring client was not permitted. |
+| `governance_identity_already_declared` | error | none | 0.12.0 | active | settled | written | Historical governance refusal: this connection had already declared its identity. |
+| `governance_instance_unknown` | error | none | 0.12.0 | active | settled | written | Historical governance refusal: the declared instance was unknown. |
+| `holder_mismatch` | error | none | 0.12.0 | active | settled | written | The holder identified by the request does not match the current authority. |
+| `identifier_clock_invalid` | error | none | 0.12.0 | active | settled | written | The identifier issuer could not establish elapsed time since the Unix epoch. |
+| `identifier_contract_invalid` | error | none | 0.12.0 | active | settled | written | A defensive error in IdentifierIssuer::issue_agent_wake for invalid agent wake data. |
+| `identifier_issuer_exhausted` | error | none | 0.12.0 | active | settled | written | No further issuer nonce can be allocated from this process counter. |
+| `identifier_sequence_exhausted` | error | none | 0.12.0 | active | settled | written | Identifier generation exhausted its sequence space. |
+| `incomplete_lab_operation_success` | error | none | 0.12.0 | active | settled | written | A non-declared Lab operation reports success without the required success evidence. |
+| `incomplete_resource_close_context` | error | none | 0.12.0 | active | settled | written | A lifecycle cause supplies only part of the resource close context. |
+| `inconsistent_fact_observation` | error | none | 0.12.0 | active | settled | written | A fact observation exceeds the record limit, repeats a key or mixes records with different observation metadata. |
+| `input_backend_open_failed` | error | environment_fault | 0.12.0 | active | settled | written | Opening the instance's input backend failed during preparation, self-check or an operation requiring input. |
+| `input_backend_operation_failed` | error | environment_fault | 0.12.0 | active | settled | written | An input operation on an open backend returned an execution error. |
+| `input_check_failed` | error | environment_fault | 0.12.0 | active | settled | written | The device self-check reported failure on its input path. |
+| `input_failed` | error | environment_fault | 0.12.0 | active | settled | written | A ledger diagnostic label for an input failure. |
+| `input_frame_dimensions_invalid` | error | none | 0.12.0 | active | settled | written | The input frame cannot be represented by the supported coordinate system. |
 | `install_config_generation_mismatch` | error | none | 0.12.0 | active | settled | written | The selection's configuration reference does not lie under install/generations/\<generation>/ of the generation the selection names. |
 | `install_config_path_invalid` | error | none | 0.12.0 | active | settled | written | The --config path a running installed program was given cannot be made absolute. |
 | `install_config_selection_mismatch` | error | none | 0.12.0 | active | settled | written | A program running under an install selection was given a --config that is neither the configuration the selection names nor \<install root>\actingd.config.json,… |
@@ -176,147 +176,147 @@ column means. 955 codes.
 | `install_slot_lock_not_empty` | error | none | 0.12.0 | active | settled | written | The slot locator install\slot-\<A\|B>.lock exists and was locked, but it is not an empty regular file. |
 | `install_slot_lock_open_failed` | error | none | 0.12.0 | active | settled | written | The slot lock file install/slot-\<A\|B>.lock exists but cannot be opened. |
 | `install_slot_unlock_failed` | error | none | 0.12.0 | active | settled | written | Releasing a held slot lock explicitly failed; the handle closes anyway, so the slot is free once the process exits. |
-| `instance_discovery_unavailable` | error | environment_fault | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): instance discovery unavailable. |
-| `instance_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): instance mismatch. |
-| `instance_not_found` | error | none | 0.12.0 | active | pending | TBD | A Lab error the contract's Lab error constructors name: instance not found. |
-| `instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): instance unknown. |
-| `invalid_adb_host` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid adb host. |
-| `invalid_adb_port` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid adb port. |
-| `invalid_adb_recovery_attempt` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid adb recovery attempt. |
-| `invalid_adb_recovery_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid adb recovery phase. |
-| `invalid_adb_target_recovery` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid adb target recovery. |
-| `invalid_agent_capability_contract` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent capability contract. |
+| `instance_discovery_unavailable` | error | environment_fault | 0.12.0 | active | settled | written | The Runtime could not obtain a usable instance discovery result. |
+| `instance_mismatch` | error | none | 0.12.0 | active | settled | written | The operation's instance does not match its authority or recorded context. |
+| `instance_not_found` | error | none | 0.12.0 | active | settled | written | The Lab cannot identify the requested instance for this operation. |
+| `instance_unknown` | error | none | 0.12.0 | active | settled | written | The instance cannot be resolved in the applicable Runtime scope or its device has been retired. |
+| `invalid_adb_host` | error | none | 0.12.0 | active | settled | written | An ADB port is supplied without a usable host. |
+| `invalid_adb_port` | error | none | 0.12.0 | active | settled | written | An explicitly supplied ADB port is zero. |
+| `invalid_adb_recovery_attempt` | error | none | 0.12.0 | active | settled | written | An ADB recovery step has an invalid attempt number. |
+| `invalid_adb_recovery_phase` | error | none | 0.12.0 | active | settled | written | ADB recovery evidence and lifecycle phase disagree. |
+| `invalid_adb_target_recovery` | error | none | 0.12.0 | active | settled | written | An ADB recovery record has inconsistent states or step evidence. |
+| `invalid_agent_capability_contract` | error | none | 0.12.0 | active | settled | written | The agent capability list or projection limit is not supported. |
 | `invalid_agent_dispatcher_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_agent_ledger_projection` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent ledger projection. |
-| `invalid_agent_response` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid agent response. |
-| `invalid_agent_session` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session. |
-| `invalid_agent_session_budget` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session budget. |
-| `invalid_agent_session_context` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the results AgentSessionOpened and AgentSessionObserved went with the results and… |
-| `invalid_agent_session_lifecycle` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session lifecycle. |
-| `invalid_agent_session_status` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the receipt check of the result AgentResponseRecorded went with the result and its request. |
-| `invalid_agent_session_time` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session time. |
-| `invalid_agent_wake` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent wake. |
-| `invalid_agent_wake_test_origin` | error | none | 0.12.37 | retired | pending | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_agent_wake_trigger` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent wake trigger. |
-| `invalid_approval_decision` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S4a): The request kind RecordApprovalDecision is gone, so no approval decision of a request is validated. |
-| `invalid_approval_id` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid approval id. |
-| `invalid_approval_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid approval payload. |
-| `invalid_approval_target` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid approval target. |
-| `invalid_arguments` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid arguments. |
-| `invalid_artifact_byte_count` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid artifact byte count. |
-| `invalid_artifact_export` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid artifact export. |
-| `invalid_artifact_failure_causes` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid artifact failure causes. |
-| `invalid_artifact_failure_owner` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid artifact failure owner. |
-| `invalid_artifact_failure_stage` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid artifact failure stage. |
-| `invalid_artifact_ocr_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid artifact ocr receipt. |
-| `invalid_artifact_reference` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid artifact reference. |
-| `invalid_artifact_retention` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid artifact retention. |
-| `invalid_artifact_timestamp` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid artifact timestamp. |
-| `invalid_authoritative_scheduling_outcome` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid authoritative scheduling outcome. |
-| `invalid_backend_input_check` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid backend input check. |
-| `invalid_backend_open_observation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid backend open observation. |
-| `invalid_backend_open_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid backend open phase. |
-| `invalid_bind_channel` | error | none | 0.12.0 | active | pending | written | Runtime contract validation refused a value: a BindChannel whose via names a forwarding counter on a channel other than lab (Workflow #389 U-2; via exists only… |
-| `invalid_bundle_index` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid bundle index. |
-| `invalid_bundle_maintenance` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid bundle maintenance. |
-| `invalid_bundle_pack` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid bundle pack. |
-| `invalid_bundle_pack_path` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid bundle pack path. |
-| `invalid_bundle_source` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid bundle source. |
-| `invalid_candidate_id` | error | none | 0.12.0 | active | pending | TBD | The candidate projection contract refused a value: invalid candidate id. |
-| `invalid_candidate_projection` | error | none | 0.12.0 | active | pending | TBD | The candidate projection contract refused a value: invalid candidate projection. |
-| `invalid_capacity_decision` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid capacity decision. |
-| `invalid_capacity_sample` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid capacity sample. |
-| `invalid_capacity_thresholds` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid capacity thresholds. |
-| `invalid_capture_acquire_scope` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid capture acquire scope. |
-| `invalid_capture_dedup_window` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid capture dedup window. |
-| `invalid_capture_policy` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid capture policy. |
-| `invalid_capture_pressure` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid capture pressure. |
-| `invalid_capture_sequence_artifact_identity` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid capture sequence artifact identity. |
-| `invalid_capture_sequence_observation_count` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid capture sequence observation count. |
-| `invalid_capture_sequence_spec` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid capture sequence spec. |
-| `invalid_capture_summary` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid capture summary. |
-| `invalid_capture_summary_artifact` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid capture summary artifact. |
-| `invalid_capture_summary_pin` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid capture summary pin. |
-| `invalid_catalog_hash` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid catalog hash. |
-| `invalid_catalog_proposal` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid catalog proposal. |
-| `invalid_catalog_transition` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid catalog transition. |
-| `invalid_catalog_transition_lifecycle` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid catalog transition lifecycle. |
-| `invalid_catalog_version` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid catalog version. |
-| `invalid_cleanup_cause_owner` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid cleanup cause owner. |
-| `invalid_client_action` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid client action. |
-| `invalid_client_action_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid client action payload. |
-| `invalid_client_action_value` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid client action value. |
-| `invalid_client_origin` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid client origin. |
-| `invalid_config_parameter_key` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid config parameter key. |
-| `invalid_config_subsystem_name` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid config subsystem name. |
-| `invalid_configure_settings` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: a ConfigureSettings request without changes, with more than 64, with an empty, overlong or repeated key or an… |
-| `invalid_contained_page_observation` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid contained page observation. |
-| `invalid_contained_task_cancellation_status` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid contained task cancellation status. |
-| `invalid_contained_task_path` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid contained task path. |
-| `invalid_contained_task_recovery_path` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid contained task recovery path. |
-| `invalid_contained_task_response_deadline` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid contained task response deadline. |
-| `invalid_contained_task_result` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid contained task result. |
-| `invalid_contained_task_variable_count` | error | none | 0.12.68 | active | pending | written | Runtime contract validation refused a value (Workflow #463 S3-8, runtime-client 11): a contained task request's variables holds more values than a package can… |
-| `invalid_contained_task_variable_name` | error | none | 0.12.68 | active | pending | written | Runtime contract validation refused a value (Workflow #463 S3-8, runtime-client 11): a contained task request's variables gives a value under a name outside a… |
-| `invalid_debug_package_path` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid debug package path. |
-| `invalid_debug_package_summary` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid debug package summary. |
-| `invalid_device_diagnostic_budget` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid device diagnostic budget. |
-| `invalid_device_diagnostic_config_owner` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid device diagnostic config owner. |
-| `invalid_device_diagnostic_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid device diagnostic phase. |
-| `invalid_device_self_check` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid device self check. |
-| `invalid_diagnostic_detail_message` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared… |
-| `invalid_diagnostic_detail_sensitivity` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared… |
-| `invalid_diagnostic_detail_stage` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail stage. |
-| `invalid_diagnostic_detail_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail token. |
-| `invalid_diagnostic_signature` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic signature. |
+| `invalid_agent_ledger_projection` | error | none | 0.12.0 | active | settled | written | A guard on the ledger projection supplied to AgentSessionContext. |
+| `invalid_agent_response` | error | none | 0.12.0 | active | settled | written | The agent response fails its data contract. |
+| `invalid_agent_session` | error | none | 0.12.0 | active | settled | written | The agent session status does not fit its history or limits. |
+| `invalid_agent_session_budget` | error | none | 0.12.0 | active | settled | written | The session attempt or time budget is outside the agent contract. |
+| `invalid_agent_session_context` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.137. |
+| `invalid_agent_session_lifecycle` | error | none | 0.12.0 | active | settled | written | The agent event does not satisfy the recorded lifecycle contract. |
+| `invalid_agent_session_status` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.137. |
+| `invalid_agent_session_time` | error | none | 0.12.0 | active | settled | written | The session deadline cannot be represented. |
+| `invalid_agent_wake` | error | none | 0.12.0 | active | settled | written | Agent wake evidence is inconsistent with its event or attention state. |
+| `invalid_agent_wake_test_origin` | error | none | 0.12.37 | retired | settled | written | Retired. |
+| `invalid_agent_wake_trigger` | error | none | 0.12.0 | active | settled | written | The agent wake trigger constructor rejects a zero event sequence or observation time. |
+| `invalid_approval_decision` | error | none | 0.12.0 | retired | settled | written | Retired. |
+| `invalid_approval_id` | error | none | 0.12.0 | active | settled | written | The approval ID does not use the required identifier family. |
+| `invalid_approval_payload` | error | none | 0.12.0 | active | settled | written | An approval decision carries an incompatible event action. |
+| `invalid_approval_target` | error | none | 0.12.0 | active | settled | written | An approval target does not identify the required catalog state. |
+| `invalid_arguments` | error | none | 0.12.0 | active | settled | written | An operation received arguments it cannot interpret or accept. |
+| `invalid_artifact_byte_count` | error | none | 0.12.0 | active | settled | written | Artifact material has no usable byte count. |
+| `invalid_artifact_export` | error | none | 0.12.0 | active | settled | written | The completed artifact export reports no artifacts. |
+| `invalid_artifact_failure_causes` | error | none | 0.12.0 | active | settled | written | The artifact failure carries too many secondary causes. |
+| `invalid_artifact_failure_owner` | error | none | 0.12.0 | active | settled | written | Artifact failure detail appears on an unrelated event. |
+| `invalid_artifact_failure_stage` | error | none | 0.12.0 | active | settled | written | Artifact failure stage and event type disagree. |
+| `invalid_artifact_ocr_receipt` | error | none | 0.12.0 | active | settled | written | The saved-artifact OCR receipt does not establish a valid completed result. |
+| `invalid_artifact_reference` | error | none | 0.12.0 | active | settled | written | The artifact reference failed a contract check or could not serve its required record or verification role. |
+| `invalid_artifact_retention` | error | none | 0.12.0 | active | settled | written | Artifact retention evidence failed validation. |
+| `invalid_artifact_timestamp` | error | none | 0.12.0 | active | settled | written | An artifact timestamp does not meet the creation-time contract. |
+| `invalid_authoritative_scheduling_outcome` | error | none | 0.12.0 | active | settled | written | An authoritative scheduling result lacks a usable terminal position or time. |
+| `invalid_backend_input_check` | error | none | 0.12.0 | active | settled | written | The input check does not describe a valid check for this backend. |
+| `invalid_backend_open_observation` | error | none | 0.12.0 | active | settled | written | Backend-open evidence is internally inconsistent. |
+| `invalid_backend_open_phase` | error | none | 0.12.0 | active | settled | written | A backend-open observation and its lifecycle phase do not match. |
+| `invalid_bind_channel` | error | none | 0.12.0 | active | settled | written | The requested channel binding has an incompatible channel, forwarding path or initiator. |
+| `invalid_bundle_index` | error | none | 0.12.0 | active | settled | written | The bundle registry fails its game, package-list or table-list checks. |
+| `invalid_bundle_maintenance` | error | none | 0.12.0 | active | settled | written | The bundle maintenance declaration is invalid. |
+| `invalid_bundle_pack` | error | none | 0.12.0 | active | settled | written | The bundle contains an invalid package entry. |
+| `invalid_bundle_pack_path` | error | none | 0.12.0 | active | settled | written | The bundle's package identifier and directory mapping are not valid together. |
+| `invalid_bundle_source` | error | none | 0.12.0 | active | settled | written | The bundle source does not identify a valid repository commit. |
+| `invalid_candidate_id` | error | none | 0.12.0 | active | settled | written | A candidate identifier cannot be built or parsed. |
+| `invalid_candidate_projection` | error | none | 0.12.0 | active | settled | written | A candidate projection or its source layout cannot be represented consistently. |
+| `invalid_capacity_decision` | error | none | 0.12.0 | active | settled | written | The capacity decision has inconsistent timing, result, reason, target volume or supporting evidence. |
+| `invalid_capacity_sample` | error | none | 0.12.0 | active | settled | written | Storage capacity evidence cannot be used as a valid sample. |
+| `invalid_capacity_thresholds` | error | none | 0.12.0 | active | settled | written | The free-space thresholds do not define a valid pressure policy. |
+| `invalid_capture_acquire_scope` | error | none | 0.12.0 | active | settled | written | Capture acquisition timing appears outside a completed capture. |
+| `invalid_capture_dedup_window` | error | none | 0.12.0 | active | settled | written | The capture deduplication window lacks consistent counts or preservation evidence. |
+| `invalid_capture_policy` | error | none | 0.12.0 | active | settled | written | The capture policy does not provide a valid sampling interval. |
+| `invalid_capture_pressure` | error | none | 0.12.0 | active | settled | written | The capture pressure observation has no usable memory budget. |
+| `invalid_capture_sequence_artifact_identity` | error | none | 0.12.0 | active | settled | written | A defensive capture sequence check requires each observation to identify its frame. |
+| `invalid_capture_sequence_observation_count` | error | none | 0.12.0 | active | settled | written | The returned sequence contains the wrong number of observations. |
+| `invalid_capture_sequence_spec` | error | none | 0.12.0 | active | settled | written | The capture sequence has an invalid frame count, frame interval or total planned wait. |
+| `invalid_capture_summary` | error | none | 0.12.0 | active | settled | written | The committed capture summary does not pass record validation. |
+| `invalid_capture_summary_artifact` | error | none | 0.12.0 | active | settled | written | Persisted capture evidence does not identify a valid capture-frame artifact. |
+| `invalid_capture_summary_pin` | error | none | 0.12.0 | active | settled | written | A capture pin names an artifact without identifying its frame. |
+| `invalid_catalog_hash` | error | none | 0.12.0 | active | settled | written | A catalog hash has an invalid representation. |
+| `invalid_catalog_proposal` | error | none | 0.12.0 | active | settled | written | The Runtime rejected the submitted catalog proposal during validation. |
+| `invalid_catalog_transition` | error | none | 0.12.0 | active | settled | written | The catalog transition names the same previous and target hash. |
+| `invalid_catalog_transition_lifecycle` | error | none | 0.12.0 | active | settled | written | The catalog transition stage conflicts with its action or result. |
+| `invalid_catalog_version` | error | none | 0.12.0 | active | settled | written | The catalog transition uses a zero version. |
+| `invalid_cleanup_cause_owner` | error | none | 0.12.0 | active | settled | written | The cleanup cause is attached to an unsupported event. |
+| `invalid_client_action` | error | none | 0.12.0 | active | settled | written | The Runtime rejected the embedded client action record. |
+| `invalid_client_action_payload` | error | none | 0.12.0 | active | settled | written | An action record carried by a client payload has the wrong action. |
+| `invalid_client_action_value` | error | none | 0.12.0 | active | settled | written | A client action value is not valid for its declared field. |
+| `invalid_client_origin` | error | none | 0.12.0 | active | settled | written | The actor and source in the client envelope do not form an accepted pair. |
+| `invalid_config_parameter_key` | error | none | 0.12.0 | active | settled | written | The configuration manifest has an invalid parameter key. |
+| `invalid_config_subsystem_name` | error | none | 0.12.0 | active | settled | written | The configuration manifest has an invalid subsystem name. |
+| `invalid_configure_settings` | error | none | 0.12.0 | active | settled | written | The settings change set or its response fails the Runtime contract. |
+| `invalid_contained_page_observation` | error | none | 0.12.0 | active | settled | written | The contained page observation does not fit the frame and projection it describes. |
+| `invalid_contained_task_cancellation_status` | error | none | 0.12.0 | active | settled | written | The contained-task cancellation status is inconsistent with its state. |
+| `invalid_contained_task_path` | error | none | 0.12.0 | active | settled | written | The contained task request does not name a valid package path. |
+| `invalid_contained_task_recovery_path` | error | none | 0.12.0 | active | settled | written | The recovery package path is invalid. |
+| `invalid_contained_task_response_deadline` | error | none | 0.12.0 | active | settled | written | The contained task response deadline is outside the accepted range. |
+| `invalid_contained_task_result` | error | none | 0.12.0 | active | settled | written | A completed or cancelled contained-task result conflicts with its contract. |
+| `invalid_contained_task_variable_count` | error | none | 0.12.68 | active | settled | written | A contained task request supplies too many variables. |
+| `invalid_contained_task_variable_name` | error | none | 0.12.68 | active | settled | written | A contained task request includes a malformed variable name. |
+| `invalid_debug_package_path` | error | none | 0.12.0 | active | settled | written | The package path for debugging is invalid. |
+| `invalid_debug_package_summary` | error | none | 0.12.0 | active | settled | written | The debug package summary has an invalid task ID or a zero entry, task or resident-byte count. |
+| `invalid_device_diagnostic_budget` | error | none | 0.12.0 | active | settled | written | A device diagnostic budget record is internally inconsistent. |
+| `invalid_device_diagnostic_config_owner` | error | none | 0.12.0 | active | settled | written | Device diagnostic configuration is attached to the wrong Runtime event. |
+| `invalid_device_diagnostic_phase` | error | none | 0.12.0 | active | settled | written | Device diagnostic evidence is inconsistent with the lifecycle phase. |
+| `invalid_device_self_check` | error | none | 0.12.0 | active | settled | written | Device self-check evidence conflicts with its entry or status. |
+| `invalid_diagnostic_detail_message` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
+| `invalid_diagnostic_detail_sensitivity` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
+| `invalid_diagnostic_detail_stage` | error | none | 0.12.0 | active | settled | written | A diagnostic stage does not use the required segmented name. |
+| `invalid_diagnostic_detail_token` | error | none | 0.12.0 | active | settled | written | A diagnostic detail token is malformed. |
+| `invalid_diagnostic_signature` | error | none | 0.12.0 | active | settled | written | A diagnostic signature record, projection or request violates its contract. |
 | `invalid_emulator_control_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_event_query_bounds` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid event query bounds. |
-| `invalid_event_query_event_type_filter` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid event query event type filter. |
-| `invalid_event_query_fact_key_filter` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid event query fact key filter, a key that is neither an instance fact key nor a runtime fact key. |
-| `invalid_event_query_instance_filter` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid event query instance filter. |
-| `invalid_event_query_policy_task_prefix_filter` | error | none | 0.12.130 | active | pending | written | The result: an event query's policy_task_prefix (Workflow #512, the records of the scheduled runs whose policy task id starts with it) is refused: it is empty,… |
-| `invalid_evidence_archive_reference` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid evidence archive reference. |
-| `invalid_evidence_manifest_hash` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid evidence manifest hash. |
-| `invalid_evidence_output_path` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid evidence output path. |
-| `invalid_evidence_screenshot_counts` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid evidence screenshot counts. |
-| `invalid_evidence_terminal_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid evidence terminal receipt. |
-| `invalid_evidence_zip_count` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid evidence zip count. |
-| `invalid_evidence_zip_hash` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid evidence zip hash. |
-| `invalid_fact_hash` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact hash. |
-| `invalid_fact_invalidation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact invalidation. |
-| `invalid_fact_key` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact key. |
-| `invalid_fact_observation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact observation. |
-| `invalid_fact_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact payload. |
-| `invalid_fact_record` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact record. |
-| `invalid_fact_refresh_status` | error | none | 0.12.0 | active | pending | written | Runtime contract validation refused a value: a FactRefreshStatus answer of the wrong shape (a row before the first cycle, an instance twice or without a waiting… |
-| `invalid_fact_scope_binding` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact scope binding. |
-| `invalid_fact_snapshot` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact snapshot. |
-| `invalid_fact_snapshot_record` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact snapshot record. |
-| `invalid_fact_snapshot_set_skipped` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact snapshot set skipped. |
-| `invalid_fact_text` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact text. |
-| `invalid_fact_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fact token. |
-| `invalid_failed_material_read` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid failed material read. |
-| `invalid_failed_run_retention_policy` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #382 L-5b). |
-| `invalid_fingerprint` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid fingerprint. |
-| `invalid_frame_dimensions` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid frame dimensions. |
-| `invalid_frame_geometry` | error | none | 0.12.0 | active | pending | TBD | The page projection's reason for a blocked element or a missing target: invalid frame geometry. |
-| `invalid_goal_page_view` | error | none | 0.12.104 | active | pending | written | Workflow #455 RR4b-1 (contracts/runtime-interface.md, "Goal request kinds"; runtime-client 15): a GoalPageView request of the wrong form, refused before… |
-| `invalid_governance_client` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid governance client. |
-| `invalid_governance_client_version` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid governance client version. |
-| `invalid_governance_identity_card` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid governance identity card. |
-| `invalid_governance_instance` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid governance instance. |
-| `invalid_governance_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S4a): DeclareGovernanceIdentity and RecordApprovalDecision went, and with them the host's check of a card's origin. |
-| `invalid_host_failure` | error | none | 0.12.0 | retired | pending | TBD | Runtime contract validation refused a value: invalid host failure. |
-| `invalid_input_coordinate` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid input coordinate. |
-| `invalid_input_duration` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid input duration. |
-| `invalid_input_execution_plan` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid input execution plan. |
-| `invalid_input_named_action` | error | none | 0.12.175 | active | pending | written | Runtime contract validation refused an Input request that names a package (named_application_id) on an action other than a plain tap (Workflow #515 NAMED-TAP,… |
-| `invalid_input_named_application` | error | none | 0.12.175 | active | pending | written | Runtime contract validation refused an Input request whose named_application_id is no Android package name (two or more dot-separated segments, each a letter… |
-| `invalid_input_provenance` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid input provenance. |
-| `invalid_input_sampling_action` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid input sampling action. |
-| `invalid_input_sampling_fact` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid input sampling fact. |
-| `invalid_input_sampling_region` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid input sampling region. |
-| `invalid_input_text` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid input text. |
+| `invalid_event_query_bounds` | error | none | 0.12.0 | active | settled | written | An event query failed validation. |
+| `invalid_event_query_event_type_filter` | error | none | 0.12.0 | active | settled | written | The event type selection and exclusion filters cannot be applied together as supplied. |
+| `invalid_event_query_fact_key_filter` | error | none | 0.12.0 | active | settled | written | The event query's fact filter is neither a valid fact key nor a valid Runtime fact key. |
+| `invalid_event_query_instance_filter` | error | none | 0.12.0 | active | settled | written | An event query mixes two instance selectors. |
+| `invalid_event_query_policy_task_prefix_filter` | error | none | 0.12.130 | active | settled | written | The event query cannot select scheduled runs by this task prefix. |
+| `invalid_evidence_archive_reference` | error | none | 0.12.0 | active | settled | written | The evidence archive reference is malformed or disagrees with the export summary. |
+| `invalid_evidence_manifest_hash` | error | none | 0.12.0 | active | settled | written | The manifest digest field is not a canonical SHA-256 value. |
+| `invalid_evidence_output_path` | error | none | 0.12.0 | active | settled | written | The evidence destination does not satisfy the path contract. |
+| `invalid_evidence_screenshot_counts` | error | none | 0.12.0 | active | settled | written | The evidence screenshot counts are inconsistent. |
+| `invalid_evidence_terminal_receipt` | error | none | 0.12.0 | active | settled | written | An evidence export's terminal receipt is not valid for the reported task result. |
+| `invalid_evidence_zip_count` | error | none | 0.12.0 | active | settled | written | The evidence archive reports a zero ZIP byte count. |
+| `invalid_evidence_zip_hash` | error | none | 0.12.0 | active | settled | written | The ZIP digest field is not a canonical SHA-256 value. |
+| `invalid_fact_hash` | error | none | 0.12.0 | active | settled | written | A fact digest does not have the required SHA-256 text representation. |
+| `invalid_fact_invalidation` | error | none | 0.12.0 | active | settled | written | The fact invalidation does not identify a valid time and triggering event. |
+| `invalid_fact_key` | error | none | 0.12.0 | active | settled | written | A fact key or key prefix does not meet its own format rules. |
+| `invalid_fact_observation` | error | none | 0.12.0 | active | settled | written | The contract could not encode a fact observation for its byte-size check. |
+| `invalid_fact_payload` | error | none | 0.12.0 | active | settled | written | The fact event action and payload variant disagree. |
+| `invalid_fact_record` | error | none | 0.12.0 | active | settled | written | A fact could not be encoded for identity generation or failed a record-level check. |
+| `invalid_fact_refresh_status` | error | none | 0.12.0 | active | settled | written | The fact refresh status or its receipt is malformed. |
+| `invalid_fact_scope_binding` | error | none | 0.12.0 | active | settled | written | The list of instances bound to a fact scope is invalid. |
+| `invalid_fact_snapshot` | error | none | 0.12.0 | active | settled | written | A fact snapshot, instance view or paged snapshot reply has inconsistent bounds or scope metadata. |
+| `invalid_fact_snapshot_record` | error | none | 0.12.0 | active | settled | written | A snapshot record is inconsistent with its scope or cannot be interpreted as the requested fact. |
+| `invalid_fact_snapshot_set_skipped` | error | none | 0.12.0 | active | settled | written | A skipped fact snapshot set does not describe a partially found set. |
+| `invalid_fact_text` | error | none | 0.12.0 | active | settled | written | A fact text field cannot be stored in this form. |
+| `invalid_fact_token` | error | none | 0.12.0 | active | settled | written | A fact identifier or token fails its representation checks. |
+| `invalid_failed_material_read` | error | none | 0.12.0 | active | settled | written | The failed material read has inconsistent fields. |
+| `invalid_failed_run_retention_policy` | error | none | 0.12.0 | retired | settled | written | Retired. |
+| `invalid_fingerprint` | error | none | 0.12.0 | active | settled | written | The supplied fingerprint is malformed or exposes the original value. |
+| `invalid_frame_dimensions` | error | none | 0.12.0 | active | settled | written | The required frame dimensions or the optional base dimensions are invalid. |
+| `invalid_frame_geometry` | error | none | 0.12.0 | active | settled | written | Projected geometry does not fit the observation frame. |
+| `invalid_goal_page_view` | error | none | 0.12.104 | active | settled | written | The selected goal page part, limit or continuation is unusable. |
+| `invalid_governance_client` | error | none | 0.12.0 | active | settled | written | The supplied governance client identifier is invalid. |
+| `invalid_governance_client_version` | error | none | 0.12.0 | active | settled | written | The supplied governance client version has an invalid representation. |
+| `invalid_governance_identity_card` | error | none | 0.12.0 | active | settled | written | The supplied governance identity card failed validation. |
+| `invalid_governance_instance` | error | none | 0.12.0 | active | settled | written | The governance request supplies an invalid instance alias. |
+| `invalid_governance_origin` | error | none | 0.12.0 | retired | settled | written | Retired. |
+| `invalid_host_failure` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.0. |
+| `invalid_input_coordinate` | error | none | 0.12.0 | active | settled | written | An input point falls outside its permitted coordinate domain. |
+| `invalid_input_duration` | error | none | 0.12.0 | active | settled | written | An input action specifies an unsupported duration. |
+| `invalid_input_execution_plan` | error | none | 0.12.0 | active | settled | written | A recorded input execution plan is inconsistent with its profile, timing or declared action. |
+| `invalid_input_named_action` | error | none | 0.12.175 | active | settled | written | An input request names a target application for an action other than a plain tap. |
+| `invalid_input_named_application` | error | none | 0.12.175 | active | settled | written | The named application on an input request is not a valid Android package ID. |
+| `invalid_input_provenance` | error | none | 0.12.0 | active | settled | written | Recorded input provenance does not match the reported input action. |
+| `invalid_input_sampling_action` | error | none | 0.12.0 | active | settled | written | The input action does not match its recorded sampling regions. |
+| `invalid_input_sampling_fact` | error | none | 0.12.0 | active | settled | written | Input sampling is present on a fact other than an effect intent. |
+| `invalid_input_sampling_region` | error | none | 0.12.0 | active | settled | written | Input sampling has an invalid source region or region count. |
+| `invalid_input_text` | error | none | 0.12.0 | active | settled | written | The input text does not meet its bounded-text contract. |
 | `invalid_install_file_reference` | error | none | 0.12.0 | active | settled | written | A file reference of the selection (members, config or provider) is not a portable path relative to the install root (empty, over 1024 bytes, or with a… |
 | `invalid_install_selection` | error | none | 0.12.0 | active | settled | written | The selection parses but is not one this build reads: its schema_version is not actingcommand.install-selection.v1, or its generation is 0. |
 | `invalid_install_timeout` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The request kind InstallTransition and its actions are gone, so no timeout of one is read. |
@@ -324,640 +324,640 @@ column means. 955 codes.
 | `invalid_install_transition_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code; the host still refuses an install… |
 | `invalid_install_transition_receipt` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The request kind InstallTransition is gone, so no transition receipt is validated. |
 | `invalid_install_transition_status` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The request kind InstallTransition and its status are gone. |
-| `invalid_instance_alias` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid instance alias. |
-| `invalid_instance_binding_device` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: a runtime.instance_bound record whose ADB target or device does not fit (Workflow #398 RD-1b): an instance… |
-| `invalid_instance_binding_discovery` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid instance binding discovery. |
-| `invalid_instance_discovery` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid instance discovery. |
-| `invalid_instance_selfcheck_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid instance selfcheck receipt. |
-| `invalid_interaction_identifier` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid interaction identifier. |
-| `invalid_json` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid json. |
-| `invalid_key` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid key. |
-| `invalid_lab_action_geometry` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab action geometry. |
-| `invalid_lab_arrival_condition` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab arrival condition. |
-| `invalid_lab_arrival_record` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab arrival record. |
-| `invalid_lab_evidence_artifact` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab evidence artifact. |
-| `invalid_lab_evidence_reference` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab evidence reference. |
-| `invalid_lab_operation_frame` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab operation frame. |
-| `invalid_lab_operation_projection` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab operation projection. |
-| `invalid_lab_operation_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab operation receipt. |
-| `invalid_lab_operation_record` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab operation record. |
-| `invalid_lab_operation_selection` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab operation selection. |
-| `invalid_lab_pin_release_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab pin release receipt. |
-| `invalid_lab_pin_release_target` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid lab pin release target. |
-| `invalid_lab_projection_hint` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lab projection hint. |
-| `invalid_lease_expiry` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lease expiry. |
-| `invalid_lease_queue_status` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lease queue status. |
-| `invalid_lease_queue_timeout` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid lease queue timeout. |
-| `invalid_lease_transfer` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid lease transfer. |
-| `invalid_ledger_migration` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid ledger migration. |
-| `invalid_lifecycle_failure_owner` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid lifecycle failure owner. |
-| `invalid_lifecycle_native_detail` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid lifecycle native detail. |
+| `invalid_instance_alias` | error | none | 0.12.0 | active | settled | written | An instance alias does not satisfy the alias contract. |
+| `invalid_instance_binding_device` | error | none | 0.12.0 | active | settled | written | The device description conflicts with the configured binding. |
+| `invalid_instance_binding_discovery` | error | none | 0.12.0 | active | settled | written | Discovery metadata does not match the instance binding source. |
+| `invalid_instance_discovery` | error | none | 0.12.0 | active | settled | written | The discovered instance list has an invalid name or index order. |
+| `invalid_instance_selfcheck_receipt` | error | none | 0.12.0 | active | settled | written | The instance self-check result has an invalid receipt state. |
+| `invalid_interaction_identifier` | error | none | 0.12.0 | active | settled | written | An interaction identifier is invalid for this context. |
+| `invalid_json` | error | none | 0.12.0 | active | settled | written | A policy or selection document cannot be decoded as JSON. |
+| `invalid_key` | error | none | 0.12.0 | active | settled | written | The requested key identifier fails the bounded-text check. |
+| `invalid_lab_action_geometry` | error | none | 0.12.0 | active | settled | written | The Lab action geometry does not pass validation. |
+| `invalid_lab_arrival_condition` | error | none | 0.12.0 | active | settled | written | The Lab arrival condition is invalid. |
+| `invalid_lab_arrival_record` | error | none | 0.12.0 | active | settled | written | A Lab arrival record is inconsistent with its requested condition or samples. |
+| `invalid_lab_evidence_artifact` | error | none | 0.12.0 | active | settled | written | The Lab evidence artifact fails its reference contract. |
+| `invalid_lab_evidence_reference` | error | none | 0.12.0 | active | settled | written | The Lab evidence reference does not describe a verified artifact of the required kind. |
+| `invalid_lab_operation_frame` | error | none | 0.12.0 | active | settled | written | A Lab frame does not satisfy the operation's frame contract. |
+| `invalid_lab_operation_projection` | error | none | 0.12.0 | active | settled | written | The Lab projection does not correspond to the expected frame or prepared context. |
+| `invalid_lab_operation_receipt` | error | none | 0.12.0 | active | settled | written | The Lab operation result is inconsistent with its receipt. |
+| `invalid_lab_operation_record` | error | none | 0.12.0 | active | settled | written | A Lab operation record is inconsistent with its schema or execution history. |
+| `invalid_lab_operation_selection` | error | none | 0.12.0 | active | settled | written | The Lab selection is invalid for the operation being requested. |
+| `invalid_lab_pin_release_receipt` | error | none | 0.12.0 | active | settled | written | The pin release result cannot be reconciled with its receipt. |
+| `invalid_lab_pin_release_target` | error | none | 0.12.0 | active | settled | written | A Lab pin release target failed validation. |
+| `invalid_lab_projection_hint` | error | none | 0.12.0 | active | settled | written | A Lab projection hint has an invalid position. |
+| `invalid_lease_expiry` | error | none | 0.12.0 | active | settled | written | The lease does not specify a valid expiry. |
+| `invalid_lease_queue_status` | error | none | 0.12.0 | active | settled | written | The reported lease queue status lacks a valid position or deadline. |
+| `invalid_lease_queue_timeout` | error | none | 0.12.0 | active | settled | written | The requested lease queue wait is outside its allowed interval. |
+| `invalid_lease_transfer` | error | none | 0.12.0 | active | settled | written | A lease transfer has identical source and destination leases. |
+| `invalid_ledger_migration` | error | none | 0.12.0 | active | settled | written | Ledger migration evidence is inconsistent with recovery or cutover. |
+| `invalid_lifecycle_failure_owner` | error | none | 0.12.0 | active | settled | written | Lifecycle failure detail appears outside a Runtime failure. |
+| `invalid_lifecycle_native_detail` | error | none | 0.12.0 | active | settled | written | Native detail on a lifecycle failure does not meet the protected-text contract. |
 | `invalid_live_view_request` | error | none | 0.12.181 | active | pending | written | The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView whose request is past a bound the contract writes: a scaled edge whose… |
-| `invalid_machine_path` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid machine path. |
-| `invalid_maintenance_query` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid maintenance query. |
-| `invalid_material_read_failure` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid material read failure. |
-| `invalid_material_read_limit` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid material read limit. |
-| `invalid_material_read_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid material read receipt. |
-| `invalid_material_read_reference` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid material read reference. |
-| `invalid_material_read_request` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid material read request. |
-| `invalid_material_read_retention` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid material read retention. |
-| `invalid_monitor_decision` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: invalid monitor decision. |
-| `invalid_monitor_observation` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: invalid monitor observation. |
-| `invalid_monitor_outcome` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid monitor outcome. |
-| `invalid_monitor_page` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: invalid monitor page. |
-| `invalid_monitor_recovery_coordination` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid monitor recovery coordination. |
-| `invalid_monitor_state_event` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid monitor state event. |
-| `invalid_observation_artifact` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid observation artifact. |
-| `invalid_observation_dimensions` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid observation dimensions. |
-| `invalid_observation_facts` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid observation facts. |
-| `invalid_observation_failure_context` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid observation failure context. |
-| `invalid_observation_package_path` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid observation package path. |
-| `invalid_observation_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid observation receipt. |
-| `invalid_observation_targets` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid observation targets. |
-| `invalid_owner_close_evidence` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid owner close evidence. |
-| `invalid_owner_close_observation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid owner close observation. |
-| `invalid_owner_unlock_actor` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid owner unlock actor. |
-| `invalid_owner_unlock_disposition` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid owner unlock disposition. |
-| `invalid_page_observation_artifact` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid page observation artifact. |
-| `invalid_page_observation_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid page observation receipt. |
-| `invalid_page_projection_content` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid page projection content. |
-| `invalid_performance_context` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance context. |
-| `invalid_performance_context_health` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance context health. |
-| `invalid_performance_control` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance control. |
-| `invalid_performance_control_transition` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance control transition. |
-| `invalid_performance_ledger_window` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance ledger window. |
-| `invalid_performance_monitor_state` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance monitor state. |
-| `invalid_performance_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance payload. |
-| `invalid_performance_pressure_time` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance pressure time. |
-| `invalid_performance_pressure_value` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance pressure value. |
-| `invalid_performance_process` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance process. |
-| `invalid_performance_process_count` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance process count. |
-| `invalid_performance_status` | error | none | 0.12.0 | active | pending | written | Runtime contract validation refused a value: a PerformanceStatus answer of the wrong shape (a responsiveness above 10000, a share above 1000, a factor below… |
-| `invalid_performance_stutter` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid performance stutter. |
-| `invalid_player_hold_drain_timeout` | error | none | 0.12.35 | active | pending | written | Runtime contract validation refused a value: an AcquirePlayerHold.drain_timeout_ms outside 1000..=600000. |
-| `invalid_player_hold_expectation` | error | none | 0.12.35 | active | pending | written | Runtime contract validation refused a value: a ReleasePlayerHold.expected with revision 0 (a hold_id of the wrong form does not decode). |
-| `invalid_player_hold_origin` | error | none | 0.12.35 | retired | pending | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_player_hold_receipt` | error | none | 0.12.35 | active | pending | written | Runtime contract validation refused a value: a PlayerHoldAcquired or PlayerHoldReleased answer of the wrong shape (a hold not held; a next without the members… |
-| `invalid_player_hold_state` | error | none | 0.12.35 | active | pending | written | Runtime contract validation refused a value: a player hold or a player hold operation record of the wrong shape (the deadlines, close_started_unix_ms and… |
-| `invalid_policy_activity_sample` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy activity sample. |
-| `invalid_policy_approval_facts` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy approval facts. |
-| `invalid_policy_budget_receipt` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy budget receipt. |
-| `invalid_policy_detection_budget` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy detection budget. |
-| `invalid_policy_detection_budget_presence` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy detection budget presence. |
-| `invalid_policy_digest` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy digest. |
-| `invalid_policy_dispatch_position` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy dispatch position. |
-| `invalid_policy_execution_time` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy execution time. |
-| `invalid_policy_failure_record` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy failure record. |
-| `invalid_policy_input_identity` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid policy input identity. |
-| `invalid_policy_input_position` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid policy input position. |
-| `invalid_policy_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy payload. |
-| `invalid_policy_planning_signal_time` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy planning signal time. |
-| `invalid_policy_reason_chain` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy reason chain. |
-| `invalid_policy_text` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the detail text off a policy… |
-| `invalid_policy_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy token. |
-| `invalid_prior_epoch_close` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid prior epoch close. |
-| `invalid_prior_epoch_close_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid prior epoch close phase. |
-| `invalid_project_interface_request` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid project interface request. |
-| `invalid_project_interface_response` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid project interface response. |
-| `invalid_projected_artifact_reference` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid projected artifact reference. |
-| `invalid_proposal_approval_facts` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal approval facts. |
-| `invalid_proposal_authorization` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal authorization. |
-| `invalid_proposal_boundary` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal boundary. |
-| `invalid_proposal_hash` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal hash. |
-| `invalid_proposal_identifier` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal identifier. |
-| `invalid_proposal_patch_count` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal patch count. |
-| `invalid_proposal_patch_operation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal patch operation. |
-| `invalid_proposal_patch_path` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal patch path. |
-| `invalid_proposal_patch_value` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal patch value. |
-| `invalid_proposal_preview` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid proposal preview. |
-| `invalid_proposal_promotion` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid proposal promotion. |
-| `invalid_proposal_report` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal report. |
-| `invalid_proposal_report_facts` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid proposal report facts. |
-| `invalid_provider_startup_record` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid provider startup record. |
-| `invalid_query_runs` | error | none | 0.12.27 | active | pending | written | Runtime contract validation refused a value: a QueryRuns request (a limit of 0 or above 100, an until before the since, a cursor at snapshot 0, before sequence… |
+| `invalid_machine_path` | error | none | 0.12.0 | active | settled | written | A machine path cannot be reduced to an acceptable stored basename. |
+| `invalid_maintenance_query` | error | none | 0.12.0 | active | settled | written | The maintenance query is not valid for the selected scope. |
+| `invalid_material_read_failure` | error | none | 0.12.0 | active | settled | written | A material read failure contains a malformed diagnostic token. |
+| `invalid_material_read_limit` | error | none | 0.12.0 | active | settled | written | A material read has an invalid limit or limit-result shape. |
+| `invalid_material_read_receipt` | error | none | 0.12.0 | active | settled | written | The material result and the receipt disagree on the read outcome. |
+| `invalid_material_read_reference` | error | none | 0.12.0 | active | settled | written | The material read contains an invalid artifact reference. |
+| `invalid_material_read_request` | error | none | 0.12.0 | active | settled | written | The material read selection or requested range is invalid. |
+| `invalid_material_read_retention` | error | none | 0.12.0 | active | settled | written | The material's retention evidence is malformed. |
+| `invalid_monitor_decision` | error | none | 0.12.0 | active | settled | written | The monitor decision is incompatible with its diagnosis. |
+| `invalid_monitor_observation` | error | none | 0.12.0 | active | settled | written | The current page observation contradicts the monitor diagnosis. |
+| `invalid_monitor_outcome` | error | none | 0.12.0 | active | settled | written | A monitor result is internally inconsistent. |
+| `invalid_monitor_page` | error | none | 0.12.0 | active | settled | written | A monitor page name is invalid. |
+| `invalid_monitor_recovery_coordination` | error | none | 0.12.0 | active | settled | written | The monitor recovery coordination record conflicts with its admission decision. |
+| `invalid_monitor_state_event` | error | none | 0.12.0 | active | settled | written | A monitor draft cannot carry Runtime state at this stage. |
+| `invalid_observation_artifact` | error | none | 0.12.0 | active | settled | written | The observation does not carry a usable capture artifact. |
+| `invalid_observation_dimensions` | error | none | 0.12.0 | active | settled | written | The observation has an empty image dimension. |
+| `invalid_observation_facts` | error | none | 0.12.0 | active | settled | written | The observation fact set has inconsistent accounting or exceeds a bound. |
+| `invalid_observation_failure_context` | error | none | 0.12.0 | active | settled | written | The observation failure stage and captured-frame context disagree. |
+| `invalid_observation_package_path` | error | none | 0.12.0 | active | settled | written | The observation package path is invalid. |
+| `invalid_observation_receipt` | error | none | 0.12.0 | active | settled | written | The observed receipt does not contain an observation result allowed for that state. |
+| `invalid_observation_targets` | error | none | 0.12.0 | active | settled | written | The observation target selection is invalid. |
+| `invalid_owner_close_evidence` | error | none | 0.12.0 | active | settled | written | The journal evidence cannot prove a previous owner's close in the supplied form. |
+| `invalid_owner_close_observation` | error | none | 0.12.0 | active | settled | written | The unproven owner observation has an invalid shape. |
+| `invalid_owner_unlock_actor` | error | none | 0.12.0 | active | settled | written | The recorded owner-unlock actor is not valid. |
+| `invalid_owner_unlock_disposition` | error | none | 0.12.0 | active | settled | written | An owner unlock has an unsupported prior resource disposition. |
+| `invalid_page_observation_artifact` | error | none | 0.12.0 | active | settled | written | The page observation contains an invalid artifact. |
+| `invalid_page_observation_receipt` | error | none | 0.12.0 | active | settled | written | The page observation receipt lacks its required observation state or terminal. |
+| `invalid_page_projection_content` | error | none | 0.12.0 | active | settled | written | The page projection is not valid for transport. |
+| `invalid_performance_context` | error | none | 0.12.0 | active | settled | written | A performance context has invalid window bounds, oversized lists or an out-of-range utilization peak. |
+| `invalid_performance_context_health` | error | none | 0.12.0 | active | settled | written | Performance context health or collection uniqueness is inconsistent. |
+| `invalid_performance_control` | error | none | 0.12.0 | active | settled | written | A performance control observation contains invalid fields. |
+| `invalid_performance_control_transition` | error | none | 0.12.0 | active | settled | written | The requested performance control transition violates the state rules. |
+| `invalid_performance_ledger_window` | error | none | 0.12.0 | active | settled | written | The performance sample's ledger window is inconsistent. |
+| `invalid_performance_monitor_state` | error | none | 0.12.0 | active | settled | written | A performance monitor state violates its observation, metric or health contract. |
+| `invalid_performance_payload` | error | none | 0.12.0 | active | settled | written | Performance evidence is inconsistent with its event or pacing rules. |
+| `invalid_performance_pressure_time` | error | none | 0.12.0 | active | settled | written | A performance-pressure record has inconsistent time evidence. |
+| `invalid_performance_pressure_value` | error | none | 0.12.0 | active | settled | written | The performance pressure value does not match its metric contract. |
+| `invalid_performance_process` | error | none | 0.12.0 | active | settled | written | A process performance sample violates its identity, utilization or memory checks. |
+| `invalid_performance_process_count` | error | none | 0.12.0 | active | settled | written | The performance record exceeds a process summary count bound. |
+| `invalid_performance_status` | error | none | 0.12.0 | active | settled | written | The performance view or its enclosing receipt is inconsistent. |
+| `invalid_performance_stutter` | error | none | 0.12.0 | active | settled | written | The stutter measurement fails its identity or timing checks. |
+| `invalid_player_hold_drain_timeout` | error | none | 0.12.35 | active | settled | written | The requested player hold drain timeout is outside the supported range. |
+| `invalid_player_hold_expectation` | error | none | 0.12.35 | active | settled | written | The player hold release expectation has a zero revision. |
+| `invalid_player_hold_origin` | error | none | 0.12.35 | retired | settled | written | Retired after 0.12.57. |
+| `invalid_player_hold_receipt` | error | none | 0.12.35 | active | settled | written | The player hold result or its receipt is not a valid completed acquire or release response. |
+| `invalid_player_hold_state` | error | none | 0.12.35 | active | settled | written | The recorded player hold or operation state violates its phase contract. |
+| `invalid_policy_activity_sample` | error | none | 0.12.0 | active | settled | written | The activity sample's admission and eligibility times disagree. |
+| `invalid_policy_approval_facts` | error | none | 0.12.0 | active | settled | written | The dispatch names too many approval facts. |
+| `invalid_policy_budget_receipt` | error | none | 0.12.0 | active | settled | written | An admission carries a budget receipt that fails its own consistency checks. |
+| `invalid_policy_detection_budget` | error | none | 0.12.0 | active | settled | written | Detection budget details contradict the recorded signal. |
+| `invalid_policy_detection_budget_presence` | error | none | 0.12.0 | active | settled | written | The planning signal and detection budget presence disagree. |
+| `invalid_policy_digest` | error | none | 0.12.0 | active | settled | written | A policy digest has an invalid representation. |
+| `invalid_policy_dispatch_position` | error | none | 0.12.0 | active | settled | written | The dispatch position or urgency is not valid for the supplied policy input. |
+| `invalid_policy_execution_time` | error | none | 0.12.0 | active | settled | written | Execution time evidence on a policy record is inconsistent. |
+| `invalid_policy_failure_record` | error | none | 0.12.0 | active | settled | written | The policy failure record does not support the recorded disposition or escalation. |
+| `invalid_policy_input_identity` | error | none | 0.12.0 | active | settled | written | The policy input cannot identify a usable snapshot. |
+| `invalid_policy_input_position` | error | none | 0.12.0 | active | settled | written | The policy input selection has no usable as-of position. |
+| `invalid_policy_payload` | error | none | 0.12.0 | active | settled | written | A policy payload or ledger projection violates a policy record invariant. |
+| `invalid_policy_planning_signal_time` | error | none | 0.12.0 | active | settled | written | The policy planning signal lacks a usable observation time. |
+| `invalid_policy_reason_chain` | error | none | 0.12.0 | active | settled | written | A dispatch does not have a bounded chain of reasons. |
+| `invalid_policy_text` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
+| `invalid_policy_token` | error | none | 0.12.0 | active | settled | written | A policy record has a malformed identifier or instance alias. |
+| `invalid_prior_epoch_close` | error | none | 0.12.0 | active | settled | written | The prior-epoch close record does not relate writer, subject, proof and scope consistently. |
+| `invalid_prior_epoch_close_phase` | error | none | 0.12.0 | active | settled | written | Prior-owner close evidence and the lifecycle phase disagree. |
+| `invalid_project_interface_request` | error | none | 0.12.0 | active | settled | written | The Runtime rejected the embedded ProjectInterface request during validation. |
+| `invalid_project_interface_response` | error | none | 0.12.0 | active | settled | written | The Runtime receipt contains an invalid project interface response. |
+| `invalid_projected_artifact_reference` | error | none | 0.12.0 | active | settled | written | A projected artifact reference fails its metadata checks. |
+| `invalid_proposal_approval_facts` | error | none | 0.12.0 | active | settled | written | The proposal's approval fact identifiers are invalid. |
+| `invalid_proposal_authorization` | error | none | 0.12.0 | active | settled | written | The proposal authorization does not meet its class or evidence requirements. |
+| `invalid_proposal_boundary` | error | none | 0.12.0 | active | settled | written | The proposal's version or evidence boundary is invalid. |
+| `invalid_proposal_hash` | error | none | 0.12.0 | active | settled | written | A proposal hash is not in its required format. |
+| `invalid_proposal_identifier` | error | none | 0.12.0 | active | settled | written | A proposal identifier violates its lexical contract. |
+| `invalid_proposal_patch_count` | error | none | 0.12.0 | active | settled | written | The proposal has an invalid patch count. |
+| `invalid_proposal_patch_operation` | error | none | 0.12.0 | active | settled | written | The proposal patch operation and the presence of value_json disagree. |
+| `invalid_proposal_patch_path` | error | none | 0.12.0 | active | settled | written | The proposal patch path is not supported. |
+| `invalid_proposal_patch_value` | error | none | 0.12.0 | active | settled | written | A supplied proposal patch value is invalid. |
+| `invalid_proposal_preview` | error | none | 0.12.0 | active | settled | written | The proposal preview does not satisfy its version or disposition contract. |
+| `invalid_proposal_promotion` | error | none | 0.12.0 | active | settled | written | A proposal promotion failed validation or its receipt could not represent a valid promotion. |
+| `invalid_proposal_report` | error | none | 0.12.0 | active | settled | written | A report reference is not suitable evidence for this proposal. |
+| `invalid_proposal_report_facts` | error | none | 0.12.0 | active | settled | written | The report facts are not in the required canonical order. |
+| `invalid_provider_startup_record` | error | none | 0.12.0 | active | settled | written | Provider startup evidence does not match its observation kind. |
+| `invalid_query_runs` | error | none | 0.12.27 | active | settled | written | The run query or its page data failed contract checks. |
 | `invalid_realtime_control` | error | none | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33): a RealtimeControl request or answer of the wrong shape: a step whose run_ms is outside 1 to 10000 (MAX_REALTIME_STEP_MS), or an… |
-| `invalid_receipt_outcome` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid receipt outcome. |
-| `invalid_recovery_ladder_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid recovery ladder phase. |
-| `invalid_release_resource_count` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid release resource count. |
-| `invalid_release_stage_lifecycle` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid release stage lifecycle. |
-| `invalid_release_transition` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid release transition. |
-| `invalid_release_transition_lifecycle` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid release transition lifecycle. |
-| `invalid_request` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): invalid request. |
-| `invalid_request_timestamp` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid request timestamp. |
-| `invalid_resource_authoring_event` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource authoring event. |
-| `invalid_resource_authoring_fingerprint` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring fingerprint. |
+| `invalid_receipt_outcome` | error | none | 0.12.0 | active | settled | written | The receipt's outcome is invalid for the request, state or result it accompanies. |
+| `invalid_recovery_ladder_phase` | error | none | 0.12.0 | active | settled | written | The recovery ladder phase or drill annotation is inconsistent. |
+| `invalid_release_resource_count` | error | none | 0.12.0 | active | settled | written | The release set contains an invalid number of resources. |
+| `invalid_release_stage_lifecycle` | error | none | 0.12.0 | active | settled | written | The release staging event is inconsistent with a performed stage. |
+| `invalid_release_transition` | error | none | 0.12.0 | active | settled | written | The recorded release transition does not describe a valid pointer change. |
+| `invalid_release_transition_lifecycle` | error | none | 0.12.0 | active | settled | written | Release transition fields do not agree on the stage or result. |
+| `invalid_request` | error | none | 0.12.0 | active | settled | written | The Runtime or a reader of its results could not accept this request or represent the requested result under the applicable constraints. |
+| `invalid_request_timestamp` | error | none | 0.12.0 | active | settled | written | The request has no valid submission timestamp. |
+| `invalid_resource_authoring_event` | error | none | 0.12.0 | active | settled | written | A resource authoring event failed its field or failure-token checks. |
+| `invalid_resource_authoring_fingerprint` | error | none | 0.12.0 | active | settled | written | The authoring target fingerprint has the wrong format. |
 | `invalid_resource_authoring_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_resource_authoring_path` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring path. |
-| `invalid_resource_authoring_paths` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring paths. |
-| `invalid_resource_authoring_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring token. |
-| `invalid_resource_declaration_diagnostic` | error | none | 0.12.0 | active | pending | TBD | A resource declaration diagnostic was refused: invalid resource declaration diagnostic. |
-| `invalid_resource_declaration_identity` | error | none | 0.12.0 | active | pending | TBD | A resource declaration diagnostic was refused: invalid resource declaration identity. |
-| `invalid_resource_declaration_owner` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource declaration owner. |
-| `invalid_resource_declaration_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource declaration receipt. |
-| `invalid_resource_disposition_scopes` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource disposition scopes. |
-| `invalid_resource_target_view` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource target view. |
-| `invalid_resource_target_view_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource target view receipt. |
-| `invalid_resource_targets_applied` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource targets applied. |
-| `invalid_resource_targets_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource targets receipt. |
-| `invalid_resource_targets_rejection` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource targets rejection. |
-| `invalid_runtime_artifact_eviction_observation` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime artifact eviction observation. |
-| `invalid_runtime_debug_event` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime debug event. |
+| `invalid_resource_authoring_path` | error | none | 0.12.0 | active | settled | written | A changed resource path is not a safe relative path. |
+| `invalid_resource_authoring_paths` | error | none | 0.12.0 | active | settled | written | The resource authoring change list has an invalid size. |
+| `invalid_resource_authoring_token` | error | none | 0.12.0 | active | settled | written | A resource authoring identifier does not meet the token rules. |
+| `invalid_resource_declaration_diagnostic` | error | none | 0.12.0 | active | settled | written | The declaration diagnostic itself cannot be represented safely. |
+| `invalid_resource_declaration_identity` | error | none | 0.12.0 | active | settled | written | A resource declaration diagnostic names an invalid package label. |
+| `invalid_resource_declaration_owner` | error | none | 0.12.0 | active | settled | written | Resource declaration failure detail is attached to an incompatible event or effect. |
+| `invalid_resource_declaration_receipt` | error | none | 0.12.0 | active | settled | written | The resource declaration rejection is inconsistent with its receipt. |
+| `invalid_resource_disposition_scopes` | error | none | 0.12.0 | active | settled | written | Resource disposition groups do not identify distinct permitted scopes. |
+| `invalid_resource_target_view` | error | none | 0.12.0 | active | settled | written | The resource target view is inconsistent with its evaluation or active target state. |
+| `invalid_resource_target_view_receipt` | error | none | 0.12.0 | active | settled | written | The resource target view was returned with an invalid receipt shape. |
+| `invalid_resource_targets_applied` | error | none | 0.12.0 | active | settled | written | The reported resource target update does not satisfy its result contract. |
+| `invalid_resource_targets_receipt` | error | none | 0.12.0 | active | settled | written | The receipt does not have the form required for its resource-target rejection or applied result. |
+| `invalid_resource_targets_rejection` | error | none | 0.12.0 | active | settled | written | The resource-target rejection details are invalid. |
+| `invalid_runtime_artifact_eviction_observation` | error | none | 0.12.0 | active | settled | written | An event page's artifact eviction observation is invalid, duplicated or out of bounds. |
+| `invalid_runtime_debug_event` | error | none | 0.12.0 | active | settled | written | The Runtime debug event has an invalid phase, operation or payload combination. |
 | `invalid_runtime_debug_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_runtime_event_batch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event batch. |
-| `invalid_runtime_event_query_cursor` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event query cursor. |
-| `invalid_runtime_event_query_page` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event query page. |
-| `invalid_runtime_event_query_snapshot` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid runtime event query snapshot. |
-| `invalid_runtime_event_read_scope` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event read scope. |
-| `invalid_runtime_event_recovery` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event recovery. |
-| `invalid_runtime_fact_invalidated_action` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime fact invalidated action. |
-| `invalid_runtime_fact_key` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime fact key. |
-| `invalid_runtime_fact_recorded_action` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime fact recorded action. |
-| `invalid_runtime_fact_snapshot` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid runtime fact snapshot. |
-| `invalid_runtime_fact_snapshot_action` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime fact snapshot action. |
-| `invalid_runtime_fact_ttl` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime fact ttl. |
-| `invalid_runtime_host` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime host. |
-| `invalid_runtime_info` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime info. |
-| `invalid_runtime_instance_binding_action` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime instance binding action. |
-| `invalid_runtime_instance_control` | error | none | 0.12.35 | active | pending | written | Runtime contract validation refused a value: a Status whose instance control disagrees with the same status's player hold, instance pause, global pause and… |
-| `invalid_runtime_instance_status` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime instance status. |
-| `invalid_runtime_lifecycle_action` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime lifecycle action. |
-| `invalid_runtime_monitor_instance_status` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: invalid runtime monitor instance status. |
-| `invalid_runtime_monitor_interval` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: invalid runtime monitor interval. |
-| `invalid_runtime_monitor_policy` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime monitor policy. |
-| `invalid_runtime_monitor_registry` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: invalid runtime monitor registry. |
-| `invalid_runtime_monitor_state` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: invalid runtime monitor state. |
-| `invalid_runtime_monitor_status` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime monitor status. |
-| `invalid_runtime_state_fact` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime state fact. |
-| `invalid_runtime_state_owner` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid runtime state owner. |
-| `invalid_runtime_state_source` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime state source. |
-| `invalid_runtime_status_game` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime status game. |
-| `invalid_runtime_status_registry` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime status registry. |
-| `invalid_runtime_subscription_request` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime subscription request. |
-| `invalid_sanitized_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid sanitized payload. |
-| `invalid_saved_artifact_ocr_request` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid saved artifact ocr request. |
-| `invalid_saved_artifact_ocr_result` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid saved artifact ocr result. |
-| `invalid_schedule_explanation` | error | none | 0.12.5 | active | pending | written | Runtime contract validation refused a value: a ScheduleExplanation answer of the wrong shape (an instance twice or out of alias order, more than 256 instances,… |
-| `invalid_scheduler_queue` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid scheduler queue. |
-| `invalid_scheduling_outcome_declaration` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid scheduling outcome declaration. |
-| `invalid_scheduling_outcome_projection` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid scheduling outcome projection. |
-| `invalid_scheduling_pause_drain_timeout` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause drain timeout. |
-| `invalid_scheduling_pause_expectation` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause expectation. |
-| `invalid_scheduling_pause_expiry` | error | none | 0.12.169 | active | pending | written | The Runtime denied an instance pause whose deadline (expires_at_unix_ms) lies less than a minute or more than a day ahead of the Runtime's clock when the… |
-| `invalid_scheduling_pause_expiry_mode` | error | none | 0.12.169 | active | pending | written | Runtime contract validation refused a person's scheduling pause (pause_mode stand) that carries a deadline (expires_at_unix_ms): only a tool's hold… |
-| `invalid_scheduling_pause_expiry_scope` | error | none | 0.12.169 | active | pending | written | Runtime contract validation refused a global scheduling pause that carries a deadline (expires_at_unix_ms): only an instance pause may end by itself… |
+| `invalid_runtime_event_batch` | error | none | 0.12.0 | active | settled | written | The subscription event batch violates count, timeout or sequence rules. |
+| `invalid_runtime_event_query_cursor` | error | none | 0.12.0 | active | settled | written | An event query cursor fails its position or fingerprint check. |
+| `invalid_runtime_event_query_page` | error | none | 0.12.0 | active | settled | written | The requested event page limit or a returned event page violates the page contract. |
+| `invalid_runtime_event_query_snapshot` | error | none | 0.12.0 | active | settled | written | The requested event snapshot is inconsistent with the traversal or ledger. |
+| `invalid_runtime_event_read_scope` | error | none | 0.12.0 | active | settled | written | The event page's read coverage is missing or internally inconsistent. |
+| `invalid_runtime_event_recovery` | error | none | 0.12.0 | active | settled | written | Event page recovery groups do not match the returned runs or their evidence. |
+| `invalid_runtime_fact_invalidated_action` | error | none | 0.12.0 | active | settled | written | A Runtime fact invalidation carries the wrong action. |
+| `invalid_runtime_fact_key` | error | none | 0.12.0 | active | settled | written | A Runtime fact key, key-prefix selection or pack registry key failed its contract check. |
+| `invalid_runtime_fact_recorded_action` | error | none | 0.12.0 | active | settled | written | A recorded Runtime fact has the wrong action. |
+| `invalid_runtime_fact_snapshot` | error | none | 0.12.0 | active | settled | written | The Runtime fact snapshot could not be serialized for its persistence or validation path. |
+| `invalid_runtime_fact_snapshot_action` | error | none | 0.12.0 | active | settled | written | A Runtime fact snapshot carries the wrong action. |
+| `invalid_runtime_fact_ttl` | error | none | 0.12.0 | active | settled | written | The Runtime fact specifies an invalid time to live. |
+| `invalid_runtime_host` | error | none | 0.12.0 | active | settled | written | The Runtime host field cannot be used as the required IP address. |
+| `invalid_runtime_info` | error | none | 0.12.0 | active | settled | written | The published Runtime endpoint or process metadata is invalid. |
+| `invalid_runtime_instance_binding_action` | error | none | 0.12.0 | active | settled | written | An instance binding record has the wrong Runtime action. |
+| `invalid_runtime_instance_control` | error | none | 0.12.35 | active | settled | written | The reported instance control does not follow from the same status's gates. |
+| `invalid_runtime_instance_status` | error | none | 0.12.0 | active | settled | written | The reported instance state contains incompatible lease or execution flags. |
+| `invalid_runtime_lifecycle_action` | error | none | 0.12.0 | active | settled | written | A Runtime lifecycle observation has the wrong action. |
+| `invalid_runtime_monitor_instance_status` | error | none | 0.12.0 | active | settled | written | An instance monitor status supplies only half of its configuration and state. |
+| `invalid_runtime_monitor_interval` | error | none | 0.12.0 | active | settled | written | The configured monitor interval is out of range. |
+| `invalid_runtime_monitor_policy` | error | none | 0.12.0 | active | settled | written | The monitor policy in the Runtime request failed validation. |
+| `invalid_runtime_monitor_registry` | error | none | 0.12.0 | active | settled | written | The monitor registry has duplicate or unordered aliases. |
+| `invalid_runtime_monitor_state` | error | none | 0.12.0 | active | settled | written | The monitor history or proposed state advance is inconsistent. |
+| `invalid_runtime_monitor_status` | error | none | 0.12.0 | active | settled | written | A returned monitor status failed validation. |
+| `invalid_runtime_state_fact` | error | none | 0.12.0 | active | settled | written | A Runtime state fact violates its record contract. |
+| `invalid_runtime_state_owner` | error | none | 0.12.0 | active | settled | written | Runtime state evidence is attached to the wrong action or event. |
+| `invalid_runtime_state_source` | error | none | 0.12.0 | active | settled | written | The reported Runtime state source is invalid. |
+| `invalid_runtime_status_game` | error | none | 0.12.0 | active | settled | written | The optional game identity in Runtime status is invalid. |
+| `invalid_runtime_status_registry` | error | none | 0.12.0 | active | settled | written | The Runtime status instance list is not unique and strictly ordered by alias. |
+| `invalid_runtime_subscription_request` | error | none | 0.12.0 | active | settled | written | An event subscription includes a forbidden filter or invalid polling bounds. |
+| `invalid_sanitized_payload` | error | none | 0.12.0 | active | settled | written | A payload presented for sanitization or storage violates a field or context invariant. |
+| `invalid_saved_artifact_ocr_request` | error | none | 0.12.0 | active | settled | written | The saved-frame OCR request cannot establish a valid package, target and source capture. |
+| `invalid_saved_artifact_ocr_result` | error | none | 0.12.0 | active | settled | written | The saved-frame OCR result does not meet the diagnostic artifact contract. |
+| `invalid_schedule_explanation` | error | none | 0.12.5 | active | settled | written | The schedule explanation or its receipt violates the response contract. |
+| `invalid_scheduler_queue` | error | none | 0.12.0 | active | settled | written | A scheduler queue observation has no usable position or deadline. |
+| `invalid_scheduling_outcome_declaration` | error | none | 0.12.0 | active | settled | written | The scheduling outcome declaration or designated-effect evidence is inconsistent. |
+| `invalid_scheduling_outcome_projection` | error | none | 0.12.0 | active | settled | written | The ledger projection does not cover the scheduling result. |
+| `invalid_scheduling_pause_drain_timeout` | error | none | 0.12.0 | active | settled | written | The requested scheduling drain timeout lies outside the accepted interval. |
+| `invalid_scheduling_pause_expectation` | error | none | 0.12.0 | active | settled | written | The scheduling pause expectation lacks a valid revision. |
+| `invalid_scheduling_pause_expiry` | error | none | 0.12.169 | active | settled | written | The Runtime rejected a pause expiry outside the allowed future interval. |
+| `invalid_scheduling_pause_expiry_mode` | error | none | 0.12.169 | active | settled | written | A stand-mode scheduling pause cannot carry an expiry. |
+| `invalid_scheduling_pause_expiry_scope` | error | none | 0.12.169 | active | settled | written | A deadline was supplied for a global scheduling pause. |
 | `invalid_scheduling_pause_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_scheduling_pause_reason` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause reason. |
-| `invalid_scheduling_pause_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause receipt. |
-| `invalid_scheduling_pause_state` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause state. |
-| `invalid_scheduling_resume_selfcheck` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling resume selfcheck. |
-| `invalid_segmented_swipe_contract` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid segmented swipe contract. |
-| `invalid_sha256` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid sha256. |
+| `invalid_scheduling_pause_reason` | error | none | 0.12.0 | active | settled | written | The pause reason violates its text constraints. |
+| `invalid_scheduling_pause_receipt` | error | none | 0.12.0 | active | settled | written | The scheduling pause or resume receipt violates its scope or state contract. |
+| `invalid_scheduling_pause_state` | error | none | 0.12.0 | active | settled | written | The scheduling pause record has invalid timing, revision or obstacle evidence. |
+| `invalid_scheduling_resume_selfcheck` | error | none | 0.12.0 | active | settled | written | The scheduling resume self-check contains inconsistent capture, touch or failure details. |
+| `invalid_segmented_swipe_contract` | error | none | 0.12.0 | active | settled | written | The requested path or segmented swipe violates its gesture contract. |
+| `invalid_sha256` | error | none | 0.12.0 | active | settled | written | A digest field is not in its required SHA-256 form. |
 | `invalid_shutdown_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_shutdown_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid shutdown receipt. |
-| `invalid_shutdown_target` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid shutdown target. |
-| `invalid_signature_definition` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature definition. |
-| `invalid_signature_match_request` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature match request. |
+| `invalid_shutdown_receipt` | error | none | 0.12.0 | active | settled | written | A shutdown acceptance has an invalid receipt state or terminal. |
+| `invalid_shutdown_target` | error | none | 0.12.0 | active | settled | written | A shutdown target is malformed or an accepted shutdown observation names the wrong owner epoch. |
+| `invalid_signature_definition` | error | none | 0.12.0 | active | settled | written | The diagnostic signature definition failed validation at registration. |
+| `invalid_signature_match_request` | error | none | 0.12.0 | active | settled | written | The Runtime rejected the embedded diagnostic signature match request. |
 | `invalid_signature_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_signature_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature receipt. |
-| `invalid_signature_registration` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature registration. |
-| `invalid_start_report` | error | none | 0.12.19 | active | pending | written | Runtime contract validation refused a value: a StartReport answer of the wrong shape (an open whose sum is not the sum of its eight phases, a start time of 0 or… |
-| `invalid_state_hash` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid state hash. |
-| `invalid_state_identifier` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid state identifier. |
-| `invalid_state_migration_lifecycle` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid state migration lifecycle. |
-| `invalid_state_version` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid state version. |
-| `invalid_strategic_evidence` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid strategic evidence. |
-| `invalid_strategic_plan_result` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid strategic plan result. |
-| `invalid_stuck_recovery_cooldown` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid stuck recovery cooldown. |
-| `invalid_task_candidate_pages` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task candidate pages. |
-| `invalid_task_effect` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task effect. |
-| `invalid_task_entry_disposition` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task entry disposition. |
-| `invalid_task_entry_recovery` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task entry recovery. |
-| `invalid_task_frame_dimensions` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task frame dimensions. |
-| `invalid_task_geometry_conclusion` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task geometry conclusion. |
-| `invalid_task_geometry_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task geometry phase. |
-| `invalid_task_interrupt` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task interrupt record (interrupt_handled count outside 1 to 8, or interrupt_ambiguous with fewer than two… |
-| `invalid_task_lease_deadline` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task lease deadline. |
-| `invalid_task_navigation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task navigation record (Workflow #373 NAV-5: navigation_located with an attempt outside 1 to 16 or matched… |
-| `invalid_task_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task phase. |
-| `invalid_task_recognition_result` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task recognition result. |
-| `invalid_task_recognition_targets` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task recognition targets. |
-| `invalid_task_response_deadline` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task response deadline. |
-| `invalid_task_selection_record` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task selection record. |
-| `invalid_task_semantic_action` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task semantic action. |
-| `invalid_task_semantic_label` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task semantic label. |
-| `invalid_task_semantic_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task semantic payload. |
-| `invalid_task_step_index` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task step index. |
-| `invalid_task_terminal` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task terminal. |
-| `invalid_task_timing_observations` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid task timing observations. |
-| `invalid_template_instantiation` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid template instantiation. |
-| `invalid_terminal_event` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid terminal event. |
-| `invalid_timestamp` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): invalid timestamp. |
-| `invalid_touch_response_scope` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid touch response scope. |
-| `invalid_vendor_stdio_cause` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid vendor stdio cause. |
-| `invalid_vendor_stdio_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid vendor stdio phase. |
-| `invalid_verified_material_chunk` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid verified material chunk. |
-| `lab_action_without_frame` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: lab action without frame. |
-| `lab_action_without_geometry` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: lab action without geometry. |
-| `lab_arrival_timeout` | error | budget_or_permission | 0.12.0 | active | pending | written | A Lab action with an arrival condition (online `do --capture --after-page`) performed its input, but no frame sampled after it matched the requested page before… |
-| `lab_coordinates_out_of_frame` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: lab coordinates out of frame. |
-| `lab_element_unavailable` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: lab element unavailable. |
-| `lab_target_type_mismatch` | error | none | 0.12.9 | active | pending | written | A code several owners emit with one meaning (contract-owned, #411 A37): a Lab operation's element selection (online `do --capture <element-id>`, `ac_lab_do`… |
-| `lease_busy` | error | none | 0.12.0 | active | pending | written | An immediate try for an instance met a holder, or an eligible waiting entry that nobody may jump (Workflow #369). |
-| `lease_cooldown` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): lease cooldown. |
-| `lease_expired` | error | none | 0.11.6 | active | pending | written | A lease was used, renewed or released after its expiry. |
-| `lease_fencing_denied` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: lease fencing denied. |
-| `lease_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): lease mismatch. |
-| `lease_missing` | error | none | 0.11.6 | active | pending | written | The lease named is no longer the instance's lease. |
-| `lease_queue_cancelled` | error | none | 0.12.0 | active | pending | written | A lease request waiting in an instance's queue was withdrawn before its grant; the scheduler.denied record that ends its wait carries this code as its… |
-| `lease_queue_connection_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): lease queue connection mismatch. |
-| `lease_queue_disconnected` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: lease queue disconnected. |
-| `lease_queue_expired` | error | none | 0.12.0 | active | pending | written | An operator request waited its cap in its instance's one queue without a grant, and its entry was removed (Workflow #369). |
-| `ledger_failure` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): ledger failure. |
-| `ledger_migration_required` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): ledger migration required. |
-| `limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): limit exceeded. |
-| `matched_template_rect_unavailable` | error | none | 0.12.0 | active | pending | TBD | The page projection's reason for a blocked element or a missing target: matched template rect unavailable. |
-| `material_read_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): material read budget exceeded. |
-| `material_read_chunk_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read chunk missing. |
-| `material_read_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): material read deadline overflow. |
-| `material_read_failure_already_recorded` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read failure already recorded. |
-| `material_read_length_overflow` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): material read length overflow. |
-| `material_read_limit_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read limit mismatch. |
-| `material_read_reference_changed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): material read reference changed. |
-| `material_read_reply_limit` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): material read reply limit. |
-| `material_read_request_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read request mismatch. |
-| `material_read_result_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read result missing. |
-| `material_read_retention_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read retention mismatch. |
-| `material_read_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read source mismatch. |
-| `material_read_source_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: material read source missing. |
-| `material_read_verification_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): material read verification mismatch. |
-| `max_steps_reached` | info | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2 train): a contained task's stability termination stopped because it reached its declared maximum… |
-| `missing_required_field` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): missing required field. |
-| `missing_resource_authoring_failure_code` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: missing resource authoring failure code. |
-| `navigation_arrival_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): navigation arrival failed. |
-| `navigation_destructive_overlap` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): navigation destructive overlap. |
-| `navigation_page_drift` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): navigation page drift. |
-| `navigation_target_not_visible` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): navigation target not visible. |
+| `invalid_signature_receipt` | error | none | 0.12.0 | active | settled | written | The signature result or its receipt is inconsistent. |
+| `invalid_signature_registration` | error | none | 0.12.0 | active | settled | written | The signature registration reference failed validation. |
+| `invalid_start_report` | error | none | 0.12.19 | active | settled | written | The startup report or its enclosing receipt is inconsistent. |
+| `invalid_state_hash` | error | none | 0.12.0 | active | settled | written | A persisted state hash has an invalid representation. |
+| `invalid_state_identifier` | error | none | 0.12.0 | active | settled | written | A state key or release resource identifier failed the identifier check. |
+| `invalid_state_migration_lifecycle` | error | none | 0.12.0 | active | settled | written | A state migration record carries an incompatible action. |
+| `invalid_state_version` | error | none | 0.12.0 | active | settled | written | A state version string is invalid. |
+| `invalid_strategic_evidence` | error | none | 0.12.0 | active | settled | written | The strategy request lacks a valid evidence set. |
+| `invalid_strategic_plan_result` | error | none | 0.12.0 | active | settled | written | The strategy result violates the planning contract. |
+| `invalid_stuck_recovery_cooldown` | error | none | 0.12.0 | active | settled | written | The stuck-recovery cooldown is outside its allowed range. |
+| `invalid_task_candidate_pages` | error | none | 0.12.0 | active | settled | written | A candidate or required entry page list is invalid. |
+| `invalid_task_effect` | error | none | 0.12.0 | active | settled | written | The action or refusal history does not support this task effect record. |
+| `invalid_task_entry_disposition` | error | none | 0.12.0 | active | settled | written | The entry target disposition and failure outcome do not agree. |
+| `invalid_task_entry_recovery` | error | none | 0.12.0 | active | settled | written | The entry recovery decision reports too many executed steps. |
+| `invalid_task_frame_dimensions` | error | none | 0.12.0 | active | settled | written | A task frame has no usable extent. |
+| `invalid_task_geometry_conclusion` | error | none | 0.12.0 | active | settled | written | The geometry conclusion cannot be derived from the recorded evidence. |
+| `invalid_task_geometry_phase` | error | none | 0.12.0 | active | settled | written | The geometry record carries evidence inconsistent with its phase. |
+| `invalid_task_interrupt` | error | none | 0.12.0 | active | settled | written | The task interrupt evidence exceeds its allowed count or conflict shape. |
+| `invalid_task_lease_deadline` | error | none | 0.12.0 | active | settled | written | A task lease expiry is attached to an incompatible fact or deadline. |
+| `invalid_task_navigation` | error | none | 0.12.0 | active | settled | written | The navigation observation or planned route violates its recording bounds. |
+| `invalid_task_phase` | error | none | 0.12.0 | active | settled | written | The recorded task phase is invalid for this step. |
+| `invalid_task_recognition_result` | error | none | 0.12.0 | active | settled | written | Recognition evidence conflicts with its candidate or required pages. |
+| `invalid_task_recognition_targets` | error | none | 0.12.0 | active | settled | written | The recognition target list cannot describe the supplied frame. |
+| `invalid_task_response_deadline` | error | none | 0.12.0 | active | settled | written | The package admission carries a zero response deadline. |
+| `invalid_task_selection_record` | error | none | 0.12.0 | active | settled | written | A task selection record violates its declared evidence contract. |
+| `invalid_task_semantic_action` | error | none | 0.12.0 | active | settled | written | A task semantic payload has an action other than RuntimeTaskRun. |
+| `invalid_task_semantic_label` | error | none | 0.12.0 | active | settled | written | A task semantic label or scheduling instance alias is invalid. |
+| `invalid_task_semantic_payload` | error | none | 0.12.0 | active | settled | written | A task semantic record violates a payload or run invariant. |
+| `invalid_task_step_index` | error | none | 0.12.0 | active | settled | written | The task step index exceeds the supported range. |
+| `invalid_task_terminal` | error | none | 0.12.0 | active | settled | written | The task terminal fields disagree with the outcome. |
+| `invalid_task_timing_observations` | error | none | 0.12.0 | active | settled | written | Task timing observations do not form a consistent measurement record. |
+| `invalid_template_instantiation` | error | none | 0.12.0 | active | settled | written | The task template instantiation is invalid. |
+| `invalid_terminal_event` | error | none | 0.12.0 | active | settled | written | The receipt names a terminal event with an invalid sequence. |
+| `invalid_timestamp` | error | none | 0.12.0 | active | settled | written | The required event timestamp is not valid. |
+| `invalid_touch_response_scope` | error | none | 0.12.0 | active | settled | written | Touch response timing appears outside committed input. |
+| `invalid_vendor_stdio_cause` | error | none | 0.12.0 | active | settled | written | A vendor standard-stream cause is attached outside its allowed resource close context. |
+| `invalid_vendor_stdio_phase` | error | none | 0.12.0 | active | settled | written | Vendor stream closure evidence and the lifecycle phase disagree. |
+| `invalid_verified_material_chunk` | error | none | 0.12.0 | active | settled | written | A chunk does not meet the verified-material result contract. |
+| `lab_action_without_frame` | error | none | 0.12.0 | active | settled | written | The prepared Lab action lacks its source frame. |
+| `lab_action_without_geometry` | error | none | 0.12.0 | active | settled | written | A defensive check requires geometry for a prepared non-declared Lab action. |
+| `lab_arrival_timeout` | error | budget_or_permission | 0.12.0 | active | settled | written | Lab input was performed but the requested arrival page was not confirmed in time. |
+| `lab_coordinates_out_of_frame` | error | none | 0.12.0 | active | settled | written | The requested Lab action is outside the observed frame. |
+| `lab_element_unavailable` | error | none | 0.12.0 | active | settled | written | The Lab cannot use the selected element for this operation. |
+| `lab_target_type_mismatch` | error | none | 0.12.9 | active | settled | written | A Lab element selection names a recognition target instead of a projected element. |
+| `lease_busy` | error | none | 0.12.0 | active | settled | written | Lease admission or a related operation is blocked. |
+| `lease_cooldown` | error | none | 0.12.0 | active | settled | written | A cooldown is delaying a lease or a recovery drill. |
+| `lease_expired` | error | none | 0.11.6 | active | settled | written | A lease or Runtime-held claim expired before use, renewal or release. |
+| `lease_fencing_denied` | error | none | 0.12.0 | active | settled | written | A lease-fencing diagnostic was selected for a refusal. |
+| `lease_mismatch` | error | none | 0.12.0 | active | settled | written | The submitted lease differs from the active grant, or an expiry operation was requested before the lease expired. |
+| `lease_missing` | error | none | 0.11.6 | active | settled | written | The requested lease or Runtime-held claim is no longer present for the instance. |
+| `lease_queue_cancelled` | error | none | 0.12.0 | active | settled | written | The ledger records withdrawal of a queued lease request before its grant. |
+| `lease_queue_connection_mismatch` | error | none | 0.12.0 | active | settled | written | The caller's connection does not own the queued lease request. |
+| `lease_queue_disconnected` | error | none | 0.12.0 | active | settled | written | A queued lease wait ended during connection cleanup or Runtime shutdown. |
+| `lease_queue_expired` | error | none | 0.12.0 | active | settled | written | A queued lease or operator claim ended its wait without receiving a grant before the deadline. |
+| `ledger_failure` | error | none | 0.12.0 | active | settled | written | The Runtime or a ledger reader could not read, validate, persist or reconstruct required ledger state. |
+| `ledger_migration_required` | error | none | 0.12.0 | active | settled | written | The selected ledger requires migration before this operation can proceed. |
+| `limit_exceeded` | error | none | 0.12.0 | active | settled | written | A policy or selection value exceeds a schema bound. |
+| `matched_template_rect_unavailable` | error | none | 0.12.0 | active | settled | written | Projection needs the matched template rectangle but cannot obtain it. |
+| `material_read_budget_exceeded` | error | none | 0.12.0 | active | settled | written | The material reader exhausted its allowed read budget. |
+| `material_read_chunk_missing` | error | none | 0.12.0 | active | settled | written | The material read result lacks the required chunk. |
+| `material_read_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The material reader could not represent a phase deadline. |
+| `material_read_failure_already_recorded` | error | none | 0.12.0 | active | settled | written | The material read already has a recorded failure. |
+| `material_read_length_overflow` | error | none | 0.12.0 | active | settled | written | The material read cannot account for the selected length. |
+| `material_read_limit_mismatch` | error | none | 0.12.0 | active | settled | written | The material read's limit reason is inconsistent with the returned evidence. |
+| `material_read_reference_changed` | error | none | 0.12.0 | active | settled | written | The material identity changed during the read. |
+| `material_read_reply_limit` | error | none | 0.12.0 | active | settled | written | The material response would exceed the permitted reply size. |
+| `material_read_request_mismatch` | error | none | 0.12.0 | active | settled | written | The material result does not identify the submitted read request. |
+| `material_read_result_missing` | error | none | 0.12.0 | active | settled | written | A material-read result was required but was not present in the receipt. |
+| `material_read_retention_mismatch` | error | none | 0.12.0 | active | settled | written | The retention evidence cannot apply to this material read. |
+| `material_read_source_mismatch` | error | none | 0.12.0 | active | settled | written | The selected material source does not match its request or required public representation. |
+| `material_read_source_missing` | error | none | 0.12.0 | active | settled | written | The material read result lacks its required source. |
+| `material_read_verification_mismatch` | error | none | 0.12.0 | active | settled | written | Verified material does not match the selected projection. |
+| `max_steps_reached` | info | none | 0.12.0 | active | settled | written | The stability termination record identifies the declared step ceiling as its stop reason. |
+| `missing_required_field` | error | none | 0.12.0 | active | settled | written | A policy or selection document lacks a required field. |
+| `missing_resource_authoring_failure_code` | error | none | 0.12.0 | active | settled | written | A failed promotion has no failure outcome. |
+| `navigation_arrival_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The expected navigation destination was not confirmed. |
+| `navigation_destructive_overlap` | error | declaration_error | 0.12.0 | active | settled | written | The navigation input overlaps a protected destructive region. |
+| `navigation_page_drift` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The current page drifted away from the route's expected source page. |
+| `navigation_target_not_visible` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The required navigation target is not visible on the current page. |
 | `nemu_app_index_requires_paired_input` | error | none | 0.12.0 | retired | settled | written | Retired (#402 HS-3). |
-| `nemu_input_frame_required` | error | none | 0.12.0 | active | pending | written | A code several owners emit with one meaning (contract-owned, A2a D3): nemu input frame required. |
-| `not_implemented` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): not implemented. |
-| `observation_fact_encode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: observation fact encode failed. |
-| `ocr_field_low_confidence` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A required OCR field's text resolved, but its observation's confidence was missing or below the minimum_confidence its OCR target declares, so the field stayed… |
-| `ocr_fields_binding_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields binding invalid. |
-| `ocr_fields_declaration_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): ocr fields declaration invalid. |
-| `ocr_fields_declaration_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): ocr fields declaration missing. |
-| `ocr_fields_dictionary_ambiguous` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields dictionary ambiguous. |
-| `ocr_fields_dictionary_limit_exceeded` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): ocr fields dictionary limit exceeded. |
-| `ocr_fields_dictionary_reference_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): ocr fields dictionary reference invalid. |
-| `ocr_fields_dictionary_schema_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields dictionary schema invalid. |
-| `ocr_fields_outcome_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): ocr fields outcome invalid. |
-| `ocr_fields_range_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields range invalid. |
-| `ocr_fields_text_extraction_evidence_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields text extraction evidence invalid. |
-| `ocr_fields_text_extraction_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields text extraction invalid. |
-| `ocr_fields_text_extraction_type_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields text extraction type invalid. |
-| `ocr_fields_zero_input_outcome_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields zero input outcome invalid. |
-| `ocr_fields_zero_input_pages_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: ocr fields zero input pages invalid. |
-| `offline_fixture_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): offline fixture missing. |
-| `outcome_catalog_unreadable` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3; moved from actingctl by #378 A8b): actinglab codes, ac_outcome_code or actingledger codes… |
-| `outcome_code_unknown` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3; moved from actingctl by #378 A8b): actinglab codes, ac_outcome_code or actingledger codes… |
-| `outcome_projection_not_ready` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): outcome projection not ready. |
-| `outcome_relay_unregistered` | error | none | 0.12.0 | active | pending | TBD | A code arrived as its spelling (relayed by a crate whose channel is not typed yet, received from a client, or read back from a record) and the embedded catalog… |
-| `owner_compaction_unrecoverable` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): owner compaction unrecoverable. |
-| `owner_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): owner conflict. |
-| `owner_seek_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): owner seek failed. |
-| `package_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): package invalid. |
-| `package_read_failed` | error | declaration_error | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #336 PKG-S1 (packages read by path, before 0.12.0) took away its last emitters,… |
-| `package_reference_invalid` | error | declaration_error | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): since Workflow #336 PKG-S1 (packages read by path, before 0.12.0) the admission of a… |
-| `page_recognition_conflict` | error | none | 0.12.4 | active | pending | written | A frame matches two or more pages of the package's page set, so the Lab decides no page for it and refuses the command instead of taking the first match (#411… |
-| `paired_backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | written | Opening an instance's paired capture and input session failed and its temporary resources were released. |
-| `panic_caught` | warning | none | 0.12.0 | active | pending | written | A panic boundary caught a panic; raw_text keeps the panic payload. |
+| `nemu_input_frame_required` | error | none | 0.12.0 | active | settled | written | The Nemu input path requires a reference frame that is not available for this action. |
+| `not_implemented` | error | none | 0.12.0 | active | settled | written | This path does not implement the requested operation. |
+| `observation_fact_encode_failed` | error | none | 0.12.0 | active | settled | written | Observation facts could not be encoded. |
+| `ocr_field_low_confidence` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | A required OCR field resolved to text but did not meet its confidence requirement. |
+| `ocr_fields_binding_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The OCR field, group or target binding is invalid. |
+| `ocr_fields_declaration_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The OCR fields declaration cannot be used for this task. |
+| `ocr_fields_declaration_missing` | error | declaration_error | 0.12.0 | active | settled | written | This operation requires an OCR field declaration that the package does not supply. |
+| `ocr_fields_dictionary_ambiguous` | error | declaration_error | 0.12.0 | active | settled | written | The dictionary cannot resolve canonical items and aliases consistently. |
+| `ocr_fields_dictionary_limit_exceeded` | error | declaration_error | 0.12.0 | active | settled | written | The OCR dictionary violates a declared count or size bound. |
+| `ocr_fields_dictionary_reference_invalid` | error | declaration_error | 0.12.0 | active | settled | written | An OCR dictionary reference in the field declaration has an invalid path. |
+| `ocr_fields_dictionary_schema_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The OCR dictionary uses an incompatible schema or alias form. |
+| `ocr_fields_outcome_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The OCR fields and their declared scheduling outcome do not form a valid contract. |
+| `ocr_fields_range_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The OCR integer field has a reversed range. |
+| `ocr_fields_text_extraction_evidence_invalid` | error | declaration_error | 0.12.0 | active | settled | written | Supplied OCR extraction evidence does not reproduce the declared extraction. |
+| `ocr_fields_text_extraction_invalid` | error | declaration_error | 0.12.0 | active | settled | written | An OCR suffix extraction rule exceeds its segment or byte contract. |
+| `ocr_fields_text_extraction_type_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The OCR field type cannot use text extraction. |
+| `ocr_fields_zero_input_outcome_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A zero-input OCR task has an incompatible execution or outcome declaration. |
+| `ocr_fields_zero_input_pages_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The page sets of a zero-input OCR task do not agree. |
+| `offline_fixture_missing` | error | none | 0.12.0 | active | settled | written | Offline replay or simulation found no usable fixture frames. |
+| `outcome_catalog_unreadable` | error | none | 0.12.0 | active | settled | written | The outcome catalog cannot be loaded for lookup. |
+| `outcome_code_unknown` | error | none | 0.12.0 | active | settled | written | The requested outcome spelling is not present in the selected catalog. |
+| `outcome_projection_not_ready` | error | none | 0.12.0 | active | settled | written | The caller could not obtain a usable outcome projection at this boundary. |
+| `outcome_relay_unregistered` | error | none | 0.12.0 | active | settled | written | A relayed spelling does not identify an outcome registered in the receiving build. |
+| `owner_compaction_unrecoverable` | error | none | 0.12.0 | active | settled | written | The owner journal could not be recovered safely after compaction. |
+| `owner_conflict` | error | none | 0.12.0 | active | settled | written | The Runtime detected conflicting ownership of the requested resource or state. |
+| `owner_seek_failed` | error | none | 0.12.0 | active | settled | written | The owner journal reader could not position the file cursor. |
+| `package_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A package-related operation failed its admission, validation or context checks. |
+| `package_read_failed` | error | declaration_error | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
+| `package_reference_invalid` | error | declaration_error | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
+| `page_recognition_conflict` | error | none | 0.12.4 | active | settled | written | The same frame satisfies conflicting package page definitions. |
+| `paired_backend_open_failed` | error | environment_fault | 0.12.0 | active | settled | written | The combined input and capture backend session could not be prepared. |
+| `panic_caught` | warning | none | 0.12.0 | active | settled | written | A panic boundary caught an unwind and recorded its payload as a cause of the interrupted operation. |
 | `panic_unrecovered` | fatal | none | 0.12.0 | active | settled | written | The watchdog exhausted its restart budget and every start in the observed window had a runtime_restart_required terminal outcome. |
-| `performance_control_evidence_missing` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: performance control evidence missing. |
-| `performance_process_count_overflow` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): performance process count overflow. |
-| `performance_sample_time_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): performance sample time invalid. |
-| `planning_document_decode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning document decode failed. |
-| `planning_document_encode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning document encode failed. |
-| `planning_document_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning document hash mismatch. |
-| `planning_document_kind_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning document kind mismatch. |
-| `planning_document_not_object` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning document not object. |
-| `planning_document_size_invalid` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning document size invalid. |
-| `planning_request_size_invalid` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning request size invalid. |
-| `planning_response_size_invalid` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: planning response size invalid. |
-| `planning_result_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): planning result encode failed. |
-| `policy_catalog_approval_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy catalog approval invalid. |
-| `policy_catalog_compile_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy catalog compile failed. |
-| `policy_catalog_unavailable` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy catalog unavailable. |
-| `policy_detection_budget_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy detection budget missing. |
-| `policy_detection_budget_unexpected` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy detection budget unexpected. |
-| `policy_planning_checkpoint_ahead` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy planning checkpoint ahead. |
-| `policy_planning_signal_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy planning signal identity conflict. |
-| `policy_reason_chain_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy reason chain missing. |
-| `policy_recovery_query_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy recovery query mismatch. |
-| `policy_rejected` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: policy rejected. |
+| `performance_control_evidence_missing` | error | none | 0.12.0 | active | settled | written | The control decision lacks evidence required by its stated reason. |
+| `performance_process_count_overflow` | error | none | 0.12.0 | active | settled | written | A performance measurement cannot represent its process count. |
+| `performance_sample_time_invalid` | error | none | 0.12.0 | active | settled | written | The performance sample time is inconsistent with the observation sequence. |
+| `planning_document_decode_failed` | error | none | 0.12.0 | active | settled | written | The planning document could not be decoded into the requested type. |
+| `planning_document_encode_failed` | error | none | 0.12.0 | active | settled | written | The planning document could not be encoded. |
+| `planning_document_hash_mismatch` | error | none | 0.12.0 | active | settled | written | The planning document's digest does not match its content. |
+| `planning_document_kind_mismatch` | error | none | 0.12.0 | active | settled | written | The supplied planning document is not the kind required at this position. |
+| `planning_document_not_object` | error | none | 0.12.0 | active | settled | written | The planning payload is not a JSON object. |
+| `planning_document_size_invalid` | error | none | 0.12.0 | active | settled | written | The encoded planning document is outside its byte bounds. |
+| `planning_request_size_invalid` | error | none | 0.12.0 | active | settled | written | The complete planning request exceeds its byte budget. |
+| `planning_response_size_invalid` | error | none | 0.12.0 | active | settled | written | The planning reply exceeds its representable size budget. |
+| `planning_result_encode_failed` | error | none | 0.12.0 | active | settled | written | The planning result could not be serialized for the response. |
+| `policy_catalog_approval_invalid` | error | none | 0.12.0 | active | settled | written | A configured catalog approval could not be constructed. |
+| `policy_catalog_compile_failed` | error | none | 0.12.0 | active | settled | written | The policy catalog could not be compiled for the requested use. |
+| `policy_catalog_unavailable` | error | none | 0.12.0 | active | settled | written | The requested policy operation has no available catalog to use. |
+| `policy_detection_budget_missing` | error | none | 0.12.0 | active | settled | written | The required policy detection budget is absent. |
+| `policy_detection_budget_unexpected` | error | none | 0.12.0 | active | settled | written | A non-detection planning signal carries detection budget data. |
+| `policy_planning_checkpoint_ahead` | error | none | 0.12.0 | active | settled | written | The saved planning checkpoint lies ahead of the available ledger history. |
+| `policy_planning_signal_identity_conflict` | error | none | 0.12.0 | active | settled | written | One planning signal identity is associated with different signal data. |
+| `policy_reason_chain_missing` | error | none | 0.12.0 | active | settled | written | The policy cycle could not find the required decision reason chain. |
+| `policy_recovery_query_mismatch` | error | none | 0.12.0 | active | settled | written | Policy recovery received a record outside the query's expected event set. |
+| `policy_rejected` | error | none | 0.12.0 | active | settled | written | A ledger diagnostic records the refusal of a policy operation. |
 | `policy_runtime_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Policy settlement replaced the run result with a budget failure because the runtime used for comparison exceeded the admitted limit. |
-| `policy_settlement_interrupted` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy settlement interrupted. |
-| `ppocr_diagnostic_json_bound_overflow` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: PPOCR node or report JSON bound overflow. |
-| `ppocr_diagnostic_model_repeated` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: PPOCR invocation repeated a model diagnostic. |
-| `ppocr_diagnostic_node_detail_invalid` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: invalid PPOCR node-placement detail or source bound. |
-| `ppocr_diagnostic_node_size_overflow` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: PPOCR node diagnostic size overflow. |
-| `ppocr_diagnostic_report_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: PPOCR report structure exceeds its JSON budget. |
-| `ppocr_diagnostic_report_count_exceeded` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: PPOCR invocation produced more than two diagnostic reports. |
-| `ppocr_diagnostic_report_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: invalid PPOCR node-placement report identity or count. |
-| `prerequisite_id_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): prerequisite id invalid. |
-| `prerequisite_self` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): prerequisite self. |
-| `priority_offset_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): priority offset invalid. |
-| `procedure_manifest_entry_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): procedure manifest entry missing. |
-| `project_approval_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project approval invalid. |
-| `project_catalog_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project catalog identity mismatch. |
-| `project_catalog_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project catalog invalid. |
-| `project_compatibility_matrix_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project compatibility matrix invalid. |
-| `project_contract_version_unsupported` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project contract version unsupported. |
-| `project_contract_versions_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project contract versions invalid. |
-| `project_current_contract_mismatch` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project current contract mismatch. |
-| `project_current_source_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project current source invalid. |
-| `project_current_view_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project current view invalid. |
-| `project_decision_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): project decision cursor invalid. |
-| `project_decision_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project decision invalid. |
-| `project_decision_page_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): project decision page invalid. |
-| `project_decision_page_requires_v2` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project decision page requires v2. |
-| `project_diagnostic_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project diagnostic invalid. |
-| `project_fact_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project fact invalid. |
-| `project_goal_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project goal invalid. |
-| `project_goal_metric_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project goal metric invalid. |
-| `project_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project identity invalid. |
-| `project_instance_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project instance invalid. |
-| `project_interface_response_too_large` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): project interface response too large. |
-| `project_ledger_snapshot_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project ledger snapshot invalid. |
-| `project_legacy_contract_mismatch` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project legacy contract mismatch. |
-| `project_request_schema_contract_mismatch` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project request schema contract mismatch. |
-| `project_response_contract_mismatch` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project response contract mismatch. |
-| `project_response_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project response encode failed. |
-| `project_scope_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project scope invalid. |
-| `project_snapshot_invalid` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: project snapshot invalid. |
-| `proposal_authorization_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: proposal authorization identity mismatch. |
-| `proposal_identity_encode_failed` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: proposal identity encode failed. |
-| `proposal_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: proposal identity mismatch. |
-| `proposal_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): proposal invalid. |
-| `proposal_patch_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: proposal patch budget exceeded. |
-| `protocol_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): protocol invalid. |
-| `provider_startup_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: provider startup failed. |
+| `policy_settlement_interrupted` | error | none | 0.12.0 | active | settled | written | A scheduled policy run was settled as interrupted when Runtime operation ended or the run was stopped before execution. |
+| `ppocr_diagnostic_json_bound_overflow` | error | none | 0.12.0 | active | settled | written | Defensive guard on the arithmetic for the PPOCR JSON size bound. |
+| `ppocr_diagnostic_model_repeated` | error | none | 0.12.0 | active | settled | written | A PPOCR call repeats a model role in its placement reports. |
+| `ppocr_diagnostic_node_detail_invalid` | error | none | 0.12.0 | active | settled | written | A PPOCR CPU fallback node failed detail validation. |
+| `ppocr_diagnostic_node_size_overflow` | error | none | 0.12.0 | active | settled | written | Defensive guard for overflow when adding two PPOCR node string lengths. |
+| `ppocr_diagnostic_report_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Guard for a worst-case PPOCR JSON size above the report allowance. |
+| `ppocr_diagnostic_report_count_exceeded` | error | none | 0.12.0 | active | settled | written | The PPOCR validator received more than two placement reports for one call. |
+| `ppocr_diagnostic_report_identity_invalid` | error | none | 0.12.0 | active | settled | written | A PPOCR report failed identity, provider or count checks. |
+| `prerequisite_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A prerequisite does not name a valid package identifier. |
+| `prerequisite_self` | error | declaration_error | 0.12.0 | active | settled | written | A package declares itself as its own prerequisite. |
+| `priority_offset_invalid` | error | none | 0.12.0 | active | settled | written | A scheduling priority offset is unusable. |
+| `procedure_manifest_entry_missing` | error | none | 0.12.0 | active | settled | written | A policy task references a procedure missing from its manifest. |
+| `project_approval_invalid` | error | none | 0.12.0 | active | settled | written | A project approval has invalid identity or target evidence. |
+| `project_catalog_identity_mismatch` | error | none | 0.12.0 | active | settled | written | Project and catalog identities do not form a pair. |
+| `project_catalog_invalid` | error | none | 0.12.0 | active | settled | written | The project catalog view has invalid fields. |
+| `project_compatibility_matrix_invalid` | error | none | 0.12.0 | active | settled | written | The project compatibility matrix differs from the required matrix. |
+| `project_contract_version_unsupported` | error | none | 0.12.0 | active | settled | written | No supported project contract can be used for this version selection. |
+| `project_contract_versions_invalid` | error | none | 0.12.0 | active | settled | written | The accepted project contract version list is invalid. |
+| `project_current_contract_mismatch` | error | none | 0.12.0 | active | settled | written | The current response constructor was given a non-V3 project contract. |
+| `project_current_source_invalid` | error | none | 0.12.0 | active | settled | written | The current project source does not support the recorded position. |
+| `project_current_view_invalid` | error | none | 0.12.0 | active | settled | written | The current project view cannot be paired with this snapshot. |
+| `project_decision_cursor_invalid` | error | none | 0.12.0 | active | settled | written | The project decision cursor cannot be applied to the selected snapshot. |
+| `project_decision_invalid` | error | none | 0.12.0 | active | settled | written | A projected decision is inconsistent with the ledger view. |
+| `project_decision_page_invalid` | error | none | 0.12.0 | active | settled | written | A project decision page request or the returned decision page is inconsistent. |
+| `project_decision_page_requires_v2` | error | none | 0.12.0 | active | settled | written | The request asks for decision paging in an incompatible project format. |
+| `project_diagnostic_invalid` | error | none | 0.12.0 | active | settled | written | A projected diagnostic is outside the snapshot or has invalid metadata. |
+| `project_fact_invalid` | error | none | 0.12.0 | active | settled | written | A projected fact has invalid identity, lifetime or confidence. |
+| `project_goal_invalid` | error | none | 0.12.0 | active | settled | written | A project goal has invalid identifiers, timing, weighting or uniqueness. |
+| `project_goal_metric_invalid` | error | none | 0.12.0 | active | settled | written | A goal metric contains invalid identifier text. |
+| `project_identity_invalid` | error | none | 0.12.0 | active | settled | written | A supplied project identity has invalid text. |
+| `project_instance_invalid` | error | none | 0.12.0 | active | settled | written | The project instance list violates identity, order or lease rules. |
+| `project_interface_response_too_large` | error | none | 0.12.0 | active | settled | written | The project interface response cannot fit its encoded byte allowance. |
+| `project_ledger_snapshot_invalid` | error | none | 0.12.0 | active | settled | written | The project ledger snapshot exceeds its bounds or lacks a position. |
+| `project_legacy_contract_mismatch` | error | none | 0.12.0 | active | settled | written | The legacy response constructor was given an incompatible contract. |
+| `project_request_schema_contract_mismatch` | error | none | 0.12.0 | active | settled | written | The project request schema and accepted versions disagree. |
+| `project_response_contract_mismatch` | error | none | 0.12.0 | active | settled | written | The project response body does not match the selected contract. |
+| `project_response_encode_failed` | error | none | 0.12.0 | active | settled | written | The project response could not be encoded for delivery. |
+| `project_scope_invalid` | error | none | 0.12.0 | active | settled | written | A projected scope has an invalid instance, server or game identity. |
+| `project_snapshot_invalid` | error | none | 0.12.0 | active | settled | written | The combined project snapshot has inconsistent coverage or counts. |
+| `proposal_authorization_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The proposal authorization identifies a different proposal or boundary. |
+| `proposal_identity_encode_failed` | error | none | 0.12.0 | active | settled | written | The proposal identity representation could not be encoded. |
+| `proposal_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The proposal ID does not match the identity derived from its contents. |
+| `proposal_invalid` | error | none | 0.12.0 | active | settled | written | The proposal failed validation before it could be used. |
+| `proposal_patch_budget_exceeded` | error | none | 0.12.0 | active | settled | written | The proposal's patch data exceeds its aggregate byte budget. |
+| `protocol_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime protocol could not accept the exchange, replay or requested result form. |
+| `provider_startup_failed` | error | environment_fault | 0.12.0 | active | settled | written | The configured provider could not complete startup. |
 | `query_runs_window_too_wide` | error | none | 0.12.179 | active | settled | written | The Runtime refused the entire QueryRuns page because every applicable route to find its runs exceeded the index row limit. |
-| `queue_connection_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue connection mismatch. |
-| `queue_expired` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue expired. |
-| `queue_full` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue full. |
-| `queue_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue missing. |
-| `readonly_capability_invalid` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the host has issued the read-only capture capability itself since capture authority moved… |
-| `recognition_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): recognition failed. |
-| `record_application_indeterminate` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): record application indeterminate. |
-| `record_lock_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): record lock failed. |
-| `record_session_not_active` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): record session not active. |
-| `record_step_not_found` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): record step not found. |
-| `release_boundary_migration_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): release boundary migration missing. |
-| `release_resources_not_canonical` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: release resources not canonical. |
-| `release_set_encode_failed` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: release set encode failed. |
-| `release_set_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: release set identity mismatch. |
-| `release_transition_failed` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: release transition failed. |
-| `request_acquire_player_hold_completed` | success | none | 0.12.35 | active | pending | written | A completed receipt of an AcquirePlayerHold request: the hold is held. |
-| `request_admitted` | info | none | 0.12.0 | active | pending | written | The receipt of a request the Runtime admitted: a granted lease (AcquireLease, QueueLease, PollQueuedLease) or an accepted shutdown request (RequestShutdown);… |
-| `request_agent_session_status_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind AgentSessionStatus is removed with the agent dispatcher, so no receipt carries it. |
-| `request_agent_wake_test_completed` | success | none | 0.12.37 | active | pending | written | A completed receipt of an AgentWakeTest request: the test wake is queued for the worker. |
-| `request_application_lifecycle_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ApplicationLifecycle request: the Runtime did what the request asked. |
-| `request_apply_instance_change_completed` | success | none | 0.12.131 | active | pending | written | A completed receipt of an ApplyInstanceChange request (Workflow #513 B1-1a, runtime-client 21): the configuration file the request names, read and assembled as… |
-| `request_apply_resource_targets_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ApplyResourceTargets request: the Runtime did what the request asked. |
-| `request_assess_predictive_maintenance_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a AssessPredictiveMaintenance request: the Runtime did what the request asked. |
-| `request_bind_channel_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a BindChannel request: the connection is bound to the channel (and via) the request named. |
-| `request_cancel_contained_task_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a CancelContainedTask request: the Runtime did what the request asked. |
-| `request_cancelled` | info | none | 0.12.0 | active | pending | written | The receipt of a request that ended cancelled: a cancelled queued lease (CancelQueuedLease) or a contained run that was stopped (RunContainedTask); its result… |
-| `request_capture_sequence_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a CaptureSequence request: the Runtime did what the request asked. |
-| `request_clear_monitor_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ClearMonitor request: the Runtime did what the request asked. |
-| `request_compile_proposal_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a CompileProposal request: the Runtime did what the request asked. |
-| `request_configure_monitor_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ConfigureMonitor request: the Runtime did what the request asked. |
-| `request_configure_settings_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ConfigureSettings request: the Runtime did what the request asked. |
-| `request_control_emulator_instance_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ControlEmulatorInstance request: the Runtime did what the request asked. |
-| `request_debug_package_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a DebugPackage request: the Runtime did what the request asked. |
-| `request_declare_governance_identity_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #434 LAB-6S4a): The request kind DeclareGovernanceIdentity is gone, so no receipt carries this code. |
-| `request_discover_instances_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a DiscoverInstances request: the Runtime did what the request asked. |
-| `request_display_rule_view_completed` | success | none | 0.12.137 | active | pending | written | A completed receipt of a DisplayRuleView request (Workflow #392, runtime-client 22): the display layout rule a frame of the instance is judged under, settled as… |
-| `request_drill_recovery_ladder_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a DrillRecoveryLadder request: the Runtime admitted the drill and queued its claim. |
-| `request_edit_goal_completed` | success | none | 0.12.61 | active | pending | written | A completed receipt of an EditGoal request (Workflow #463 V3, runtime-client 9): one value of an application's goal page was set or cleared by its name and the… |
-| `request_edit_pack_schedule_completed` | success | none | 0.12.55 | active | pending | written | A completed receipt of an EditPackSchedule request: one package's rows of one scope's session.pack.schedule list were replaced and the scope's whole list… |
-| `request_export_evidence_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ExportEvidence request: the Runtime did what the request asked. |
-| `request_fact_refresh_status_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a FactRefreshStatus request: the Runtime did what the request asked. |
-| `request_foreground_view_completed` | success | none | 0.12.175 | active | pending | written | A completed receipt of a ForegroundView request (Workflow #515 FOCUS-READ, runtime-client 31): what is in front of the instance's device now, read through its… |
-| `request_goal_page_view_completed` | success | none | 0.12.104 | active | pending | written | A completed receipt of a GoalPageView request (Workflow #455 RR4b-1, runtime-client 15): one page of one part of an application's goal page, from the Runtime's… |
-| `request_goal_view_completed` | success | none | 0.12.61 | active | pending | written | A completed receipt of a GoalView request (Workflow #463 V3, runtime-client 9): one application's goal page, every entry of its game's goals.json and every… |
-| `request_health_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a Health request: the Runtime did what the request asked. |
-| `request_input_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a Input request: the Runtime did what the request asked. |
+| `queue_connection_mismatch` | error | none | 0.12.0 | active | settled | written | A lease or queue operation failed a connection or request consistency check. |
+| `queue_expired` | error | none | 0.12.0 | active | settled | written | The queue wait expired, or the Runtime refused a backend switch because the instance was busy. |
+| `queue_full` | error | none | 0.12.0 | active | settled | written | The lease queue cannot accept another waiting request. |
+| `queue_missing` | error | none | 0.12.0 | active | settled | written | The Runtime could not find the requested queue entry. |
+| `readonly_capability_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
+| `recognition_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The Runtime could not complete an observation, recognition or target selection. |
+| `record_application_indeterminate` | error | none | 0.12.0 | active | settled | written | The Lab could not establish a completed receipt for the recorded application action. |
+| `record_lock_failed` | error | none | 0.12.0 | active | settled | written | The Lab could not acquire the recording lock for this instance. |
+| `record_session_not_active` | error | none | 0.12.0 | active | settled | written | The requested recording could not be used as an active session. |
+| `record_step_not_found` | error | none | 0.12.0 | active | settled | written | The recording operation could not identify the required step in its current context. |
+| `release_boundary_migration_missing` | error | none | 0.12.0 | active | settled | written | A release boundary requires a migration that could not be identified. |
+| `release_resources_not_canonical` | error | none | 0.12.0 | active | settled | written | The release resources are not in canonical order or contain duplicate IDs. |
+| `release_set_encode_failed` | error | none | 0.12.0 | active | settled | written | The release identity inputs could not be encoded. |
+| `release_set_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The release identifier does not match its defining data. |
+| `release_transition_failed` | error | none | 0.12.0 | active | settled | written | The ledger diagnostic identifies a failed release transition. |
+| `request_acquire_player_hold_completed` | success | none | 0.12.35 | active | settled | written | Reserved success mapping for a completed AcquirePlayerHold receipt indicating the hold was acquired. |
+| `request_admitted` | info | none | 0.12.0 | active | settled | written | The Runtime admitted the request, such as granting a lease or accepting shutdown. |
+| `request_agent_session_status_completed` | success | none | 0.12.0 | retired | settled | written | Retired with the agent dispatcher in 0.12.137. |
+| `request_agent_wake_test_completed` | success | none | 0.12.37 | active | settled | written | The Runtime queued the test wake for processing. |
+| `request_application_lifecycle_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the application lifecycle operation result. |
+| `request_apply_instance_change_completed` | success | none | 0.12.131 | active | settled | written | The Runtime checked or applied the selected instance configuration change. |
+| `request_apply_resource_targets_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed a resource target update request. |
+| `request_assess_predictive_maintenance_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a predictive maintenance assessment. |
+| `request_bind_channel_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the channel binding request. |
+| `request_cancel_contained_task_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a cancellation disposition for the contained task. |
+| `request_cancelled` | info | none | 0.12.0 | active | settled | written | The Runtime returned a cancellation result for the original work. |
+| `request_capture_sequence_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a capture sequence result. |
+| `request_clear_monitor_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed the requested monitor removal. |
+| `request_compile_proposal_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed proposal compilation. |
+| `request_configure_monitor_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the monitor configuration request. |
+| `request_configure_settings_completed` | success | none | 0.12.0 | active | settled | written | The Runtime settings operation returned a completed configuration result. |
+| `request_control_emulator_instance_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed an emulator instance control request. |
+| `request_debug_package_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a package debugging result. |
+| `request_declare_governance_identity_completed` | success | none | 0.12.0 | retired | settled | written | Retired in 0.12.63 with the governance identity declaration request. |
+| `request_discover_instances_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned provider discovery results. |
+| `request_display_rule_view_completed` | success | none | 0.12.137 | active | settled | written | The Runtime returned the display rule applicable to the instance. |
+| `request_drill_recovery_ladder_completed` | success | none | 0.12.0 | active | settled | written | The Runtime accepted a recovery drill and queued its claim. |
+| `request_edit_goal_completed` | success | none | 0.12.61 | active | settled | written | The Runtime returned a goal edit result. |
+| `request_edit_pack_schedule_completed` | success | none | 0.12.55 | active | settled | written | The Runtime returned the scoped package schedule edit result. |
+| `request_export_evidence_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the requested evidence export operation. |
+| `request_fact_refresh_status_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the fact refresh status. |
+| `request_foreground_view_completed` | success | none | 0.12.175 | active | settled | written | The Runtime returned a foreground view for the device. |
+| `request_goal_page_view_completed` | success | none | 0.12.104 | active | settled | written | The Runtime returned a goal page selection. |
+| `request_goal_view_completed` | success | none | 0.12.61 | active | settled | written | The requested application's goal view was returned. |
+| `request_health_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned its health result. |
+| `request_input_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned completion evidence for an input request. |
 | `request_install_transition_completed` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The request kind InstallTransition is gone, so no receipt carries this code. |
-| `request_instance_fact_snapshot_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of an InstanceFactSnapshot request: the Runtime did what the request asked. |
-| `request_match_diagnostic_signatures_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a MatchDiagnosticSignatures request: the Runtime did what the request asked. |
-| `request_monitor_status_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a MonitorStatus request: the Runtime did what the request asked. |
-| `request_observe_readonly_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ObserveReadonly request: the Runtime did what the request asked. |
-| `request_observed` | info | none | 0.12.0 | active | pending | written | The receipt of a contained page observation (ObserveContainedPage); its result carries the observation. |
-| `request_pack_schedule_view_completed` | success | none | 0.12.55 | active | pending | written | A completed receipt of a PackScheduleView request: for one instance, each scope's pack schedule list version and, per task package of the instance's tasks,… |
-| `request_pause_scheduling_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PauseScheduling request: the Runtime did what the request asked. |
-| `request_performance_status_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PerformanceStatus request: the Runtime did what the request asked. |
-| `request_pool_view_completed` | success | none | 0.12.158 | active | pending | written | A completed receipt of a PoolView request (POOL-VIEW, runtime-client 23): one row for each pool of the active catalog the application uses, read when the… |
-| `request_prepare_strategic_report_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PrepareStrategicReport request: the Runtime did what the request asked. |
-| `request_project_interface_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ProjectInterface request: the Runtime did what the request asked. |
-| `request_project_policy_forward_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ProjectPolicyForward request: the Runtime did what the request asked. |
-| `request_project_policy_input_identity_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ProjectPolicyInputIdentity request: the Runtime did what the request asked. |
-| `request_promote_proposal_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PromoteProposal request: the Runtime did what the request asked. |
-| `request_publish_fact_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PublishFact request: the Runtime did what the request asked. |
-| `request_publish_facts_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PublishFacts request: the Runtime did what the request asked. |
-| `request_query_events_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a QueryEvents request: the Runtime did what the request asked. |
+| `request_instance_fact_snapshot_completed` | success | none | 0.12.0 | active | settled | written | The instance fact snapshot operation completed. |
+| `request_match_diagnostic_signatures_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned diagnostic signature matching results. |
+| `request_monitor_status_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned its monitor registry status. |
+| `request_observe_readonly_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the requested read-only observation. |
+| `request_observed` | info | none | 0.12.0 | active | settled | written | The Runtime returned a contained-page observation. |
+| `request_pack_schedule_view_completed` | success | none | 0.12.55 | active | settled | written | The selected instance's package schedule view was returned. |
+| `request_pause_scheduling_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the scheduling pause request. |
+| `request_performance_status_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned its performance status view. |
+| `request_pool_view_completed` | success | none | 0.12.158 | active | settled | written | The Runtime returned the application's pool view. |
+| `request_prepare_strategic_report_completed` | success | none | 0.12.0 | active | settled | written | The Runtime prepared the requested strategic report. |
+| `request_project_interface_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the negotiated project interface view. |
+| `request_project_policy_forward_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the requested forward policy projection. |
+| `request_project_policy_input_identity_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the identity of the policy inputs used for projection. |
+| `request_promote_proposal_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed proposal promotion. |
+| `request_publish_fact_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed publication of the submitted fact. |
+| `request_publish_facts_completed` | success | none | 0.12.0 | active | settled | written | The multi-fact publication operation completed. |
+| `request_query_events_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned an event query result. |
 | `request_query_runs_completed` | success | none | 0.12.179 | active | settled | written | The Runtime returned a QueryRuns page for the requested window. |
-| `request_queued` | info | none | 0.12.0 | active | pending | written | The receipt of a lease request that waits in the instance queue (QueueLease, PollQueuedLease); its result carries the queue status. |
-| `request_read_material_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ReadMaterial request: the Runtime did what the request asked. |
+| `request_queued` | info | none | 0.12.0 | active | settled | written | A lease request remains in the instance queue. |
+| `request_read_material_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a material read result. |
 | `request_realtime_control_completed` | success | none | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33; contracts/runtime-interface.md, RealtimeControl): the Runtime answered a RealtimeControl under the takeover's hold: the… |
-| `request_recognize_artifact_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecognizeArtifact request: the Runtime did what the request asked. |
-| `request_record_agent_response_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind RecordAgentResponse is removed with the agent dispatcher, so no receipt carries it. |
-| `request_record_approval_decision_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #434 LAB-6S4a): The request kind RecordApprovalDecision is gone, so no receipt carries this code. |
-| `request_record_authoring_event_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecordAuthoringEvent request: the Runtime did what the request asked. |
-| `request_record_client_action_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecordClientAction request: the Runtime did what the request asked. |
-| `request_record_debug_event_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecordDebugEvent request: the Runtime did what the request asked. |
-| `request_register_diagnostic_signature_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RegisterDiagnosticSignature request: the Runtime did what the request asked. |
-| `request_release_lab_pin_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ReleaseLabPin request: the Runtime did what the request asked. |
-| `request_release_lease_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ReleaseLease request: the Runtime did what the request asked. |
-| `request_release_player_hold_completed` | success | none | 0.12.35 | active | pending | written | A completed receipt of a ReleasePlayerHold request: the hold is lifted. |
-| `request_renew_lease_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RenewLease request: the Runtime did what the request asked. |
-| `request_resource_target_view_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ResourceTargetView request: the Runtime did what the request asked. |
-| `request_resume_agent_session_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind ResumeAgentSession is removed with the agent dispatcher, so no receipt carries it. |
-| `request_resume_scheduling_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ResumeScheduling request: the Runtime did what the request asked. |
-| `request_retire_diagnostic_signature_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RetireDiagnosticSignature request: the Runtime did what the request asked. |
-| `request_routine_summary_completed` | success | none | 0.12.38 | active | pending | written | A completed receipt of a RoutineSummary request: the page of the routine summary's health statistics, from the Runtime's memory. |
-| `request_run_contained_lab_operation_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RunContainedLabOperation request: the Runtime did what the request asked. |
-| `request_run_contained_task_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RunContainedTask request: the Runtime did what the request asked. |
-| `request_runtime_fact_snapshot_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RuntimeFactSnapshot request: the Runtime did what the request asked. |
-| `request_safe_reset_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a SafeReset request: the Runtime did what the request asked. |
-| `request_schedule_explanation_completed` | success | none | 0.12.5 | active | pending | written | A completed receipt of a ScheduleExplanation request: the Runtime did what the request asked. |
-| `request_self_check_instance_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a SelfCheckInstance request: the Runtime did what the request asked. |
-| `request_start_agent_session_completed` | success | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): the request kind StartAgentSession is removed with the agent dispatcher, so no receipt carries it. |
-| `request_start_report_completed` | success | none | 0.12.19 | active | pending | written | A completed receipt of a StartReport request: the Runtime did what the request asked. |
-| `request_status_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a Status request: the Runtime did what the request asked. |
-| `request_stop_instance_run_completed` | success | none | 0.12.53 | active | pending | written | A completed receipt of a StopInstanceRun request: the stop of a client's direct run or, since 0.12.55 (Workflow #429 R-6b2), of a run the scheduler started,… |
-| `request_subscribe_events_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a SubscribeEvents request: the Runtime did what the request asked. |
-| `resource_adjustment_fact_key_duplicate` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: two adjustments change one key on one operation. |
-| `resource_adjustment_fact_key_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: an adjustment's fact_key is no resource.* or inventory.* instance fact key. |
-| `resource_adjustment_id_duplicate` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: two adjustments have one id. |
-| `resource_adjustment_id_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: an adjustment id breaks the identifier rule of reading marks. |
-| `resource_adjustment_mark_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: an adjustment without amount reads the changed key after its operation, but the task… |
-| `resource_adjustment_operation_id_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: an adjustment's operation_id is no operation of the task. |
-| `resource_adjustment_target_id_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: an adjustment amount's target_id breaks the identifier rule. |
-| `resource_adjustments_count_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #384 D2-S3: a task's resource_adjustments declaration was refused: it is empty or has more than 16 entries. |
-| `resource_count_overflow` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: resource count overflow. |
-| `resource_declaration_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): resource declaration invalid. |
-| `resource_disposition_summary_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: resource disposition summary mismatch. |
-| `resource_reading_capacity_fact_key_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #390 READ-1: a task's resource_readings declaration was refused: a reading mark declares capacity_fact_key, the second reading key that writes the… |
-| `resource_reading_fact_key_duplicate` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading fact key duplicate. |
-| `resource_reading_fact_key_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading fact key invalid. |
-| `resource_reading_id_duplicate` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading id duplicate. |
-| `resource_reading_id_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading id invalid. |
-| `resource_reading_minimum_confidence_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading minimum confidence invalid. |
-| `resource_reading_page_id_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading page id invalid. |
-| `resource_reading_target_id_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading target id invalid. |
-| `resource_reading_valid_for_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading valid for invalid. |
-| `resource_reading_value_max_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading value max invalid. |
-| `resource_reading_value_min_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource reading value min invalid. |
-| `resource_readings_count_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: resource readings count invalid. |
-| `resource_targets_document_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): resource targets document invalid. |
-| `runtime_busy` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): runtime busy. |
-| `runtime_capabilities_provenance_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime capabilities provenance missing. |
-| `runtime_debug_event_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime debug event invalid. |
-| `runtime_diagnostic` | error | none | 0.12.0 | active | pending | written | The diagnostic code the Runtime gives most runtime.failed records and every failed, cancelled or refused task terminal, beside an outcome that is the failure… |
-| `runtime_event_query_fingerprint_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime event query fingerprint failed. |
-| `runtime_event_query_page_encode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime event query page encode failed. |
-| `runtime_event_query_response_too_large` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime event query response too large. |
-| `runtime_fact_family_unknown` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: runtime fact family unknown. |
-| `runtime_fact_ledger_position_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime fact ledger position invalid. |
-| `runtime_fact_record_list_too_large` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: runtime fact record list too large. |
-| `runtime_fact_replay_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime fact replay failed. |
-| `runtime_fact_schema_version_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: runtime fact schema version mismatch. |
-| `runtime_fact_snapshot_part_invalid` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: runtime fact snapshot part invalid. |
-| `runtime_fact_snapshot_payload_too_large` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime fact snapshot payload too large. |
-| `runtime_fact_snapshot_too_large` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: runtime fact snapshot too large. |
-| `runtime_fatal` | error | none | 0.12.0 | retired, replaced by `runtime_halted` | pending | TBD | Retired (Workflow #378 A6a): renamed runtime_halted (model section 2.3, M1a). |
+| `request_recognize_artifact_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a recognition result for an artifact. |
+| `request_record_agent_response_completed` | success | none | 0.12.0 | retired | settled | written | Retired with the agent dispatcher in 0.12.137. |
+| `request_record_approval_decision_completed` | success | none | 0.12.0 | retired | settled | written | Retired in 0.12.63 with the approval decision request. |
+| `request_record_authoring_event_completed` | success | none | 0.12.0 | active | settled | written | The Runtime recorded the requested authoring event. |
+| `request_record_client_action_completed` | success | none | 0.12.0 | active | settled | written | The requested client action record was handled. |
+| `request_record_debug_event_completed` | success | none | 0.12.0 | active | settled | written | The Runtime recorded the submitted debug event. |
+| `request_register_diagnostic_signature_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed the diagnostic signature registration. |
+| `request_release_lab_pin_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed release of a Lab evidence pin. |
+| `request_release_lease_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed an explicit lease release. |
+| `request_release_player_hold_completed` | success | none | 0.12.35 | active | settled | written | Reserved success mapping for a completed ReleasePlayerHold receipt indicating the hold was released. |
+| `request_renew_lease_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed a lease renewal. |
+| `request_resource_target_view_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the selected resource target view. |
+| `request_resume_agent_session_completed` | success | none | 0.12.0 | retired | settled | written | Retired with the agent dispatcher in 0.12.137. |
+| `request_resume_scheduling_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the scheduling resume request. |
+| `request_retire_diagnostic_signature_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed the retirement of a diagnostic signature. |
+| `request_routine_summary_completed` | success | none | 0.12.38 | active | settled | written | The routine health summary request completed for one page. |
+| `request_run_contained_lab_operation_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a contained Lab operation result. |
+| `request_run_contained_task_completed` | success | none | 0.12.0 | active | settled | written | The Runtime issued a completed receipt for a contained task run. |
+| `request_runtime_fact_snapshot_completed` | success | none | 0.12.0 | active | settled | written | The Runtime fact snapshot operation completed. |
+| `request_safe_reset_completed` | success | none | 0.12.0 | active | settled | written | The Runtime reported completion of a safe reset request. |
+| `request_schedule_explanation_completed` | success | none | 0.12.5 | active | settled | written | The Runtime returned an explanation of the scheduling evaluation. |
+| `request_self_check_instance_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned an instance self-check result. |
+| `request_start_agent_session_completed` | success | none | 0.12.0 | retired | settled | written | Retired with the agent dispatcher in 0.12.137. |
+| `request_start_report_completed` | success | none | 0.12.19 | active | settled | written | The Runtime returned its startup report. |
+| `request_status_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the requested status view. |
+| `request_stop_instance_run_completed` | success | none | 0.12.53 | active | settled | written | The Runtime answered the instance run stop request. |
+| `request_subscribe_events_completed` | success | none | 0.12.0 | active | settled | written | The Runtime answered the event subscription request. |
+| `resource_adjustment_fact_key_duplicate` | error | declaration_error | 0.12.0 | active | settled | written | The same operation adjusts one resource key more than once. |
+| `resource_adjustment_fact_key_invalid` | error | declaration_error | 0.12.0 | active | settled | written | An adjustment names an ineligible resource fact key. |
+| `resource_adjustment_id_duplicate` | error | declaration_error | 0.12.0 | active | settled | written | The task repeats a resource adjustment ID. |
+| `resource_adjustment_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | An adjustment ID fails the resource identifier rules. |
+| `resource_adjustment_mark_missing` | error | declaration_error | 0.12.0 | active | settled | written | An adjustment without an amount has no corresponding reading mark. |
+| `resource_adjustment_operation_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The adjustment cannot be linked to a valid operation of this task. |
+| `resource_adjustment_target_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | An adjustment amount has an invalid target ID. |
+| `resource_adjustments_count_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The resource adjustment list has an invalid size. |
+| `resource_count_overflow` | error | none | 0.12.0 | active | settled | written | The combined resource count cannot be represented. |
+| `resource_declaration_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A resource declaration check failed during preparation, admission or Lab verification. |
+| `resource_disposition_summary_mismatch` | error | none | 0.12.0 | active | settled | written | Resource disposition groups disagree with their summary. |
+| `resource_reading_capacity_fact_key_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The capacity key is not valid for this resource reading. |
+| `resource_reading_fact_key_duplicate` | error | declaration_error | 0.12.0 | active | settled | written | Resource readings would publish the same fact key more than once. |
+| `resource_reading_fact_key_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The reading's primary key is not an eligible scalar resource fact key. |
+| `resource_reading_id_duplicate` | error | declaration_error | 0.12.0 | active | settled | written | Two reading marks use the same identifier. |
+| `resource_reading_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A resource reading mark has an invalid ID. |
+| `resource_reading_minimum_confidence_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The reading's minimum confidence is outside the supported milli range. |
+| `resource_reading_page_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The reading mark lacks a concrete valid page ID. |
+| `resource_reading_target_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The reading mark has an invalid target identifier. |
+| `resource_reading_valid_for_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The reading's validity duration is outside the permitted fact lifetime. |
+| `resource_reading_value_max_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The reading's declared maximum exceeds the supported value limit. |
+| `resource_reading_value_min_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The resource reading has a reversed value range. |
+| `resource_readings_count_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task's reading list has an invalid size. |
+| `resource_targets_document_invalid` | error | none | 0.12.0 | active | settled | written | The resource-target document cannot be accepted as supplied. |
+| `runtime_busy` | error | none | 0.12.0 | active | settled | written | The Runtime could not admit the operation under current activity or admission rules. |
+| `runtime_capabilities_provenance_missing` | error | none | 0.12.0 | active | settled | written | The instance reports capabilities without their required backend provenance. |
+| `runtime_debug_event_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime client rejected a debug event during local validation, or a defensive host check found an inconsistent reason or phase. |
+| `runtime_diagnostic` | error | none | 0.12.0 | active | settled | written | A general Runtime diagnostic for a task terminal, failure or warning. |
+| `runtime_event_query_fingerprint_failed` | error | none | 0.12.0 | active | settled | written | The Runtime could not derive the query fingerprint. |
+| `runtime_event_query_page_encode_failed` | error | none | 0.12.0 | active | settled | written | The Runtime could not serialize the requested event page. |
+| `runtime_event_query_response_too_large` | error | none | 0.12.0 | active | settled | written | The selected Runtime event response exceeds its reply allowance. |
+| `runtime_fact_family_unknown` | error | none | 0.12.0 | active | settled | written | The Runtime does not recognize the fact's key family. |
+| `runtime_fact_ledger_position_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime fact record has no usable ledger position. |
+| `runtime_fact_record_list_too_large` | error | none | 0.12.0 | active | settled | written | A Runtime fact record list exceeds a supported row or per-row field limit. |
+| `runtime_fact_replay_failed` | error | none | 0.12.0 | active | settled | written | The Runtime could not replay its fact history into a usable snapshot. |
+| `runtime_fact_schema_version_mismatch` | error | none | 0.12.0 | active | settled | written | The Runtime fact document uses a different schema revision. |
+| `runtime_fact_snapshot_part_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime fact snapshot has an invalid part number. |
+| `runtime_fact_snapshot_payload_too_large` | error | none | 0.12.0 | active | settled | written | A Runtime fact snapshot exceeds the payload or grouping bounds. |
+| `runtime_fact_snapshot_too_large` | error | none | 0.12.0 | active | settled | written | The snapshot contains too many Runtime fact records. |
+| `runtime_fatal` | error | none | 0.12.0 | retired, replaced by `runtime_halted` | settled | written | Retired. |
 | `runtime_halted` | error | none | 0.12.0 | active | settled | written | The Runtime halted: a condition latched the host, which answers every later request without doing it. |
-| `runtime_identifier_issue_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime identifier issue failed. |
-| `runtime_info_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime info invalid. |
-| `runtime_lab_action_projection_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab action projection missing. |
-| `runtime_lab_action_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab action source mismatch. |
-| `runtime_lab_action_unresolvable` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab action unresolvable. |
-| `runtime_lab_after_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab after missing. |
-| `runtime_lab_artifact_correlation_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab artifact correlation mismatch. |
-| `runtime_lab_artifact_event_duplicate` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime lab artifact event duplicate. |
-| `runtime_lab_artifact_event_invalid` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab artifact event invalid. |
-| `runtime_lab_artifact_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime lab artifact hash mismatch. |
-| `runtime_lab_artifact_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab artifact identity mismatch. |
-| `runtime_lab_artifact_lifecycle_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab artifact lifecycle mismatch. |
-| `runtime_lab_artifact_lifecycle_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab artifact lifecycle missing. |
-| `runtime_lab_before_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab before missing. |
-| `runtime_lab_diagnostic_budget_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab diagnostic budget mismatch. |
-| `runtime_lab_event_duplicate` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab event duplicate. |
-| `runtime_lab_event_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab event missing. |
-| `runtime_lab_event_request_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab event request mismatch. |
-| `runtime_lab_failed_input_reobserved` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab failed input reobserved. |
-| `runtime_lab_failure_event_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab failure event mismatch. |
-| `runtime_lab_frame_before_lease` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab frame before lease. |
-| `runtime_lab_frame_budget_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab frame budget mismatch. |
-| `runtime_lab_input_effect_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab input effect mismatch. |
-| `runtime_lab_input_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab input identity mismatch. |
-| `runtime_lab_input_intent_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab input intent mismatch. |
-| `runtime_lab_input_intent_payload_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab input intent payload missing. |
-| `runtime_lab_input_payload_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab input payload missing. |
-| `runtime_lab_lease_grant_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab lease grant mismatch. |
-| `runtime_lab_post_frame_order_invalid` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab post frame order invalid. |
-| `runtime_lab_prepared_decode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab prepared decode failed. |
-| `runtime_lab_private_facts_invalid` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab private facts invalid. |
-| `runtime_lab_projection_content_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab projection content mismatch. |
-| `runtime_lab_projection_decode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab projection decode failed. |
-| `runtime_lab_recognition_lifecycle_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab recognition lifecycle mismatch. |
-| `runtime_lab_record_content_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab record content mismatch. |
-| `runtime_lab_success_lease_discontinuous` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab success lease discontinuous. |
-| `runtime_lab_terminal_decode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab terminal decode failed. |
-| `runtime_lab_terminal_outcome_mismatch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab terminal outcome mismatch. |
-| `runtime_lab_terminal_payload_missing` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab terminal payload missing. |
-| `runtime_lab_unleased_frame` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab unleased frame. |
-| `runtime_lab_unreported_input` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab unreported input. |
-| `runtime_lab_unreported_input_intent` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: runtime lab unreported input intent. |
-| `runtime_monitor_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: runtime monitor count overflow. |
-| `runtime_monitor_time_overflow` | error | none | 0.12.0 | active | pending | TBD | The monitor contract refused a value: runtime monitor time overflow. |
-| `runtime_not_running` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): runtime not running. |
-| `runtime_owner_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): runtime owner mismatch. |
+| `runtime_identifier_issue_failed` | error | none | 0.12.0 | active | settled | written | The client or host could not issue a required Runtime identifier, or a run could not obtain its canonical identifier text. |
+| `runtime_info_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime discovery information cannot be used for this connection or operation. |
+| `runtime_lab_action_projection_missing` | error | none | 0.12.0 | active | settled | written | The Lab action lacks the projection required to resolve it. |
+| `runtime_lab_action_source_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab action cannot be reconciled with its source projection. |
+| `runtime_lab_action_unresolvable` | error | none | 0.12.0 | active | settled | written | The Lab selection cannot be resolved against its recorded projection. |
+| `runtime_lab_after_missing` | error | none | 0.12.0 | active | settled | written | The Lab evidence verifier requires an after-frame for an operation with no recorded failure. |
+| `runtime_lab_artifact_correlation_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab artifact belongs to a different correlation. |
+| `runtime_lab_artifact_event_duplicate` | error | none | 0.12.0 | active | settled | written | A Lab artifact lifecycle event was repeated. |
+| `runtime_lab_artifact_event_invalid` | error | none | 0.12.0 | active | settled | written | An unexpected lifecycle event refers to the Lab artifact. |
+| `runtime_lab_artifact_hash_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab artifact bytes do not match the recorded digest. |
+| `runtime_lab_artifact_identity_mismatch` | error | none | 0.12.0 | active | settled | written | A Lab artifact event does not match the operation or the referenced material. |
+| `runtime_lab_artifact_lifecycle_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab artifact lifecycle failed its ordering, identity or retention checks. |
+| `runtime_lab_artifact_lifecycle_missing` | error | none | 0.12.0 | active | settled | written | A required Lab artifact lifecycle record is missing. |
+| `runtime_lab_before_missing` | error | none | 0.12.0 | active | settled | written | A defensive evidence check for a missing before-frame on a Lab operation without a recorded failure. |
+| `runtime_lab_diagnostic_budget_mismatch` | error | none | 0.12.0 | active | settled | written | Lab diagnostic artifacts do not agree with the operation's evidence set or budget. |
+| `runtime_lab_event_duplicate` | error | none | 0.12.0 | active | settled | written | The Lab evidence has multiple events for one required role. |
+| `runtime_lab_event_missing` | error | none | 0.12.0 | active | settled | written | The Lab evidence is missing a required matching event. |
+| `runtime_lab_event_request_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab event collections exceed their limits or refer to the wrong request. |
+| `runtime_lab_failed_input_reobserved` | error | none | 0.12.0 | active | settled | written | A failed Lab input is inconsistent with the post-input observation or failure stage. |
+| `runtime_lab_failure_event_mismatch` | error | none | 0.12.0 | active | settled | written | A Lab failure event does not fit the prepared operation or terminal boundary. |
+| `runtime_lab_frame_before_lease` | error | none | 0.12.0 | active | settled | written | The Lab frame is not backed by a preceding lease grant. |
+| `runtime_lab_frame_budget_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab operation's recorded frames violate its frame allowance. |
+| `runtime_lab_input_effect_mismatch` | error | none | 0.12.0 | active | settled | written | The recorded input action or effect differs from the Lab record. |
+| `runtime_lab_input_identity_mismatch` | error | none | 0.12.0 | active | settled | written | An input outcome does not identify the intended Lab action. |
+| `runtime_lab_input_intent_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab input intent does not match its action or position in the evidence. |
+| `runtime_lab_input_intent_payload_missing` | error | none | 0.12.0 | active | settled | written | The Lab input intent lacks its required full payload. |
+| `runtime_lab_input_payload_missing` | error | none | 0.12.0 | active | settled | written | The Lab input event lacks its required full action payload. |
+| `runtime_lab_lease_grant_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab evidence does not establish the required lease grant. |
+| `runtime_lab_post_frame_order_invalid` | error | none | 0.12.0 | active | settled | written | The Lab post-action frame is not in the required event order. |
+| `runtime_lab_prepared_decode_failed` | error | none | 0.12.0 | active | settled | written | The stored Lab preparation could not be decoded. |
+| `runtime_lab_private_facts_invalid` | error | none | 0.12.0 | active | settled | written | The private facts in the Lab evidence failed validation. |
+| `runtime_lab_projection_content_mismatch` | error | none | 0.12.0 | active | settled | written | Stored Lab projection contents disagree with the supporting operation or observation. |
+| `runtime_lab_projection_decode_failed` | error | none | 0.12.0 | active | settled | written | The Lab projection could not be decoded from its evidence. |
+| `runtime_lab_recognition_lifecycle_mismatch` | error | none | 0.12.0 | active | settled | written | Lab recognition events do not support the recorded projection. |
+| `runtime_lab_record_content_mismatch` | error | none | 0.12.0 | active | settled | written | The stored Lab records differ from the selected preparation or terminal record. |
+| `runtime_lab_success_lease_discontinuous` | error | none | 0.12.0 | active | settled | written | The successful Lab operation reuses a frame identity or lacks the required lease continuity. |
+| `runtime_lab_terminal_decode_failed` | error | none | 0.12.0 | active | settled | written | The stored Lab terminal record could not be decoded. |
+| `runtime_lab_terminal_outcome_mismatch` | error | none | 0.12.0 | active | settled | written | The final Lab command event conflicts with the operation record. |
+| `runtime_lab_terminal_payload_missing` | error | none | 0.12.0 | active | settled | written | The Lab terminal event lacks the required full payload. |
+| `runtime_lab_unleased_frame` | error | none | 0.12.0 | active | settled | written | An operation with no declared lease carries lease or frame evidence. |
+| `runtime_lab_unreported_input` | error | none | 0.12.0 | active | settled | written | The Lab record and the evidence of input or post-input observation disagree. |
+| `runtime_lab_unreported_input_intent` | error | none | 0.12.0 | active | settled | written | The evidence shows an input intent that the Lab operation did not report. |
+| `runtime_monitor_count_overflow` | error | none | 0.12.0 | active | settled | written | The monitor run counter cannot advance. |
+| `runtime_monitor_time_overflow` | error | none | 0.12.0 | active | settled | written | The monitor's next due time cannot be represented. |
+| `runtime_not_running` | error | none | 0.12.0 | active | settled | written | The Lab operation requires a running Runtime that is not available to it. |
+| `runtime_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The operation targeted a different Runtime owner from the one serving it. |
 | `runtime_restart_required` | error | none | 0.11.6 | active | settled | written | In-process recovery failed: a unit rebuilt after a caught panic panicked again before it finished one unit of work, or actingd's main thread panicked. |
-| `runtime_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): runtime unavailable. |
-| `scheduled_contained_task_not_client_cancellable` | error | none | 0.12.0 | active | pending | TBD | A code several owners use with one meaning (contract-owned, A2a D3): a scheduled contained task cannot be cancelled by a client. |
-| `scheduled_recovery_draft_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): scheduled recovery draft invalid. |
-| `scheduled_recovery_link_conflict` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: scheduled recovery link conflict. |
-| `scheduled_recovery_link_missing` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: scheduled recovery link missing. |
-| `scheduling_pause_held_until_deadline` | error | none | 0.12.169 | active | pending | written | A code two owners emit with one meaning (contract-owned, PAUSE-EXPIRY fix round 1; contracts/scheduling-pause.md "Persistence and expiry"): the result: a tool's… |
-| `selection_record_too_large` | error | none | 0.12.0 | active | pending | written | A select step's decision record (task.selection_evaluated) is larger than its write bound, 64 KiB of compact JSON, and is refused whole before the step's input. |
-| `semantic_action_requires_destructive_opt_in` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): semantic action requires destructive opt in. |
-| `serialization_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): serialization failed. |
-| `signature_replay_incomplete` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): signature replay incomplete. |
-| `stale_owner_epoch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): stale owner epoch. |
+| `runtime_unavailable` | error | none | 0.12.0 | active | settled | written | The Runtime could not serve the requested work in its current state. |
+| `scheduled_contained_task_not_client_cancellable` | error | none | 0.12.0 | active | settled | written | The requested client operation cannot stop this run. |
+| `scheduled_recovery_draft_invalid` | error | none | 0.12.0 | active | settled | written | A proposed recovery event is not valid for the scheduled operation. |
+| `scheduled_recovery_link_conflict` | error | none | 0.12.0 | active | settled | written | Scheduled recovery source links conflict. |
+| `scheduled_recovery_link_missing` | error | none | 0.12.0 | active | settled | written | Scheduled recovery lacks source links needed to identify the run or lease. |
+| `scheduling_pause_held_until_deadline` | error | none | 0.12.169 | active | settled | written | A tool cannot take over the application's existing pause with an expiry. |
+| `selection_record_too_large` | error | none | 0.12.0 | active | settled | written | The complete selection record exceeds the 64 KiB compact JSON limit checked by TaskSelectionRecord::validate_for_append. |
+| `semantic_action_requires_destructive_opt_in` | error | declaration_error | 0.12.0 | active | settled | written | The requested semantic action needs an explicit destructive-action opt-in. |
+| `serialization_failed` | error | none | 0.12.0 | active | settled | written | A value could not be serialized into the required representation. |
+| `signature_replay_incomplete` | error | none | 0.12.0 | active | settled | written | The available records do not establish a complete diagnostic signature replay. |
+| `stale_owner_epoch` | error | none | 0.12.0 | active | settled | written | The operation refers to an earlier Runtime owner epoch. |
 | `standard_pack_activity_profile_missing` | warning | declaration_error | 0.12.181 | active | pending | written | The result: count rules of a standard-pack game root's schedule.json (path), held or not, belong to the server server (the server of each rule's package in… |
-| `standard_pack_benefit_undeclared` | warning | declaration_error | 0.12.32 | active | pending | written | A rule of a standard-pack game root's schedule.json (task_id) that the composer judges by net benefit, because its package is not maintenance-role and the rule… |
-| `standard_pack_catalog_absent` | info | none | 0.12.68 | active | pending | written | A standard-pack game root holds no pack-catalog.json, the root's one declaration of what each package is to a person and what it consumes and produces (Workflow… |
-| `standard_pack_catalog_coverage` | info | none | 0.12.68 | active | pending | written | How many packages a standard-pack game root's bundle.json registers that its pack-catalog.json (path) lists no entry for (count, 0 when it lists every one;… |
-| `standard_pack_catalog_display_invalid` | warning | declaration_error | 0.12.68 | active | pending | written | A defect of the display part of a standard-pack game root's pack-catalog.json (path), at its json_pointer: a group or package text missing… |
-| `standard_pack_catalog_display_refused` | error | none | 0.12.71 | active | pending | written | actinglab standard-pack catalog refuses the display file its line gives (displays, path) (Workflow #477 PC-2, register section 1.462; contracts/pack-catalog.md… |
-| `standard_pack_catalog_left_out` | warning | declaration_error | 0.12.68 | active | pending | written | actinglab standard-pack catalog left out of the pack-catalog.json it writes (path) something the game root's existing file holds and the root no longer declares… |
-| `standard_pack_catalog_refresh_refused` | error | none | 0.12.71 | active | pending | written | actinglab standard-pack catalog refuses a package its refresh names (Workflow #477 PC-2, register section 1.462; contracts/pack-catalog.md "Who writes it"), by… |
-| `standard_pack_catalog_root_refused` | error | none | 0.12.68 | active | pending | written | actinglab standard-pack catalog refuses the game root at path because it lies inside the installation at install_root (Workflow #477 PC-1,… |
-| `standard_pack_catalog_schedule_differs` | warning | declaration_error | 0.12.68 | active | pending | written | A pool a package of a standard-pack game root consumes or produces (catalog_side) that one of the root's two files lacks (catalog_difference): a rule of the… |
-| `standard_pack_catalog_write_failed` | error | none | 0.12.68 | active | pending | written | actinglab standard-pack catalog could not write pack-catalog.json at path (Workflow #477 PC-1): writing its .part beside it or renaming that over it failed, the… |
-| `standard_pack_escalation_threshold_high` | warning | declaration_error | 0.12.34 | active | pending | written | A rule of a standard-pack game root's schedule.json (task_id) writes no daily bound (no loop_budget, or one without daily_limit) and an… |
-| `standard_pack_line_trigger_redundant` | warning | declaration_error | 0.12.53 | active | pending | written | A judged rule of a standard-pack game root's schedule.json (task_id) consumes a pool of the file (pool_id) that writes both its stop_line and hard_line and a… |
-| `standard_pack_package_unclassified` | warning | declaration_error | 0.12.13 | active | pending | written | A package of a standard-pack game root's bundle is neither maintenance-role by the root files, named by a rule of the root's schedule.json, nor held (ROUT-L… |
-| `standard_pack_package_unreadable` | warning | declaration_error | 0.12.60 | active | pending | written | The declaration of a package a standard-pack game root's bundle.json registers (package_id) could not be read when the root was composed, so whether its… |
-| `standard_pack_priority_tier_mismatch` | warning | declaration_error | 0.12.32 | active | pending | written | The rules a standard-pack game root's schedule.json composes use exactly two priority values, the two tiers of Alice's ruling 104 point 1, and one rule… |
-| `standard_pack_priority_tiers_exceeded` | warning | declaration_error | 0.12.32 | active | pending | written | The rules a standard-pack game root's schedule.json composes for its bound instances use more distinct priority values (count) than the two tiers of Alice's… |
-| `standard_pack_root_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A standard-pack root file (bundle.json, pages.json, interrupts.json, navigation.json or, Workflow #392 DA-4, display-layout.json of one game root) breaks its… |
+| `standard_pack_benefit_undeclared` | warning | declaration_error | 0.12.32 | active | settled | written | A rule evaluated by net benefit lacks a required benefit declaration. |
+| `standard_pack_catalog_absent` | info | none | 0.12.68 | active | settled | written | The game root has no pack-catalog.json. |
+| `standard_pack_catalog_coverage` | info | none | 0.12.68 | active | settled | written | The package catalog check reports how many registered packages lack an entry. |
+| `standard_pack_catalog_display_invalid` | warning | declaration_error | 0.12.68 | active | settled | written | Catalog display metadata has a problem at the reported location. |
+| `standard_pack_catalog_display_refused` | error | none | 0.12.71 | active | settled | written | The display input for catalog generation was refused. |
+| `standard_pack_catalog_left_out` | warning | declaration_error | 0.12.68 | active | settled | written | Catalog generation omitted an existing entry or field no longer supported by the root. |
+| `standard_pack_catalog_refresh_refused` | error | none | 0.12.71 | active | settled | written | The requested catalog refresh has an invalid package selection. |
+| `standard_pack_catalog_root_refused` | error | none | 0.12.68 | active | settled | written | The catalog writer refused a root inside an installation. |
+| `standard_pack_catalog_schedule_differs` | warning | declaration_error | 0.12.68 | active | settled | written | The catalog and schedule disagree about a package's resource flow. |
+| `standard_pack_catalog_write_failed` | error | none | 0.12.68 | active | settled | written | The catalog writer could not publish pack-catalog.json. |
+| `standard_pack_escalation_threshold_high` | warning | declaration_error | 0.12.34 | active | settled | written | A rule without a daily limit has an unusually high failure escalation threshold. |
+| `standard_pack_line_trigger_redundant` | warning | declaration_error | 0.12.53 | active | settled | written | A rule retains a capacity-based trigger that can duplicate the spending control for a pool it consumes. |
+| `standard_pack_package_unclassified` | warning | declaration_error | 0.12.13 | active | settled | written | A registered package has no recognized scheduling classification. |
+| `standard_pack_package_unreadable` | warning | declaration_error | 0.12.60 | active | settled | written | A registered package declaration could not be read during standard-pack processing. |
+| `standard_pack_priority_tier_mismatch` | warning | declaration_error | 0.12.32 | active | settled | written | A rule's priority is inconsistent with the two tiers used by this schedule. |
+| `standard_pack_priority_tiers_exceeded` | warning | declaration_error | 0.12.32 | active | settled | written | The composed game schedule uses more than two distinct priority tiers. |
+| `standard_pack_root_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The standard-pack root or its assembled declarations failed a consistency check. |
 | `standard_pack_rule_clock_fixed` | warning | declaration_error | 0.12.181 | active | pending | written | The result: the trigger of the rule task_id of a standard-pack game root's schedule.json (path), held or not, waits on a clock (json_pointer its schedule) that… |
-| `standard_pack_rule_end_not_stopped` | warning | declaration_error | 0.12.168 | active | pending | written | The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer its feedback_stop), held or not, is bounded by nothing of its own,… |
-| `standard_pack_rule_maximum_not_opted_in` | warning | declaration_error | 0.12.108 | active | pending | written | The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer the rule), held or not, can never run under the scheduler: it does… |
-| `standard_pack_rule_outcome_undeclared` | error | declaration_error | 0.12.106 | active | pending | written | A member of a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id, and that rule's package… |
+| `standard_pack_rule_end_not_stopped` | warning | declaration_error | 0.12.168 | active | settled | written | An unbounded rule can remain eligible after its package reports a no-work end. |
+| `standard_pack_rule_maximum_not_opted_in` | warning | declaration_error | 0.12.108 | active | settled | written | A scheduled rule uses a package's maximum press without requesting dispatch parameters. |
+| `standard_pack_rule_outcome_undeclared` | error | declaration_error | 0.12.106 | active | settled | written | A schedule rule refers to an outcome that its package does not declare. |
 | `standard_pack_rule_stop_uncertain` | error | declaration_error | 0.12.112 | active | settled | written | The result: a rule's feedback_stop in a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id,… |
-| `standard_pack_table_invalid` | error | declaration_error | 0.12.12 | active | pending | TBD | A table file of a standard-pack game root's tables directory (actingcommand.table.v1) breaks its shape or a limit, or is the root's 65th table or later by file… |
-| `standard_pack_table_unreadable` | error | declaration_error | 0.12.12 | active | pending | TBD | A table file of a standard-pack game root's tables directory, or that directory itself, could not be read; the OS error is the cause (Workflow #357 DB-1, M-357a… |
-| `standard_pack_ui_retired` | warning | declaration_error | 0.12.68 | active | pending | written | A standard-pack game root still holds ui.json (path), which no program reads any more: pack-catalog.json replaced it, its display part holding what ui.json held… |
-| `state_directory_sync_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): state directory sync failed. |
-| `state_document_changed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): state document changed. |
-| `state_root_create_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): state root create failed. |
-| `state_root_inspect_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): state root inspect failed. |
-| `state_root_unsafe` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): state root unsafe. |
-| `strategic_report_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): strategic report invalid. |
-| `suspended_policy_unconfigured` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): suspended policy unconfigured. |
-| `system_clock_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): system clock invalid. |
-| `target_below_threshold` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): target below threshold. |
-| `target_evaluation_ambiguous` | error | none | 0.12.0 | active | pending | TBD | The page projection's reason for a blocked element or a missing target: target evaluation ambiguous. |
-| `target_not_evaluated` | error | none | 0.12.0 | active | pending | TBD | The page projection's reason for a blocked element or a missing target: target not evaluated. |
-| `target_not_matched` | error | none | 0.12.0 | active | pending | TBD | The page projection's reason for a blocked element or a missing target: target not matched. |
-| `target_not_recognizable` | error | none | 0.12.0 | active | pending | TBD | The page projection's reason for a blocked element or a missing target: target not recognizable. |
-| `target_not_visible` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): target not visible. |
-| `task_effect_frame_identity_missing` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: task effect frame identity missing. |
-| `task_geometry_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: task geometry identity mismatch. |
-| `task_phases_designated_effect_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: task phases designated effect invalid. |
-| `task_phases_designated_effect_repeated` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: task phases designated effect repeated. |
-| `task_phases_invalid` | error | declaration_error | 0.12.0 | active | pending | written | A phased route's stage declarations are refused (source parsing, build or Runtime admission; contracts/README.md, phases): no stage or more than 32; a stage id… |
-| `task_phases_outcome_incomplete` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: task phases outcome incomplete. |
-| `task_phases_outcome_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: task phases outcome invalid. |
-| `task_phases_postcondition_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A task flow declaration was refused: task phases postcondition missing. |
-| `task_phases_unreachable` | error | declaration_error | 0.12.0 | active | pending | written | A phased route's static reachability check (contracts/README.md, phases) found a page that a stage reaches and cannot leave, or a start from which no terminal… |
-| `task_timing_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: task timing identity mismatch. |
-| `transfer_not_safe` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): transfer not safe. |
-| `type_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): type mismatch. |
-| `unexpected_resource_authoring_failure_code` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: unexpected resource authoring failure code. |
-| `unsafe_diagnostic_detail_message` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared… |
-| `unsupported_planning_document_schema` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: unsupported planning document schema. |
-| `unsupported_project_request_schema` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: unsupported project request schema. |
-| `unsupported_project_response_schema` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: unsupported project response schema. |
-| `unsupported_proposal_schema` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: unsupported proposal schema. |
-| `unsupported_receipt_schema` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: unsupported receipt schema. |
-| `unsupported_release_set_schema` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: unsupported release set schema. |
-| `unsupported_request_schema` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: unsupported request schema. |
-| `unsupported_runtime_info_schema` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: unsupported runtime info schema. |
-| `unsupported_schema_version` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): unsupported schema version. |
-| `validation_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): validation failed. |
-| `vendor_stdio_residue_facts_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: vendor stdio residue facts exceeded. |
-| `vendor_stdio_steps_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: vendor stdio steps exceeded. |
+| `standard_pack_table_invalid` | error | declaration_error | 0.12.12 | active | settled | written | A standard-pack table was read but failed validation. |
+| `standard_pack_table_unreadable` | error | declaration_error | 0.12.12 | active | settled | written | A standard-pack table or its directory could not be read. |
+| `standard_pack_ui_retired` | warning | declaration_error | 0.12.68 | active | settled | written | The game root still contains the retired ui.json file. |
+| `state_directory_sync_failed` | error | none | 0.12.0 | active | settled | written | The state directory could not be synchronized. |
+| `state_document_changed` | error | none | 0.12.0 | active | settled | written | The stored state document changed relative to the expected baseline. |
+| `state_root_create_failed` | error | none | 0.12.0 | active | settled | written | The operation could not create the required state-root directory. |
+| `state_root_inspect_failed` | error | none | 0.12.0 | active | settled | written | The operation could not inspect the selected state root or a required entry. |
+| `state_root_unsafe` | error | none | 0.12.0 | active | settled | written | The selected state root does not meet the required directory safety checks. |
+| `strategic_report_invalid` | error | none | 0.12.0 | active | settled | written | The strategic report failed the checks required by its consumer. |
+| `suspended_policy_unconfigured` | error | none | 0.12.0 | active | settled | written | Suspension analysis lacks the required policy configuration. |
+| `system_clock_invalid` | error | none | 0.12.0 | active | settled | written | The operation could not obtain a usable system time. |
+| `target_below_threshold` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | A target's observed match did not reach the required threshold. |
+| `target_evaluation_ambiguous` | error | none | 0.12.0 | active | settled | written | The projected element does not resolve to a unique target evaluation. |
+| `target_not_evaluated` | error | none | 0.12.0 | active | settled | written | No usable evaluation is available for this target. |
+| `target_not_matched` | error | none | 0.12.0 | active | settled | written | The target was evaluated but did not produce a usable match for this projection. |
+| `target_not_recognizable` | error | none | 0.12.0 | active | settled | written | The selected target is defined for clicking without a recognition test. |
+| `target_not_visible` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The current observation did not establish that the target was visible. |
+| `task_effect_frame_identity_missing` | error | none | 0.12.0 | active | settled | written | An effect intent describing a frame extent lacks required identity links. |
+| `task_geometry_identity_mismatch` | error | none | 0.12.0 | active | settled | written | Geometry evidence does not match its Runtime event envelope. |
+| `task_phases_designated_effect_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A phased route does not identify a unique nonrepeatable designated operation. |
+| `task_phases_designated_effect_repeated` | error | declaration_error | 0.12.0 | active | settled | written | A phased path can repeat an already completed designated effect. |
+| `task_phases_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A phased task route violates the phase declaration or page layout rules. |
+| `task_phases_outcome_incomplete` | error | declaration_error | 0.12.0 | active | settled | written | A phased route cannot resolve a required scheduling outcome unambiguously. |
+| `task_phases_outcome_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The scheduling declaration for a phased route failed validation. |
+| `task_phases_postcondition_missing` | error | declaration_error | 0.12.0 | active | settled | written | A phased route operation has no concrete postcondition. |
+| `task_phases_unreachable` | error | declaration_error | 0.12.0 | active | settled | written | Static traversal finds a path that cannot leave a phase or reach a terminal. |
+| `task_timing_identity_mismatch` | error | none | 0.12.0 | active | settled | written | Task timing identities contradict the event links. |
+| `transfer_not_safe` | error | none | 0.12.0 | active | settled | written | The requested transfer or scheduler state transition cannot safely proceed. |
+| `type_mismatch` | error | none | 0.12.0 | active | settled | written | A typed value does not fit the schema or the operation evaluating it. |
+| `unexpected_resource_authoring_failure_code` | error | none | 0.12.0 | active | settled | written | A failure outcome appears outside a failed promotion. |
+| `unsafe_diagnostic_detail_message` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
+| `unsupported_planning_document_schema` | error | none | 0.12.0 | active | settled | written | The planning document declares an unsupported schema. |
+| `unsupported_project_request_schema` | error | none | 0.12.0 | active | settled | written | The project request uses an unrecognized schema. |
+| `unsupported_project_response_schema` | error | none | 0.12.0 | active | settled | written | The project response uses the wrong schema for its version. |
+| `unsupported_proposal_schema` | error | none | 0.12.0 | active | settled | written | The proposal declares an unsupported schema. |
+| `unsupported_receipt_schema` | error | none | 0.12.0 | active | settled | written | The Runtime receipt uses an unsupported envelope revision. |
+| `unsupported_release_set_schema` | error | none | 0.12.0 | active | settled | written | The release-set schema is not supported by this reader. |
+| `unsupported_request_schema` | error | none | 0.12.0 | active | settled | written | The Runtime request uses an unsupported envelope revision. |
+| `unsupported_runtime_info_schema` | error | none | 0.12.0 | active | settled | written | The Runtime information file declares an unsupported schema. |
+| `unsupported_schema_version` | error | none | 0.12.0 | active | settled | written | The document declares an unsupported schema version. |
+| `validation_failed` | error | none | 0.12.0 | active | settled | written | Lab validation rejected command arguments, recording data or a proposed recording change. |
+| `vendor_stdio_residue_facts_exceeded` | error | none | 0.12.0 | active | settled | written | Vendor stream residue evidence exceeds a collection bound. |
+| `vendor_stdio_steps_exceeded` | error | none | 0.12.0 | active | settled | written | The vendor stream record contains too many steps. |

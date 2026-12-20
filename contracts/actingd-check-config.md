@@ -455,6 +455,14 @@ The members of `report`:
       writes one requires it, so it is composed only by a Runtime that names
       this row, and the installer's plan reads the name as it reads every
       other.
+    - `trigger_once_per_window` (since 0.12.181, the coordinator's ruling of
+      12-20): always on (`config_subsystem_always_on`). The Runtime reads a
+      `once_per_window` predicate, true while the task has not ended
+      successfully in its instance's current activity window
+      ([scheduling/README.md](scheduling/README.md), "Once per activity
+      window"); a `schedule.json` whose rule writes one requires it, so it is
+      composed only by a Runtime that names this row, and the installer's plan
+      reads the name as it reads every other.
     - `consumption_fact` (#428 SCHED-C1f1, since 0.12.54, register §1.303):
       always on (`config_subsystem_always_on`). The Runtime reads a `consumes`
       entry's `amount` written as a fact with a fallback, one run's amount read

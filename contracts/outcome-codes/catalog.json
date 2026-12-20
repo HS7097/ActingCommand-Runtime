@@ -2093,6 +2093,10 @@
       "type": "integer",
       "description": "A measured value in microseconds: the configured quantile of one signal's samples over one window of the shadow measurement's slow judgment (since 0.12.179)."
     },
+    "touch_response_us": {
+      "type": "integer",
+      "description": "The backend's span of one committed input in microseconds, from its send to the backend's answer, as its input.committed records it: beside a step that was not confirmed, the last input that step committed (since 0.12.181). One input's span, never a window's quantile (observed_us)."
+    },
     "handle": {
       "type": "token",
       "description": "A device's handle in adb's device list, <transport>:<transport_id>: the adb server's session number for the device, never a device value (Workflow #398 RD-1c)."
@@ -15696,6 +15700,7 @@
     "actinglab-architecture": "tools/actinglab-architecture",
     "outcome-guard": "tools/outcome-guard",
     "display-adapter": "crates/display-adapter",
+    "live-view-surface": "crates/live-view-surface",
     "mcp-entry-g2": "apps/mcp-entry-g2",
     "watchdog": "crates/watchdog",
     "actingwatch": "apps/actingwatch",

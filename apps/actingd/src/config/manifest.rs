@@ -265,6 +265,15 @@ pub(super) fn build(inputs: &ManifestInputs<'_>) -> Result<RuntimeConfigManifest
             true,
             Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
         ),
+        // The coordinator's ruling of 12-20: this build reads a `once_per_window` predicate (true
+        // while the task has not ended successfully in its activity window); a `schedule.json`
+        // whose rule writes one requires it, so an older Runtime refuses the file instead of
+        // meeting a kind its compiler does not know.
+        subsystem(
+            actingcommand_policy::TRIGGER_ONCE_PER_WINDOW_SUBSYSTEM,
+            true,
+            Outcome::new(ActingdCode::ConfigSubsystemAlwaysOn),
+        ),
         // SCHED-C1f1 (register §1.303): this build reads a `consumes` entry's `amount` written as
         // a fact with a fallback (one run's amount read from the instance's fact at each
         // evaluation); a `schedule.json` whose rule writes one requires it, so an older Runtime
