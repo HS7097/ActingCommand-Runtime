@@ -45,14 +45,15 @@ pub(crate) const IMAGE_MAX_BYTES_RANGE: (u64, u64) = (16 * 1024, 16 * 1024 * 102
 /// `look::IMAGE_MAX_BYTES_VARIABLE`).
 pub(crate) const IMAGE_MAX_BYTES_VARIABLE: &str = "ACTINGLAB_LOOK_IMAGE_MAX_BYTES";
 /// The rows whose line may name a look's image, and the members it reads: the presses, (#517
-/// LOOK-2) the row `look`, and (Realtime S5) `key` and the three realtime rows, whose lines under a
-/// realtime takeover carry a look unasked.
-const LOOK_ROWS: [&str; 8] = [
+/// LOOK-2) the row `look`, and (Realtime S5) `key`, `do` (its fix round, item 10) and the three
+/// realtime rows, whose lines under a realtime takeover carry a look unasked.
+const LOOK_ROWS: [&str; 9] = [
     "tap",
     "swipe",
     "long-tap",
     "look",
     "key",
+    "do",
     "realtime pause",
     "realtime resume",
     "realtime step",

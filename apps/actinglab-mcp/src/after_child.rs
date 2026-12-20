@@ -90,6 +90,16 @@ const REGRESSION_PARTS: [&str; 1] = ["counts"];
 /// path and how the screen was taken), whose image is attached beside the line; #517 LOOK-2: and
 /// of a line of `look`.
 const LOOK_PARTS: [&str; 1] = ["look"];
+/// Realtime S5 fix round (the coordinator's rulings of 12-20 on S5, item 10): `do`'s frame parts
+/// and, under a realtime takeover, its look, in that order.
+const DO_PARTS: [&str; 6] = [
+    "frame_coordinates",
+    "frame_path",
+    "preview",
+    "next_frame",
+    "after_attachment",
+    "look",
+];
 /// POOL-VIEW fix round 1 (the coordinator's ruling P7): the rows whose line is never written to a
 /// file, `pools`, whose answer holds an account's numbers. This server serves `pools` in its own
 /// process (`lab_ops::core_ops`, which cuts its answer to the budget); should a child ever answer
@@ -134,7 +144,8 @@ struct LabRow {
 /// regression` (`ac_resource_regression`), whose answer grows with the cases of a checkout. #517
 /// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`), each keeping its look; #517
 /// LOOK-2: and the row `look`, keeping its look the same way. Realtime S5: and `key` and the three
-/// realtime rows, whose lines carry a look under a realtime takeover, the same way.
+/// realtime rows, whose lines carry a look under a realtime takeover, the same way; its fix round
+/// (item 10): `do` keeps that look too, after its frame parts.
 static LAB_ROWS: [LabRow; 12] = [
     LabRow {
         row: "record stop",
@@ -151,7 +162,7 @@ static LAB_ROWS: [LabRow; 12] = [
     },
     LabRow {
         row: "do",
-        kept: Kept::EachInOrder(&FRAME_PARTS),
+        kept: Kept::EachInOrder(&DO_PARTS),
         capture_recorded: true,
     },
     LabRow {

@@ -11,12 +11,16 @@
 //!   a takeover's. Once the press answered, and only then, one `RealtimeControl` asks under that
 //!   takeover id what follows the press ([`judged_after`]): a normal takeover is answered at once
 //!   and the press's answer is byte for byte as before; a realtime one is judged and the answer
-//!   gains `realtime` and a `look` ([`answer_after_press`]). No takeover, a press that was not
-//!   sent and a press for which no status read was made (a key other than back) send nothing more.
-//!   A status read that failed adds the warning `lab_realtime_status_unread`; a refusal after which
-//!   one status read shows the takeover's hold gone adds the refusal as a warning. A judgement that
-//!   fell short, and one that got no answer, fail the row (exit 1), the press's answer in
-//!   `details.press`: it was sent, never send it again.
+//!   gains `realtime` and a `look` ([`answer_after_press`]). No takeover, and a press that was not
+//!   sent, send nothing more. Fix round (the coordinator's rulings of 12-20 on S5, items 10 and
+//!   12): `do --capture` (without `--dry-run` and `--record`) and every key are presses too; one
+//!   that makes no status read of its own makes one before it ([`press_seen`]), which is all a
+//!   press not under a takeover adds; and where the install root's Runtime judges no realtime
+//!   takeover (`runtime-client` below 35) a press reads and asks nothing more and answers as
+//!   before. A status read that failed adds the warning `lab_realtime_status_unread`; a refusal
+//!   after which one status read shows the takeover's hold gone adds the refusal as a warning. A
+//!   judgement that fell short, and one that got no answer, fail the row (exit 1), the press's
+//!   answer in `details.press`: it was sent, never send it again.
 //! - **The timings of a look taken until still** (`--after-ms`, `--interval-ms`, `--still-ms`,
 //!   `--still-max-ms`, a press's with `--look`) conflict with a realtime takeover: only a press
 //!   that gives one, under a takeover, reads its application's realtime fact once more before
@@ -24,8 +28,9 @@
 //! - **The rows** `realtime pause`, `realtime resume` and `realtime step --ms <n>` ([`run_realtime`]):
 //!   the takeover id is the application's pause's, from one status read; each sends one
 //!   `RealtimeControl` (`after_press`, `resume`, `step`) and answers `{instance, realtime, look}`,
-//!   failing as a press fails. A Runtime too old is refused before anything is read or sent
-//!   (`takeover::realtime_served`).
+//!   failing as a press fails; `realtime pause` under a normal takeover fails with
+//!   `realtime_not_declared`, as the Runtime fails the other two there (fix round, item 11). A
+//!   Runtime too old is refused before anything is read or sent (`takeover::realtime_served`).
 //! - **The look** ([`LookPorts`]): made from the last frame the judgement read (`look::frame_look`:
 //!   the look's image, file and pruning) where the battle is paused, taken until still from there on
 //!   where the judgement found no battle (`look::settled_look`). Its image goes beside the line
@@ -42,6 +47,7 @@ use crate::{
     resolve_instance_id, runtime_state_root,
 };
 use actingcommand_artifact_store::read_projected_verified;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     FactScalar, FactValue, MAX_REALTIME_STEP_MS, REALTIME_HOLDS_FACT_KEY, ReadonlyObservation,
@@ -57,7 +63,7 @@ use actingcommand_lab_ops::takeover::{self, Refusal, TakeoverId};
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, RuntimeClientErrorClass};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The three rows, by their words.
 const PAUSE_ROW: &str = "realtime pause";
@@ -103,7 +109,6 @@ const RESULT_UNKNOWN: &str = "result_unknown";
 const OUTCOME: &str = "outcome";
 const WARNINGS: &str = "warnings";
 const INSTANCE: &str = "instance";
-const MODE: &str = "mode";
 
 /// The flags of a press's look that time a screen taken until still, each with its argument's
 /// name: they conflict with a realtime takeover (the coordinator's rulings of 12-20 on S5, item 4).
@@ -132,9 +137,14 @@ pub(crate) struct PressPlace {
 /// What the one status read before a plain press showed of its application.
 #[derive(Debug)]
 pub(crate) enum Seen {
-    /// No status read was made for the press: its input is sent on no frame on any instance (a
-    /// key other than back), so nothing says whether it is taken over.
+    /// No status read was made for the press yet: its input is sent on no frame on any instance (a
+    /// key other than back), or it is `do --capture`, whose Runtime request reads none.
+    /// [`press_seen`] makes one for it.
     NotRead,
+    /// The coordinator's rulings of 12-20 on S5, item 12: the install root's Runtime judges no
+    /// realtime takeover (its manifest declares `runtime-client` below 35, or cannot be read, or
+    /// there is no root), so nothing is asked after the press and its answer is as before.
+    NotServed,
     /// The status read failed (its failure): whether the application is under a realtime
     /// takeover is not known.
     Unread(Outcome),
@@ -156,6 +166,61 @@ impl Seen {
             .and_then(TakeoverId::of_pause)
             .map_or(Self::Free, Self::TakenOver)
     }
+}
+
+/// The install root this program runs from (`cli_module::place::program_root`), whose manifest
+/// says whether its Runtime judges a realtime takeover; `None` outside any installed root.
+pub(crate) fn program_root() -> Option<PathBuf> {
+    crate::cli_module::place::program_root().ok()
+}
+
+/// The coordinator's rulings of 12-20 on S5, items 10 and 12: what a press on `place` asks after
+/// it, from what its own status read showed (`seen`). Where the Runtime of the install root `root`
+/// judges no realtime takeover (`takeover::realtime_served`: `runtime-client` below 35, a manifest
+/// that cannot be read, no root) [`Seen::NotServed`], nothing read; else `seen`, and for a press
+/// that made no status read of its own ([`Seen::NotRead`]: a key other than back, `do --capture`)
+/// one status read now, before the press, on a connection of its own (a read that records nothing):
+/// the exception item 10 makes to "nothing more is read", so that no press of a realtime takeover
+/// goes without its pause.
+pub(crate) fn press_seen(place: &PressPlace, root: Option<&Path>, seen: Seen) -> Seen {
+    if takeover::realtime_served(root).is_err() {
+        return Seen::NotServed;
+    }
+    match seen {
+        Seen::NotRead => status_seen(place),
+        seen => seen,
+    }
+}
+
+/// One status read of the Runtime of `place` and what it shows of the application; its failure
+/// as [`Seen::Unread`].
+fn status_seen(place: &PressPlace) -> Seen {
+    match RuntimeClient::connect(crate::lab_client_config(&place.state_root))
+        .and_then(|client| client.status())
+    {
+        Ok(status) => Seen::of_status(&status, &place.instance),
+        Err(error) => Seen::Unread(error.outcome()),
+    }
+}
+
+/// The coordinator's rulings of 12-20 on S5, items 1, 2 and 10: the answer of a press that takes no
+/// look of its own (`key`, `do --capture`), `pressed` its own answer, after the judgement its
+/// place and status read ask for (`judging`, none where it made no read: a press refused before it,
+/// or a `do` that ended before its press): [`judged_after`], then [`answer_after_press`] with the
+/// Runtime's looks.
+pub(crate) fn answer_unlooked(
+    pressed: CliOutcome<Value>,
+    judging: Option<(PressPlace, Seen)>,
+) -> CliOutcome<Value> {
+    let Some((place, seen)) = judging else {
+        return pressed;
+    };
+    let judged = judged_after(&pressed, &place, &seen);
+    let look = PressLook {
+        asked: None,
+        pins: LookPins::default(),
+    };
+    answer_after_press(pressed, look, judged, &mut RuntimeLookPorts::new(&place))
 }
 
 /// A `RealtimeControl` the Runtime did not answer with its answer: the failure as one outcome,
@@ -362,7 +427,7 @@ pub(crate) fn judged_after(pressed: &CliOutcome<Value>, place: &PressPlace, seen
         return Judged::AsBefore(None);
     }
     let id = match seen {
-        Seen::NotRead | Seen::Free => return Judged::AsBefore(None),
+        Seen::NotRead | Seen::NotServed | Seen::Free => return Judged::AsBefore(None),
         Seen::Unread(cause) => {
             return Judged::AsBefore(Some(cli_line::warning(
                 &Outcome::new(ActingctlCode::LabRealtimeStatusUnread)
@@ -760,8 +825,10 @@ fn step_action(flags: &FlagArgs) -> CliOutcome<RealtimeAction> {
 /// status read on one connection, whose application's pause gives the takeover id (none:
 /// `lab_realtime_takeover_missing`, nothing sent), then on the same connection one `RealtimeControl`
 /// of `action` under it ([`ask`]). Its answer: `{instance, realtime, look}` (the look as a press's,
-/// [`realtime_look`]), or `{instance, mode}` when the takeover is normal (`realtime pause` under a
-/// normal takeover, which the Runtime answers without judging). A judgement that fell short fails
+/// [`realtime_look`]). Fix round (item 11): `realtime pause` under a normal takeover, which the
+/// Runtime answers with its mode without judging, fails (exit 1) with the code the Runtime fails a
+/// `resume` or a `step` with there (`SharedCode::RealtimeNotDeclared`: `alias`, `hold_reason`),
+/// `details{instance, outcome}`, as that refusal does. A judgement that fell short fails
 /// the row with the receipt's outcome, `details{instance, realtime, look, outcome}`; any other
 /// failure of the request fails it with its outcome as it is (the Runtime's refusal, such as
 /// `realtime_hold_missing` or `realtime_not_declared`, untouched), `details{instance, outcome}`, and
@@ -807,9 +874,19 @@ pub(crate) fn row_answer(
     let mut details = Map::new();
     details.insert(INSTANCE.to_owned(), json!(place.instance));
     match ask(&client, &place.instance, &id, action, false) {
+        // The coordinator's rulings of 12-20 on S5, item 11: `realtime pause` under a normal
+        // takeover (the Runtime answers its mode at once, judging nothing) fails as the Runtime
+        // fails a `resume` or a `step` there, with the contract's code and its values.
         Asked::Answered(answer) if answer.mode == RealtimeMode::Normal => {
-            details.insert(MODE.to_owned(), json!(answer.mode));
-            Ok(Value::Object(details))
+            let outcome = Outcome::new(SharedCode::RealtimeNotDeclared)
+                .alias(place.instance.as_str())
+                .hold_reason(id.hold_reason().as_str());
+            Err(unanswered_error(
+                &outcome,
+                details,
+                "the application's takeover is normal, not realtime: nothing was judged or \
+                 pressed; a normal takeover has nothing to pause",
+            ))
         }
         Asked::Answered(answer) => {
             let realtime = takeover::realtime_view(&answer);

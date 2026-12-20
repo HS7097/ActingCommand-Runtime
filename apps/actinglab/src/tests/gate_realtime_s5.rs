@@ -27,8 +27,10 @@
 //   takeover, and without a timing, they pass, the last two reading nothing.
 // - p7: the status read shows a takeover only for a pause of a takeover id at that id's deadline.
 // - r1: `realtime pause`, `realtime resume` and `realtime step` answer `{instance, realtime, look}`
-//   (a step its resume, its pause and ran_ms), `realtime pause` under a normal takeover
-//   `{instance, mode}`; one status read and one `RealtimeControl` each.
+//   (a step its resume, its pause and ran_ms); `realtime pause` under a normal takeover fails, exit
+//   1, with the contract's `realtime_not_declared` (fix round, item 11: the Runtime's code for a
+//   resume or a step there), `details{instance, outcome}` with alias and hold_reason; one status
+//   read and one `RealtimeControl` each.
 // - r2: `ms` 0, 10001, not whole or absent, a dry run, and a Runtime too old (no install root
 //   here) are refused before the Runtime is reached.
 // - r3: an application without a takeover's hold is `lab_realtime_takeover_missing` after the
@@ -36,15 +38,28 @@
 //   fails with `realtime` and `look` in its details.
 // - r4: a request whose result is not known (`runtime_receipt_timeout`) fails a press with the
 //   press's answer and `result_unknown`, and a row with `request_sent` and `result_unknown`.
+// Fix round (the coordinator's rulings of 12-20 on S5, items 10 and 12):
+// - f1: a key other than back and `do --capture`, which read no status of their own, read one
+//   before the press where the install root's Runtime declares runtime-client 35: under a realtime
+//   takeover the press is judged and paused as a tap's; not under a takeover the answer is byte for
+//   byte as before and the one status read is all that was sent.
+// - f2: through the command line, from a made-up install root declaring 35, `key home` reads the
+//   status on a connection of its own before its press (the lease the press asks for refused,
+//   nothing judged), `key back` reads it once, by its own path, and `text` reads none: its one
+//   connection asks for the lease alone.
+// - f3: where the install root's manifest declares 34, or there is no root, a press asks nothing
+//   after it, its answer byte for byte as before under a normal takeover too, and a key or a `do`
+//   reads no status for it; the timings of a look are not checked either.
 
 use super::gate_434_lab5b4::{Isolated, printed};
 use super::*;
-use crate::cli_module::own_line;
+use crate::cli_module::{authoring, own_line};
 use crate::commands::device_commands::DIRECT_TOUCH_SWITCHES;
 use crate::look::{LookPins, LookRequest};
 use crate::realtime::{
-    Judged, LookPorts, PressLook, PressPlace, Seen, Unanswered, answer_after_press, judged_after,
-    refuse_settle_timings, row_answer, row_unanswered, settle_timing,
+    Judged, LookPorts, PressLook, PressPlace, Seen, Unanswered, answer_after_press,
+    answer_unlooked, judged_after, press_seen, refuse_settle_timings, row_answer, row_unanswered,
+    settle_timing,
 };
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
@@ -1155,9 +1170,41 @@ fn realtime_s5_r1_the_rows_answer_their_judgement_and_the_paused_look() {
     );
     assert_eq!(stepped_line["look"]["waited_ms"], 320, "its pause's");
 
-    let normal_line =
-        row_answer(&place, RealtimeAction::AfterPress, &mut ports).expect("a normal takeover");
-    assert_eq!(normal_line, json!({"instance": A, "mode": "normal"}));
+    // Fix round (item 11): a normal takeover's pause fails with the code the Runtime fails a resume
+    // or a step with there, the contract's, and that refusal's values; exit 1.
+    let normal_error = row_answer(&place, RealtimeAction::AfterPress, &mut ports)
+        .expect_err("a normal takeover's pause fails");
+    assert_eq!(
+        normal_error.code,
+        SharedCode::RealtimeNotDeclared.as_str(),
+        "{}",
+        normal_error.message
+    );
+    let details = normal_error.details.clone().expect("its details");
+    assert_eq!(members_of(&details), ["instance", "outcome"], "{details}");
+    assert_eq!(details["instance"], A, "{details}");
+    assert_eq!(details["outcome"]["values"]["alias"], A, "{details}");
+    assert_eq!(
+        details["outcome"]["values"]["hold_reason"],
+        id_of(DEADLINE),
+        "{details}"
+    );
+    let exit = own_line::exit(&CliResult::err(
+        "realtime pause".to_owned(),
+        normal_error,
+        true,
+    ));
+    assert_eq!(exit.code, 1);
+    let line = exit.line.expect("the failure's line");
+    assert_eq!(
+        line["outcome"]["code"],
+        SharedCode::RealtimeNotDeclared.as_str(),
+        "{line}"
+    );
+    assert!(
+        line.get("realtime").is_none() && line.get("look").is_none(),
+        "{line}"
+    );
 
     // The paused frame of the pause, the resume's last, the step's pause's last.
     assert_eq!(ports.framed, [32, 40, 32]);
@@ -1349,4 +1396,209 @@ fn realtime_s5_r4_a_result_not_known_says_what_was_sent() {
     let details = known.details.expect("its details");
     assert_eq!(members_of(&details), ["instance", "outcome"], "{details}");
     assert!(ports.framed.is_empty() && ports.settled.is_empty());
+}
+
+/// A made-up install root below `base` whose `runtime\BUILD-MANIFEST.json` declares
+/// `runtime-client` [18, `max`].
+fn install_root(base: &Path, max: u64) -> PathBuf {
+    let root = base.join(format!("install-{max}"));
+    let runtime = root.join("runtime");
+    fs::create_dir_all(&runtime).expect("the Runtime's folder");
+    let manifest = json!({
+        "interfaces": {
+            "schema_version": "actingcommand.component-interfaces.v1",
+            "speaks": {"runtime-client": [18, max]},
+        },
+    });
+    fs::write(runtime.join("BUILD-MANIFEST.json"), manifest.to_string()).expect("a manifest");
+    root
+}
+
+/// The answer of `do --capture` as an online `do` gives it.
+fn do_answer() -> Value {
+    json!({
+        "req_id": "req-neutral",
+        "state": "completed",
+        "instance": A,
+        "executed": true,
+        "effect": "performed",
+        "actual_input": {"kind": "tap", "x": 10, "y": 20},
+        "after_attachment": {"page": BATTLE_PAGE},
+    })
+}
+
+/// The Runtime's refusal of the lease a press asks for: nothing pressed.
+fn lease_refused(request: &RuntimeRequest) -> ScriptedAnswer {
+    assert!(
+        matches!(request.operation(), RuntimeOperation::AcquireLease { .. }),
+        "the press's lease: {:?}",
+        request.operation()
+    );
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Denied,
+        RuntimeErrorProjection::new(RuntimeErrorCode::InvalidRequest, false)
+            .with_receipt_values(Outcome::new(RuntimeErrorCode::InvalidRequest)),
+    )
+}
+
+#[test]
+fn realtime_s5_f1_a_key_and_do_capture_read_the_status_before_their_press() {
+    let _guard = env_lock();
+    let (temp, state, place) = state_root();
+    let root = install_root(temp.path(), 35);
+    let a = App::new(A);
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        vec![
+            // A key other than back under a realtime takeover: its status read, its judgement.
+            ScriptedConnection::new().request(status_at(epoch, vec![a.status(held())])),
+            ScriptedConnection::new().request(completed(judged(paused_once()))),
+            // do --capture under a realtime takeover: the same.
+            ScriptedConnection::new().request(status_at(epoch, vec![a.status(held())])),
+            ScriptedConnection::new().request(completed(judged(paused_once()))),
+            // do --capture and a key not under a takeover: the status read alone.
+            ScriptedConnection::new().request(status_at(epoch, vec![a.status(None)])),
+            ScriptedConnection::new()
+                .request(status_at(epoch, vec![a.status(pause(PERSON, None))])),
+        ]
+    });
+    let mut ports = Ports::new(temp.path().join("look"));
+    let home = press(json!({"type": "key", "key": "3"}));
+    let done = do_answer();
+
+    for own in [home.clone(), done.clone()] {
+        let seen = press_seen(&place, Some(root.as_path()), Seen::NotRead);
+        assert!(matches!(seen, Seen::TakenOver(_)), "{seen:?}");
+        let pressed = Ok(own.clone());
+        let judged_now = judged_after(&pressed, &place, &seen);
+        let answered = answer_after_press(pressed, no_look(), judged_now, &mut ports)
+            .expect("the press's answer");
+        assert_eq!(answered["realtime"], paused_view(), "{answered}");
+        assert!(answered["look"]["path"].is_string(), "{answered}");
+        for member in members_of(&own) {
+            assert_eq!(answered[&member], own[&member], "{member} as before");
+        }
+    }
+    assert_eq!(ports.framed, [32, 32], "each paused frame read back");
+
+    for own in [done, home] {
+        let seen = press_seen(&place, Some(root.as_path()), Seen::NotRead);
+        assert!(matches!(seen, Seen::Free), "{seen:?}");
+        let answered =
+            answer_unlooked(Ok(own.clone()), Some((place.clone(), seen))).expect("as before");
+        assert_eq!(text(&answered), text(&own), "byte for byte");
+    }
+
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "a connection beyond the six");
+    let asked = record
+        .connections
+        .iter()
+        .map(operations)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        asked,
+        [
+            wire(&[STATUS]),
+            wire(&[REALTIME]),
+            wire(&[STATUS]),
+            wire(&[REALTIME]),
+            wire(&[STATUS]),
+            wire(&[STATUS]),
+        ],
+        "the status read before each press; a judgement only under the takeover"
+    );
+}
+
+#[test]
+fn realtime_s5_f2_every_key_reads_the_status_first_and_text_reads_none() {
+    let _guard = env_lock();
+    // No user configuration, no initiator variable; then the scripted Runtime's state root.
+    let _isolated = Isolated::new();
+    let (temp, state, _place) = state_root();
+    let _state_root = use_runtime_state_root(&state);
+    let root = install_root(temp.path(), 35);
+    let _program = authoring::test_place::set(root.join("runtime").join("actinglab.exe"));
+    let a = App::new(A);
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        vec![
+            // key home: one status read before its press, then its lease refused.
+            ScriptedConnection::new().request(status_at(epoch, vec![a.status(held())])),
+            ScriptedConnection::new().request(lease_refused),
+            // key back: its own path's status read, the one read, then its lease refused.
+            ScriptedConnection::new().request(status_at(epoch, vec![a.status(held())])),
+            ScriptedConnection::new().request(lease_refused),
+            // text: its lease alone.
+            ScriptedConnection::new().request(lease_refused),
+        ]
+    });
+
+    for line in [
+        ["--json", "key", "home", "--instance", A],
+        ["--json", "key", "back", "--instance", A],
+        ["--json", "text", "hello", "--instance", A],
+    ] {
+        let exit = printed(&line);
+        assert_eq!(exit.code, 1, "{line:?}: the lease refused");
+        let shown = exit.line.expect("a line");
+        assert_eq!(
+            shown["details"]["input_outcome"]["input_stage"], "not_submitted",
+            "{line:?}: nothing pressed: {shown}"
+        );
+    }
+
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "a connection beyond the five");
+    let [home_read, home_lease, back_read, back_lease, text_lease] = &record.connections[..] else {
+        panic!("five connections");
+    };
+    for read in [home_read, back_read] {
+        assert_eq!(operations(read), wire(&[STATUS]), "one status read");
+    }
+    for lease in [home_lease, back_lease, text_lease] {
+        assert_eq!(lease.requests.len(), HANDSHAKE.len() + 1, "the lease alone");
+    }
+    assert!(
+        record.connections.iter().all(|connection| connection
+            .count(|operation| matches!(operation, RuntimeOperation::RealtimeControl { .. }))
+            == 0),
+        "nothing judged after a press that was not sent"
+    );
+}
+
+#[test]
+fn realtime_s5_f3_an_old_runtime_asks_nothing_after_a_press() {
+    let _guard = env_lock();
+    let (temp, state, place) = state_root();
+    let old = install_root(temp.path(), 34);
+    // A Runtime that expects no connection: one made is recorded as unscripted.
+    let runtime = ScriptedRuntime::start(&state, |_| Vec::new());
+    let mut ports = Ports::new(temp.path().join("look"));
+
+    for root in [Some(old.as_path()), None] {
+        // A normal takeover's press, whose own status read showed the takeover; a key's or a do's,
+        // which read none.
+        for shown in [Seen::TakenOver(takeover_id(DEADLINE)), Seen::NotRead] {
+            let seen = press_seen(&place, root, shown);
+            assert!(matches!(seen, Seen::NotServed), "{seen:?}");
+            for press in presses() {
+                let pressed = Ok(press.clone());
+                let judged_now = judged_after(&pressed, &place, &seen);
+                let answered = answer_after_press(pressed, no_look(), judged_now, &mut ports)
+                    .expect("the press's answer");
+                assert_eq!(text(&answered), text(&press), "byte for byte");
+            }
+            refuse_settle_timings(&place, &seen, Some("still_ms")).expect("nothing to check");
+            let done = do_answer();
+            let answered =
+                answer_unlooked(Ok(done.clone()), Some((place.clone(), seen))).expect("as before");
+            assert_eq!(text(&answered), text(&done), "byte for byte");
+        }
+    }
+    assert!(ports.framed.is_empty() && ports.settled.is_empty());
+    let record = runtime.finish();
+    assert!(
+        record.connections.is_empty() && record.unscripted.is_empty(),
+        "nothing read or sent for the presses"
+    );
 }

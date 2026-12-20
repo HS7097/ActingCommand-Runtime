@@ -496,7 +496,8 @@ fn look_517_the_image_bound_is_a_start_option() {
         }
         line
     };
-    for row in ["tap", "swipe", "long-tap", "key", "look"] {
+    // Realtime S5 fix round (item 10): `do --capture` is a press too, its look the same way.
+    for row in ["tap", "swipe", "long-tap", "key", "do", "look"] {
         assert!(look::shown(row, &named(false), false).is_some(), "{row}");
         assert!(
             look::shown(row, &named(true), true).is_some(),
@@ -507,12 +508,10 @@ fn look_517_the_image_bound_is_a_start_option() {
             "{row}: a failure's look is in its details"
         );
     }
-    assert!(look::shown("do", &named(false), false).is_none(), "do");
-    // Fix round 1 (G3): nor does frame.
-    assert!(
-        look::shown("frame", &named(false), false).is_none(),
-        "frame"
-    );
+    // Fix round 1 (G3): never frame, nor observe.
+    for row in ["frame", "observe"] {
+        assert!(look::shown(row, &named(false), false).is_none(), "{row}");
+    }
     let image = LookImage {
         jpeg: vec![1, 2, 3],
     };

@@ -1541,10 +1541,15 @@ expiry").
   (`runtime_receipt_timeout`) is of a result not known: the holds it would release may be kept
   (`kept`), each ending at the deadline or by `handback` given the takeover id.
 - **After a press** (Realtime S5, since 0.12.182; the coordinator's rulings of 12-20 on S5). A
-  press is `tap`, `swipe` and `long-tap` without `record`, and `key`; `text` is none. The one
-  status read a press makes first also shows whether its application's pause is a takeover's (its
-  reason a takeover id, its deadline that id's); where no such read is made (a key other than
-  back) nothing more happens. Once a press under a takeover was sent, one `RealtimeControl`
+  press is `tap`, `swipe` and `long-tap` without `record`, every `key`, and (fix round, item 10)
+  `do --capture` without `dry_run` and `record`; `text` is none. The one status read a press
+  makes first also shows whether its application's pause is a takeover's (its reason a takeover
+  id, its deadline that id's); a press whose path reads no status (a key other than back, `do
+  --capture`) makes one such read just before it, which records nothing: the exception item 10
+  makes to "nothing more is read", so that no press of a realtime takeover goes without its
+  pause. Where the install root's manifest does not declare `runtime-client` 35 or later (or
+  cannot be read, or there is no root) a press reads and asks nothing more and answers as before
+  (item 12). Once a press under a takeover was sent, one `RealtimeControl`
   `after_press` under the takeover id asks what follows it: a normal takeover is answered at once
   and the press's answer is byte for byte as before; a realtime one is judged, the Runtime
   pressing the battle's pause and confirming it, and the answer gains `realtime` (the judgement)
@@ -1560,8 +1565,8 @@ expiry").
   not known: look). `after_ms`, `interval_ms`, `still_ms` and `still_max_ms` (a look taken until
   still) are refused `conflicting` before anything is sent under a realtime takeover, which one
   read of the application's `host.realtime_holds` row tells, made only for a press that gives one
-  of them under a takeover. Not in a takeover, nothing more is read or sent. `do --capture` asks
-  no judgement in this slice. `resume_first` is not taken (an open point of the owner's).
+  of them under a takeover. Not in a takeover, nothing more is read or sent but that one read.
+  `resume_first` is not taken (an open point of the owner's).
 - **The realtime rows** (Realtime S5). `realtime pause` (judge now and pause a running battle,
   pressing nothing else), `realtime resume` and `realtime step --ms <n>` (run the battle `n`
   milliseconds, 1 to 10000, and pause it again), actinglab's own commands of the debugging module,
@@ -1569,8 +1574,10 @@ expiry").
   or sent unless the install root's manifest declares `runtime-client` 35 or later, and `ms` out of
   range or no whole number; the takeover id is the application's pause's, from one status read
   (none: `lab_realtime_takeover_missing`, nothing sent); one `RealtimeControl` (`after_press`,
-  `resume`, `step`) answers `{instance, realtime, look}`, `realtime pause` under a normal takeover
-  `{instance, mode}`; failures as a press's, the Runtime's refusals (`realtime_hold_missing`,
+  `resume`, `step`) answers `{instance, realtime, look}`; `realtime pause` under a normal takeover
+  (the Runtime answers its mode, judging nothing) fails, exit 1, with `realtime_not_declared`,
+  the contract's code the Runtime fails `resume` and `step` with there (fix round, item 11),
+  `details{instance, outcome}`; failures as a press's, the Runtime's refusals (`realtime_hold_missing`,
   `realtime_not_declared`) answered as they are, a request whose result is not known with
   `request_sent` and `result_unknown`. No dry run. Through MCP the image of `look` is attached
   beside the line whenever a line names one, a failure's `details.look` too; it never enters the

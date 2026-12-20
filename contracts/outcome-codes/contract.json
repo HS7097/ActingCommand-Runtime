@@ -18984,6 +18984,28 @@
       "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView whose request is past a bound the contract writes: a scaled edge whose max_edge is outside 320 to 1280, a max_fps outside 1 to 60, or a ttl_ms outside 2000 to 30000. The Runtime denies such a request before anything is read; runtime-client refuses to send it, and its contract type names the member (LiveViewRequestInvalid::member: edge.max_edge, max_fps or ttl_ms). An alias that breaks its form keeps its own code (invalid_instance_alias).",
       "common_causes": "A client that built the request by hand with an edge, a frame rate or a lease past its bound, or a peer of another build.",
       "handling": "Ask for a scaled edge of 320 to 1280 pixels (or the original tier), 1 to 60 frames a second and a lease of 2000 to 30000 ms, then open the view again."
+    },
+    "realtime_not_declared": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "hold_reason": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed. Realtime S5 fix round (0.12.182; the coordinator's rulings of 12-20 on S5, item 11): actinglab's realtime pause of an application under a normal takeover fails with it too (exit 1, alias the application, hold_reason its takeover id), after the one RealtimeControl after_press the Runtime answered with the takeover's mode; nothing was pressed. Two owners emit it, so it is the contract's (it was the runtime host's).",
+      "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
+      "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume or pause."
     }
   },
   "locations": {
