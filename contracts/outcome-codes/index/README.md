@@ -21,30 +21,30 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4074 |
+| active | 4086 |
 | retired | 164 |
-| all | 4238 |
+| all | 4250 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
-| success | 122 |
-| info | 268 |
+| success | 126 |
+| info | 270 |
 | warning | 245 |
-| error | 3424 |
+| error | 3430 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2184 |
+| `common_causes` and `handling` both written | 2196 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 1886 |
 | `settled` | 1511 |
-| `pending` | 2563 |
-| all active codes | 4074 |
+| `pending` | 2575 |
+| all active codes | 4086 |
 
 ## By owner
 
@@ -56,7 +56,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
-| [contract](contract.md) | 956 | 918 | 918 | 912 |
+| [contract](contract.md) | 960 | 922 | 922 | 912 |
 | [device](device.md) | 40 | 40 | 34 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
@@ -74,9 +74,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1282 | 1198 | 373 | 12 |
+| [runtime-host](runtime-host.md) | 1290 | 1206 | 381 | 12 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4238 | 4074 | 2184 | 1511 |
+| all | 4250 | 4086 | 2196 | 1511 |

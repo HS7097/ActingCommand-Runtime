@@ -1352,6 +1352,12 @@ pub trait RuntimeDaemonReporter: Send + Sync {
     /// once, when the host first sees it, with its developer text: what, where and
     /// `extent=untrusted`. Nothing is latched and the Runtime keeps running.
     fn ledger_index_finding(&self, _outcome: &Outcome, _developer: &str) {}
+
+    /// The console's live view, S2 (the coordinator's rulings of 12-20 on S2, item 3): at each
+    /// open and each end of a view, how many views are open and the bytes their surfaces map
+    /// (`live_view_surface_mapped`, `live_view_surface_released`, with `count` and
+    /// `mapped_bytes`): numbers only, nothing of a frame. Nothing is recorded or latched.
+    fn live_view_memory(&self, _outcome: &Outcome) {}
 }
 
 /// #411 A50: a capture open failure's cause as a token of the catalog vocabulary
@@ -1630,6 +1636,14 @@ impl FatalState {
     pub(crate) fn report_warning(&self, outcome: &Outcome) {
         if let Some(reporter) = self.reporter.as_ref() {
             reporter.warning_recorded(outcome);
+        }
+    }
+
+    /// The console's live view, S2: hands the views' memory at an open or an end of a view to the
+    /// daemon's log (one line, numbers only).
+    pub(crate) fn report_live_view_memory(&self, outcome: &Outcome) {
+        if let Some(reporter) = self.reporter.as_ref() {
+            reporter.live_view_memory(outcome);
         }
     }
 

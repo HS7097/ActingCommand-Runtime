@@ -4936,8 +4936,8 @@ pub enum RuntimeOperation {
     },
     // The console's live view, S0 (since 0.12.181; `runtime-client` 34; `live_view.rs`; the
     // coordinator's rulings of 12-20): the four requests of a view, which no client of revision 33
-    // sends. Each is a general read that records nothing and is on the UI list; until a later slice
-    // serves them the Runtime answers each `not_implemented`.
+    // sends. Each is a general read that records nothing and is on the UI list; S2 (0.12.182)
+    // serves them.
     /// Opens a live view of the device of the application `instance_alias` (`OpenLiveView`): any
     /// application on the device may name it, and the view shows that device whichever
     /// application's session takes a frame. `request` is the size of the pictures, the most frames

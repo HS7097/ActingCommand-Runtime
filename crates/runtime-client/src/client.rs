@@ -2271,8 +2271,8 @@ impl RuntimeClient {
     /// console's live view S0, `runtime-client` 34): `request` is the size of the pictures, the most
     /// frames a second and the lease. Answers the view, its surface, its source, cap and lease. A
     /// request the contract refuses is not sent (`runtime_request_invalid`); an answer that does not
-    /// hold together is unexpected; the Runtime's refusals come with their code, and until a later
-    /// slice serves the request that is `not_implemented`. Read-only; the Runtime records nothing.
+    /// hold together is unexpected; the Runtime's refusals come with their code (served since S2,
+    /// 0.12.182; `contracts/live-view.md`, "Refusals"). Read-only; the Runtime records nothing.
     /// Send it only to a Runtime whose manifest declares `runtime-client` 34 or later: one that
     /// does not know the request drops the connection, which this call reports as
     /// `runtime_operation_unsupported`.
@@ -2299,9 +2299,9 @@ impl RuntimeClient {
 
     /// Renews the lease of the view `view_id` (`RenewLiveView`, the console's live view S0,
     /// `runtime-client` 34). Answers when the lease ends now; an answer for another view is
-    /// unexpected; the Runtime's refusals come with their code, and until a later slice serves the
-    /// request that is `not_implemented`. Read-only; the Runtime records nothing. Send it only to a
-    /// Runtime whose manifest declares `runtime-client` 34 or later, as [`Self::open_live_view`].
+    /// unexpected; the Runtime's refusals come with their code (a view another connection opened is
+    /// unknown to this one). Read-only; the Runtime records nothing. Send it only to a Runtime whose
+    /// manifest declares `runtime-client` 34 or later, as [`Self::open_live_view`].
     pub fn renew_live_view(
         &self,
         view_id: u64,
@@ -2320,9 +2320,9 @@ impl RuntimeClient {
 
     /// Closes the view `view_id` (`CloseLiveView`, the console's live view S0, `runtime-client`
     /// 34). Answers how many frames the view wrote and left out; an answer for another view is
-    /// unexpected; the Runtime's refusals come with their code, and until a later slice serves the
-    /// request that is `not_implemented`. Read-only; the Runtime records nothing. Send it only to a
-    /// Runtime whose manifest declares `runtime-client` 34 or later, as [`Self::open_live_view`].
+    /// unexpected; the Runtime's refusals come with their code (a view another connection opened is
+    /// unknown to this one). Read-only; the Runtime records nothing. Send it only to a Runtime whose
+    /// manifest declares `runtime-client` 34 or later, as [`Self::open_live_view`].
     pub fn close_live_view(
         &self,
         view_id: u64,
@@ -2340,10 +2340,9 @@ impl RuntimeClient {
     /// Reads the view `view_id`, or without it every view this client's connection opened
     /// (`LiveViewStatus`, the console's live view S0, `runtime-client` 34): each view's state with
     /// its pause or end, its cap and counts. An answer that does not hold together, or that lists
-    /// a view other than the one named, is unexpected; the Runtime's refusals come with their code,
-    /// and until a later slice serves the request that is `not_implemented`. Read-only; the Runtime
-    /// records nothing. Send it only to a Runtime whose manifest declares `runtime-client` 34 or
-    /// later, as [`Self::open_live_view`].
+    /// a view other than the one named, is unexpected; the Runtime's refusals come with their code.
+    /// Read-only; the Runtime records nothing. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 34 or later, as [`Self::open_live_view`].
     pub fn live_view_status(
         &self,
         view_id: Option<u64>,

@@ -657,6 +657,19 @@
   "named_tap": {
     "allowed_application_ids": []
   },
+  "live_view": {
+    "max_streams": 2,
+    "original_max_edge": 2560,
+    "fps_by_level": {
+      "normal": 60,
+      "dispatch_paused": 30,
+      "throttled": 30,
+      "yield_requested": 15,
+      "qos_reduced": 10,
+      "suspended": 0,
+      "shutdown_requested": 0
+    }
+  },
   "artifact_store": {
     "stream_admit_chunk_bytes": 1048576
   }

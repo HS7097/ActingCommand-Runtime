@@ -1746,6 +1746,23 @@ impl HostShared {
             })
     }
 
+    /// The console's live view, S2 (`contracts/runtime-config.md`, "The `live_view` section"): the
+    /// `live_view` section in effect, read at each `OpenLiveView`; the view keeps what it read.
+    pub(super) fn live_view_settings(
+        &self,
+    ) -> RuntimeHostResult<actingcommand_runtime_config::LiveViewConfig> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .live_view()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// Workflow #515 NAMED-TAP (`contracts/runtime-config.md`, "The `named_tap` section"): whether
     /// `named_tap.allowed_application_ids` in effect lists `application_id`, read at each plain tap
     /// that names a package, before its foreground is read. The key is not settable, so the list
