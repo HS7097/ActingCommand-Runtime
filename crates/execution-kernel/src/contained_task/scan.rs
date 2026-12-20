@@ -84,6 +84,12 @@
 //! (its press may have fallen on a strip of the list that takes no finger) is marked so, and the
 //! source presses it in the part of its `from` box away from where the forward drag before it
 //! pressed (`online::far_part`). Two such viewports in a row still end the scan as before.
+//!
+//! A drag's pause as a range (`package` revision 52; the coordinator's work order of 12-20): a
+//! drag's `pause_ms` may also be written `{"min_ms": a, "max_ms": b}`, and each drag then holds one
+//! whole number of milliseconds drawn from a to b by its own action seed, apart from its points
+//! ([`ScanPause::drawn`]); its effect intent and its input carry the number drawn. A pause written
+//! as a whole number holds as written, byte for byte as before.
 
 mod admission;
 mod online;
@@ -92,6 +98,10 @@ mod select;
 #[cfg(test)]
 #[path = "gate_redrag_far.rs"]
 mod gate_redrag_far;
+// `package` revision 52: a drag's pause written as a range, drawn per drag.
+#[cfg(test)]
+#[path = "gate_scan_hold_range.rs"]
+mod gate_scan_hold_range;
 
 pub use admission::{ScanOverlapGeometry, ScanOverlapWindow, overlap_window};
 pub(super) use online::RuntimeScanSource;
@@ -111,13 +121,16 @@ use super::display_gate::ScanDrawPart;
 use super::list_reading::{
     ListDryRunPosition, ListPositionAnswer, ListPositionRead, ListUnreadCause,
 };
-use super::{ClickRect, ContainedTaskError, ContainedTaskRunError};
+use super::{
+    ClickRect, ContainedTaskError, ContainedTaskRunError, next_xorshift64,
+    normalized_xorshift64_state,
+};
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, DisplayMapKind,
-    FrameId, ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN, ScanAxis,
-    ScanCoverageState, ScanStartEvidence, ScanUnknownCause, ScanViewportMotion,
+    FrameId, MAX_INPUT_DURATION_MS, ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN,
+    ScanAxis, ScanCoverageState, ScanStartEvidence, ScanUnknownCause, ScanViewportMotion,
     TaskSelectionUnknownCheck, VARIABLE_FACT_KEY_PREFIX, page_holding,
 };
 use actingcommand_display_adapter::DisplayMap;
@@ -211,6 +224,38 @@ struct DeclaredBrake {
     duration_ms: u64,
 }
 
+/// A drag's pause as the package writes it (`pause_ms`, Workflow #308 SEL-L3b): a whole number of
+/// milliseconds, held as written; or (`package` revision 52, the coordinator's work order of 12-20)
+/// `{"min_ms": a, "max_ms": b}`, of which each drag holds one whole number from a to b drawn by its
+/// own seed ([`ScanPause::drawn`]). `a = b` is the number a written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+enum DeclaredPause {
+    Fixed(u64),
+    Range(DeclaredPauseRange),
+}
+
+/// The range a drag's pause is drawn from: its least and its most milliseconds, both held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclaredPauseRange {
+    min_ms: u64,
+    max_ms: u64,
+}
+
+impl DeclaredPause {
+    /// The pause the declaration's drags hold.
+    const fn pause(self) -> ScanPause {
+        match self {
+            Self::Fixed(ms) => ScanPause::fixed(ms),
+            Self::Range(range) => ScanPause {
+                min_ms: range.min_ms,
+                max_ms: range.max_ms,
+            },
+        }
+    }
+}
+
 /// The evidence a page-flip advance aligns by when its pages do not overlap (Workflow #308
 /// SEL-L3b): `checks[k]` is the check target that passes on page k, page 0 being the list's
 /// start, and page k's content starts `page_step_px` times k along the axis. Workflow #500 SEEK
@@ -243,9 +288,10 @@ struct DeclaredSeek {
 /// How a scan moves the list forward. `drag` (S0 §2.1): a drag between random points of two
 /// rectangles, with the measured smallest and largest content displacement of a full drag
 /// mid-list; a corrective move is this drag with `from` and `to` swapped. SEL-L3b lets it end
-/// with a pause (`pause_ms`), a brake, or both. `rect` (SEL-L3b, the page flip of S0 §8 item 3):
-/// a tap in `rect`, whose corrective is a tap in `back_rect`; its pages align by their overlap
-/// within the declared steps, or, with `page_order` and no steps, by page-order evidence.
+/// with a pause (`pause_ms`, `package` revision 52: a whole number or a range), a brake, or both.
+/// `rect` (SEL-L3b, the page flip of S0 §8 item 3): a tap in `rect`, whose corrective is a tap in
+/// `back_rect`; its pages align by their overlap within the declared steps, or, with `page_order`
+/// and no steps, by page-order evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum DeclaredAdvance {
@@ -254,7 +300,7 @@ enum DeclaredAdvance {
         to: DeclaredRect,
         duration_ms: u64,
         #[serde(default)]
-        pause_ms: Option<u64>,
+        pause_ms: Option<DeclaredPause>,
         #[serde(default)]
         brake: Option<DeclaredBrake>,
         min_content_step_px: u32,
@@ -273,8 +319,8 @@ enum DeclaredAdvance {
 }
 
 /// The longer move a rewind takes reversed (and SEL-L4b's return in either direction): a drag,
-/// optionally with a pause and a brake, or (SEL-L3b) a tap in `rect`, whose reverse is a tap in
-/// `back_rect`.
+/// optionally with a pause (`package` revision 52: a whole number or a range) and a brake, or
+/// (SEL-L3b) a tap in `rect`, whose reverse is a tap in `back_rect`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum DeclaredReposition {
@@ -283,7 +329,7 @@ enum DeclaredReposition {
         to: DeclaredRect,
         duration_ms: u64,
         #[serde(default)]
-        pause_ms: Option<u64>,
+        pause_ms: Option<DeclaredPause>,
         #[serde(default)]
         brake: Option<DeclaredBrake>,
         max_content_step_px: u32,
@@ -479,6 +525,55 @@ pub(super) struct ScanBrake {
     pub(super) duration_ms: u64,
 }
 
+/// How long a held drag stays still at its end before its brake or its release (Workflow #308
+/// SEL-L3b; `package` revision 52, the coordinator's work order of 12-20): from `min_ms` to
+/// `max_ms` milliseconds, both held. A pause written as a whole number has the two equal, and so
+/// does a drag that declares a brake and no pause (0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ScanPause {
+    pub(super) min_ms: u64,
+    pub(super) max_ms: u64,
+}
+
+impl ScanPause {
+    /// A pause of exactly `ms`.
+    pub(super) const fn fixed(ms: u64) -> Self {
+        Self {
+            min_ms: ms,
+            max_ms: ms,
+        }
+    }
+
+    /// The pause one drag holds, drawn as its points are drawn, from its own action seed
+    /// (`action_seed`: the step's seed mixed with the drag's index), so that a replay draws it
+    /// again: a whole number of milliseconds uniform from `min_ms` to `max_ms`, the remainder of
+    /// one xorshift64 draw by the range's length (as a box's point is drawn), from a state of its
+    /// own (`pause_seed`), so that the drag's points are drawn as they were. A pause of equal
+    /// bounds is that number, nothing drawn. Without a seed, as such a drag presses its boxes'
+    /// centres, the middle of the range, rounded down.
+    pub(super) fn drawn(self, action_seed: Option<u64>) -> u64 {
+        if self.max_ms <= self.min_ms {
+            return self.min_ms;
+        }
+        let spread = self.max_ms - self.min_ms;
+        let Some(action_seed) = action_seed else {
+            return self.min_ms + spread / 2;
+        };
+        let mut state = normalized_xorshift64_state(pause_seed(action_seed));
+        self.min_ms + next_xorshift64(&mut state) % spread.saturating_add(1)
+    }
+}
+
+/// The seed a held drag's pause is drawn from: the drag's own action seed mixed once more
+/// (SplitMix64's finalizer, over another constant than `online::drag_seed`'s), so that the pause
+/// and the drag's points, which the action seed itself draws, are drawn apart.
+fn pause_seed(action_seed: u64) -> u64 {
+    let mut value = action_seed ^ 0xd1b5_4a32_d192_ed03;
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
 /// What one move of a scan does on the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScanInput {
@@ -488,14 +583,15 @@ pub(super) enum ScanInput {
         to: ClickRect,
         duration_ms: u64,
     },
-    /// A drag between random points of `from` and `to` that holds still `pause_ms` at its end
-    /// and then, with a brake, moves by the brake's displacement before the release (Workflow
-    /// #308 SEL-L3b, `single_touch_drag_with_pause_and_brake_v1`).
+    /// A drag between random points of `from` and `to` that holds still at its end for the pause
+    /// `pause` draws ([`ScanPause::drawn`]) and then, with a brake, moves by the brake's
+    /// displacement before the release (Workflow #308 SEL-L3b,
+    /// `single_touch_drag_with_pause_and_brake_v1`).
     HeldDrag {
         from: ClickRect,
         to: ClickRect,
         duration_ms: u64,
-        pause_ms: u64,
+        pause: ScanPause,
         brake: Option<ScanBrake>,
     },
     /// A tap at a random point of `rect`: a page flip (Workflow #308 SEL-L3b).
@@ -535,13 +631,13 @@ impl ScanInput {
                 from,
                 to,
                 duration_ms,
-                pause_ms,
+                pause,
                 brake,
             } => Self::HeldDrag {
                 from: cut(from, DragBox::From)?,
                 to: cut(to, DragBox::To)?,
                 duration_ms,
-                pause_ms,
+                pause,
                 brake,
             },
             Self::Tap { .. } => self,
@@ -613,14 +709,14 @@ struct WithinMoves {
 }
 
 /// A drag of the declaration as an input: a swipe, or, with a pause or a brake, the held drag
-/// whose brake moves across `axis`.
+/// whose brake moves across `axis` (a brake without a pause pauses 0).
 fn drag_input(
     axis: ScanAxis,
     (from, to, duration_ms): (DeclaredRect, DeclaredRect, u64),
-    pause_ms: Option<u64>,
+    pause: Option<DeclaredPause>,
     brake: Option<DeclaredBrake>,
 ) -> ScanInput {
-    if pause_ms.is_none() && brake.is_none() {
+    if pause.is_none() && brake.is_none() {
         return ScanInput::Drag {
             from: from.click(),
             to: to.click(),
@@ -631,7 +727,7 @@ fn drag_input(
         from: from.click(),
         to: to.click(),
         duration_ms,
-        pause_ms: pause_ms.unwrap_or(0),
+        pause: pause.map_or(ScanPause::fixed(0), DeclaredPause::pause),
         brake: brake.map(|brake| ScanBrake {
             displacement: match axis {
                 ScanAxis::Vertical => (brake.cross_px, 0),
@@ -642,10 +738,24 @@ fn drag_input(
     }
 }
 
-/// Whether a drag's pause and brake are usable: a declared pause holds, and a declared brake
-/// moves and takes time.
-fn held_drag_valid(pause_ms: Option<u64>, brake: Option<DeclaredBrake>) -> bool {
-    pause_ms != Some(0) && brake.is_none_or(|brake| brake.cross_px != 0 && brake.duration_ms > 0)
+/// Whether a drag's pause and brake are usable: a declared brake moves and takes time, and a
+/// declared pause holds. `package` revision 52 (the coordinator's work order of 12-20): a pause, a
+/// whole number or a range, holds at least 1 ms at its least and no less at its most than at its
+/// least, and the drag (`duration_ms`), its pause taken at its most and its brake together last no
+/// longer than the contract's bound of an input's duration (`MAX_INPUT_DURATION_MS`).
+fn held_drag_valid(
+    duration_ms: u64,
+    pause: Option<DeclaredPause>,
+    brake: Option<DeclaredBrake>,
+) -> bool {
+    let brake_valid = brake.is_none_or(|brake| brake.cross_px != 0 && brake.duration_ms > 0);
+    let Some(pause) = pause.map(DeclaredPause::pause) else {
+        return brake_valid;
+    };
+    let longest = duration_ms
+        .saturating_add(pause.max_ms)
+        .saturating_add(brake.map_or(0, |brake| brake.duration_ms));
+    brake_valid && (1..=pause.max_ms).contains(&pause.min_ms) && longest <= MAX_INPUT_DURATION_MS
 }
 
 /// Why a declaration's moves cannot be resolved (the detail of `contained_task_select_invalid`).
@@ -675,9 +785,11 @@ impl MovesInvalid {
 impl<'a> Moves<'a> {
     /// Resolves the declaration's `advance` and `reposition`. A page-flip advance has either
     /// both steps or `page_order` (with at least one check and a page step of at least 1 px),
-    /// never both; a declared pause is not 0 and a declared brake moves and takes time. Workflow
-    /// #500 SEEK: a `page_order` that seeks its page holds one group of members per page check.
-    /// `package` revision 42: a seek's `within_page` is a drag, its pause and brake as an advance's.
+    /// never both; a declared pause and a declared brake are usable (`held_drag_valid`: since
+    /// `package` revision 52, a pause of a whole number or a range, its most within the input's
+    /// bound). Workflow #500 SEEK: a `page_order` that seeks its page holds one group of members per
+    /// page check. `package` revision 42: a seek's `within_page` is a drag, its pause and brake as an
+    /// advance's.
     fn of(scan: &'a ScanDeclaration) -> Result<Self, MovesInvalid> {
         let axis = scan.axis;
         let seek = match &scan.advance {
@@ -697,7 +809,7 @@ impl<'a> Moves<'a> {
                 min_content_step_px,
                 max_content_step_px,
             } => {
-                if !held_drag_valid(*pause_ms, *brake) {
+                if !held_drag_valid(*duration_ms, *pause_ms, *brake) {
                     return Err(MovesInvalid::AdvanceHold);
                 }
                 (
@@ -749,7 +861,7 @@ impl<'a> Moves<'a> {
                 brake,
                 max_content_step_px,
             } => {
-                if !held_drag_valid(pause_ms, brake) {
+                if !held_drag_valid(duration_ms, pause_ms, brake) {
                     return Err(MovesInvalid::RepositionHold);
                 }
                 (
@@ -781,7 +893,7 @@ impl<'a> Moves<'a> {
                 min_content_step_px,
                 max_content_step_px,
             }) => {
-                if !held_drag_valid(*pause_ms, *brake) {
+                if !held_drag_valid(*duration_ms, *pause_ms, *brake) {
                     return Err(MovesInvalid::WithinPageHold);
                 }
                 Some(WithinMoves {
