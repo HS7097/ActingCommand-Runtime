@@ -29,8 +29,8 @@
 //!   threshold, as the pool task's wake, and the member in front rests exactly once by the
 //!   return-home package its game declares (`instance_idle_action`, `run_idle_action`,
 //!   `return_home`, the clock task's time its next due time); no other member takes anything.
-//! - r2 (the control): the clock task due eight minutes after the stretch begins, within the
-//!   threshold: the device does not rest before it.
+//! - r2 (the control): the clock task due seven minutes after the stretch begins, within the
+//!   threshold (and on none of the pool's steps): the device does not rest before it.
 //! - r3 (the work order's item 4): no path cancels a queued idle claim while the Runtime runs (the
 //!   cancellations of a claim name their own kinds, a removal's door takes routine entries only, and
 //!   a shutdown's cancellation ends the planner with it), but a rest's payload can end on its worker
@@ -55,6 +55,17 @@
 //! counts its runs, the device's plan as the check joins them, every member's claims and the
 //! cycle's decisions. A rest decided and never ended names the members' claims. The fixture and
 //! what r1 and r3 assert of a rest are as before.
+//!
+//! Third round (CI on the second head: r1 and r3 read every member's next wake one millisecond
+//! ahead): each member's task was triggered by a local interval clock of 1 ms, whose next
+//! occurrence the evaluator names as the task's wake and keeps while the task cools down (the
+//! earlier of it and the cooldown's end), so no member's plan ever left the threshold. Its trigger
+//! is now true at every evaluation with no time of its own near: not before a UTC clock time far
+//! past the fixture (`FAR_UNIX_MS`), whose wake is that time; while the task cools down its wake is
+//! the cooldown's end, four hours ahead. r2's clock task is due seven minutes after the stretch
+//! begins, not eight: eight fell on one of the pool's six-minute steps, and a resting member's plan
+//! takes no wake that equals a pool's next step, so from the stretch's third cycle on it would no
+//! longer have kept the group from resting. What r1, r2 and r3 assert is as before.
 
 use super::gate_369_s6c::{claims_after, head};
 use super::gate_373_nav3a::{AWAY, MENU, RETURN_HOME, screens};
@@ -100,6 +111,9 @@ const POOL: &str = "fixture-pool-a";
 const POOL_LINE: u64 = 100;
 /// M2's task at a clock time.
 const CLOCK_TASK: &str = "fixture.rest-clock";
+/// A UTC clock time far past every evaluation here (2100-01-01), the fixture catalog's own far
+/// time: each member's task is triggered while it has not come.
+const FAR_UNIX_MS: u64 = 4_102_444_800_000;
 const SEED: u64 = 41;
 const PACKAGE_ID: &str = "neutral.test.startup";
 /// The response deadline of every run, and of the startup package.
@@ -126,19 +140,16 @@ const GATE_WAIT: Duration = Duration::from_secs(60);
 
 // ---- The catalog.
 
-/// `id` on `instance` with `priority` from the fixture catalog's generic task, due at every
-/// evaluation (a local interval clock of 1 ms) and cooling down `COOLDOWN_MS` after its dispatch,
-/// declaring `E_MS`, producing nothing.
+/// `id` on `instance` with `priority` from the fixture catalog's generic task, triggered at every
+/// evaluation with no near time of its trigger's own (not before `FAR_UNIX_MS`: true, its wake
+/// that time) and cooling down `COOLDOWN_MS` after its dispatch, so that its wake while it cools
+/// down is the cooldown's end; declaring `E_MS`, producing nothing.
 fn round_task(base: &Value, id: &str, instance: &str, priority: u32) -> Value {
     let mut spec = base.clone();
     spec["id"] = json!(id);
     spec["scope"] = json!({"kind": "instance", "instance_id": instance});
     spec["priority"] = json!(priority);
-    spec["trigger"] = json!({
-        "kind": "clock",
-        "schedule": {"kind": "interval", "clock_source": {"kind": "local"},
-                     "every_ms": 1, "anchor_ms": 0}
-    });
+    spec["trigger"] = json!({"kind": "not", "predicate": utc_clock_at(FAR_UNIX_MS)});
     spec["cooldown_ms"] = json!(COOLDOWN_MS);
     spec["expected_duration_ms"] = json!(E_MS);
     spec["instance_overrides"] = json!([]);
@@ -166,10 +177,10 @@ fn pool_task(base: &Value) -> Value {
     spec
 }
 
-/// M2's task at the UTC clock time `at_ms`: false before it, naming that time.
-fn clock_task(base: &Value, at_ms: u64) -> Value {
-    let mut spec = round_task(base, CLOCK_TASK, M2, 150);
-    spec["trigger"] = json!({
+/// A clock predicate at the UTC clock time `at_ms`: false before it, naming that time as its next
+/// occurrence.
+fn utc_clock_at(at_ms: u64) -> Value {
+    json!({
         "kind": "clock",
         "schedule": {
             "kind": "at",
@@ -182,7 +193,13 @@ fn clock_task(base: &Value, at_ms: u64) -> Value {
             },
             "at_ms": at_ms
         }
-    });
+    })
+}
+
+/// M2's task at the UTC clock time `at_ms`: false before it, naming that time.
+fn clock_task(base: &Value, at_ms: u64) -> Value {
+    let mut spec = round_task(base, CLOCK_TASK, M2, 150);
+    spec["trigger"] = utc_clock_at(at_ms);
     spec["cooldown_ms"] = json!(0);
     spec
 }
@@ -876,12 +893,13 @@ fn rest_r1_a_group_resting_home_rests_its_member_in_front_once_past_a_pools_step
     group.close();
 }
 
-// r2 (the control): the clock task due eight minutes after the stretch begins, within the
-// threshold. Every cycle before it names that time as the task's wake, and no member takes a claim
-// or records anything.
+// r2 (the control): the clock task due seven minutes after the stretch begins, within the
+// threshold and on none of the pool's six-minute steps (a resting member's plan takes no wake that
+// equals one). Every cycle before it names that time as the task's wake, and no member takes a
+// claim or records anything.
 #[test]
 fn rest_r2_a_task_due_within_the_threshold_keeps_the_group_from_resting() {
-    let due_at = STRETCH + HOME_MS - 2 * MINUTE_MS;
+    let due_at = STRETCH + 7 * MINUTE_MS;
     let group = Group::start(due_at);
     group.dispatch_rounds();
     let before = head(&group.host);
