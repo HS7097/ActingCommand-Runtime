@@ -1103,6 +1103,11 @@ outcome_keys! {
     // the views (`live_view_surface_mapped`, `live_view_surface_released`, daemon lines only). ----
     live_view_surface_step: vocab(live_view_surface_step),
     mapped_bytes: integer,
+    // ---- The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of
+    // 12-20 on the probe, item 12; contracts/lab-two-entries.md §9.3): the step at which the
+    // probe could not map or read the surface of the view it opened
+    // (`lab_live_view_surface_unreadable`). ----
+    live_view_probe_step: vocab(live_view_probe_step),
     // ---- Realtime S3 (contracts/runtime-interface.md, `RealtimeControl`): a realtime judgement
     // that pressed nothing for want of safe evidence or pressed without seeing its page in time
     // (`realtime_not_pressed`, `realtime_unconfirmed`): the click it was about, what the screen

@@ -118,7 +118,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// process (`lab_ops::core_ops`).
 /// Realtime S4 (`REALTIME-S4`): its row `takeover mode` (`ac_takeover_mode`), served in this
 /// process (`lab_ops::core_ops`).
-pub(crate) const ACTINGLAB_SLICES: [&str; 26] = [
+/// The console's live view, the Lab's probe (`LIVE-VIEW-PROBE`): its row `live-view probe`
+/// (`ac_live_view_probe`), served in this process (`lab_ops::core_ops`).
+pub(crate) const ACTINGLAB_SLICES: [&str; 27] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -136,6 +138,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 26] = [
     "LAB-1",
     "LAB-1b",
     "LAB-2",
+    "LIVE-VIEW-PROBE",
     "PACK-BUILD",
     "PACK-TRIAL",
     "POOL-VIEW",

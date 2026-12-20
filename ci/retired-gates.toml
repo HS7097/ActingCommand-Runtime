@@ -4211,3 +4211,10 @@ test = "actingcommand-runtime-host::lib::tests::gate_live_view_s0::live_view_s0_
 ruling = "The console's live view, S2 (the coordinator's rulings of 12-20: S2 serves the four requests S0 answered not_implemented)"
 reason = "Removed: its whole point was that each of the four requests of a view is answered not_implemented, which S2 ends; the requests are now served."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_live_view_s2 (s2_g1 to s2_g10), in the host.toml row of live view S2, for what each request now answers, and s2_g2 for its records: no record names an open, a renew, a read or a close of a view; the four requests on the UI list stay in actingcommand-runtime-host::lib::tests::gate_434_lab6s3::lab6s3_gate_two_entries_ui_takes_the_handshake_and_the_ui_list_only and actingcommand-lab-ops::lib::gate_live_view_s0::live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_sent_by_no_operation."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-lab-ops::lib::gate_live_view_s0::live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_sent_by_no_operation"
+ruling = "The console's live view, the Lab's probe (the coordinator's rulings of 12-20 on the probe, items 10 and 11: a debugging row live-view probe sends the four requests of a view, which replaces the 1.0.0 ruling that no Lab row sends them)"
+reason = "Renamed: the name said no operation sends the four requests and not_exposed lists them as unsent, while since the probe (0.12.183) its row sends them and not_exposed lists them no more; the test keeps the UI list and checks the probe's row as their one sender."
+covered_by = "actingcommand-lab-ops::lib::gate_live_view_s0::live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_only_the_probe_sends_them, in the contract.toml row of live view S0; the probe's sending of them in actingcommand-lab-ops::lib::gate_live_view_probe, in the apps.toml row of the live view probe."

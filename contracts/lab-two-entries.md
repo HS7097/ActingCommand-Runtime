@@ -267,7 +267,7 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
 | `DisplayRuleView` | read | on the list since Workflow #392 (0.12.137; `runtime-client` 22; the coordinator's rulings of 12-05), its first reader the console: how the Runtime's own frame gate judges a frame of a size on an instance for a game, read from the configuration and the game root, recording nothing and touching no device ([runtime-interface.md](runtime-interface.md), "The rule a frame is judged under") |
 | `PoolView` | read | on the list since POOL-VIEW (`runtime-client` 23; the coordinator's rulings P1 to P8), its first reader the console's resource bar: one application's pools as the Runtime reads them at the request, each reading or why there is none, its capacity, its regeneration rule and the names its game root gives it, recording nothing and storing nothing; the Lab's row `pools` sends it too ([runtime-interface.md](runtime-interface.md), "The pools of an application") |
 | `QueryRuns` | read | on the list since Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20): one page of a window's runs read by the run index, recording nothing ([global-ledger-query.md](global-ledger-query.md), "QueryRuns by the run index"). The operations `runs`, `diagnose` and `report export` send it, and each stays whole on this entry, as `MonitorStatus` keeps `status` whole; Workflow #468 S4b, which added the kind, left it off the list only because no operation sent it then |
-| `OpenLiveView`, `RenewLiveView`, `CloseLiveView`, `LiveViewStatus` | read | on the list since the console's live view, S0 (0.12.181; `runtime-client` 34; the coordinator's rulings of 12-20), before the console sends them: the four requests of a live view of a device, recording nothing ([live-view.md](live-view.md)); served since S2 (0.12.182), and no Lab operation sends them |
+| `OpenLiveView`, `RenewLiveView`, `CloseLiveView`, `LiveViewStatus` | read | on the list since the console's live view, S0 (0.12.181; `runtime-client` 34; the coordinator's rulings of 12-20), before the console sends them: the four requests of a live view of a device, recording nothing ([live-view.md](live-view.md)); served since S2 (0.12.182); since 0.12.183 the Lab's debugging row `live-view probe` sends them on the `lab` entry (section 9.3, "A live view probe") |
 | `RunInstanceTask`, `EditResourceTarget`, `AcquirePlayerHold`, `ReleasePlayerHold` | write | on the list before they are built (#429 R-5, R-13c, R-7b); until then the Runtime answers them `not_implemented` |
 | `RecordClientAction` | write | transitional: the console's button trace, until UI-L1 ships; LAB-7 takes it off the list, since the G14 record's initiator replaces it |
 
@@ -1537,6 +1537,47 @@ expiry").
   application held by another party's pause without a deadline, which it would only borrow, is
   refused (`lab_realtime_hold_borrowed`). `handback` and the deadline resume nothing in the game:
   it is left as it is, paused or not.
+
+#### A live view probe (the console's live view)
+
+Since 0.12.183 (the coordinator's rulings of 12-20 on the probe, items 10 to 12, which replace the
+1.0.0 ruling that no Lab row sends a view's requests). One debugging row,
+`live-view probe <instance> [--seconds <n>] [--max-fps <n>] [--edge original|<pixels>]`
+(`ac_live_view_probe`), entry `lab` only, which the CLI module serves itself (`core_ops`,
+`crates/lab-ops/src/live_view_probe.rs`): a coordinator or an agent checks whether a device's
+live view ([live-view.md](live-view.md)) has frames, and how many a second, where no console runs.
+
+- **Asked.** `seconds` 1 to 30 (default 5); `max_fps` 1 to 60 and `edge` `original` or a scaled
+  picture's longest edge, 320 to 1280, each the request's own default when absent (60, scaled
+  1280). A value out of its range, or of another form, is `actingctl_usage_invalid` before the
+  Runtime is reached.
+- **Sent.** One `Status` read resolves the instance; one `OpenLiveView` with the default lease;
+  `RenewLiveView` each third of that lease; at the end one `LiveViewStatus` of the view and one
+  `CloseLiveView`. The four requests record nothing in the Runtime; the row's record is its line,
+  as every Lab row's.
+- **Read.** The surface the open names is mapped read-only in the Lab's process; its header and
+  the latest frame's members are read under their seqlocks as the surface crate's reader reads
+  them, never a byte of a picture ([live-view-surface.md](live-view-surface.md),
+  "Synchronisation"). Between two reads the probe pauses a quarter of a frame's interval at the
+  header's cap, at most 50 ms: it never keeps a core busy. Nothing of an image is stored, encoded,
+  printed or answered.
+- **Answered**, numbers and words only: `instance`, `view_id`, `read_ms`, `frames_seen` (distinct
+  frames read), `fps_milli` (frames seen a second over `read_ms`, in thousandths), `sizes`
+  (`{width, height, device_width, device_height, frames}`), `session_aliases`, `states` (`{state,
+  pause?, end?, ms}`), the open's `fps_cap`, `fps_cap_reason`, `source` and `capture_backend`,
+  the close's `frames_delivered` and `frames_dropped`, `heartbeat_max_gap_ms` (the longest the
+  heartbeat stood, by the probe's reads), `torn_reads` (reads the writer was in, not used),
+  `surface_bytes`, `renewals`, and `view`, the Runtime's own `LiveViewStatus` entry. Success is
+  `lab_operation_completed`; a paused view is no failure.
+- **Failed.** An open the Runtime refuses fails with the Runtime's code, nothing mapped or closed.
+  Every failure after the open closes the view first and carries `view_id` and `closed` (the
+  close's counts) or `close_failed` beside its outcome. A surface that cannot be mapped or read is
+  `lab_live_view_surface_unreadable`: `live_view_probe_step` the step (`open_file_mapping`,
+  `map_view_of_file`, `virtual_query`, `name`, `layout`, `header`, `frame`, `platform`), `os_error`
+  the system's code where a call refused; a Lab in another logon session than the Runtime's finds
+  no section of the name (`open_file_mapping`), a surface's name being local to its session. A view
+  whose header shows `ended` is answered with `end`, its counts the surface's, and is neither
+  renewed nor closed.
 
 ### 9.4 Changing the table
 

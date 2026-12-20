@@ -2,7 +2,8 @@
 
 //! The core operations of the CLI module (Workflow #434 LAB-2), and the debugging operations whose
 //! source is no actinglab command (`run start`, `run stop`, `reset`, `drill` and, since #517
-//! TAKEOVER, `takeover`, `handback`). Every core row is served by `crates/lab-ops`
+//! TAKEOVER, `takeover`, `handback`; since the console's live view's probe, `live-view probe`).
+//! Every core row is served by `crates/lab-ops`
 //! (`served::SERVED`):
 //! - the commands LAB-1 moved there with their own parsing (`dispatch`) are given actingctl's
 //!   words for the operation's parameters and answer the line actingctl prints for them, on the
@@ -51,17 +52,18 @@ use crate::table::Operation;
 use crate::wait::{Waited, wait_at_most};
 use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
-    fact_publish, facts, frames, ladder_drill, material, material_export, observe_export, overview,
-    packs, perf_preset, pools, remedy, report, routine_summary, run_evidence, run_list, run_show,
-    schedule, scheduling, shutdown, takeover, targets, unresolved_readings, wait, wake_test,
+    fact_publish, facts, frames, ladder_drill, live_view_probe, material, material_export,
+    observe_export, overview, packs, perf_preset, pools, remedy, report, routine_summary,
+    run_evidence, run_list, run_show, schedule, scheduling, shutdown, takeover, targets,
+    unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     ContainedTaskPrerequisitePath, ContainedTaskRecoveryBinding, ContainedTaskRequest,
-    MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RealtimeMode,
-    RequestId, RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation,
-    SchedulingPauseReason,
+    LiveViewEdge, MAX_LIVE_VIEW_FPS, MAX_LIVE_VIEW_MAX_EDGE, MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
+    MIN_LIVE_VIEW_MAX_EDGE, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RealtimeMode, RequestId,
+    RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation, SchedulingPauseReason,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
@@ -133,13 +135,20 @@ pub struct Caller<'a> {
 }
 
 /// The operations of this module: the core rows (but those actinglab's own command serves) and
-/// `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback` and (Realtime S4) `takeover
-/// mode`.
+/// `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback`, (Realtime S4) `takeover
+/// mode` and (the console's live view, the Lab's probe) `live-view probe`.
 pub fn serves(operation: &Operation) -> bool {
     let name = operation.name.as_str();
     if matches!(
         name,
-        "run start" | "run stop" | "reset" | "drill" | "takeover" | "handback" | "takeover mode"
+        "run start"
+            | "run stop"
+            | "reset"
+            | "drill"
+            | "takeover"
+            | "handback"
+            | "takeover mode"
+            | live_view_probe::ROW
     ) {
         return true;
     }
@@ -228,6 +237,13 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     // mode before it connects, as `takeover` refuses its mode.
     if name == takeover::TAKEOVER || name == takeover::HANDBACK || name == takeover::TAKEOVER_MODE {
         return match takeover_line(name, params, &located, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
+    // The console's live view, the Lab's probe: `live-view probe` refuses its seconds, its rate and
+    // its edge before it connects (the coordinator's rulings of 12-20 on the probe, item 11).
+    if name == live_view_probe::ROW {
+        return match live_view_probe_line(params, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
         };
     }
@@ -445,6 +461,92 @@ fn takeover_mode(params: Params<'_>) -> Result<Option<RealtimeMode>, Exit> {
             .ok_or_else(|| usage("--mode", ArgumentProblem::NotRecognised)),
         Some(_) => Err(usage("--mode", ArgumentProblem::WrongType)),
     }
+}
+
+/// The console's live view, the Lab's probe (since 0.12.183; `contracts/lab-two-entries.md` §9.3,
+/// "A live view probe"): `live-view probe <inst> [--seconds <n>] [--max-fps <n>] [--edge <edge>]`.
+/// `seconds` out of [`live_view_probe::MIN_SECONDS`] to [`live_view_probe::MAX_SECONDS`],
+/// `max_fps` out of 1 to the contract's [`MAX_LIVE_VIEW_FPS`] and a scaled edge out of the
+/// contract's [`MIN_LIVE_VIEW_MAX_EDGE`] to [`MAX_LIVE_VIEW_MAX_EDGE`] are `out_of_range`, a
+/// number that is no whole number `wrong_type`, an edge that is neither
+/// [`live_view_probe::ORIGINAL_EDGE`] nor a whole number `not_recognised`, each before the Runtime
+/// is reached. Then the probe on one connection (`live_view_probe::probe`), its clock the monotonic
+/// clock: its answer beside `lab_operation_completed`, a failure with what it closed beside it.
+fn live_view_probe_line(
+    params: Params<'_>,
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<Exit, Exit> {
+    let seconds = within(
+        params,
+        "seconds",
+        (live_view_probe::MIN_SECONDS, live_view_probe::MAX_SECONDS),
+        live_view_probe::DEFAULT_SECONDS,
+    )?;
+    let max_fps = match unsigned(params, "max_fps")? {
+        None => None,
+        Some(rate) => Some(
+            u32::try_from(rate)
+                .ok()
+                .filter(|rate| (1..=MAX_LIVE_VIEW_FPS).contains(rate))
+                .ok_or_else(|| out_of_range("max_fps", 1, u64::from(MAX_LIVE_VIEW_FPS)))?,
+        ),
+    };
+    let edge = live_view_edge(params)?;
+    let selector = required_text(params, "instance")?;
+    let client = connect(state_root, connection)?;
+    let asked = live_view_probe::Asked {
+        seconds,
+        max_fps,
+        edge,
+    };
+    let clock = live_view_probe::MonotonicClock::default();
+    Ok(
+        match live_view_probe::probe(&client, selector, asked, &clock) {
+            Ok(answer) => {
+                cli_line::success(answer, &Outcome::new(ActingctlCode::LabOperationCompleted))
+            }
+            Err(failure) => failure.into_exit(),
+        },
+    )
+}
+
+/// The console's live view, the Lab's probe: the edge of `live-view probe`, `None` when absent;
+/// [`live_view_probe::ORIGINAL_EDGE`] the device's own size, a whole number the longest edge of a
+/// scaled view (given as text, or as a number by `serve`).
+fn live_view_edge(params: Params<'_>) -> Result<Option<LiveViewEdge>, Exit> {
+    let text = match params.get("edge") {
+        None => return Ok(None),
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(_) => return Err(usage("--edge", ArgumentProblem::WrongType)),
+    };
+    if text == live_view_probe::ORIGINAL_EDGE {
+        return Ok(Some(LiveViewEdge::Original {}));
+    }
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(usage("--edge", ArgumentProblem::NotRecognised));
+    }
+    let bounds = MIN_LIVE_VIEW_MAX_EDGE..=MAX_LIVE_VIEW_MAX_EDGE;
+    match text.parse::<u32>() {
+        Ok(max_edge) if bounds.contains(&max_edge) => Ok(Some(LiveViewEdge::Scaled { max_edge })),
+        _ => Err(out_of_range(
+            "edge",
+            u64::from(MIN_LIVE_VIEW_MAX_EDGE),
+            u64::from(MAX_LIVE_VIEW_MAX_EDGE),
+        )),
+    }
+}
+
+/// The parameter `name` out of `minimum` to `maximum`: `out_of_range` with the range.
+fn out_of_range(name: &str, minimum: u64, maximum: u64) -> Exit {
+    let flag = flag_name(name);
+    cli_line::failure(
+        &cli_line::usage_invalid(Some(flag.as_str()), ArgumentProblem::OutOfRange)
+            .range_min(minimum)
+            .range_max(maximum),
+        None,
+    )
 }
 
 /// Workflow #467 RPT-1: the whole-number parameter `name`, `default` when it is absent, within

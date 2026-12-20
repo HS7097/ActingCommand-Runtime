@@ -41,7 +41,8 @@ pub use frame::{FrameGeometry, FrameMeta, ImageScale, LiveFrame};
 pub use layout::{ImageBound, SurfaceSize};
 pub use name::SurfaceName;
 pub use surface::{
-    FrameRead, HeaderRead, HeaderSnapshot, NotRead, SurfaceReader, SurfaceSpec, SurfaceWriter,
+    FrameRead, HeaderRead, HeaderSnapshot, LatestMeta, MetaRead, NotRead, SurfaceReader,
+    SurfaceSpec, SurfaceWriter,
 };
 pub use words::{
     EndWord, FpsCapReason, FrameSource, PauseWord, PixelFormat, StateWord, UnknownWord, ViewState,
@@ -51,3 +52,7 @@ pub use words::{
 // Test-only: the console's live view, slice S1 (the coordinator's rulings of 12-20).
 #[cfg(test)]
 mod gate_live_view_s1;
+// Test-only: the console's live view, the Lab's probe (since 0.12.183): the latest frame's members
+// read without its picture, and not read while the writer is in its slot.
+#[cfg(test)]
+mod gate_live_view_probe;

@@ -335,6 +335,23 @@ naming this file.
   `warnings` holding `realtime_not_pressed` or `realtime_unconfirmed`: the game may still run, so
   look before you think long. Neither the hand-back nor the deadline resumes the game.
 
+### 6.2 A live view probe: numbers, never an image (the console's live view)
+
+- `ac_live_view_probe` (a debugging tool, since 0.12.183) opens one live view of the device of
+  `instance`, reads its shared memory surface for `seconds` (1 to 30, default 5), renews it each
+  third of its lease and closes it. `max_fps` (1 to 60) and `edge` (`original`, or a scaled
+  picture's longest edge, 320 to 1280, as text) default to the view's own (60, scaled 1280).
+- It answers numbers and words only, and no image is attached or written: `frames_seen`,
+  `fps_milli` (frames a second in thousandths), `sizes`, `session_aliases`, `states` with the ms
+  of each (`paused` with its pause word is no failure), the cap and its reason, `source`,
+  `capture_backend`, the close's counts, `heartbeat_max_gap_ms`, `torn_reads`, `surface_bytes`,
+  `renewals`, `view` (the Runtime's own read of the view), and `end` when the view ended during the
+  read.
+- A call longer than the call budget runs on as a job (section 4). A surface this server cannot
+  map, most often because it runs in another logon session than the Runtime, is
+  `lab_live_view_surface_unreadable` with `live_view_probe_step` and `os_error`; the view is closed
+  then, as after every failure once it was opened.
+
 ## 7 What is listed and what is refused
 
 - **Listed.** `--list <module>[,<module>...]` names the modules whose tools `tools/list` lists:

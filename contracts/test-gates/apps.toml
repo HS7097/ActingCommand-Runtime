@@ -3574,6 +3574,20 @@ tests = [
 ]
 incident = ["REALTIME-S4"]
 
+# The console's live view, the Lab's probe (0.12.183; the coordinator's rulings of 12-20 on the probe, items 10 to 12; contracts/lab-two-entries.md §9.3, "A live view probe"): live-view probe on a scripted Runtime whose open names a surface the test writes in its own process, by the test's clock (a count only the probe's pause moves): ten frames of two sizes from two applications of the device are answered as ten frames seen, their rate in thousandths, the sizes, the aliases, the live state's milliseconds, the open's cap, reason, source and backend, the close's counts, the heartbeat's longest stand, no torn read and the surface's size; the open carries the rate and the edge asked and the default lease, two renewals go at each third of it, one LiveViewStatus and the close come last, and every pause between two reads is a quarter of a frame's interval at the cap (p1); a view that turns paused backend_not_streaming answers its time split between live and paused with the pause word, no frame and no failure, the request's own defaults carried (p2); an open the Runtime refuses (live_view_streams_exhausted) fails the row with that code, nothing mapped, closed or read (p3); a surface name no section has fails lab_live_view_surface_unreadable with its step open_file_mapping, the system's code and the alias, and the view is closed, its counts beside (p4); a view the writer ends expired during the read is answered with its end word and the states before it, the surface's counts, and nothing renewed, read of the Runtime or closed after it (p5); seconds 0 and 31, a rate of 0 and 61, an edge of 319 and 1281, an edge of another word, seconds that are no whole number and a missing instance are refused actingctl_usage_invalid before any connection, the ranges named, and the row is a read of the debugging module, entry lab, served by the CLI module's code, sending Status and the four requests of a view, its tool ac_live_view_probe (p6); the probe's code names no file, no image format and no pixel member, and reads the latest frame's members only (p7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p1_a_live_view_answers_its_frames_and_renews_reads_and_closes_it",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p2_a_paused_view_answers_its_pause_word_and_no_frame_and_is_no_failure",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p3_an_open_the_runtime_refuses_fails_with_its_code_and_nothing_is_closed",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p4_a_surface_that_cannot_be_opened_names_its_step_and_code_and_the_view_is_closed",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p5_a_view_that_ends_during_the_read_is_answered_with_its_end_and_not_closed",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p6_parameters_out_of_range_are_refused_before_the_runtime_and_the_tool_is_named",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p7_the_probes_code_names_no_file_no_image_and_no_pixel",
+]
+incident = ["LIVE-VIEW-PROBE"]
+
 # Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"; contracts/device-group.md, "The configuration form"; actingd-config 54): an Android handset's entry takes android_user_id and launch_component and its registration carries the user (0 when it names none); a launch component of another form is instance_config_invalid; an emulator or an iOS handset that names either is device_config_invalid android_handset_member, a fixture fixture_device_fields_forbidden; in one device group two members of one package under two Android users assemble and under one user (named or not) are application_shared on application_id. The Lab's instance add writes both beside --handset android, after the device, and names them in added; beside an emulator's three parameters or --handset ios either is conflicting, nothing written
 [[gate]]
 coverage = "Y"

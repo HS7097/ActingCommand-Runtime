@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 40] = [
+pub static READ_HERE: [Reads; 41] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -205,6 +205,11 @@ pub static READ_HERE: [Reads; 40] = [
     reads("takeover", &["instance", "minutes", "mode"]),
     reads("handback", &["instance", "takeover"]),
     reads("takeover mode", &["instance", "takeover", "mode"]),
+    // The console's live view, the Lab's probe: one view of a device read for some seconds.
+    reads(
+        "live-view probe",
+        &["instance", "seconds", "max_fps", "edge"],
+    ),
     // Workflow #467 RPT-1: the problem report of the errors view.
     reads(
         "report export",

@@ -3257,6 +3257,10 @@
       "type": "integer",
       "description": "The bytes the surfaces of the open live views map, beside count the views, on live_view_surface_mapped and live_view_surface_released, the daemon's lines at each open and end of a view (the console's live view, S2, contracts/live-view.md, since 0.12.182)."
     },
+    "live_view_probe_step": {
+      "type": "vocab:live_view_probe_step",
+      "description": "The step at which the Lab's live-view probe could not map or read the surface of the view it opened, on lab_live_view_surface_unreadable, with os_error beside it when a system call refused (the console's live view, the Lab's probe, contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183)."
+    },
     "realtime_press": {
       "type": "vocab:realtime_press",
       "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
@@ -12870,6 +12874,43 @@
         },
         "writer_thread": {
           "description": "The view's writer thread did not start (os_error when the system refused it), or the host could give it no handle of itself."
+        },
+        "platform": {
+          "description": "The platform has no surface: it exists on Windows only."
+        }
+      }
+    },
+    "live_view_probe_step": {
+      "description": "The step at which the Lab's live-view probe could not map or read the surface of the view the Runtime opened for it, the value live_view_probe_step of lab_live_view_surface_unreadable, one word per step; a system call is a call of the surface crate's reader, and os_error is the system's code when it refused (the console's live view, the Lab's probe, the coordinator's rulings of 12-20 on the probe, item 12; contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183).",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "LiveViewProbeStep"
+      },
+      "tokens": {
+        "name": {
+          "description": "The surface's name the Runtime answered is no name of a surface (Local\\ActingCommand.LiveView. and 32 lowercase hexadecimal digits); nothing was opened."
+        },
+        "open_file_mapping": {
+          "description": "Opening the section by its name failed: most often a Lab process in another logon session than the Runtime's, whose local namespace holds no section of that name (os_error the system's code)."
+        },
+        "map_view_of_file": {
+          "description": "Mapping a read-only view of the section into the Lab's process failed (os_error the system's code)."
+        },
+        "virtual_query": {
+          "description": "Reading the size of the mapped view back failed (os_error the system's code)."
+        },
+        "layout": {
+          "description": "What was mapped is no surface of layout v1: its magic, its layout name, its sizes, or a view smaller than the slots it declares."
+        },
+        "header": {
+          "description": "A read of the surface's header found a number no word of its vocabulary has, or a state whose pause, end or time contradict it."
+        },
+        "frame": {
+          "description": "A read of the latest frame's members found a number no word has, members that contradict each other, or a slot that is none of the three."
+        },
+        "writer_error": {
+          "description": "An error only the surface's writer gives (its size, its minted name, a call that makes a section) reached the reader: a defect of the surface crate."
         },
         "platform": {
           "description": "The platform has no surface: it exists on Windows only."
