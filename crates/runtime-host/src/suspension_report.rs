@@ -47,7 +47,7 @@ use actingcommand_contract::{
     CONFIG_SUBSYSTEMS_FACT_KEY, EventPayload, EventQuery, EventSeverity, EventType,
     PolicyBudgetDimension, PolicyConditionReruns, PolicyExecutionOutcome, PolicyFailureDisposition,
     PolicyFailureRecord, PolicyPayload, PolicyPlanningSignalKind, RunId, RuntimePayload,
-    TaskPayload, TaskSemanticFact, scheduled_failure_code_str,
+    TaskPauseLiftReason, TaskPayload, TaskSemanticFact, scheduled_failure_code_str,
 };
 use actingcommand_execution_kernel::{compare_failure_frames, failure_frame_ccoeff};
 use actingcommand_ledger::{
@@ -68,6 +68,8 @@ use std::time::{Duration, Instant};
 const SCHEMA_VERSION: &str = "actingcommand.actingd.suspended.v2";
 /// Workflow #336 PKG-S3: a pause lifts once the content hash of a package it names changes.
 const LIFTS_WHEN: &str = "content_hash_changes";
+/// A pause lifted by hand: the `lifted_by` of a `lifted` row a person's lift lifted.
+const MANUAL_LIFT: &str = "manual";
 /// `clock_slots` reads the records of this span before the ledger's latest event (#372 K3).
 const CLOCK_SLOT_WINDOW_MS: u64 = 48 * 60 * 60 * 1000;
 /// `clock_slots` keeps at most this many entries, newest first; `clock_slots_total` then counts
@@ -992,6 +994,8 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
             }
         }
     }
+    // A pause lifted by hand: the lifts the ledger holds, by their `signal_id`.
+    let manual_lifts = manual_lifts(&snapshot)?;
     let (mut suspended, mut lifted, mut repeating) = (Vec::new(), Vec::new(), Vec::new());
     for ((task_id, instance_id), executions) in &pairs {
         let Some(latest) = executions.last() else {
@@ -1047,6 +1051,13 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
                 "decision_id": latest.decision_id,
                 "run_id": current_run.as_ref().map(identifier_text),
             });
+            // A pause lifted by hand: a lift recorded for this pause, by the pair and its paused
+            // dispatch, as the running daemon reads it (`policy_control::pause_released_signal_id`).
+            let manual = manual_lifts.get(&crate::policy_control::pause_released_signal_id(
+                task_id,
+                instance_id,
+                &latest.decision_id,
+            ));
             // Workflow #361 M6: the first interrupted settlement in a row is lifted by the
             // restart that recorded it, whatever the configuration (review P5).
             let lift = if crate::policy_control::interruption_lifted_by_restart(
@@ -1054,6 +1065,10 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
                 failure.consecutive_same_error,
             ) {
                 Some(("restart".to_owned(), "active"))
+            } else if manual.is_some() {
+                // The running daemon lifts it at its next check of the pair, as a lift the daemon
+                // wrote itself; no package is measured.
+                Some((MANUAL_LIFT.to_owned(), "next_evaluation"))
             } else if let Some(procedure_ref) = procedure_ref {
                 let verdict = view
                     .lifted(procedure_ref, &latest.decision_id, &paused_packages)
@@ -1068,14 +1083,19 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
                 None
             };
             if let Some((lifted_by, effective)) = lift {
-                lifted.push(json!({
+                let mut row = json!({
                     "task_id": task_id,
                     "instance_id": instance_id,
                     "lifted_by": lifted_by,
                     "effective": effective,
                     "paused": paused,
                     "package": package,
-                }));
+                });
+                // A pause lifted by hand carries the word of why, when its record reads back.
+                if let Some(Some(reason)) = manual {
+                    row["lift_reason"] = serde_json::to_value(reason).map_err(|_| lift_failed())?;
+                }
+                lifted.push(row);
                 continue;
             }
             // The failed execution this suspension repeats, when it counted more than one.
@@ -1496,6 +1516,40 @@ fn packs(
         }));
     }
     Ok(packs)
+}
+
+/// A pause lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"): each lift the ledger
+/// holds (`goal_missed` planning signals whose `signal_id` starts with
+/// `signal:task_pause:released:`), by its `signal_id`, with its word when its outcome reads it back
+/// (`None` otherwise). A record is selected by its kind and prefix, never by its outcome.
+fn manual_lifts(
+    snapshot: &Snapshot<'_>,
+) -> Result<BTreeMap<String, Option<TaskPauseLiftReason>>, SuspensionReportError> {
+    let events = snapshot.query(EventQuery {
+        event_type: Some(EventType::PolicyPlanningSignalObserved),
+        ..EventQuery::default()
+    })?;
+    let mut lifts = BTreeMap::new();
+    for event in &events {
+        let EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload)) = event.payload()
+        else {
+            continue;
+        };
+        if payload.kind() != PolicyPlanningSignalKind::GoalMissed
+            || !payload
+                .signal_id()
+                .starts_with(crate::policy_control::PAUSE_RELEASED_SIGNAL_PREFIX)
+        {
+            continue;
+        }
+        let reason = payload
+            .outcome()
+            .value("lift_reason")
+            .cloned()
+            .and_then(|word| serde_json::from_value::<TaskPauseLiftReason>(word).ok());
+        lifts.insert(payload.signal_id().to_owned(), reason);
+    }
+    Ok(lifts)
 }
 
 // A lift check that could not read its own memory (a poisoned lock).

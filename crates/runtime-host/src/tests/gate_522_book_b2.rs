@@ -1199,6 +1199,10 @@ impl RunBench {
             .transition_capture_after_inputs
             .store(inputs + 1, Ordering::Release);
         let mut client = TestClient::connect(&self.host);
+        // #71: the run's receipt is waited for with the support's 10 s receipt budget, as
+        // `run_directly`'s is; the 2 s of `TestClient::connect` ran out on slow CI runners
+        // (`test_receipt_missing`, Idle).
+        client.set_receipt_read_timeout();
         let correlation = client.ids.mint_correlation_id().expect("correlation");
         let correlation_id = *correlation.transport();
         let request = client.request_with_correlation(
@@ -1434,6 +1438,7 @@ fn run_content(
 ) -> Value {
     let mut names = BTreeMap::new();
     let mut client = TestClient::connect(&bench.host);
+    client.set_receipt_read_timeout();
     let events = projected_events(
         &mut client,
         EventQuery {
@@ -1975,6 +1980,7 @@ fn book_b2_e4_a_takeover_and_an_input_stop_the_book() {
 
     bench.at(at + 1_000);
     let mut client = TestClient::connect(&host);
+    client.set_receipt_read_timeout();
     let pause = client.request(RuntimeOperation::PauseScheduling {
         scope: actingcommand_contract::SchedulingPauseScope::Instance {
             instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
@@ -2019,6 +2025,7 @@ fn book_b2_e4_a_takeover_and_an_input_stop_the_book() {
         &[(KEY_A, live.clone())],
     );
     let mut input_client = TestClient::connect(&host);
+    input_client.set_receipt_read_timeout();
     let (_, token) = input_client.acquire(POLICY_INSTANCE_ALIAS);
     let input = input_client.request(RuntimeOperation::Input {
         frame: None,
@@ -2060,6 +2067,7 @@ fn terminal_of(
     correlation_id: actingcommand_contract::CorrelationId,
 ) -> (TaskOutcome, Option<String>, bool) {
     let mut client = TestClient::connect(&bench.host);
+    client.set_receipt_read_timeout();
     projected_events(
         &mut client,
         EventQuery {
@@ -2793,13 +2801,15 @@ fn map_layer(directory: &Path, page: &str, bookings: bool) {
 }
 
 // A host of the NAV-3a fixtures (`gate_373_nav3a`: the first pixel is the screen) over the
-// standard-pack root `root`, on a manual Runtime clock.
+// standard-pack root `root`, on the Runtime's own clock, as `gate_373_nav3a::start` runs the same
+// fixtures. #71: this host had a manual clock that nothing moved while a layered run was under
+// way, and twice in CI the first layered run that completes did not answer within the support's
+// 10 s (`test_receipt_missing`, Idle), at that same run both times; a wait bounded by a clock
+// that stands still cannot end. Nothing e11 asserts of these runs is a time.
 fn layer_host(temp: &TempDir, state: &Arc<FakeState>, root: PathBuf) -> RuntimeHost {
     state.physical_task_geometry.store(true, Ordering::Release);
     RuntimeHost::start(
-        config(temp)
-            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
-            .with_standard_packs_root(Some(root)),
+        config(temp).with_standard_packs_root(Some(root)),
         Arc::new(FakeProvider::one(
             BOOK_ALIAS,
             instance_id(),

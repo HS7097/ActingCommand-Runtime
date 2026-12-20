@@ -9,9 +9,11 @@
 // rule R4 replaces those checks with the recording's own judgement:
 // - `da5_train_a_frame_a_recording_path_took_is_judged_before_anything_is_written`: a recording
 //   whose header names the base size 1280x720 and that holds no frame passes the recording's
-//   judgement (`record_size_check`); a frame of 1920x1080 a path took before it sends anything
+//   judgement (`record_size_check`); a frame of 2400x1080 a path took before it sends anything
 //   (`record_frame_check`) is refused `record_display_not_base` (it would be the first frame),
-//   with its size and the base size; a frame of 1280x720 passes. Once the recording holds a frame
+//   with its size and the base size (the owner's direction of 12-20: 1920x1080, a pure scale of
+//   the base, which this test refused until then, now passes, stored at the base); a frame of
+//   1280x720 passes. Once the recording holds a frame
 //   of 1280x720, a frame of 1920x1080 is refused `record_frame_size_mismatch` (the display changed
 //   during the recording; the recording's size expected, the frame's actual) and the recording's
 //   judgement still passes. Nothing of the recording is written by any of them.
@@ -238,15 +240,23 @@ fn da5_train_a_frame_a_recording_path_took_is_judged_before_anything_is_written(
     record_size_check(&bench.lock)
         .unwrap_or_else(|error| panic!("a recording without a frame: {}", error.message));
     let before = bench.files();
-    let first = record_frame_check(&bench.lock, (1920, 1080), LABEL)
-        .expect_err("a first frame of another size than the base");
+    // The owner's direction of 12-20: a first frame of a display that is a pure scale of the base
+    // (1920x1080) passes, judged at the base it is stored at; one of another ratio is refused.
+    let first = record_frame_check(&bench.lock, (2400, 1080), LABEL)
+        .expect_err("a first frame neither of the base size nor of a pure scale of it");
     assert_eq!(first.code, "record_display_not_base", "{}", first.message);
     assert_eq!(
         values(&first),
-        not_base_values(1920, 1080),
+        not_base_values(2400, 1080),
         "{}",
         first.message
     );
+    record_frame_check(&bench.lock, (1920, 1080), LABEL).unwrap_or_else(|error| {
+        panic!(
+            "a first frame of a pure scale of the base: {}",
+            error.message
+        )
+    });
     record_frame_check(&bench.lock, (1280, 720), LABEL)
         .unwrap_or_else(|error| panic!("a first frame of the base size: {}", error.message));
     assert_eq!(bench.files(), before, "nothing written");

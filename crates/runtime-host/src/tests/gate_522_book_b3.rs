@@ -1504,6 +1504,7 @@ fn book_b3_e3_a_reading_run_is_compared_a_client_s_publication_is_not_and_no_row
     );
     let at = bench.at(at + 1_000);
     let mut client = TestClient::connect(&bench.host);
+    client.set_receipt_read_timeout();
     let published = client.agent_request(RuntimeOperation::PublishFact {
         record: FactRecord {
             expires_at_unix_ms: None,
@@ -1562,6 +1563,7 @@ fn book_b3_e4_a_rule_that_cannot_be_read_compares_nothing_and_changes_nothing_of
     let (receipt, correlation_id) = bench.run(&both, 47);
     assert!(succeeded(&receipt), "{receipt:?}");
     let mut client = TestClient::connect(&bench.host);
+    client.set_receipt_read_timeout();
     let terminal = projected_events(
         &mut client,
         EventQuery {

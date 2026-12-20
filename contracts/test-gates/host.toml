@@ -3858,6 +3858,15 @@ tests = [
 ]
 incident = ["live view S1"]
 
+# gate_live_view_probe: the console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of 12-20 on the probe, items 10 to 12; contracts/live-view-surface.md, "Synchronisation"), the reader's read of the latest frame's members without its picture, in one process, every time a number the test gives. Before any frame it reads none; after four frames it reads the fourth's number, geometry number, slot, stride, pixel format and members, the same the whole read gives (m1). A frame the writer begins in the slot the read chose, before the read takes the slot's number, is not read, and the next read gets the latest whole frame; a frame written whole over the slot while the read copies its members is not read either (m2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-live-view-surface::lib::gate_live_view_probe::probe_m1_the_latest_frames_members_come_back_without_its_picture",
+    "actingcommand-live-view-surface::lib::gate_live_view_probe::probe_m2_a_write_begun_before_or_during_the_read_is_not_read",
+]
+incident = ["LIVE-VIEW-PROBE"]
+
 # Workflow #407 GPU-1 C (0.12.44; register §1.286; brief rd-1031/perf-407/brief-gpu1c.md; design rd-1031/perf-407/design-gpu1.md §2.4, §6.2 and §7 row C): the task diagnostic's post-admission OCR row of a DirectML request records requested_provider directml and resolved_provider directml, or cpu after a whole-model fallback, with the evidence's flags as they are (fallback not forbidden, observed) and no CUDA member, and the row round-trips in the ledger's existing free-text members (ledger 7)
 [[gate]]
 coverage = "Y"
@@ -6717,6 +6726,17 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_pause_loud::pause_loud_t6_a_fact_refresh_pause_writes_nothing",
 ]
 incident = ["PAUSE-LOUD"]
+
+# A pause lifted by hand (0.12.183; runtime-client 36; the coordinator's rulings of 12-20 on lifting a pause by hand; contracts/policy-suspension.md, "A lift by hand"): LiftTaskPause lifts the pause that holds a pair now, writing once a goal_missed planning signal signal:task_pause:released:<hex> (<hex> the pause's held record's), outcome policy_task_pause_released (info: task_id, instance_id, decision_id, pause_cause, failure_code, lift_reason) at the Runtime clock's time, checked against the planning-signal projection first, one daemon log line, no runtime.failed; the pair is then admitted again as a changed package lifts it, its value record untouched. On gate_469_h2's budget fixture (fresh starts per run, a reporter as the daemon's log): l1, each of the seven pause_cause words lifted on a connection bound to ui, with and without the dispatch named, answers the dispatch, the word, the failure's code and the lift's word, one record and one log line of those values, and the pair dispatched and admitted a day later with no policy_task_paused; l2, a pause settled without its PAUSE-LOUD record, lifted with person_dealt_with: the seeding start and the loading start after it dispatch the pair, write and tell nothing of the pause, hold the replay's value record (the pair still paused by its dispatch there), and actingd suspended lists the pair under lifted (lifted_by manual, effective next_evaluation, lift_reason) and nothing under suspended; l3, under escalation_threshold 2, a second lift writes nothing and answers the first lift's word, the same failure after the lift pauses again at once (counts 3 and 3) under a new dispatch recorded and told once more, the old lift lifting nothing of it, a lift naming the old dispatch refused policy_task_pause_decision_mismatch with the new one, and a lift of the new one its own record; l4, a pair no pause holds (policy_task_pause_not_held), the fact refresh (policy_task_pause_fact_refresh) and another dispatch than the pause's (policy_task_pause_decision_mismatch, the pause's decision_id) are Denied, nothing written or logged, the pair still paused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l1_each_pause_cause_is_lifted_once_and_the_pair_is_admitted",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l2_both_starts_and_the_offline_report_take_the_pair_as_lifted",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l3_the_same_failure_after_a_lift_pauses_again_under_a_new_dispatch",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l4_a_pair_not_held_the_fact_refresh_and_another_dispatch_are_refused",
+]
+incident = ["TASK-LIFT"]
 
 # RESUME-DEFER (the coordinator's rulings RD1 to RD9 and its tests T1 to T6; contracts/scheduling-pause.md, "A member whose device another member holds"): the resume of a member of a device group of several whose reconnect claim another member's lease keeps past its wait lifts the pause (and with person_dealt_with ends the wait), answers Completed with scheduling_resume_reconnect_deferred (info: holder_kind, timeout_ms) as its cause and writes that row's record, and queues the reconnect on a resume_reconnect claim of the Runtime's own that keeps the member's routine gate closed until it is granted; a fenced member and an instance alone on its device are refused lease_queue_expired as before. On gate_437_g1's shape (A and B one group, C alone, manual clock, stuck recovery off, a startup package on B only); the holder is A's own resume whose reconnect waits in its first input open (the ruling's fallback: the fixture has no catalog to hold a scheduled run of A). T1: B deferred, no pause, nothing prepared under the resume, one record; B's first lease is the reconnect's and every other lease of B, its startup package's included, follows its preparation by ledger sequence. T2: B fenced is refused, its pause unmoved. T3: C alone behind a person's lease is refused, its pause unmoved. T4: B deferred while A's resume reconnects; B's reconnect follows A's. T5: a failed deferred reconnect cancels B's startup claim and keeps the lift. T6: a resume with a person's word ends the wait and defers the reconnect. No existing test changes its expectations
 [[gate]]

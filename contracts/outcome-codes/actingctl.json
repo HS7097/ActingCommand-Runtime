@@ -3440,6 +3440,24 @@
       "description": "A later page of a question the Runtime's run index answered was refused because the index no longer covers the question's window whole, or (the coordinator's ruling of 12-20 on the review) because the Runtime, still answering, denied it with ledger_index_mismatch or writer_unavailable (Workflow #468 S5, the coordinator's ruling of 12-20; contracts/global-ledger-query.md, \"The Lab's readers\"). The result: that page (a runs cursor starting r2; a further QueryRuns page runs asks to fill one page of limit rows, a page without a cursor among them; or a later QueryRuns page of diagnose's or report export's run reads) was not answered; ledger_sequence is the first sequence it covers now when it covers the window in part, absent when it covers none of it, and a Runtime that no longer knows QueryRuns (runtime_operation_unsupported) or the Runtime's denial is the caused_by link. No row of that page is answered: the rest of the window is neither answered short nor read run by run, whose order may repeat or skip a run of the pages already given. In diagnose the run sections it was read for are incomplete with it as their warning; in report export the instance's listing is missing (read_failed) caused by it. The operation: the Lab's QueryRuns read of that page, at the question's snapshot; nothing was changed. Exit 1 for runs.",
       "common_causes": "The run index was reset between two pages: most often in place, without a restart, when the ledger's scrub found a row of it that does not match its record and the fill reset it (until then each page that meets that row is denied ledger_index_mismatch, its caused_by), or at a start of the Runtime that found it untrusted; the ledger's reader pool stopped serving (writer_unavailable); or the Runtime was rolled back to a release that does not know QueryRuns. A ledger restored to a point before the cursor's snapshot refuses the cursor itself (invalid_query_runs, member cursor), not with this code.",
       "handling": "Ask the question again from its first page, without the cursor: it is then read by the index again where it covers the window, or the old way with run_index_not_covering."
+    },
+    "lab_live_view_surface_unreadable": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "live_view_probe_step": "required",
+        "os_error": "optional",
+        "alias": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "The console's live view, the Lab's probe (the coordinator's rulings of 12-20 on the probe, items 10 to 12; contracts/lab-two-entries.md section 9.3, \"A live view probe\"): the result: live-view probe opened a view of the device of the application alias, and the shared memory surface the Runtime named for it could not be mapped or read in the Lab's process; live_view_probe_step names the step (opening the section by its name, mapping it, reading its size, its layout, a read of its header or of its latest frame's members), os_error the system's code where a call refused. No number of the view is answered. The operation: the view was closed at once (CloseLiveView), and the line carries the view_id and either closed with the Runtime's counts or close_failed with the close's outcome; nothing was recorded, and no pixel was read.",
+      "common_causes": "A Lab process in another logon session than the Runtime's (open_file_mapping with the system's file-not-found code: a surface's name is local to its session), memory or the paging file exhausted (map_view_of_file), or a Runtime and a Lab of builds whose surface layouts differ (layout, header, frame).",
+      "handling": "Run the Lab in the logon session the Runtime runs in, or free memory, and probe again; a layout, header or frame step asks for a Lab of the Runtime's own release."
     }
   },
   "locations": {

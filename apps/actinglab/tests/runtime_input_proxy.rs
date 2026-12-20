@@ -7351,6 +7351,131 @@ fn da5ab_fix1_a_recorded_observation_on_a_mapped_display_is_refused_and_nothing_
     assert_eq!(state.taps.load(Ordering::Acquire), 0);
 }
 
+/// The owner's direction of 12-20 (the 16:9 half of DA-5; the coordinator's rulings of 12-20 on
+/// recording on a scaled display, items 1, 2, 8, 12 and 13; `contracts/lab-recording.md`, "A
+/// recording's size" and "Recording while playing"): the installed `record start` with `--game
+/// neutral` while nothing listens (it writes the base size 1280x720 in the header); on the fake
+/// Runtime host, whose frames are 1920x1080, `tap 0 0 --record` and `tap 1279 719 --record` take
+/// the recording's coordinates and the device receives (0, 0) and (1919, 1079), each answer's
+/// `record.sent_on_device` naming the device frame and the point sent; the recording's first frame
+/// asked the Runtime its display layout rule (a pure scale here). `observe --capture --record
+/// --with-frame` then stores its frame at 1280x720 with `scaled_from` 1920x1080, and the stored
+/// frame and the frame file are the same bytes.
+#[test]
+fn record_scaled_presses_and_an_observation_on_a_scaled_display_record_the_base() {
+    let root = TempDir::new().expect("tempdir");
+    let runtime_root = root.path().join("runtime");
+    let local = root.path().join("local");
+    let config = root.path().join("actinglab.json");
+    fs::write(&config, "{}").expect("write config");
+    let observe_package = root.path().join("observe.zip");
+    write_zip(&observe_package, &[
+        ("control.json", br#"{"game":"neutral","server":"test","package_id":"neutral.observation","entry_task_id":"task"}"#),
+        ("resources/manifest.json", br#"{"entry_task_id":"task"}"#),
+        ("resources/operations/task/task.json", br#"{}"#),
+        ("resources/recognition/neutral.test.pack.json", br#"{"schema_version":"0.3","coordinate_space":{"width":1280,"height":720},"targets":[{"type":"color","id":"anchor","region":{"x":0,"y":0,"width":1,"height":1},"expected":[255,0,0]}]}"#),
+        ("resources/recognition/neutral.test.pages.json", br#"{"schema_version":"0.3","pages":[{"id":"page","required":["anchor"]}]}"#),
+        ("resources/navigation/neutral.test.navigation.json", br#"{"schema_version":"0.3","navigation":[]}"#),
+    ]);
+    let observe_package = observe_package.to_str().expect("observe package path");
+    let frame_file = root.path().join("observed.png");
+    let started = run_actinglab_json(
+        &config,
+        &runtime_root,
+        &local,
+        [
+            "--json",
+            "--instance",
+            "node.a",
+            "record",
+            "start",
+            "--task-id",
+            "neutral_task",
+            "--record-id",
+            "record_scaled",
+            "--game",
+            "neutral",
+        ],
+    );
+    assert_eq!(started["hold"]["state"], "none", "{started}");
+    let state = serving(1920, 1080);
+    let host = l3_host(&runtime_root, &state, b"lab-record-scaled");
+
+    let mut answers = Vec::new();
+    for (x, y) in [("0", "0"), ("1279", "719")] {
+        answers.push(run_actinglab_json(
+            &config,
+            &runtime_root,
+            &local,
+            [
+                "--json",
+                "--instance",
+                "node.a",
+                "tap",
+                x,
+                y,
+                "--record",
+                "--after-ms",
+                "0",
+                "--still-ms",
+                "0",
+            ],
+        ));
+    }
+    let observed = run_actinglab_json(
+        &config,
+        &runtime_root,
+        &local,
+        [
+            "--json",
+            "--instance",
+            "node.a",
+            "observe",
+            "--capture",
+            "--zip",
+            observe_package,
+            "--record",
+            "--with-frame",
+            frame_file.to_str().expect("frame path"),
+        ],
+    );
+    host.close().expect("close host");
+
+    assert_eq!(
+        *state.tap_points.lock().expect("fake tap points"),
+        [(0, 0), (1919, 1079)],
+        "the recording's points sent at 3/2"
+    );
+    for (answer, point) in answers
+        .iter()
+        .zip([json!({"x": 0, "y": 0}), json!({"x": 1919, "y": 1079})])
+    {
+        assert_eq!(answer["record"]["status"], "press_recorded", "{answer}");
+        assert_eq!(
+            answer["record"]["sent_on_device"],
+            json!({"space": "recording", "frame": {"width": 1920, "height": 1080}, "point": point}),
+            "{answer}"
+        );
+    }
+    let frame = &observed["record"]["frame"];
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&json!(1280), &json!(720)),
+        "{observed}"
+    );
+    assert_eq!(
+        frame["scaled_from"],
+        json!({"width": 1920, "height": 1080}),
+        "{observed}"
+    );
+    let stored = fs::read(frame["path"].as_str().expect("the stored frame's path"))
+        .expect("the stored frame");
+    assert!(
+        stored == fs::read(frame_file.as_path()).expect("the frame file"),
+        "the stored frame is the frame file observe --with-frame writes"
+    );
+}
+
 /// Workflow #392 DA-5, the train: the names and bytes of every file of the recording directory
 /// `lab`, in name order.
 fn da5_train_recording_files(lab: &Path) -> Vec<(String, Vec<u8>)> {
@@ -7596,10 +7721,13 @@ fn da5_train_fix1_a_recorded_do_whose_frame_before_the_press_fails_presses_and_w
 /// Workflow #392 DA-5cd fix round 1 (`contracts/lab-recording.md`, "A recording's size"): the
 /// installed `record start`, while nothing listens (so no display is known), writes the base size
 /// 1280x720 in the recording's header and no size; on the fake Runtime host, whose frames are
-/// 1920x1080, the recording's first frame, the capture before `tap 0 0 --record`, is refused
-/// `record_display_not_base` with its size and the base size (exit 1, as every refusal of
-/// actinglab's own line) before it is stored and before anything is pressed: one capture, no tap,
-/// the recording's header byte for byte as written and no other file beside it.
+/// 1920x1080, the recording's first frame, the capture before `tap 0 0 --record`, is refused with
+/// its size and the base size (exit 1, as every refusal of actinglab's own line) before it is
+/// stored and before anything is pressed: one capture, no tap, the recording's header byte for
+/// byte as written and no other file beside it. The owner's direction of 12-20 (the coordinator's
+/// rulings of 12-20 on recording on a scaled display, item 5): 1920x1080 is a pure scale of the
+/// base, which a recording takes once it names its game, and this recording names none: the code
+/// is `record_game_missing` where it was `record_display_not_base`.
 #[test]
 fn da5cd_fix1_the_installed_start_writes_the_base_and_its_first_frame_is_checked() {
     let root = TempDir::new().expect("tempdir");
@@ -7645,10 +7773,7 @@ fn da5cd_fix1_the_installed_start_writes_the_base_and_its_first_frame_is_checked
     host.close().expect("close host");
 
     assert_eq!(exit_code, 1, "{failed}");
-    assert_eq!(
-        failed["outcome"]["code"], "record_display_not_base",
-        "{failed}"
-    );
+    assert_eq!(failed["outcome"]["code"], "record_game_missing", "{failed}");
     assert_eq!(
         failed["outcome"]["values"],
         json!({"frame_width": 1920, "frame_height": 1080, "base_width": 1280, "base_height": 720}),

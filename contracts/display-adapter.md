@@ -1270,7 +1270,10 @@ translation", below).
   the client's `--capture` forms, which evaluate Runtime captures in the Lab (`do --capture
   --dry-run`, `ensure --capture` with its guard frames and its polls, `wait --capture --page` and
   `--stable`). A plain `capture`, `ac_frame` and a device command's frame (`tap`, `swipe`,
-  `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels.
+  `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels. The
+  owner's direction of 12-20 (0.12.183): but for `--record` on a display that is a pure scale of the
+  recording's base, whose frames the recording stores reduced to the base and whose presses take
+  the recording's coordinates (section 12, "The base size and a recording").
   Workflow #392 DA-2b-C1b (0.12.126; the coordinator's ruling): a client form reads its instance's
   own rule in effect from the Runtime's facts (`instance.<id>.display_layout.*` in
   `config.parameters.instance.<instance id>`, by the configuration's own reading, from the `Status` and
@@ -1341,7 +1344,12 @@ translation", below).
   is not the recording's size. (DA-5ab and its fix round 1 refused both against the package's base,
   `record_frame_size_mismatch`; the train replaced that check with the recording's own.) The device
   commands' `--record` (`capture`, `tap`, `swipe`, `long-tap`) and `session app --record` record the
-  device's frames and pixels, as they speak them, under the same judgement.
+  device's frames and pixels, as they speak them, under the same judgement. The owner's direction of
+  12-20 (0.12.183; the coordinator's rulings of 12-20 on recording on a scaled display): on a
+  display that is a pure scale of the recording's base every recorded frame is reduced to the base
+  as it arrives, and `tap`, `swipe` and `long-tap --record` take the recording's coordinates, each
+  point leaving through `DisplayMap::send_input` under the frame's map with no rule, the box of one
+  pixel at the point as its box (section 12).
 - **The answers.** `frame_coordinates` on a mapped display is `{space: "base", base_pixels:
   [width, height], reduced_from: [device width, device height], orientation, applies_to}`; on a
   display of the base's size it is `{device_pixels, orientation, applies_to}` as before. The frame
@@ -1374,8 +1382,9 @@ translation", below).
   byte. The MCP front's instructions say the scale frame's form and name the device commands for
   a press by coordinates (`ac_tap`, `ac_swipe`, `ac_long_tap`).
 - **Not in this section.** The stored scenes, which take the same function since the train
-  (section 12); the recording on such a display, which stays refused (section 12); the run
-  evidence's recognised boxes, which stay in device-frame pixels (section 10, "Records").
+  (section 12); the recording on such a display, refused until the owner's direction of 12-20 and
+  made from it on a pure scale, its frames reduced (section 12); the run evidence's recognised
+  boxes, which stay in device-frame pixels (section 10, "Records").
   Workflow #392 DA-2b-C1 left to the next slice the client's own evaluating forms (`do --capture
   --dry-run`, `ensure --capture`, `wait --capture`), the frame files, `frame_coordinates` and the
   MCP front's descriptions, which Workflow #392 DA-2b-C1b does (above). Still left: the stored
@@ -1513,8 +1522,21 @@ presses on such a display are section 11's.
   observed, and the first frame); `record_size_not_base`, this recording is not at the base size
   (`record stop`, `record ready`'s item, a frame added to it, every recorded step before it sends
   anything); `record_frame_size_mismatch`, a frame of another size than the recording already has
-  (the display changed during the recording). Recording on a display that is not the base size
-  stays refused: no recording is made of reduced frames.
+  (the display changed during the recording). The owner's direction of 12-20 (0.12.183; the
+  coordinator's rulings of 12-20 on recording on a scaled display; [lab-recording.md](lab-recording.md),
+  "A recording's size", "On a display that is a pure scale of the base"): a display the Lab's map
+  with no rule takes as a pure scale of the base (this section's offline set: 1920×1080, 1600×900,
+  1334×750, …) is recorded on. Each device frame is reduced to the base as it arrives by
+  `lab_scene_on_base` and encoded RGB8, the bytes `observe --with-frame` hands out, its entry's
+  `scaled_from` the device's size; the recording's first such frame, and `record start` on such a
+  display, need the recording's game (`record_game_missing`) and ask the Runtime the rule in effect
+  (section 11, "The rule in effect"), a translation refused `display_map_unresolved`
+  (`translation_unsupported`) and a question that cannot be answered refused with its own code; a
+  change of display is judged by the device's size; and the presses of `tap`, `swipe` and
+  `long-tap --record` take the recording's coordinates and leave through `DisplayMap::send_input`
+  under the frame's map, the box of one pixel at each point (section 10, "Points").
+  `record_display_not_base` is so a display that is neither the base size nor a pure scale of it.
+  On a display of the base size nothing changes, byte for byte.
 - **A rule given** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). `recognize`,
   `detect-page`, `current-page` and `is-visible` take a display rule for their saved frames, the
   rule an instance writes by `factor` (section 2.3): `--factor-milli <n>` (MCP `factor_milli`,
@@ -1535,12 +1557,14 @@ presses on such a display are section 11's.
   without a factor and an inset above 0 with the anchors on the screen (`conflicting`). A package
   that declares no base is `package_invalid`. Without the options every reading and every answer is
   as before, byte for byte, and such a frame is still refused.
-- **Still open.** Converting such a recording, or recording on a scaled display in base
-  coordinates (its frames reduced as they arrive, its presses mapped by section 10), is not done:
-  the study behind this slice proposes it as the larger form of its slice (c), and the recording's
-  refusal stands until the owner orders it. A display the Runtime does not know (no contained task
-  has run on the device, or nothing listens) no longer starts a recording of another size: the
-  start goes on, and the first frame is refused unless it is the base size (fix round 1).
+- **Still open.** The owner ordered recording on a scaled display in base coordinates (its frames
+  reduced as they arrive, its presses mapped by section 10) for the pure scales (the owner's
+  direction of 12-20, above); its other half, a display the rule in effect maps by a translation
+  (zones moved apart, a safe area, a factor), stays refused until the owner's word, and so does
+  converting a recording made on a scaled display before 0.12.183. A display the Runtime does not
+  know (no contained task has run on the device, or nothing listens) no longer starts a recording
+  of another size: the start goes on, and the first frame is refused unless it is the base size or
+  a pure scale of it (fix round 1; 0.12.183).
 
 ## 13 A display within a pixel of the base's shape (F-3b)
 
@@ -1592,7 +1616,10 @@ declare a rule for them. This is a fact about displays, not about a game.
   sy))`, the nearest device pixel of the point scaled by its own axis's factor (half a device
   pixel, as under every pure scale), and a device point goes back by the same two factors,
   `round_half_up(X / sx)` and `round_half_up(Y / sy)`; both factors exceed 1, so every base point
-  comes back to itself. A press maps by the same two factors. A picture of the base drawn at one
+  sent so comes back to itself. That holds for a point drawn in no box: a point drawn in a box of
+  one base pixel with no whole device pixel is sent at the pixel holding the box's centre (section
+  10, "Points"), which may come back one base pixel past it. A press maps by the same two
+  factors. A picture of the base drawn at one
   factor (a game that scales its base onto the display by its width, or by its height) lies at
   most `|W·Hb − H·Wb| / Hb` device pixels across and `|W·Hb − H·Wb| / Wb` down from the two-factor
   placement, at the base's far edges, beyond that rounding. For 1334×750 that is 480 / 720 = 0.667
@@ -1637,8 +1664,10 @@ declare a rule for them. This is a fact about displays, not about a game.
   height over the base's. No record, receipt, status member or package gains a member or a value, no
   closed list gains a word and no code is added; the one interface revision that moves is
   `runtime-client`'s, to 13 (above). A recording is still
-  made at the base size only: `record start`'s display check and the first frame's judgement refuse
-  such a display `record_display_not_base`, and `record stop` such frames `record_size_not_base`
+  made at the base size: until the owner's direction of 12-20 `record start`'s display check and
+  the first frame's judgement refused such a display `record_display_not_base`; from 0.12.183 they
+  take it as the pure scale it is, and its frames are reduced to the base as they arrive (section
+  12), while `record stop` refuses frames of such a size in a recording `record_size_not_base`
   (section 12). Two paths that ask the map whether a size is the base scaled count these sizes too:
   a recording whose header names no base size (made before 0.12.67) holding frames of such a size is
   `record_size_not_base`, as one of 1920×1080 frames is; and an ending's frame of such a size is

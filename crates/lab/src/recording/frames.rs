@@ -3,7 +3,8 @@
 //! Content-addressed frame and crop storage: `lab/frames/<sha256>.png` and
 //! `lab/crops/<sha256>.png`, read back only after the sha256 check.
 
-use super::model::{RecordRect, RecordSize, RecordedFrame};
+use super::boxes::RECORDING_FRAME_SOURCE;
+use super::model::{LabRecording, RecordRect, RecordSize, RecordedFrame};
 use super::store::{blocked, hex_sha256, invalid, read_verified, with_details};
 use actingcommand_contract::{CaptureExtent, DisplayMapKind, LabResult};
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
@@ -126,6 +127,75 @@ pub(crate) fn check_size(
             json!({"frame": label, "expected": expected, "actual": actual}),
         )),
         _ => Ok(()),
+    }
+}
+
+/// The sources of the frames a recording stores that no device command and no Runtime observation
+/// took: a frame file's (`FrameMeta::local`) and a stored frame's named again (#463 S2-7).
+const OFFLINE_SOURCES: [&str; 2] = ["local_png", RECORDING_FRAME_SOURCE];
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, item 7): the display the device frames of `recording` were taken on: the size its first
+/// device frame (by frame id; every source but a frame file's and a stored frame's) was given at,
+/// its `scaled_from` when the Lab reduced it to the recording's base, else its own size; `None`
+/// while the recording holds no device frame. The recording's header names no such size.
+pub(crate) fn recording_display(recording: &LabRecording) -> Option<RecordSize> {
+    recording
+        .steps
+        .iter()
+        .flat_map(|step| step.frames.iter())
+        .filter(|frame| !OFFLINE_SOURCES.contains(&frame.source.as_str()))
+        .filter_map(|frame| {
+            frame
+                .frame_id
+                .strip_prefix('f')
+                .and_then(|digits| digits.parse::<u32>().ok())
+                .map(|number| (number, frame))
+        })
+        .min_by_key(|(number, _)| *number)
+        .map(|(_, frame)| {
+            frame.scaled_from.unwrap_or(RecordSize {
+                width: frame.width,
+                height: frame.height,
+            })
+        })
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20, item 7): a device frame of
+/// `device` size (`label` names it) taken for `recording`, judged against the display the
+/// recording's device frames were taken on ([`recording_display`]): another size is
+/// `record_frame_size_mismatch` (the display changed during the recording), compared by device
+/// size, so a frame of 2560x1440 is refused in a recording taken on 1920x1080 though both reduce to
+/// the base. A recording whose device frames were not reduced, or that holds none, is judged
+/// against its own size as before ([`check_size`]), byte for byte.
+pub(crate) fn check_display(
+    recording: &LabRecording,
+    device: RecordSize,
+    label: &str,
+) -> LabResult<()> {
+    match recording_display(recording) {
+        Some(display) if Some(display) != recording.coordinate_space => {
+            if display == device {
+                return Ok(());
+            }
+            Err(with_details(
+                blocked(
+                    "record_frame_size_mismatch",
+                    format!(
+                        "{label} is {}x{}, and the recording's frames were taken on a display of \
+                         {}x{}, each reduced to the recording's base",
+                        device.width, device.height, display.width, display.height
+                    ),
+                ),
+                json!({
+                    "frame": label,
+                    "expected": display,
+                    "actual": device,
+                    "coordinate_space": recording.coordinate_space
+                }),
+            ))
+        }
+        _ => check_size(recording.coordinate_space, device, label),
     }
 }
 

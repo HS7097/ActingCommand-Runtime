@@ -917,9 +917,12 @@ pub struct RecordedFrame {
     pub freshness: Option<OpaqueJson>,
     pub recorded_at_unix_ms: u64,
     pub superseded: bool,
-    /// #463 R2 fix 1: the size an ending's frame was given at, when the Lab converted it to the
-    /// recording's size as the Runtime converts a frame of a pure scale (`frames.rs`,
-    /// `scaled_to_recording`); absent on every other frame, so that a recording without one is
+    /// #463 R2 fix 1: the size a frame was given at, when the Lab converted it to the recording's
+    /// size as the Runtime converts a frame of a pure scale: an ending's frame (`frames.rs`,
+    /// `scaled_to_recording`) and, from the owner's direction of 12-20 (the coordinator's rulings of
+    /// 12-20 on recording on a scaled display, item 13), any device frame of a display that is a
+    /// pure scale of the recording's base (`display_base::recorded_png`), the device frame's size;
+    /// absent on every frame the Lab did not convert, so that a recording without one is
     /// byte-identical to one an earlier build wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scaled_from: Option<RecordSize>,
@@ -3395,6 +3398,45 @@ pub struct RecordPressOutcome {
     pub before: BeforeFrame,
     pub after: Option<AfterFrame>,
     pub warnings: Vec<String>,
+    /// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+    /// display, items 1 and 2): on a display that is a pure scale of the recording, its points were
+    /// taken in the recording's coordinates and this names the device pixels sent; absent on a
+    /// display of the recording's size, where nothing is converted, so that such an answer is
+    /// byte for byte what it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_on_device: Option<SentOnDevice>,
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, items 1 and 2; `contracts/lab-recording.md`, "Recording while playing",
+/// "Coordinates"): a press of `tap`, `swipe` or `long-tap --record` on a display that is a pure
+/// scale of the recording took its points in the recording's coordinates (`space`, always
+/// `recording`), the pixels of its stored frames, and sent them to the device frame of `frame`'s
+/// size at `point` and, for a swipe, `to_point`, the device pixels the run of the package the
+/// recording generates sends there (`DisplayMap::send_input`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SentOnDevice {
+    pub space: String,
+    pub frame: RecordSize,
+    pub point: RecordPoint,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_point: Option<RecordPoint>,
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, items 3 to 6; `contracts/lab-recording.md`, "A recording's size"): what a recording asks
+/// the Runtime before the first frame of a display that is a pure scale of its base enters it, and
+/// what `do --capture --record` asks before it presses on such a display: how the Runtime's own
+/// frame gate maps a frame of `frame` size (width, height, device pixels) on the recording's
+/// instance `instance` for a package of the recording's game `game` whose base is `base`, under the
+/// display layout rule in effect (`DisplayRuleView`). A pure scale (or the identity) is taken; a
+/// translation, a refusal of the gate and a question that cannot be answered are refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayQuestion {
+    pub instance: String,
+    pub game: String,
+    pub base: (u32, u32),
+    pub frame: (u32, u32),
 }
 
 /// `session app <verb> --record`: the verb as given (`launch`, `restart`, `stop`,
