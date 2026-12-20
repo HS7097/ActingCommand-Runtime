@@ -137,17 +137,82 @@ struct ActivityEntry {
     token: Arc<()>,
     key: KeyHold,
     activity: InstanceActivity,
+    /// Workflow #522 BOOK-B2: what had moved on the instance before this activity began.
+    moved_before: Moves,
+}
+
+/// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 2): what moved on one
+/// instance since this start: the latest instant (the begin of an activity, an input no run sent,
+/// a takeover's begin, a resume) and how many moves; a takeover's deadline is kept apart
+/// ([`HeldUntil`]), so a resume before it ends the takeover (the second fix round's ruling 13).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Moves {
+    at_unix_ms: u64,
+    count: u64,
+}
+
+impl Moves {
+    fn moved(self, at_unix_ms: u64) -> Self {
+        Self {
+            at_unix_ms: self.at_unix_ms.max(at_unix_ms),
+            count: self.count.saturating_add(1),
+        }
+    }
+}
+
+/// Workflow #522 BOOK-B2 (ruling 2): what moved on an instance around one activity of it: the
+/// latest instant before it began, and the latest after (0 when nothing moved since).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Quiet {
+    pub(super) before_unix_ms: u64,
+    pub(super) during_unix_ms: u64,
+}
+
+/// Workflow #522 BOOK-B2 (ruling 2): what moved an instance besides an activity's begin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OutsideMove {
+    /// An input no run sent.
+    Input,
+    /// A takeover began: held until `until_unix_ms` when it has a deadline, else until a resume.
+    TakenOver { until_unix_ms: Option<u64> },
+    /// A resume ended the takeover (the coordinator's rulings of 12-20, the second fix round's
+    /// ruling 13: from this instant, even before its deadline).
+    Resumed,
+    /// The coordinator's rulings of 12-20, ruling 19: the end of a run that booked nothing on an
+    /// instance that holds no book, after it read a key itself and may have changed it since: a
+    /// move at its end, and never before the latest such reading (`read_at_unix_ms`, its frame's
+    /// capture instant), so that no reading of the run opens a row.
+    UnbookedRunEnd { read_at_unix_ms: u64 },
+}
+
+/// Workflow #522 BOOK-B2 (the second fix round's ruling 13): the deadline of an instance's last
+/// takeover that no resume ended, and the count of its moves once the takeover was noted (which
+/// tells a takeover noted before an activity began from one noted after).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HeldUntil {
+    until_unix_ms: u64,
+    count: u64,
+}
+
+/// The activities of every instance, each instance's in the order they began, what moved on each
+/// instance since this start, and the deadline of each instance's takeover no resume ended.
+#[derive(Default)]
+struct ActivityTable {
+    entries: BTreeMap<InstanceId, Vec<ActivityEntry>>,
+    moves: BTreeMap<InstanceId, Moves>,
+    held_until: BTreeMap<InstanceId, HeldUntil>,
 }
 
 /// The activities of every instance, each instance's in the order they began.
 #[derive(Default)]
 pub(super) struct InstanceActivities {
-    table: Mutex<BTreeMap<InstanceId, Vec<ActivityEntry>>>,
+    table: Mutex<ActivityTable>,
 }
 
 impl InstanceActivities {
     /// Registers `start` on `instance_id`, begun at `since_unix_ms` (the host's clock). The
-    /// activity shows until the returned guard drops.
+    /// activity shows until the returned guard drops. Workflow #522 BOOK-B2: its begin is a move
+    /// of the instance, noted in the same hold of the table.
     pub(super) fn begin(
         &self,
         instance_id: InstanceId,
@@ -156,14 +221,22 @@ impl InstanceActivities {
     ) -> RuntimeHostResult<InstanceActivityGuard<'_>> {
         let (activity, key) = start.into_activity(since_unix_ms);
         let token = Arc::new(());
-        lock(&self.table, HostLocation::BeginInstanceActivity)?
+        let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
+        let moved_before = table.moves.get(&instance_id).copied().unwrap_or_default();
+        table
+            .moves
+            .insert(instance_id, moved_before.moved(since_unix_ms));
+        table
+            .entries
             .entry(instance_id)
             .or_default()
             .push(ActivityEntry {
                 token: Arc::clone(&token),
                 key,
                 activity,
+                moved_before,
             });
+        drop(table);
         Ok(InstanceActivityGuard {
             activities: self,
             instance_id,
@@ -171,11 +244,96 @@ impl InstanceActivities {
         })
     }
 
+    /// Workflow #522 BOOK-B2 (ruling 2): notes that the instance `instance_id` moved at
+    /// `at_unix_ms` outside any activity, as `how` says. A takeover with a deadline holds the
+    /// instance until that deadline; the coordinator's rulings of 12-20, the second fix round's
+    /// ruling 13: a resume ends it at the resume, even before its deadline, and a takeover without
+    /// one ends at its resume. Ruling 19: an unbooked run's end moves it at `at_unix_ms`, or at
+    /// its reading when that is later.
+    pub(super) fn note_moved(
+        &self,
+        instance_id: InstanceId,
+        at_unix_ms: u64,
+        how: OutsideMove,
+    ) -> RuntimeHostResult<()> {
+        let moved_at_unix_ms = match how {
+            OutsideMove::UnbookedRunEnd { read_at_unix_ms } => at_unix_ms.max(read_at_unix_ms),
+            OutsideMove::Input | OutsideMove::TakenOver { .. } | OutsideMove::Resumed => at_unix_ms,
+        };
+        let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
+        let moves = table
+            .moves
+            .get(&instance_id)
+            .copied()
+            .unwrap_or_default()
+            .moved(moved_at_unix_ms);
+        table.moves.insert(instance_id, moves);
+        match how {
+            OutsideMove::Input | OutsideMove::UnbookedRunEnd { .. } => {}
+            OutsideMove::TakenOver {
+                until_unix_ms: Some(until_unix_ms),
+            } => {
+                table.held_until.insert(
+                    instance_id,
+                    HeldUntil {
+                        until_unix_ms: until_unix_ms.max(at_unix_ms),
+                        count: moves.count,
+                    },
+                );
+            }
+            OutsideMove::TakenOver {
+                until_unix_ms: None,
+            }
+            | OutsideMove::Resumed => {
+                table.held_until.remove(&instance_id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #522 BOOK-B2 (ruling 2): what moved on the instance `instance_id` around its
+    /// activity of the request `request_id` that shows now: the latest instant before it began,
+    /// and the latest after (0 when nothing else moved since); `None` when no such activity shows.
+    /// The second fix round's ruling 13: the deadline of a takeover no resume ended counts as a
+    /// move at that deadline, before the activity when the takeover was noted before it began,
+    /// else after.
+    pub(super) fn quiet_of(
+        &self,
+        instance_id: InstanceId,
+        request_id: RequestId,
+    ) -> RuntimeHostResult<Option<Quiet>> {
+        let table = lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?;
+        let Some(entry) = table.entries.get(&instance_id).and_then(|entries| {
+            entries
+                .iter()
+                .rev()
+                .find(|entry| entry.activity.request_id == Some(request_id))
+        }) else {
+            return Ok(None);
+        };
+        let now = table.moves.get(&instance_id).copied().unwrap_or_default();
+        // Its own begin is one move: anything past it moved while it went on.
+        let others = now.count > entry.moved_before.count.saturating_add(1);
+        let mut quiet = Quiet {
+            before_unix_ms: entry.moved_before.at_unix_ms,
+            during_unix_ms: if others { now.at_unix_ms } else { 0 },
+        };
+        if let Some(held) = table.held_until.get(&instance_id) {
+            if held.count <= entry.moved_before.count {
+                quiet.before_unix_ms = quiet.before_unix_ms.max(held.until_unix_ms);
+            } else {
+                quiet.during_unix_ms = quiet.during_unix_ms.max(held.until_unix_ms);
+            }
+        }
+        Ok(Some(quiet))
+    }
+
     /// The activity each instance shows now, by instance; an instance doing none of them has no
     /// entry. Reads only this table.
     pub(super) fn shown(&self) -> RuntimeHostResult<BTreeMap<InstanceId, InstanceActivity>> {
         Ok(
             lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?
+                .entries
                 .iter()
                 .filter_map(|(instance_id, entries)| {
                     shown_of(entries).map(|activity| (*instance_id, activity.clone()))
@@ -193,6 +351,7 @@ impl InstanceActivities {
     ) -> RuntimeHostResult<Vec<(InstanceActivityKind, bool)>> {
         Ok(
             lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?
+                .entries
                 .get(&instance_id)
                 .map(|entries| {
                     entries
@@ -207,10 +366,10 @@ impl InstanceActivities {
     fn end(&self, instance_id: InstanceId, token: &Arc<()>) {
         // A poisoned table still loses the entry; the next status read reports the poison.
         let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = table.get_mut(&instance_id) {
+        if let Some(entries) = table.entries.get_mut(&instance_id) {
             entries.retain(|entry| !Arc::ptr_eq(&entry.token, token));
             if entries.is_empty() {
-                table.remove(&instance_id);
+                table.entries.remove(&instance_id);
             }
         }
     }

@@ -583,17 +583,14 @@ fn book_b1_t4_the_projection_is_the_same_with_the_book_and_without_it() {
 }
 
 // The book is an ordinary tagged record of the ledger: a restart loads it back as it was written,
-// every row of every state, and the start writes no record of the key.
+// its held and ended rows, and the start writes no record of the key. Workflow #522 BOOK-B2: a
+// row in force is ended by the start (`restart`), which its own gate shows; this book holds none.
 #[test]
 fn book_b1_t5_a_restart_loads_the_book_back_unchanged() {
     let bench = Bench::new();
     let host = bench.start();
     let at = bench.at(POLICY_NOW_UNIX_MS + HOUR_MS);
-    let rows = [
-        (KEY_A, booked("event-a", 100, 5, 30, 2, at)),
-        (KEY_B, held("event-b", 7, at)),
-        (KEY_C, ended(at)),
-    ];
+    let rows = [(KEY_B, held("event-b", 7, at)), (KEY_C, ended(at))];
     write(&host, "run-5", &rows);
     let written = book_record(&host);
     host.close().expect("close the first host");

@@ -1043,6 +1043,10 @@ pub(super) struct ContainedRunControl {
     /// once as it begins to execute; the lease sweep leaves that lease, lapsed, to the run while it
     /// runs (`HostShared::run_keeps_lease`).
     lease: std::sync::OnceLock<LeaseId>,
+    /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): what the run's end
+    /// books on its instance's book, noted as the run goes and taken once by its terminal
+    /// (`HostShared::run_book_before_gate`); nothing fails to be noted.
+    run_book: super::resource_book::RunBookCell,
 }
 
 /// Workflow #490 ENTRY-A fix round 3 (ruling 6; `contracts/policy-suspension.md`, "Where a block's
@@ -1316,7 +1320,29 @@ impl ContainedRunControl {
             entry_started: std::sync::OnceLock::new(),
             policy_dispatch: std::sync::OnceLock::new(),
             lease: std::sync::OnceLock::new(),
+            run_book: super::resource_book::RunBookCell::new(),
         }
+    }
+
+    /// Workflow #522 BOOK-B2: what the run notes for its end's book as it goes.
+    pub(super) fn run_book(&self) -> &super::resource_book::RunBookCell {
+        &self.run_book
+    }
+
+    /// Workflow #522 BOOK-B2: what the run noted for its end's book, taken once by its terminal;
+    /// `None` when it noted no package. A run that checked its entry and whose main package never
+    /// started failed at its entry (RR3d's reading, [`RunEntry`]); a run submitted from outside
+    /// that the policy did not dispatch is of no catalog task (ruling 3). The coordinator's rulings
+    /// of 12-20, the second fix round's ruling 12: a run the host starts itself (a startup package,
+    /// a return home, a ladder's rung) is `None`, as a layer of a scheduled run is: it books
+    /// nothing and stops nothing.
+    pub(super) fn take_run_book(&self) -> Option<super::resource_book::RunBookNotes> {
+        if self.is_host_package() {
+            return None;
+        }
+        let entry = self.run_entry();
+        self.run_book
+            .take(entry.checked && !entry.started, !self.policy_dispatch())
     }
 
     /// Workflow #429 R-6 (register §1.302) and R-6b2 (§1.314 R6B-1, §1.316): who started a run
@@ -8609,6 +8635,43 @@ impl RuntimeContainedTask<'_> {
                     .push((captured_at, frame_id, step_sequence));
                 Ok(())
             }
+            // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): an operation a
+            // booking counts was confirmed on the frame captured last, right after its step
+            // finished, before Finalizing; the run's end books it at that frame's capture instant.
+            // Fix round (the review's 4(c); the coordinator's rulings of 12-20, rulings 5 and 8): a
+            // confirmation that does not match is the book's alone: the run goes on as it would,
+            // its own bookings book nothing and its end tells why (`resource_book_unwritten`).
+            ContainedTaskTrace::ResourceBookingConfirmed {
+                captured_at,
+                operation_label,
+            } => {
+                let frame_matches = self
+                    .last_step_finished
+                    .as_ref()
+                    .is_some_and(|(operation, _)| *operation == operation_label)
+                    && self.last_frame_captured_at == Some(captured_at);
+                let at_unix_ms = captured_at
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(|_| Outcome::new(SharedCode::SystemClockInvalid))
+                    .and_then(|elapsed| {
+                        u64::try_from(elapsed.as_millis())
+                            .map_err(|_| Outcome::new(HostCode::SystemClockOverflow))
+                    });
+                let book = self.control.run_book();
+                match (self.finalizing.is_some(), frame_matches, at_unix_ms) {
+                    (false, true, Ok(at_unix_ms)) => {
+                        book.note_confirmation(at_unix_ms, &operation_label);
+                    }
+                    (true, _, _) => book.note_uncounted(Outcome::new(
+                        HostCode::ContainedTaskResourceReadingDuplicate,
+                    )),
+                    (false, false, _) => book.note_uncounted(Outcome::new(
+                        HostCode::ContainedTaskResourceReadingFrameMismatch,
+                    )),
+                    (false, true, Err(unread)) => book.note_uncounted(unread),
+                }
+                Ok(())
+            }
             // Workflow #384 D2-S3: the adjustments of the next confirmation, joined before
             // Finalizing in confirmation order, after every handed-off frame. An amount that gave
             // no reading is a warning row on the confirmation frame; once the last confirmation
@@ -11435,6 +11498,16 @@ impl HostShared {
         // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the run is the policy's
         // dispatch, so its package's loop takes its rounds from what the dispatch carries.
         active_run.control.note_policy_dispatch();
+        // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 12): while books are in
+        // use, the catalog task the run is a dispatch of, whose pools' keys its run's end stops
+        // when its package books none of them (read at its end, only for an instance that holds a
+        // book).
+        if self.book_use.since().is_some() {
+            active_run
+                .control
+                .run_book()
+                .note_catalog_task(context.catalog_task_id());
+        }
         // Workflow #429 R-0b (register §1.238): the policy run shows while it executes, with the
         // request it runs as (the one `contained_runs` tracks) and its package; its guard drops
         // however the run returns.
@@ -11636,6 +11709,10 @@ impl HostShared {
                 HostLocation::NoteContainedTaskPackage,
             ))
         })?;
+        // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): what the run's end
+        // books: its instance, its package's bookings and the keys its adjustments change; a
+        // package that books nothing notes nothing while books are not in use.
+        self.note_book_package(control.run_book(), instance_alias, &prepared);
         let mut runtime = RuntimeContainedTask {
             host: self,
             request,
@@ -15153,10 +15230,21 @@ impl HostShared {
             // Workflow #335 S5b: a successful terminal that took resource readings first runs the
             // live pool check, the terminal checks and the publication (stages 0-2); then this
             // original flow runs again in full (stage 3). Every other terminal runs it alone.
+            // Workflow #522 BOOK-B2: while books are in use, the records the publication wrote of
+            // each key are kept for the run's book (`trails`), in memory only.
+            let mut trails = self
+                .book_use
+                .since()
+                .map(|_| BTreeMap::<String, crate::resource_booking::KeyTrail>::new());
             let reading_failure = match draft.resource_readings.take() {
                 Some(readings) if draft.outcome == TaskOutcome::Success => self
                     .publish_contained_task_resource_readings(
-                        request, token, &links, &mut draft, readings,
+                        request,
+                        token,
+                        &links,
+                        &mut draft,
+                        readings,
+                        trails.as_mut(),
                     )?,
                 _ => None,
             };
@@ -15183,6 +15271,11 @@ impl HostShared {
                     self.clear_maintenance_before_terminal(request, token, &mut draft, own_startup)?
                 }
             };
+            // Workflow #522 BOOK-B2: what the run noted for its book, and what its book reads
+            // besides, taken before the gate; nothing while books are not in use.
+            let run_book = trails.and_then(|trails| {
+                self.run_book_before_gate(request.request_id(), token.instance_id(), trails)
+            });
             let gate = lock(
                 &self.fact_write_gate,
                 HostLocation::AppendContainedTaskTerminal,
@@ -15212,6 +15305,19 @@ impl HostShared {
                 }
                 Err(failure) => return Err(failure),
             };
+            // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the run's book,
+            // in this hold of the gate and before its terminal: a success books on the outcome
+            // its terminal selects, every other end stops what the run may have changed. What the
+            // write met is recorded once the gate is released; nothing of it changes the terminal.
+            let succeeded_on = scheduling_disposition
+                .as_ref()
+                .filter(|_| draft.outcome == TaskOutcome::Success)
+                .map(|disposition| disposition.outcome_key().to_owned());
+            let book_notes = self.book_run_under_gate(
+                run_book,
+                draft.run_id.transport(),
+                succeeded_on.as_deref(),
+            );
             let mut appended = Vec::with_capacity(3);
             if !summary_committed && let Some(summary) = requested_summary {
                 appended.push(
@@ -15320,6 +15426,10 @@ impl HostShared {
             for event in &appended {
                 self.observe_pipeline_event(event)
                     .map_err(RequestFailure::poison_without_terminal)?;
+            }
+            // Workflow #522 BOOK-B2: what the run's book met, its warnings, after its terminal.
+            if let Some(notes) = book_notes {
+                self.record_book_notes(notes);
             }
             // #411 A64 (ruling C-43): the lapsed lease of the run's end fences its instance (the
             // Workflow #403 instance path); one already fenced by the sweep's expiry stays as it is.
@@ -15600,9 +15710,12 @@ impl HostShared {
         links: &EventLinksDraft,
         draft: &mut ContainedTaskTerminalDraft,
         readings: ContainedTaskResourceReadings,
+        trails: Option<&mut BTreeMap<String, crate::resource_booking::KeyTrail>>,
     ) -> Result<Option<RequestFailure>, RequestFailure> {
         let instance_alias = readings.instance_alias.clone();
-        match self.publish_resource_readings_in_order(request, token, links, draft, readings) {
+        match self
+            .publish_resource_readings_in_order(request, token, links, draft, readings, trails)
+        {
             Err(failure) if is_run_breach(&failure) => {
                 self.warn_run_breach(
                     &failure.error,
@@ -15623,6 +15736,9 @@ impl HostShared {
     }
 
     /// [`Self::publish_contained_task_resource_readings`] before a breach of the run is taken.
+    /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 1 and 5): every record
+    /// is published as before, an adjustment's write too; with `trails` (books in use), each
+    /// reading and each adjustment write published is noted for the run's book, in memory only.
     fn publish_resource_readings_in_order(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -15630,6 +15746,7 @@ impl HostShared {
         links: &EventLinksDraft,
         draft: &mut ContainedTaskTerminalDraft,
         readings: ContainedTaskResourceReadings,
+        mut trails: Option<&mut BTreeMap<String, crate::resource_booking::KeyTrail>>,
     ) -> Result<Option<RequestFailure>, RequestFailure> {
         // The records to publish: the plan's, or every reading in the order of its frame's
         // capture time (Workflow #384 D2-S2).
@@ -15921,8 +16038,15 @@ impl HostShared {
                     HostCode::ContainedTaskResourceReadingFrameMissing,
                 ));
             };
-            let (id, record, purpose) = match (publication, reading_record) {
-                (_, Some((id, record))) => (id, Some(record), FactPublicationPurpose::Ordinary),
+            // Workflow #522 BOOK-B2: with `trails`, what the record's key's trail notes of it once
+            // the store took it.
+            let (id, record, purpose, note) = match (publication, reading_record) {
+                (_, Some((id, record))) => {
+                    let note = trails
+                        .is_some()
+                        .then(|| crate::resource_booking::TrailNote::reading(&record));
+                    (id, Some(record), FactPublicationPurpose::Ordinary, note)
+                }
                 (PlannedPublication::Adjustment(adjustment), None) => {
                     let Some(frame_id) = readings.confirmation_frames.get(adjustment.confirmation)
                     else {
@@ -15943,6 +16067,21 @@ impl HostShared {
                     };
                     let frame_text = resource_reading_identifier_text(frame_id.transport())?;
                     let base_text = resource_reading_identifier_text(&base_event)?;
+                    // Rulings 1 and 5: the write goes to the key as before, and its change, the
+                    // amount the screen showed, is noted for the key's row in force beside it.
+                    let note =
+                        trails
+                            .is_some()
+                            .then(|| crate::resource_booking::TrailNote::Adjustment {
+                                fact_key: adjustment.fact_key.clone(),
+                                pre_run: matches!(adjustment.base, PlannedBase::PreRun { .. })
+                                    .then(|| base_text.clone()),
+                                change: crate::resource_booking::BookChange {
+                                    at_unix_ms: adjustment.observed_at_unix_ms,
+                                    direction: adjustment.direction,
+                                    amount: adjustment.amount,
+                                },
+                            });
                     (
                         adjustment.adjustment_id.as_str(),
                         resource_adjustment_fact_record(
@@ -15953,6 +16092,7 @@ impl HostShared {
                             &base_text,
                         ),
                         FactPublicationPurpose::ResourceAdjustment { base_sequence },
+                        note,
                     )
                 }
                 (PlannedPublication::Reading { .. }, None) => {
@@ -15975,7 +16115,18 @@ impl HostShared {
                 None,
                 purpose,
             ) {
-                Ok(fact) => published.push(Some((fact.sequence, fact.event_id))),
+                Ok(fact) => {
+                    if let (Some(trails), Some(note)) = (trails.as_deref_mut(), note) {
+                        // An event with no text rests on nothing the book knows: the key's row
+                        // stops at the run's end.
+                        note.note(
+                            trails,
+                            super::resource_book::book_identifier_text(&fact.event_id)
+                                .unwrap_or_default(),
+                        );
+                    }
+                    published.push(Some((fact.sequence, fact.event_id)));
+                }
                 Err(error) if error.is_fatal() => {
                     return Err(RequestFailure::poison_without_terminal(error));
                 }

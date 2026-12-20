@@ -100,7 +100,7 @@ fn again_a_block_of_a_linear_steps_pack_needs_revision_45_and_nothing_else_does(
         "the member in a page-graph pack"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 53]);
+    assert_eq!(own, [3, 54]);
     assert!(package_edge_holds(own, [45, 45]));
     assert!(!package_edge_holds([3, 44], [45, 45]));
 }

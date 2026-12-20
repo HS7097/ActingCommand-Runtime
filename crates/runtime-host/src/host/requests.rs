@@ -573,14 +573,24 @@ impl HostShared {
                 if let Some(instance_alias) = scope.instance_alias() {
                     self.require_physical_instance_alias(instance_alias)?;
                 }
-                self.pause_scheduling(
+                let paused = self.pause_scheduling(
                     validated,
                     scope,
                     pause_reason,
                     *drain_timeout_ms,
                     *pause_mode,
                     *expires_at_unix_ms,
-                )
+                );
+                // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): a client's
+                // pause of one instance takes it over from the scheduler, so whatever is done on
+                // it next is no run's: its book stops (`takeover`) and no reading before the
+                // pause ends opens a row. Nothing of it changes the pause's answer.
+                if paused.is_ok()
+                    && let Some(instance_alias) = scope.instance_alias()
+                {
+                    self.book_takeover(instance_alias, *expires_at_unix_ms, request.request_id());
+                }
+                paused
             }
             RuntimeOperation::ResumeScheduling {
                 scope,
@@ -611,6 +621,11 @@ impl HostShared {
                 // the instance it resumed (of every instance for the global scope).
                 self.end_entry_blocks_at_resume(scope)
                     .map_err(RequestFailure::poison_without_terminal)?;
+                // Workflow #522 BOOK-B2: a resume of one instance ends its takeover; no reading
+                // before it opens a row of its book.
+                if let Some(instance_alias) = scope.instance_alias() {
+                    self.book_takeover_ended(instance_alias);
+                }
                 Ok(resumed)
             }
             // Workflow #317 sc3 (d): a manual reconnect and self-check of a physical instance.

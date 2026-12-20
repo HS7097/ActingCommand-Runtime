@@ -1030,7 +1030,9 @@ impl PreparedContainedTask {
     /// Workflow #384 D2-S3 (model §3.6): the run confirmed `operation_label` on `observation`,
     /// the frame its step finished on. When the operation declares adjustments, the runtime is
     /// told so, and each adjustment that reads its amount hands the frame to recognition for
-    /// it; the run does not wait.
+    /// it; the run does not wait. Workflow #522 BOOK-B2: first, when a booking of the task counts
+    /// the operation, the runtime is told so once (`ResourceBookingConfirmed`), whatever the run
+    /// reads.
     pub(super) fn confirm_resource_adjustments<R: ContainedTaskRuntime>(
         &self,
         runtime: &mut R,
@@ -1038,6 +1040,18 @@ impl PreparedContainedTask {
         operation_label: &str,
         observation: &PageObservation,
     ) -> Result<(), ContainedTaskRunError<R::Error>> {
+        if self
+            .resource_bookings()
+            .iter()
+            .any(|booking| booking.operation_id() == Some(operation_label))
+        {
+            runtime
+                .record(ContainedTaskTrace::ResourceBookingConfirmed {
+                    captured_at: observation.captured_at,
+                    operation_label: operation_label.to_owned(),
+                })
+                .map_err(ContainedTaskRunError::Boundary)?;
+        }
         let Some(relay) = ocr_collector.reading_relay.as_mut() else {
             return Ok(());
         };

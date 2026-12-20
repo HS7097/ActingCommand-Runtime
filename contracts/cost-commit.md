@@ -8,7 +8,9 @@ enter its costly step when the time left is too short.
 
 Which tasks spend on entry is stated only by the resource package. The Runtime reads the
 declaration, checks its form and never infers it, rewrites it or learns an amount: amounts spent
-or gained are read live by recognition (Workflow #384), not declared here.
+or gained are read live by recognition (Workflow #384), or (Workflow #522 BOOK-B2) booked on the
+instance's `session.book` by the package's `resource_bookings` and never written to a reading key
+([resource-readings.md](resource-readings.md), "Bookings"); `cost_commit` itself carries no amount.
 
 **Status.** Written ahead of its code (documentation slice SR-0); slice SR-10 implements it. A
 Runtime without SR-10 refuses a task that declares the member ("Older Runtimes"), so resource

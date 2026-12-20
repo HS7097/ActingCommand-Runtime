@@ -2688,6 +2688,291 @@ pub fn validate_resource_adjustments(
     Ok(())
 }
 
+/// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the bookings one task may
+/// declare, as many as reading marks.
+pub const MAX_RESOURCE_BOOKINGS: usize = MAX_RESOURCE_READINGS;
+/// Workflow #522 BOOK-B2: the most outcome keys one booking books on.
+pub const MAX_RESOURCE_BOOKING_OUTCOMES: usize = 8;
+/// Workflow #522 BOOK-B2: the largest `max_runs` a booking declares, the format's bound (the
+/// declared number is the package's, never the Runtime's).
+pub const MAX_RESOURCE_BOOKING_RUNS: u32 = 1_000;
+
+/// Workflow #522 BOOK-B2 (the owner's plan for v1.0.0; the coordinator's rulings of 12-20;
+/// `contracts/resource-readings.md`, "Bookings"): one task `resource_bookings` entry. A run that
+/// succeeded on one of `on_outcomes` books `amount` on the instance's book of `fact_key`
+/// (`session.book`), as a loss (`consume`) or a gain (`gain`), once per run (`per: "run"`) or
+/// once per confirmation of the operation `per.operation_id` (the confirmation an adjustment reads,
+/// `ResourceBookingConfirmed`); at most `max_runs` runs on one real reading. The reading key itself
+/// is never written; the declaration never enters an event, artifact, report or the book, which
+/// holds only what was booked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceBookingDeclaration {
+    pub id: String,
+    pub fact_key: String,
+    pub direction: ResourceAdjustmentDirection,
+    pub amount: u64,
+    pub per: ResourceBookingPer,
+    pub on_outcomes: Vec<String>,
+    pub max_runs: u32,
+}
+
+/// Workflow #522 BOOK-B2: what one booking counts: the run itself, once (`"run"`), or each
+/// confirmation of one operation of the task in the run (`{"operation_id": …}`). No other count
+/// exists in this revision (the coordinator's rulings of 12-20, ruling 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResourceBookingPer {
+    Run,
+    Operation(String),
+}
+
+/// The word of [`ResourceBookingPer::Run`].
+const BOOKING_PER_RUN: &str = "run";
+
+/// The two written forms of [`ResourceBookingPer`].
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BookingPerForm {
+    Word(String),
+    Operation(BookingPerOperation),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BookingPerOperation {
+    operation_id: String,
+}
+
+impl Serialize for ResourceBookingPer {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Run => serializer.serialize_str(BOOKING_PER_RUN),
+            Self::Operation(operation_id) => BookingPerOperation {
+                operation_id: operation_id.clone(),
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ResourceBookingPer {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match BookingPerForm::deserialize(deserializer)? {
+            BookingPerForm::Word(word) if word == BOOKING_PER_RUN => Ok(Self::Run),
+            BookingPerForm::Word(_) => Err(serde::de::Error::custom(
+                "per is \"run\" or an object of operation_id",
+            )),
+            BookingPerForm::Operation(BookingPerOperation { operation_id }) => {
+                Ok(Self::Operation(operation_id))
+            }
+        }
+    }
+}
+
+impl ResourceBookingDeclaration {
+    /// The operation whose confirmations the booking counts; `None` for a booking of the run.
+    pub fn operation_id(&self) -> Option<&str> {
+        match &self.per {
+            ResourceBookingPer::Run => None,
+            ResourceBookingPer::Operation(operation_id) => Some(operation_id),
+        }
+    }
+
+    /// Whether a run that succeeded on `outcome_key` books this entry.
+    pub fn books_on(&self, outcome_key: &str) -> bool {
+        self.on_outcomes.iter().any(|booked| booked == outcome_key)
+    }
+}
+
+/// Workflow #522 BOOK-B2: what a task's bookings are checked against: its task schema, its
+/// scheduling outcome, its operations (each with whether its confirmations count: no `read_list`
+/// and no `wait` step), the ids a booking's id must differ from (its reading marks', its
+/// adjustments', its list readings'), the keys of its completion-time marks (`timestamp_ms`) and
+/// its adjustments as (operation, key).
+#[derive(Debug, Clone, Copy)]
+pub struct ResourceBookingTask<'a> {
+    pub schema_version: &'a str,
+    pub scheduling: Option<&'a SchedulingOutcomeDeclaration>,
+    pub operations: &'a [(&'a str, bool)],
+    pub taken_ids: &'a std::collections::BTreeSet<String>,
+    pub completion_keys: &'a std::collections::BTreeSet<String>,
+    pub adjusted: &'a std::collections::BTreeSet<(String, String)>,
+}
+
+/// Workflow #522 BOOK-B2: where a task's bookings break a rule. `index` and `id` name the refused
+/// entry (`None` for a rule of the task: its schema, the array's count, a missing
+/// `scheduling_outcome`); `member` is the refused member below the entry (`fact_key`,
+/// `per/operation_id`, `on_outcomes/1`, …) or the task's member; `rule` names a rule of the
+/// bookings together (`booking_key_duplicate`, `booking_adjustment_overlap`). The declaration
+/// gate refuses it with `resource_declaration_invalid` at [`Self::pointer`] and `reason`;
+/// admission with `contained_task_resource_reading_invalid` and [`Self::detail`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceBookingRefusal {
+    pub index: Option<usize>,
+    pub id: Option<String>,
+    pub member: String,
+    pub reason: crate::ResourceDeclarationReason,
+    pub rule: Option<&'static str>,
+}
+
+/// Workflow #522 BOOK-B2: two bookings of one key counted alike (the run, or one operation).
+pub const BOOKING_KEY_DUPLICATE: &str = "booking_key_duplicate";
+/// Workflow #522 BOOK-B2: a booking and an adjustment of one key on one operation, which would
+/// count one change twice.
+pub const BOOKING_ADJUSTMENT_OVERLAP: &str = "booking_adjustment_overlap";
+
+impl ResourceBookingRefusal {
+    fn task(member: &str, reason: crate::ResourceDeclarationReason) -> Self {
+        Self {
+            index: None,
+            id: None,
+            member: member.to_owned(),
+            reason,
+            rule: None,
+        }
+    }
+
+    /// The JSON pointer of the refused member in the task: `/resource_bookings/<i>/<member>`, or
+    /// `/<member>` for a rule of the task.
+    pub fn pointer(&self) -> String {
+        match self.index {
+            Some(index) => format!("/resource_bookings/{index}/{}", self.member),
+            None => format!("/{}", self.member),
+        }
+    }
+
+    /// Admission's detail: `<id>:<rule>` for a rule of the bookings together, `<id>:<member>` for
+    /// an entry's member, or the task's member alone.
+    pub fn detail(&self) -> String {
+        match (&self.id, self.rule) {
+            (Some(id), Some(rule)) => format!("{id}:{rule}"),
+            (Some(id), None) => format!("{id}:{}", self.member),
+            (None, _) => self.member.clone(),
+        }
+    }
+}
+
+/// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings", "Declaration"): the one rule
+/// of a task's `resource_bookings`, shared by the declaration gate and admission, the first refusal
+/// in this order: task schema `0.9` (`UnconsumedField` at `/resource_bookings` before);
+/// `1..=`[`MAX_RESOURCE_BOOKINGS`] entries (`InvalidValue` at `/resource_bookings`); a
+/// `scheduling_outcome` (`MissingField` at it); then each entry, member by member, `InvalidValue`
+/// at the member:
+///
+/// - `id`: the identifier rule of a mark's id, distinct from every taken id and every other
+///   booking's;
+/// - `fact_key`: the key rule of a mark (`resource.` or `inventory.`, never under
+///   `inventory.list.`), not a key a completion-time mark writes;
+/// - `amount`: `1..=2^53-1`;
+/// - `per`: `"run"`, or `operation_id` (at `per/operation_id`) one operation of the task that is no
+///   `read_list` and no `wait` step;
+/// - `on_outcomes`: `1..=`[`MAX_RESOURCE_BOOKING_OUTCOMES`] keys (at `on_outcomes`), each (at
+///   `on_outcomes/<k>`) distinct and the key of one of the task's mappings that is not `busy`;
+/// - `max_runs`: `1..=`[`MAX_RESOURCE_BOOKING_RUNS`];
+///
+/// then the bookings together: two of one key counted alike (`per`) are
+/// [`BOOKING_KEY_DUPLICATE`] at the later one's `fact_key`; a booking of a key counted on an
+/// operation that also adjusts that key is [`BOOKING_ADJUSTMENT_OVERLAP`] at its
+/// `per/operation_id`. The structure of each entry (types, members) is the declaration gate's.
+pub fn validate_resource_bookings(
+    bookings: &[ResourceBookingDeclaration],
+    task: ResourceBookingTask<'_>,
+) -> Result<(), ResourceBookingRefusal> {
+    use crate::ResourceDeclarationReason as Reason;
+    if !crate::TaskSchema::at_least(task.schema_version, crate::TaskSchema::V0_9) {
+        return Err(ResourceBookingRefusal::task(
+            "resource_bookings",
+            Reason::UnconsumedField,
+        ));
+    }
+    if bookings.is_empty() || bookings.len() > MAX_RESOURCE_BOOKINGS {
+        return Err(ResourceBookingRefusal::task(
+            "resource_bookings",
+            Reason::InvalidValue,
+        ));
+    }
+    let Some(scheduling) = task.scheduling else {
+        return Err(ResourceBookingRefusal::task(
+            "scheduling_outcome",
+            Reason::MissingField,
+        ));
+    };
+    let mut ids = std::collections::BTreeSet::new();
+    let mut counted = std::collections::BTreeSet::new();
+    for (index, booking) in bookings.iter().enumerate() {
+        let refusal = |member: String, rule: Option<&'static str>| ResourceBookingRefusal {
+            index: Some(index),
+            id: Some(booking.id.clone()),
+            member,
+            reason: Reason::InvalidValue,
+            rule,
+        };
+        if let Some(member) = booking_refused_member(booking, &task, scheduling) {
+            return Err(refusal(member, None));
+        }
+        if !ids.insert(booking.id.as_str()) {
+            return Err(refusal("id".to_owned(), None));
+        }
+        if !counted.insert((booking.operation_id(), booking.fact_key.as_str())) {
+            return Err(refusal("fact_key".to_owned(), Some(BOOKING_KEY_DUPLICATE)));
+        }
+        if let Some(operation_id) = booking.operation_id()
+            && task
+                .adjusted
+                .contains(&(operation_id.to_owned(), booking.fact_key.clone()))
+        {
+            return Err(refusal(
+                "per/operation_id".to_owned(),
+                Some(BOOKING_ADJUSTMENT_OVERLAP),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The first member of one booking that breaks the rule of [`validate_resource_bookings`] by
+/// itself and the task; `None` when it keeps every one.
+fn booking_refused_member(
+    booking: &ResourceBookingDeclaration,
+    task: &ResourceBookingTask<'_>,
+    scheduling: &SchedulingOutcomeDeclaration,
+) -> Option<String> {
+    if !resource_identifier(&booking.id) || task.taken_ids.contains(&booking.id) {
+        return Some("id".to_owned());
+    }
+    if !resource_fact_key(&booking.fact_key) || task.completion_keys.contains(&booking.fact_key) {
+        return Some("fact_key".to_owned());
+    }
+    if !(1..=MAX_RESOURCE_READING_VALUE).contains(&booking.amount) {
+        return Some("amount".to_owned());
+    }
+    if let Some(operation_id) = booking.operation_id()
+        && !task
+            .operations
+            .iter()
+            .any(|(id, counted)| *id == operation_id && *counted)
+    {
+        return Some("per/operation_id".to_owned());
+    }
+    if booking.on_outcomes.is_empty() || booking.on_outcomes.len() > MAX_RESOURCE_BOOKING_OUTCOMES {
+        return Some("on_outcomes".to_owned());
+    }
+    let mut outcomes = std::collections::BTreeSet::new();
+    for (position, outcome_key) in booking.on_outcomes.iter().enumerate() {
+        let mapped = scheduling
+            .mappings()
+            .iter()
+            .any(|mapping| mapping.outcome_key() == outcome_key && !mapping.busy());
+        if !mapped || !outcomes.insert(outcome_key.as_str()) {
+            return Some(format!("on_outcomes/{position}"));
+        }
+    }
+    if !(1..=MAX_RESOURCE_BOOKING_RUNS).contains(&booking.max_runs) {
+        return Some("max_runs".to_owned());
+    }
+    None
+}
+
 impl OcrFieldsDeclaration {
     /// A task without input can only collect fields on the terminal pages of its fields outcome.
     /// Workflow #390 OUT-1 (FCM O-05): it may declare several outcomes, each mapping terminal
@@ -3106,6 +3391,11 @@ pub enum TaskParamValue {
 #[cfg(test)]
 #[path = "taskflow/gate_450_fl1.rs"]
 mod gate_450_fl1;
+
+// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20): the shared rule of a task's bookings.
+#[cfg(test)]
+#[path = "taskflow/gate_522_book_b2.rs"]
+mod gate_522_book_b2;
 
 // The region evidence of an OCR region between two templates (ledger revision 15).
 #[cfg(test)]
