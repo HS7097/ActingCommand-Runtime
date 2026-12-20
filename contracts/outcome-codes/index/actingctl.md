@@ -6,214 +6,214 @@ column means. 211 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `actingctl_capability_gap_recorded` | success | none | 0.12.0 | active | pending | TBD | actinglab gap: one capability gap (capability, why) was appended as one line to this user's local log… |
-| `actingctl_capability_gap_write_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab gap or ac_capability_gap could not append the gap to the user's local log (path); the failure is linked. |
-| `actingctl_fact_record_invalid` | error | none | 0.12.0 | active | pending | TBD | actinglab could not read a bounded fact observation file, or it is invalid. |
+| `actingctl_capability_gap_recorded` | success | none | 0.12.0 | active | settled | written | actinglab gap: one capability gap (capability, why) was appended as one line to this user's local log… |
+| `actingctl_capability_gap_write_failed` | error | none | 0.12.0 | active | settled | written | actinglab gap or ac_capability_gap could not append the gap to the user's local log (path); the failure is linked. |
+| `actingctl_fact_record_invalid` | error | none | 0.12.0 | active | settled | written | actinglab could not read a bounded fact observation file, or it is invalid. |
 | `actingctl_output_failed` | error | none | 0.12.0 | active | settled | written | The program (actinglab, actingwatch) could not write its JSON output line: serialising the result failed or stdout could not be written. |
 | `actingctl_package_resolution_failed` | error | none | 0.12.0 | active | settled | written | The Lab could not resolve the supplied contained-task package path to a canonical filesystem path. |
 | `actingctl_usage_invalid` | error | none | 0.12.0 | active | settled | written | actinglab (actingctl until Workflow #434 LAB-7) was given arguments its usage does not allow: an unknown command or option, a missing or repeated value, or a… |
-| `agent_channel_failed` | error | none | 0.12.37 | active | pending | TBD | The Lab's agent rows did not do their work: the registry or a record could not be read or written, a channel was refused, or a registered session's hook or… |
-| `agent_channel_reported` | success | none | 0.12.37 | active | pending | TBD | The Lab's agent rows did their work on the channel registry or a session's live record: a channel added, removed or listed, or a running session registered; the… |
-| `agent_facts_published` | success | none | 0.12.0 | active | pending | TBD | actinglab facts publish: the Runtime recorded the fact observation. |
-| `agent_wake_test_queued` | success | none | 0.12.37 | active | pending | written | actinglab wake-test: the test wake is queued for the worker; the line carries {wake_id, channel, quiet?} (Workflow #432 AGT-1b). |
-| `answer_exported` | warning | none | 0.12.0 | active | pending | written | An answer larger than the output budget was written whole to an export file. |
-| `arguments_invalid` | error | none | 0.12.0 | active | pending | TBD | An MCP tool was called with arguments its input schema refuses. |
-| `binding_requires_unavailable` | warning | none | 0.12.0 | active | pending | written | record draft and ac_binding_draft: the answer carries no binding_requires. |
-| `call_budget_exhausted` | warning | none | 0.12.0 | active | pending | TBD | An MCP call reached the end of its time budget. |
-| `check_config_failed` | error | none | 0.12.0 | active | pending | TBD | actingd check-config could not run or printed no JSON report. |
-| `check_config_unavailable` | warning | none | 0.12.0 | active | pending | written | record draft and ac_binding_draft: actingd check-config gave no report. |
-| `client_action_not_recorded` | warning | none | 0.12.0 | active | pending | written | Recording the call's client.action in the Runtime failed after actinglab answered. |
-| `client_action_without_req_id` | warning | none | 0.12.0 | active | pending | written | actinglab's answer carried no req_id for the call's client.action. |
-| `clock_unavailable` | error | none | 0.12.0 | active | pending | TBD | The system clock is before the Unix epoch or out of range. |
-| `config_facts_missing` | error | none | 0.12.0 | active | pending | TBD | status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record. |
-| `config_generation_mismatch` | warning | none | 0.12.0 | active | pending | written | actinglab status or ac_overview found that the configuration generation actingd runs is not the one the installation selects now, or that the selected… |
-| `config_settings_changed` | success | none | 0.12.0 | active | pending | TBD | actinglab config set\|clear: the Runtime applied every change. |
-| `cursor_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The MCP server could not encode a cursor. |
-| `cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | An MCP cursor belongs to another query, Runtime connection or server process. |
-| `device_binding_changed` | success | none | 0.12.0 | active | pending | TBD | actinglab devices bind or unbind: the state root's private binding file now binds the device of the handle to the handset alias, or no longer binds one to it;… |
-| `device_binding_secret_missing` | error | none | 0.12.74 | active | pending | TBD | devices bind of an iOS handset alias: the configuration provides no installation secret (secret_fingerprint_salt of 16 to 1024 bytes), so no key of the phone… |
-| `device_bindings_invalid` | error | none | 0.12.0 | active | pending | TBD | actinglab devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as… |
-| `device_bindings_write_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab devices bind or unbind could not write the state root's private binding file (path); the failure is linked (Workflow #398 RD-1c). |
-| `device_handle_unknown` | error | none | 0.12.0 | active | pending | TBD | actinglab devices bind or ac_device_bind: adb does not list a device with this handle now; handles are the adb server's session numbers and change when a device… |
-| `device_ios_list_failed` | error | none | 0.12.74 | active | pending | TBD | devices bind of an iOS handset alias (device.system ios): acib, the install root's tools\acib.exe, gave no list of iOS phones, as ios_list_problem says: not… |
-| `device_key_unknown` | error | none | 0.12.72 | active | pending | TBD | devices bind --device-key (the Lab's row devices bind with device_key): no device adb lists now carries this device key under the salt given (--key-salt or… |
-| `device_kind_unsupported` | error | none | 0.12.0 | active | pending | TBD | actinglab devices bind or ac_device_bind: the alias is an instance of the selected configuration, or of the candidate configuration --config names (#398 DB-1),… |
-| `device_list_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab devices or an ac_device tool could not read adb's device list: the install's adb (adb_path) did not start or ended with a failure, linked as… |
-| `device_list_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab devices: the devices the install's adb lists now were printed, one row each with its handle, transport, state, model, the alias the state root's… |
-| `device_row_unbindable` | error | none | 0.12.72 | active | pending | TBD | devices bind (by handle or by device key): the device row named cannot be the device of the handset alias, as device_row_problem says: adb reports it in another… |
-| `entry_missing` | error | none | 0.12.0 | active | pending | TBD | The watchdog's start found no Runtime entry program. |
-| `errors_query_invalid` | error | none | 0.12.0 | active | pending | TBD | ac_diagnose could not form its errors view query. |
-| `exited_during_startup` | error | none | 0.12.0 | active | pending | TBD | The Runtime the watchdog started exited before it answered. |
-| `handle_unknown` | error | none | 0.12.0 | active | pending | TBD | No job of this MCP server process has the handle. |
-| `install_build_manifest_unreadable` | warning | none | 0.12.0 | active | pending | written | actinglab status or ac_overview could not read the install's build manifest. |
-| `install_caveat_noted` | warning | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation… |
-| `install_command_done` | success | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) did what was asked (contracts/install-cli.md); operation names the command. |
-| `install_command_refused` | error | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says… |
+| `agent_channel_failed` | error | none | 0.12.37 | active | settled | written | The Lab's agent rows did not do their work: the registry or a record could not be read or written, a channel was refused, or a registered session's hook or… |
+| `agent_channel_reported` | success | none | 0.12.37 | active | settled | written | The Lab's agent rows did their work on the channel registry or a session's live record: a channel added, removed or listed, or a running session registered; the… |
+| `agent_facts_published` | success | none | 0.12.0 | active | settled | written | actinglab facts publish: the Runtime recorded the fact observation. |
+| `agent_wake_test_queued` | success | none | 0.12.37 | active | settled | written | actinglab wake-test: the test wake is queued for the worker; the line carries {wake_id, channel, quiet?} (Workflow #432 AGT-1b). |
+| `answer_exported` | warning | none | 0.12.0 | active | settled | written | An answer larger than the output budget was written whole to an export file. |
+| `arguments_invalid` | error | none | 0.12.0 | active | settled | written | An MCP tool was called with arguments its input schema refuses. |
+| `binding_requires_unavailable` | warning | none | 0.12.0 | active | settled | written | record draft and ac_binding_draft: the answer carries no binding_requires. |
+| `call_budget_exhausted` | warning | none | 0.12.0 | active | settled | written | An MCP call reached the end of its time budget. |
+| `check_config_failed` | error | none | 0.12.0 | active | settled | written | actingd check-config could not run or printed no JSON report. |
+| `check_config_unavailable` | warning | none | 0.12.0 | active | settled | written | record draft and ac_binding_draft: actingd check-config gave no report. |
+| `client_action_not_recorded` | warning | none | 0.12.0 | active | settled | written | Recording the call's client.action in the Runtime failed after actinglab answered. |
+| `client_action_without_req_id` | warning | none | 0.12.0 | active | settled | written | actinglab's answer carried no req_id for the call's client.action. |
+| `clock_unavailable` | error | none | 0.12.0 | active | settled | written | The system clock is before the Unix epoch or out of range. |
+| `config_facts_missing` | error | none | 0.12.0 | active | settled | written | status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record. |
+| `config_generation_mismatch` | warning | none | 0.12.0 | active | settled | written | actinglab status or ac_overview found that the configuration generation actingd runs is not the one the installation selects now, or that the selected… |
+| `config_settings_changed` | success | none | 0.12.0 | active | settled | written | actinglab config set\|clear: the Runtime applied every change. |
+| `cursor_encode_failed` | error | none | 0.12.0 | active | settled | written | The MCP server could not encode a cursor. |
+| `cursor_invalid` | error | none | 0.12.0 | active | settled | written | An MCP cursor belongs to another query, Runtime connection or server process. |
+| `device_binding_changed` | success | none | 0.12.0 | active | settled | written | actinglab devices bind or unbind: the state root's private binding file now binds the device of the handle to the handset alias, or no longer binds one to it;… |
+| `device_binding_secret_missing` | error | none | 0.12.74 | active | settled | written | devices bind of an iOS handset alias: the configuration provides no installation secret (secret_fingerprint_salt of 16 to 1024 bytes), so no key of the phone… |
+| `device_bindings_invalid` | error | none | 0.12.0 | active | settled | written | actinglab devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as… |
+| `device_bindings_write_failed` | error | none | 0.12.0 | active | settled | written | actinglab devices bind or unbind could not write the state root's private binding file (path); the failure is linked (Workflow #398 RD-1c). |
+| `device_handle_unknown` | error | none | 0.12.0 | active | settled | written | actinglab devices bind or ac_device_bind: adb does not list a device with this handle now; handles are the adb server's session numbers and change when a device… |
+| `device_ios_list_failed` | error | none | 0.12.74 | active | settled | written | devices bind of an iOS handset alias (device.system ios): acib, the install root's tools\acib.exe, gave no list of iOS phones, as ios_list_problem says: not… |
+| `device_key_unknown` | error | none | 0.12.72 | active | settled | written | devices bind --device-key (the Lab's row devices bind with device_key): no device adb lists now carries this device key under the salt given (--key-salt or… |
+| `device_kind_unsupported` | error | none | 0.12.0 | active | settled | written | actinglab devices bind or ac_device_bind: the alias is an instance of the selected configuration, or of the candidate configuration --config names (#398 DB-1),… |
+| `device_list_failed` | error | none | 0.12.0 | active | settled | written | actinglab devices or an ac_device tool could not read adb's device list: the install's adb (adb_path) did not start or ended with a failure, linked as… |
+| `device_list_reported` | success | none | 0.12.0 | active | settled | written | actinglab devices: the devices the install's adb lists now were printed, one row each with its handle, transport, state, model, the alias the state root's… |
+| `device_row_unbindable` | error | none | 0.12.72 | active | settled | written | devices bind (by handle or by device key): the device row named cannot be the device of the handset alias, as device_row_problem says: adb reports it in another… |
+| `entry_missing` | error | none | 0.12.0 | active | settled | written | The watchdog's start found no Runtime entry program. |
+| `errors_query_invalid` | error | none | 0.12.0 | active | settled | written | ac_diagnose could not form its errors view query. |
+| `exited_during_startup` | error | none | 0.12.0 | active | settled | written | The Runtime the watchdog started exited before it answered. |
+| `handle_unknown` | error | none | 0.12.0 | active | settled | written | No job of this MCP server process has the handle. |
+| `install_build_manifest_unreadable` | warning | none | 0.12.0 | active | settled | written | actinglab status or ac_overview could not read the install's build manifest. |
+| `install_caveat_noted` | warning | none | 0.12.12 | active | settled | written | An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation… |
+| `install_command_done` | success | none | 0.12.12 | active | settled | written | An installer command (a rescue row of the Lab) did what was asked (contracts/install-cli.md); operation names the command. |
+| `install_command_refused` | error | none | 0.12.12 | active | settled | written | An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says… |
 | `install_operation_interrupted` | fatal | none | 0.12.12 | active | settled | written | A step of the installer operation install_operation_id failed after it had changed the disk, or the operation could not end (its end journalled,… |
-| `install_process_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | mcp-serve --root names another install root than the process runs from. |
-| `install_process_state_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | mcp-serve --state-root names another state root than the install's configuration. |
-| `install_root_unresolved` | error | none | 0.12.0 | active | pending | TBD | actinglab does not run from an install root. |
-| `install_state_root_unresolved` | error | none | 0.12.0 | active | pending | TBD | The MCP server cannot tell the Runtime state root. |
+| `install_process_root_mismatch` | error | none | 0.12.0 | active | settled | written | The installation root requested by the caller differs from the root of the running program. |
+| `install_process_state_root_mismatch` | error | none | 0.12.0 | active | settled | written | The requested state root differs from the one selected by the installation configuration. |
+| `install_root_unresolved` | error | none | 0.12.0 | active | settled | written | actinglab does not run from an install root. |
+| `install_state_root_unresolved` | error | none | 0.12.0 | active | settled | written | The MCP server cannot tell the Runtime state root. |
 | `install_transition_aborted` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): Actingctl install-transition went with InstallTransition. |
 | `install_transition_failed` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): Actingctl install-transition went with InstallTransition. |
 | `install_transition_reported` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): Actingctl install-transition went with InstallTransition. |
-| `instance_ambiguous` | error | none | 0.12.0 | active | pending | TBD | An instance selector names more than one configured instance. |
-| `instance_emulator_controlled` | success | none | 0.12.0 | active | pending | TBD | actinglab emu start\|stop\|restart: the Runtime completed the emulator control. |
-| `instance_facts_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab facts: one instance's facts were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4): snapshot is the instance's view… |
-| `instance_facts_view_changed` | warning | none | 0.12.105 | active | pending | written | Workflow #503 FACT-P fix round 1 (contracts/instance-fact-store.md, "Pages"): the facts of an instance were answered from the pages of the instance fact read,… |
-| `instance_frame_exported` | success | none | 0.12.0 | active | pending | TBD | actinglab frame with an export folder: the observed frame was read back verified and written to the export folder. |
-| `instance_frames_captured` | success | none | 0.12.0 | active | pending | TBD | actinglab frames: the Runtime captured the frame sequence. |
-| `instance_observed` | success | none | 0.12.0 | active | pending | TBD | actinglab frame: the Runtime took one read-only frame of the instance. |
-| `instance_reset_done` | success | none | 0.12.0 | active | pending | TBD | actinglab reset: the Runtime reset the instance. |
-| `instance_self_check_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab emu selfcheck: the instance's reconnect or self-check failed; its failure code, when the result gives one, is the caused_by link. |
-| `instance_self_check_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab emu selfcheck: the instance reconnected and its self-check passed. |
-| `instance_status_reported` | success | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): actingctl emulator status is deleted; the Lab's status carries each instance, so nothing emits this code. |
+| `instance_ambiguous` | error | none | 0.12.0 | active | settled | written | An instance selector names more than one configured instance. |
+| `instance_emulator_controlled` | success | none | 0.12.0 | active | settled | written | actinglab emu start\|stop\|restart: the Runtime completed the emulator control. |
+| `instance_facts_reported` | success | none | 0.12.0 | active | settled | written | actinglab facts: one instance's facts were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4): snapshot is the instance's view… |
+| `instance_facts_view_changed` | warning | none | 0.12.105 | active | settled | written | Workflow #503 FACT-P fix round 1 (contracts/instance-fact-store.md, "Pages"): the facts of an instance were answered from the pages of the instance fact read,… |
+| `instance_frame_exported` | success | none | 0.12.0 | active | settled | written | actinglab frame with an export folder: the observed frame was read back verified and written to the export folder. |
+| `instance_frames_captured` | success | none | 0.12.0 | active | settled | written | actinglab frames: the Runtime captured the frame sequence. |
+| `instance_observed` | success | none | 0.12.0 | active | settled | written | actinglab frame: the Runtime took one read-only frame of the instance. |
+| `instance_reset_done` | success | none | 0.12.0 | active | settled | written | actinglab reset: the Runtime reset the instance. |
+| `instance_self_check_failed` | error | none | 0.12.0 | active | settled | written | actinglab emu selfcheck: the instance's reconnect or self-check failed; its failure code, when the result gives one, is the caused_by link. |
+| `instance_self_check_reported` | success | none | 0.12.0 | active | settled | written | actinglab emu selfcheck: the instance reconnected and its self-check passed. |
+| `instance_status_reported` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): actingctl emulator status is deleted; the Lab's status carries each instance, so nothing emits this code. |
 | `instances_discovered` | success | none | 0.12.0 | active | settled | written | actinglab discover: the Runtime ran one emulator instance discovery and listed the instances; count is how many. |
-| `job_capacity_exhausted` | error | none | 0.12.0 | active | pending | TBD | The MCP server holds as many jobs as it may. |
-| `job_start_failed` | error | none | 0.12.0 | active | pending | TBD | The MCP server could not start a job thread. |
-| `lab_operation_completed` | success | none | 0.12.47 | active | pending | written | Workflow #434 LAB-2: an operation of actinglab's CLI module (or of actinglab serve --stdio) whose source has no success code of its own ran to its end: an… |
-| `lab_process_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab could not run, or answered without a usable envelope. |
-| `lab_process_timeout` | error | none | 0.12.0 | active | pending | TBD | actinglab was still running at the end of the call budget. |
-| `lab_tool_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab answered an error envelope; exit_code is its exit code, its code is the first caused_by link and, when the error has details, a foreign_other_error… |
+| `job_capacity_exhausted` | error | none | 0.12.0 | active | settled | written | The MCP server holds as many jobs as it may. |
+| `job_start_failed` | error | none | 0.12.0 | active | settled | written | The MCP server could not start a job thread. |
+| `lab_operation_completed` | success | none | 0.12.47 | active | settled | written | Workflow #434 LAB-2: an operation of actinglab's CLI module (or of actinglab serve --stdio) whose source has no success code of its own ran to its end: an… |
+| `lab_process_failed` | error | none | 0.12.0 | active | settled | written | actinglab could not run, or answered without a usable envelope. |
+| `lab_process_timeout` | error | none | 0.12.0 | active | settled | written | actinglab was still running at the end of the call budget. |
+| `lab_tool_failed` | error | none | 0.12.0 | active | settled | written | actinglab answered an error envelope; exit_code is its exit code, its code is the first caused_by link and, when the error has details, a foreign_other_error… |
 | `lab_tool_option_disabled` | error | none | 0.12.0 | active | pending | written | mcp-serve was called for a Lab option tool whose option is not installed: a tool that tools/list did not list, or one whose option was switched off after the… |
-| `lab_tool_unavailable` | error | none | 0.12.0 | active | pending | TBD | The install's actinglab cannot be found. |
-| `log_create_failed` | error | none | 0.12.0 | active | pending | TBD | The watchdog's start could not create the Runtime log. |
-| `material_export_failed` | error | none | 0.12.0 | active | pending | TBD | The MCP server could not write an export file. |
-| `material_not_text` | error | none | 0.12.0 | active | pending | TBD | ac_material: the material is not text at this offset. |
-| `material_query_invalid` | error | none | 0.12.0 | active | pending | TBD | ac_material could not form its event query. |
-| `material_ref_invalid` | error | none | 0.12.0 | active | pending | TBD | ac_material: ref is not a materials[].ref of ac_events. |
-| `material_ref_unknown` | error | none | 0.12.0 | active | pending | TBD | ac_material: the ledger holds no such event and material at this sequence. |
-| `material_too_large` | error | none | 0.12.0 | active | pending | written | ac_material: the material is larger than an export may be. |
-| `material_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime answered a material read without the material: material_state is the read state and material_limit why it stopped short; the Runtime's typed failure… |
-| `mcp_batch_empty` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: an MCP batch array was empty. |
-| `mcp_batch_unsupported` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: a batch array arrived outside a session initialized with protocol 2025-03-26. |
-| `mcp_config_program_unresolved` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this… |
-| `mcp_config_program_unsupported` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this… |
-| `mcp_file_too_large` | error | none | 0.12.0 | active | pending | TBD | mcp-serve, or actinglab status reading the build manifest, read a file (a configuration, a manifest, an export) larger than its bound limit_bytes. |
-| `mcp_identity_card_refused` | warning | none | 0.12.0 | retired | pending | written | Retired (Workflow #434 LAB-6S4a): The identity card actingctl mcp-serve declared before a write went with DeclareGovernanceIdentity (the coordinator's ruling N8… |
-| `mcp_input_failed` | error | none | 0.12.0 | active | pending | TBD | mcp-serve could not read stdin and ended; the OS error is the caused_by link. |
-| `mcp_message_malformed` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32700: an MCP message line is not JSON; the parser's error is the caused_by link. |
-| `mcp_message_too_large` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32700: an MCP message line is longer than limit_bytes and was skipped. |
-| `mcp_method_unknown` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32601: mcp-serve has no such method. |
-| `mcp_params_invalid` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32602: a params or _meta member of an MCP request is missing, of the wrong type or not recognised (argument names it). |
-| `mcp_protocol_version_missing` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32602: a request neither follows a legacy initialize nor carries the _meta protocol version and client capabilities. |
-| `mcp_protocol_version_unsupported` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32022: a request's _meta names a protocol version mcp-serve does not take that way; data lists the supported versions. |
-| `mcp_request_id_in_use` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: a tools/call request with this id is still in flight. |
-| `mcp_request_invalid` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: an MCP message is not a JSON-RPC 2.0 request or notification. |
-| `mcp_server_start_failed` | error | none | 0.12.0 | active | pending | TBD | mcp-serve could not start one of its threads (thread); the OS error is the caused_by link. |
+| `lab_tool_unavailable` | error | none | 0.12.0 | active | settled | written | The install's actinglab cannot be found. |
+| `log_create_failed` | error | none | 0.12.0 | active | settled | written | The watchdog's start could not create the Runtime log. |
+| `material_export_failed` | error | none | 0.12.0 | active | settled | written | The MCP server could not write an export file. |
+| `material_not_text` | error | none | 0.12.0 | active | settled | written | ac_material: the material is not text at this offset. |
+| `material_query_invalid` | error | none | 0.12.0 | active | settled | written | ac_material could not form its event query. |
+| `material_ref_invalid` | error | none | 0.12.0 | active | settled | written | ac_material: ref is not a materials[].ref of ac_events. |
+| `material_ref_unknown` | error | none | 0.12.0 | active | settled | written | ac_material: the ledger holds no such event and material at this sequence. |
+| `material_too_large` | error | none | 0.12.0 | active | settled | written | ac_material: the material is larger than an export may be. |
+| `material_unavailable` | error | none | 0.12.0 | active | settled | written | The Runtime answered a material read without the material: material_state is the read state and material_limit why it stopped short; the Runtime's typed failure… |
+| `mcp_batch_empty` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32600: an MCP batch array was empty. |
+| `mcp_batch_unsupported` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32600: a batch array arrived outside a session initialized with protocol 2025-03-26. |
+| `mcp_config_program_unresolved` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this… |
+| `mcp_config_program_unsupported` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this… |
+| `mcp_file_too_large` | error | none | 0.12.0 | active | settled | written | A file read for the MCP service or the Lab status view exceeded its byte limit. |
+| `mcp_identity_card_refused` | warning | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The identity card actingctl mcp-serve declared before a write went with DeclareGovernanceIdentity (the coordinator's ruling N8… |
+| `mcp_input_failed` | error | none | 0.12.0 | active | settled | written | The MCP server ended after a failure reading its input stream. |
+| `mcp_message_malformed` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32700: an MCP message line is not JSON; the parser's error is the caused_by link. |
+| `mcp_message_too_large` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32700: an MCP message line is longer than limit_bytes and was skipped. |
+| `mcp_method_unknown` | error | none | 0.12.0 | active | settled | written | The MCP server does not recognize the requested JSON-RPC method (-32601). |
+| `mcp_params_invalid` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32602: a params or _meta member of an MCP request is missing, of the wrong type or not recognised (argument names it). |
+| `mcp_protocol_version_missing` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32602: a request neither follows a legacy initialize nor carries the _meta protocol version and client capabilities. |
+| `mcp_protocol_version_unsupported` | error | none | 0.12.0 | active | settled | written | The MCP server rejected a protocol version supplied through request metadata (-32022). |
+| `mcp_request_id_in_use` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32600: a tools/call request with this id is still in flight. |
+| `mcp_request_invalid` | error | none | 0.12.0 | active | settled | written | JSON-RPC -32600: an MCP message is not a JSON-RPC 2.0 request or notification. |
+| `mcp_server_start_failed` | error | none | 0.12.0 | active | settled | written | The MCP server failed to start a required thread. |
 | `mcp_tier_retired` | warning | none | 0.12.0 | active | pending | written | mcp-serve was started with the retired --tier argument. |
-| `mcp_tool_panicked` | error | none | 0.12.0 | active | pending | TBD | An MCP tool call panicked; the server goes on. |
-| `mcp_workers_unavailable` | error | none | 0.12.0 | active | pending | TBD | The MCP server has no worker thread for the call. |
-| `monitor_policy_cleared` | success | none | 0.12.0 | active | pending | TBD | actinglab monitor clear: the Runtime cleared the instance's monitor policy. |
-| `monitor_policy_set` | success | none | 0.12.0 | active | pending | TBD | actinglab monitor set: the Runtime took the instance's monitor policy. |
-| `monitor_status_reported` | success | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): actingctl monitor-status is deleted; the Lab's status carries the monitors, so nothing emits this code. |
+| `mcp_tool_panicked` | error | none | 0.12.0 | active | settled | written | An MCP tool call panicked; the server goes on. |
+| `mcp_workers_unavailable` | error | none | 0.12.0 | active | settled | written | The MCP server has no worker thread for the call. |
+| `monitor_policy_cleared` | success | none | 0.12.0 | active | settled | written | actinglab monitor clear: the Runtime cleared the instance's monitor policy. |
+| `monitor_policy_set` | success | none | 0.12.0 | active | settled | written | actinglab monitor set: the Runtime took the instance's monitor policy. |
+| `monitor_status_reported` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): actingctl monitor-status is deleted; the Lab's status carries the monitors, so nothing emits this code. |
 | `outcome_codes_reported` | success | none | 0.12.0 | active | settled | written | The Lab returned a catalog entry or a page of entries from the catalog embedded in this build. |
-| `output_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | An MCP tool result takes more bytes as sent than the tool output budget: actual_bytes is the bytes the tools/call result takes as sent in the session's protocol… |
-| `package_binding_unreadable` | warning | none | 0.12.0 | active | pending | written | actinglab packs or ac_packs found a package binding of the selected configuration whose path does not exist or cannot be read (a package folder bound as a… |
-| `package_bindings_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab packs: the bound packages of the selected configuration were printed. |
-| `preflight_failed` | warning | none | 0.12.0 | active | pending | written | record draft and ac_binding_draft: actinglab package preflight did not pass the recorded package. |
-| `process_probe_failed` | error | none | 0.12.0 | active | pending | TBD | The watchdog's process probe failed. |
-| `recovery_ladder_drill_queued` | success | none | 0.12.0 | active | pending | TBD | actinglab drill: the Runtime admitted a drill of the instance's stuck-recovery ladder and queued its claim; the line carries the drill {instance_alias, mode,… |
-| `report_exported` | success | none | 0.12.61 | active | pending | written | Workflow #467 RPT-1: report export wrote one problem report archive of the errors view (the newest failed and unfinished runs of the window with their steps,… |
-| `report_output_refused` | error | none | 0.12.61 | active | pending | written | Workflow #467 RPT-1: report export refused its output directory path because it lies inside the installation root or the Runtime's state root, junctions and… |
-| `report_part_missing` | warning | none | 0.12.61 | active | pending | written | Workflow #467 RPT-1: a part of the problem report could not be read, or not to its end, and is missing from the archive or incomplete in it: report_part names… |
-| `report_trimmed` | warning | none | 0.12.61 | active | pending | written | Workflow #467 RPT-1: the problem report's size bound limit_bytes, measured on the archive's packed bytes, left count parts out, in order: frames of the older… |
-| `report_write_failed` | error | none | 0.12.61 | active | pending | written | Workflow #467 RPT-1: report export could not write its archive; report_write_step says at which step: pack (the archive packed in memory; path the output… |
-| `resource_targets_applied` | success | none | 0.12.0 | active | pending | TBD | actinglab targets set: the Runtime applied the resource target policy. |
-| `resource_targets_document_too_large` | error | none | 0.12.0 | active | pending | TBD | ac_targets_set: the policy document is larger than its bound. |
-| `resource_targets_file_invalid` | error | none | 0.12.0 | active | pending | TBD | agent-apply-resource-targets: the policy file is unreadable, empty, too large or not UTF-8. |
-| `run_evidence_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab run evidence: one page of a contained run's steps (page, recognised targets, input, frame refs), its final page and frame and its overlay ref was… |
-| `run_list_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab runs: one page of the run list was printed. |
-| `run_unknown` | error | none | 0.12.0 | active | pending | TBD | ac_stop_run: no run of this server has the handle; actinglab run evidence and ac_run_evidence: no contained run has the request_id (request_id) or the run_id… |
-| `runtime_config_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab config: the config.* records of the runtime fact snapshot were printed. |
-| `runtime_diagnosis_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab diagnose: the diagnosis of the window was printed. |
-| `runtime_events_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab events: one page of ledger events was printed. |
-| `runtime_fact_refresh_reported` | success | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): actingctl fact-refresh is deleted; the Lab's status carries the fact refresh block, so nothing emits this code. |
-| `runtime_facts_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab facts --program: the runtime fact snapshot was printed. |
-| `runtime_overview_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab status: the overview was printed, as ac_overview answers it (Workflow #389 MCP-8). |
-| `runtime_performance_reported` | success | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): actingctl perf-status is deleted; the Lab's status carries the performance block, so nothing emits this code. |
-| `runtime_schedule_reported` | success | none | 0.12.5 | active | pending | written | actinglab schedule: the latest policy evaluation's explanation (ScheduleExplanation) was printed: per instance its not-running row, its selected task and every… |
-| `runtime_scheduling_paused` | success | none | 0.12.0 | active | pending | TBD | actinglab pause: the Runtime paused scheduling (globally or for the instance). |
-| `runtime_scheduling_resumed` | success | none | 0.12.0 | active | pending | TBD | actinglab resume: the Runtime lifted the scheduling pause. |
+| `output_budget_exceeded` | error | none | 0.12.0 | active | settled | written | An MCP tool result takes more bytes as sent than the tool output budget: actual_bytes is the bytes the tools/call result takes as sent in the session's protocol… |
+| `package_binding_unreadable` | warning | none | 0.12.0 | active | settled | written | actinglab packs or ac_packs found a package binding of the selected configuration whose path does not exist or cannot be read (a package folder bound as a… |
+| `package_bindings_reported` | success | none | 0.12.0 | active | settled | written | actinglab packs: the bound packages of the selected configuration were printed. |
+| `preflight_failed` | warning | none | 0.12.0 | active | settled | written | record draft and ac_binding_draft: actinglab package preflight did not pass the recorded package. |
+| `process_probe_failed` | error | none | 0.12.0 | active | settled | written | The watchdog's process probe failed. |
+| `recovery_ladder_drill_queued` | success | none | 0.12.0 | active | settled | written | actinglab drill: the Runtime admitted a drill of the instance's stuck-recovery ladder and queued its claim; the line carries the drill {instance_alias, mode,… |
+| `report_exported` | success | none | 0.12.61 | active | settled | written | Workflow #467 RPT-1: report export wrote one problem report archive of the errors view (the newest failed and unfinished runs of the window with their steps,… |
+| `report_output_refused` | error | none | 0.12.61 | active | settled | written | Workflow #467 RPT-1: report export refused its output directory path because it lies inside the installation root or the Runtime's state root, junctions and… |
+| `report_part_missing` | warning | none | 0.12.61 | active | settled | written | Workflow #467 RPT-1: a part of the problem report could not be read, or not to its end, and is missing from the archive or incomplete in it: report_part names… |
+| `report_trimmed` | warning | none | 0.12.61 | active | settled | written | Workflow #467 RPT-1: the problem report's size bound limit_bytes, measured on the archive's packed bytes, left count parts out, in order: frames of the older… |
+| `report_write_failed` | error | none | 0.12.61 | active | settled | written | Workflow #467 RPT-1: report export could not write its archive; report_write_step says at which step: pack (the archive packed in memory; path the output… |
+| `resource_targets_applied` | success | none | 0.12.0 | active | settled | written | actinglab targets set: the Runtime applied the resource target policy. |
+| `resource_targets_document_too_large` | error | none | 0.12.0 | active | settled | written | ac_targets_set: the policy document is larger than its bound. |
+| `resource_targets_file_invalid` | error | none | 0.12.0 | active | settled | written | The Lab could not load the supplied resource-target policy as a bounded UTF-8 document. |
+| `run_evidence_reported` | success | none | 0.12.0 | active | settled | written | actinglab run evidence: one page of a contained run's steps (page, recognised targets, input, frame refs), its final page and frame and its overlay ref was… |
+| `run_list_reported` | success | none | 0.12.0 | active | settled | written | actinglab runs: one page of the run list was printed. |
+| `run_unknown` | error | none | 0.12.0 | active | settled | written | ac_stop_run: no run of this server has the handle; actinglab run evidence and ac_run_evidence: no contained run has the request_id (request_id) or the run_id… |
+| `runtime_config_reported` | success | none | 0.12.0 | active | settled | written | actinglab config: the config.* records of the runtime fact snapshot were printed. |
+| `runtime_diagnosis_reported` | success | none | 0.12.0 | active | settled | written | actinglab diagnose: the diagnosis of the window was printed. |
+| `runtime_events_reported` | success | none | 0.12.0 | active | settled | written | actinglab events: one page of ledger events was printed. |
+| `runtime_fact_refresh_reported` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): actingctl fact-refresh is deleted; the Lab's status carries the fact refresh block, so nothing emits this code. |
+| `runtime_facts_reported` | success | none | 0.12.0 | active | settled | written | actinglab facts --program: the runtime fact snapshot was printed. |
+| `runtime_overview_reported` | success | none | 0.12.0 | active | settled | written | actinglab status: the overview was printed, as ac_overview answers it (Workflow #389 MCP-8). |
+| `runtime_performance_reported` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): actingctl perf-status is deleted; the Lab's status carries the performance block, so nothing emits this code. |
+| `runtime_schedule_reported` | success | none | 0.12.5 | active | settled | written | actinglab schedule: the latest policy evaluation's explanation (ScheduleExplanation) was printed: per instance its not-running row, its selected task and every… |
+| `runtime_scheduling_paused` | success | none | 0.12.0 | active | settled | written | actinglab pause: the Runtime paused scheduling (globally or for the instance). |
+| `runtime_scheduling_resumed` | success | none | 0.12.0 | active | settled | written | actinglab resume: the Runtime lifted the scheduling pause. |
 | `runtime_shutdown_completed` | success | none | 0.12.0 | active | settled | written | actinglab shutdown --wait: the Runtime accepted the shutdown, its owner record closed and its process exited within the wait; the result carries the receipt and… |
 | `runtime_shutdown_requested` | success | none | 0.12.0 | active | settled | written | actinglab shutdown: the Runtime accepted the shutdown request; the result carries its receipt. |
 | `runtime_status_reported` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): actingctl status is deleted; the Lab's status answers runtime_overview_reported, so nothing emits this code. |
-| `scheduling_hold_not_quiet` | error | none | 0.12.73 | active | pending | written | #480 PG-2c fix round 2 (contracts/scheduling-pause.md, "Two modes"): a tool's hold (pause_mode quiet_or_lift: the Lab's rescue module's holds, a recording's… |
+| `scheduling_hold_not_quiet` | error | none | 0.12.73 | active | settled | written | #480 PG-2c fix round 2 (contracts/scheduling-pause.md, "Two modes"): a tool's hold (pause_mode quiet_or_lift: the Lab's rescue module's holds, a recording's… |
 | `shutdown_wait_journal_unreadable` | error | none | 0.12.0 | active | settled | written | The Lab's shutdown wait could not read the owner journal under the state root: path names the file, line the record that does not decode, and the decoder's or… |
 | `shutdown_wait_timeout` | error | none | 0.12.0 | active | settled | written | actinglab shutdown --wait: the accepted owner did not close and exit within timeout_ms. |
-| `since_out_of_range` | error | none | 0.12.0 | active | pending | TBD | ac_diagnose: since_unix_ms is further back than the window allows. |
-| `spawn_failed` | error | none | 0.12.0 | active | pending | TBD | The watchdog's start could not spawn the Runtime. |
-| `start_runtime_already_running` | error | none | 0.12.0 | active | pending | TBD | actinglab up or restart: a live process holds the owner lock of the state root (path), so nothing was started and nothing was changed. |
-| `start_runtime_refused` | error | none | 0.12.0 | active | pending | TBD | actinglab up or restart refused to start the Runtime; the watchdog condition that refused it (installer busy, a tick in progress) is the caused_by link. |
-| `start_runtime_restarted` | success | none | 0.12.0 | active | pending | TBD | actinglab restart: the Runtime was stopped and started again and its owner answers; log is the start's log file. |
-| `start_runtime_started` | success | none | 0.12.0 | active | pending | TBD | actinglab up: the Runtime was started and its owner answers; log is the start's log file. |
-| `start_timeout` | error | none | 0.12.0 | active | pending | TBD | The Runtime the watchdog started did not answer in time. |
-| `start_wait_idle_expired` | error | none | 0.12.0 | active | pending | TBD | actinglab restart (which waits 0 ms for idle; actingctl restart --wait-idle waited longer until Workflow #434 LAB-7): after the wait (timeout_ms) the instances… |
-| `suspended_report_failed` | error | none | 0.12.0 | active | pending | TBD | actingd suspended exited with its own failure report; that report's outcome is the caused_by link and its stderr tail a related foreign_other_error link. |
-| `suspended_report_io_failed` | error | none | 0.12.0 | active | pending | TBD | Reading actingd suspended's output failed. |
-| `suspended_report_reader_panicked` | error | none | 0.12.0 | active | pending | TBD | The reader of actingd's suspended report panicked. |
-| `suspended_report_spawn_failed` | error | none | 0.12.0 | active | pending | TBD | actingd suspended could not be started. |
-| `suspended_report_state_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | actingd suspended read another state root than this server. |
-| `suspended_report_timeout` | error | none | 0.12.0 | active | pending | TBD | actingd suspended was still running at the end of the call budget. |
-| `suspended_report_unreadable` | error | none | 0.12.0 | active | pending | TBD | actingd suspended printed no JSON report. |
-| `task_offset_published` | success | none | 0.12.0 | active | pending | TBD | actinglab offset: the Runtime recorded the manual priority offset. |
-| `task_offset_scope_ambiguous` | error | none | 0.12.0 | active | pending | TBD | task-offset without --instance: the registered instances do not name exactly one configured game. |
-| `task_run_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab run start: the contained run completed. |
-| `tier_not_enabled` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): the first MCP server (actingctl mcp-serve) and its tiers are deleted; the Lab's MCP server has no tiers, so nothing… |
-| `watchdog_alive` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the Runtime owner answers. |
-| `watchdog_budget_exhausted` | error | none | 0.12.0 | active | pending | TBD | Watchdog decision: the restart budget is exhausted. |
-| `watchdog_config_unreadable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot read the selected configuration. |
-| `watchdog_directory_unavailable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot create its directory. |
+| `since_out_of_range` | error | none | 0.12.0 | active | settled | written | ac_diagnose: since_unix_ms is further back than the window allows. |
+| `spawn_failed` | error | none | 0.12.0 | active | settled | written | The watchdog's start could not spawn the Runtime. |
+| `start_runtime_already_running` | error | none | 0.12.0 | active | settled | written | actinglab up or restart: a live process holds the owner lock of the state root (path), so nothing was started and nothing was changed. |
+| `start_runtime_refused` | error | none | 0.12.0 | active | settled | written | actinglab up or restart refused to start the Runtime; the watchdog condition that refused it (installer busy, a tick in progress) is the caused_by link. |
+| `start_runtime_restarted` | success | none | 0.12.0 | active | settled | written | actinglab restart: the Runtime was stopped and started again and its owner answers; log is the start's log file. |
+| `start_runtime_started` | success | none | 0.12.0 | active | settled | written | actinglab up: the Runtime was started and its owner answers; log is the start's log file. |
+| `start_timeout` | error | none | 0.12.0 | active | settled | written | The Runtime the watchdog started did not answer in time. |
+| `start_wait_idle_expired` | error | none | 0.12.0 | active | settled | written | actinglab restart (which waits 0 ms for idle; actingctl restart --wait-idle waited longer until Workflow #434 LAB-7): after the wait (timeout_ms) the instances… |
+| `suspended_report_failed` | error | none | 0.12.0 | active | settled | written | actingd suspended exited with its own failure report; that report's outcome is the caused_by link and its stderr tail a related foreign_other_error link. |
+| `suspended_report_io_failed` | error | none | 0.12.0 | active | settled | written | Reading actingd suspended's output failed. |
+| `suspended_report_reader_panicked` | error | none | 0.12.0 | active | settled | written | The reader of actingd's suspended report panicked. |
+| `suspended_report_spawn_failed` | error | none | 0.12.0 | active | settled | written | actingd suspended could not be started. |
+| `suspended_report_state_root_mismatch` | error | none | 0.12.0 | active | settled | written | actingd suspended read another state root than this server. |
+| `suspended_report_timeout` | error | none | 0.12.0 | active | settled | written | actingd suspended was still running at the end of the call budget. |
+| `suspended_report_unreadable` | error | none | 0.12.0 | active | settled | written | actingd suspended printed no JSON report. |
+| `task_offset_published` | success | none | 0.12.0 | active | settled | written | actinglab offset: the Runtime recorded the manual priority offset. |
+| `task_offset_scope_ambiguous` | error | none | 0.12.0 | active | settled | written | The offset command could not infer exactly one configured game without an explicit instance. |
+| `task_run_reported` | success | none | 0.12.0 | active | settled | written | actinglab run start: the contained run completed. |
+| `tier_not_enabled` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-7, 0.12.168): the first MCP server (actingctl mcp-serve) and its tiers are deleted; the Lab's MCP server has no tiers, so nothing… |
+| `watchdog_alive` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the Runtime owner answers. |
+| `watchdog_budget_exhausted` | error | none | 0.12.0 | active | settled | written | Watchdog decision: the restart budget is exhausted. |
+| `watchdog_config_unreadable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot read the selected configuration. |
+| `watchdog_directory_unavailable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot create its directory. |
 | `watchdog_fatal_hold` | fatal | none | 0.12.0 | active | settled | written | The watchdog withheld a new start because it found a fatal terminal outcome for the Runtime. |
-| `watchdog_formal_close` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the last owner closed formally. |
-| `watchdog_formal_close_unlogged` | warning | none | 0.12.0 | active | pending | written | Watchdog status attention: no Runtime log covers the formally closed owner epoch, so a fatal stop of an unlogged start may be hidden. |
-| `watchdog_formal_start_observed` | info | none | 0.12.0 | active | pending | TBD | The watchdog observed a formal start of the Runtime. |
-| `watchdog_grace` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: a start waits out the grace after a gap. |
-| `watchdog_install_refused` | error | none | 0.12.0 | active | pending | TBD | actinglab watchdog install refused; the condition that refused it (installer busy, a tick in progress) is the caused_by link. |
+| `watchdog_formal_close` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the last owner closed formally. |
+| `watchdog_formal_close_unlogged` | warning | none | 0.12.0 | active | settled | written | Watchdog status attention: no Runtime log covers the formally closed owner epoch, so a fatal stop of an unlogged start may be hidden. |
+| `watchdog_formal_start_observed` | info | none | 0.12.0 | active | settled | written | The watchdog observed a formal start of the Runtime. |
+| `watchdog_grace` | info | none | 0.12.0 | active | settled | written | Watchdog decision: a start waits out the grace after a gap. |
+| `watchdog_install_refused` | error | none | 0.12.0 | active | settled | written | actinglab watchdog install refused; the condition that refused it (installer busy, a tick in progress) is the caused_by link. |
 | `watchdog_installed` | success | none | 0.12.0 | active | settled | written | The watchdog task was registered and its definition was verified. |
-| `watchdog_installer_busy` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the installer holds the writer lock. |
-| `watchdog_installer_unfinished` | warning | none | 0.12.12 | active | pending | written | Watchdog decision (row 7a''): a start would be considered, but install\current.json names the unfinished installer update or rollback (or its undo)… |
-| `watchdog_journal_unreadable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot read the owner journal. |
-| `watchdog_journal_unrecognised` | error | none | 0.12.0 | active | pending | TBD | The watchdog does not recognise the owner journal's records. |
-| `watchdog_last_start_failed` | warning | none | 0.12.0 | active | pending | written | Watchdog status attention: the last watchdog start (at_unix_ms) failed; its start result is the caused_by link. |
-| `watchdog_launcher_log_unavailable` | error | none | 0.12.0 | active | pending | TBD | actingwatch cannot open \<root>\watchdog\watchdog.log. |
-| `watchdog_launcher_misplaced` | error | none | 0.12.0 | active | pending | TBD | actingwatch is not \<root>\tools\actingwatch.exe, so it knows no installation root. |
-| `watchdog_launcher_missing` | error | none | 0.12.0 | active | pending | TBD | The watchdog's launcher or entry program is not a file. |
-| `watchdog_launcher_spawn_failed` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-4): actingwatch runs the watchdog's tick in its own process and starts no fixed entry, so nothing can fail to run and nothing emits… |
-| `watchdog_launcher_writer_lock_failed` | error | none | 0.12.0 | active | pending | TBD | actingwatch cannot probe the installation writer lock. |
-| `watchdog_layout_unknown` | error | none | 0.12.0 | active | pending | written | The root is neither an A/B installation nor a single-location root with runtime\BUILD-MANIFEST.json: it has no install selection (the process's own or… |
-| `watchdog_log_directory_unreadable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot read a log directory. |
-| `watchdog_log_unreadable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot read a Runtime log. |
-| `watchdog_log_unwritable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot write its log. |
-| `watchdog_misconfigured` | error | none | 0.12.0 | active | pending | TBD | Watchdog decision: the watchdog is misconfigured. |
-| `watchdog_never_started` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the state root holds no owner record. |
-| `watchdog_owner_lock_held` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the owner lock is held by an owner that does not answer. |
-| `watchdog_owner_lock_unanswered` | warning | none | 0.12.0 | active | pending | written | Watchdog status attention: the owner lock has been held for elapsed_ms (10 minutes or more) without an answering owner. |
-| `watchdog_owner_retained_unconfirmed` | error | none | 0.12.0 | active | pending | TBD | Watchdog decision: the last owner was retained with its resources unconfirmed. |
-| `watchdog_restarts_repeated` | warning | none | 0.12.0 | active | pending | written | Watchdog status attention: the watchdog started the Runtime count times (2 or more) within a day. |
-| `watchdog_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | The watchdog's root is not the install root the selection names. |
-| `watchdog_root_unavailable` | error | none | 0.12.0 | active | pending | TBD | The watchdog's root cannot be resolved. |
-| `watchdog_run_in_progress` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: another tick holds the run lock. |
-| `watchdog_run_lock_failed` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot take its run lock. |
-| `watchdog_runtime_process_present` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: a Runtime process runs without the owner lock. |
-| `watchdog_runtime_process_without_owner` | error | none | 0.12.0 | active | pending | TBD | Watchdog decision: a Runtime process has run without the owner lock for too long. |
-| `watchdog_selection_changed` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the install selection changed during the tick. |
-| `watchdog_shutdown_line_unrecognised` | warning | none | 0.12.166 | active | pending | written | Watchdog status attention: with a formal close, the last runtime_shutdown_accepted line of the closed owner's log (log) lacks the value name or holds there no… |
-| `watchdog_start_due` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision (status): run-once would start the Runtime now. |
-| `watchdog_start_failed` | error | none | 0.12.0 | active | pending | TBD | Watchdog decision: the watchdog's start of the Runtime failed. |
-| `watchdog_start_pending` | info | none | 0.12.0 | active | pending | TBD | Watchdog state: a start whose result is not known yet. |
-| `watchdog_started_runtime` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the watchdog started the Runtime. |
-| `watchdog_state_reset` | warning | none | 0.12.0 | active | pending | written | The watchdog set its state file aside and started a fresh state. |
-| `watchdog_state_root_invalid` | error | none | 0.12.0 | active | pending | TBD | The selected configuration names no usable state root. |
-| `watchdog_state_unreadable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot read its state file. |
-| `watchdog_state_unwritable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot write its state file. |
-| `watchdog_task_delete_failed` | error | none | 0.12.0 | active | pending | TBD | Removing the watchdog task failed. |
-| `watchdog_task_mismatch` | error | none | 0.12.0 | active | pending | TBD | Task Scheduler holds another definition than the watchdog's. |
-| `watchdog_task_missing` | warning | none | 0.12.0 | active | pending | written | Watchdog status attention: no watchdog task (name) is registered for this root. |
-| `watchdog_task_query_failed` | error | none | 0.12.0 | active | pending | TBD | Reading the watchdog task from Task Scheduler failed. |
-| `watchdog_task_register_failed` | error | none | 0.12.0 | active | pending | TBD | Registering the watchdog task failed. |
-| `watchdog_uninstalled` | success | none | 0.12.0 | active | pending | TBD | The watchdog task was removed. |
-| `watchdog_user_unavailable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot tell the current user. |
-| `watchdog_wmi_path_unsafe` | error | none | 0.12.0 | active | pending | TBD | A start path holds a character the WMI start cannot carry safely. |
-| `watchdog_writer_lock_failed` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot probe the installer's writer lock. |
-| `wmi_start_failed` | error | none | 0.12.0 | active | pending | TBD | The watchdog's WMI start of the Runtime failed. |
+| `watchdog_installer_busy` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the installer holds the writer lock. |
+| `watchdog_installer_unfinished` | warning | none | 0.12.12 | active | settled | written | Watchdog decision (row 7a''): a start would be considered, but install\current.json names the unfinished installer update or rollback (or its undo)… |
+| `watchdog_journal_unreadable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot read the owner journal. |
+| `watchdog_journal_unrecognised` | error | none | 0.12.0 | active | settled | written | The watchdog does not recognise the owner journal's records. |
+| `watchdog_last_start_failed` | warning | none | 0.12.0 | active | settled | written | Watchdog status attention: the last watchdog start (at_unix_ms) failed; its start result is the caused_by link. |
+| `watchdog_launcher_log_unavailable` | error | none | 0.12.0 | active | settled | written | actingwatch cannot open \<root>\watchdog\watchdog.log. |
+| `watchdog_launcher_misplaced` | error | none | 0.12.0 | active | settled | written | actingwatch is not \<root>\tools\actingwatch.exe, so it knows no installation root. |
+| `watchdog_launcher_missing` | error | none | 0.12.0 | active | settled | written | The watchdog's launcher or entry program is not a file. |
+| `watchdog_launcher_spawn_failed` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-4): actingwatch runs the watchdog's tick in its own process and starts no fixed entry, so nothing can fail to run and nothing emits… |
+| `watchdog_launcher_writer_lock_failed` | error | none | 0.12.0 | active | settled | written | actingwatch cannot probe the installation writer lock. |
+| `watchdog_layout_unknown` | error | none | 0.12.0 | active | settled | written | The root is neither an A/B installation nor a single-location root with runtime\BUILD-MANIFEST.json: it has no install selection (the process's own or… |
+| `watchdog_log_directory_unreadable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot read a log directory. |
+| `watchdog_log_unreadable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot read a Runtime log. |
+| `watchdog_log_unwritable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot write its log. |
+| `watchdog_misconfigured` | error | none | 0.12.0 | active | settled | written | Watchdog decision: the watchdog is misconfigured. |
+| `watchdog_never_started` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the state root holds no owner record. |
+| `watchdog_owner_lock_held` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the owner lock is held by an owner that does not answer. |
+| `watchdog_owner_lock_unanswered` | warning | none | 0.12.0 | active | settled | written | Watchdog status attention: the owner lock has been held for elapsed_ms (10 minutes or more) without an answering owner. |
+| `watchdog_owner_retained_unconfirmed` | error | none | 0.12.0 | active | settled | written | Watchdog decision: the last owner was retained with its resources unconfirmed. |
+| `watchdog_restarts_repeated` | warning | none | 0.12.0 | active | settled | written | Watchdog status attention: the watchdog started the Runtime count times (2 or more) within a day. |
+| `watchdog_root_mismatch` | error | none | 0.12.0 | active | settled | written | The watchdog's root is not the install root the selection names. |
+| `watchdog_root_unavailable` | error | none | 0.12.0 | active | settled | written | The watchdog's root cannot be resolved. |
+| `watchdog_run_in_progress` | info | none | 0.12.0 | active | settled | written | Watchdog decision: another tick holds the run lock. |
+| `watchdog_run_lock_failed` | error | none | 0.12.0 | active | settled | written | The watchdog cannot take its run lock. |
+| `watchdog_runtime_process_present` | info | none | 0.12.0 | active | settled | written | Watchdog decision: a Runtime process runs without the owner lock. |
+| `watchdog_runtime_process_without_owner` | error | none | 0.12.0 | active | settled | written | Watchdog decision: a Runtime process has run without the owner lock for too long. |
+| `watchdog_selection_changed` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the install selection changed during the tick. |
+| `watchdog_shutdown_line_unrecognised` | warning | none | 0.12.166 | active | settled | written | Watchdog status attention: with a formal close, the last runtime_shutdown_accepted line of the closed owner's log (log) lacks the value name or holds there no… |
+| `watchdog_start_due` | info | none | 0.12.0 | active | settled | written | Watchdog decision (status): run-once would start the Runtime now. |
+| `watchdog_start_failed` | error | none | 0.12.0 | active | settled | written | Watchdog decision: the watchdog's start of the Runtime failed. |
+| `watchdog_start_pending` | info | none | 0.12.0 | active | settled | written | Watchdog state: a start whose result is not known yet. |
+| `watchdog_started_runtime` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the watchdog started the Runtime. |
+| `watchdog_state_reset` | warning | none | 0.12.0 | active | settled | written | The watchdog set its state file aside and started a fresh state. |
+| `watchdog_state_root_invalid` | error | none | 0.12.0 | active | settled | written | The selected configuration names no usable state root. |
+| `watchdog_state_unreadable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot read its state file. |
+| `watchdog_state_unwritable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot write its state file. |
+| `watchdog_task_delete_failed` | error | none | 0.12.0 | active | settled | written | Removing the watchdog task failed. |
+| `watchdog_task_mismatch` | error | none | 0.12.0 | active | settled | written | Task Scheduler holds another definition than the watchdog's. |
+| `watchdog_task_missing` | warning | none | 0.12.0 | active | settled | written | Watchdog status attention: no watchdog task (name) is registered for this root. |
+| `watchdog_task_query_failed` | error | none | 0.12.0 | active | settled | written | Reading the watchdog task from Task Scheduler failed. |
+| `watchdog_task_register_failed` | error | none | 0.12.0 | active | settled | written | Registering the watchdog task failed. |
+| `watchdog_uninstalled` | success | none | 0.12.0 | active | settled | written | The watchdog task was removed. |
+| `watchdog_user_unavailable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot tell the current user. |
+| `watchdog_wmi_path_unsafe` | error | none | 0.12.0 | active | settled | written | A start path holds a character the WMI start cannot carry safely. |
+| `watchdog_writer_lock_failed` | error | none | 0.12.0 | active | settled | written | The watchdog cannot probe the installer's writer lock. |
+| `wmi_start_failed` | error | none | 0.12.0 | active | settled | written | The watchdog's WMI start of the Runtime failed. |
