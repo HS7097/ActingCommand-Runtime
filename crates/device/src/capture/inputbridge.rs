@@ -77,6 +77,13 @@
 //! or unbinds, no frame carries a binding's generation, and before a press this layer checks the
 //! screen's width, height and rotation alone, as the session's `capabilities` answer them; which
 //! window is in front is the Runtime's foreground gate's to read.
+//!
+//! Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 1, 2, 3, 5,
+//! 11 and 12; the owner's direction of 12-20): the touch keeps its writer's session. The session
+//! its open's handshake made is not closed; each gesture asks its `capabilities` once on it and
+//! presses. A session that may no longer be used (its child ended, a line nobody asked for, a
+//! connection closing, its idle time nearly passed, its requests at their count) is closed before
+//! another is opened, by its handshake alone. No `ping` keeps it alive ([`acipb`], [`run`]).
 
 pub mod acipb;
 pub mod answer;
@@ -144,6 +151,10 @@ pub const INPUTBRIDGE_STATUS_LIMIT_BYTES: usize = 64 * 1024;
 pub const INPUTBRIDGE_ERRORS_LIMIT_BYTES: usize = 64 * 1024;
 /// The largest picture read, in bytes: the frame size cap of the other backends of picture.
 pub const INPUTBRIDGE_PICTURE_LIMIT_BYTES: usize = super::DROIDCAST_MAX_RESPONSE_BYTES;
+/// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 5): how many
+/// requests a kept session takes before the touch replaces it, at the next gesture, by a new one:
+/// the module asks for a new connection near 90,000 of its 100,000. A constant of this build.
+pub const INPUTBRIDGE_SESSION_REQUESTS: u64 = 90_000;
 /// How often the Runtime looks at a child.
 const INPUTBRIDGE_POLL: Duration = Duration::from_millis(25);
 /// How long the Runtime waits for an ended child's streams, and for a child it ends.
@@ -158,6 +169,9 @@ const INPUTBRIDGE_BACKEND: &str = "inputbridge";
 /// (`ask_waits`, slept between two sessions, when no child runs) and the time after which it
 /// asks no more (`ask_again_within`, measured on its children's own times and those waits; this
 /// slice's own bound until S1b's caller passes the input's time limit in its place).
+///
+/// Workflow #515 ACIPB-KEEP: and the requests a kept session takes before it is replaced
+/// (`session_requests`, [`INPUTBRIDGE_SESSION_REQUESTS`]; a test gives a small one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeBounds {
     pub status_wait: Duration,
@@ -172,6 +186,7 @@ pub struct InputBridgeBounds {
     pub poll: Duration,
     pub ask_waits: [Duration; 2],
     pub ask_again_within: Duration,
+    pub session_requests: u64,
 }
 
 impl InputBridgeBounds {
@@ -193,6 +208,7 @@ impl InputBridgeBounds {
                 Duration::from_millis(INPUTBRIDGE_ASK_WAITS_MS[1]),
             ],
             ask_again_within: Duration::from_millis(INPUTBRIDGE_ASK_AGAIN_WITHIN_MS),
+            session_requests: INPUTBRIDGE_SESSION_REQUESTS,
         }
     }
 }

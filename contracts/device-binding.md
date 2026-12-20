@@ -208,10 +208,11 @@ No record, key, code or word is added; the switch's refusal no longer names `dis
 ## The ACIPB backends (Workflow #515 ACIPB-WIRE)
 
 `acipb` (display name "ACIPB") is an Android handset's touch and capture through its InputBridge
-module, in the simplest form that works: one session per gesture and one single-frame command per
-frame. Whether a phone runs it is its handshake's alone: nothing reads the phone's model, kernel or
-properties, and no list of phones is kept. A session kept for a lease, a kept stream of frames and
-keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
+module, in the simplest form that works: the touch keeps one writer's session (since 0.12.183;
+one session per gesture before) and each frame is one single-frame command. Whether a phone runs
+it is its handshake's alone: nothing reads the phone's model, kernel or properties, and no list of
+phones is kept. A kept stream of frames and keepalives are later slices; scrcpy, MaaTouch,
+minitouch and adb screencap are unchanged.
 
 - **Selection.** `touch_backend: "acipb"` and `capture_backend: "acipb"` (`actingd-config` 55), each
   an explicit choice of a bound Android handset alone, either beside any other backend a handset
@@ -223,9 +224,10 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   and the touch channel's status. It holds the phone back only for a quarantine it says in so many
   words (`policy_quarantined`, `kernel_quarantined`, `broker_quarantined`); everything else it
   noted goes into the open's report as closed words (`self_check <word>`). Then one session: its
-  hello (it must list protocol version 2), the handshake's `ping`, the session's `capabilities` and
-  its close. Done, the open passes and its report ([backend-open-observation.md](backend-open-observation.md),
-  "ACIPB") records the screen the capabilities answered; the protocol is no warning (an open that
+  hello (it must list protocol version 2), the handshake's `ping` and the session's `capabilities`;
+  since 0.12.183 that session is not closed but kept ("The kept session", below). Done, the open
+  passes and its report ([backend-open-observation.md](backend-open-observation.md), "ACIPB")
+  records the screen the capabilities answered; the protocol is no warning (an open that
   passed spoke version 2), so an open whose self-check noted nothing is an info record. The Runtime
   keeps the hello's `idle_timeout_ms` for the admission of the inputs that follow. Another writer
   holding the phone's one writer seat is `device_in_use` (`acipb_problem` `writer_busy`, with
@@ -237,10 +239,11 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   sent and nothing wakes the phone. Every other handshake not done (no hello, a first line that is no
   hello, no version 2, a session that ended before its hello, a handshake refused) is
   `input_backend_open_failed` with its one closed cause.
-- **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session
-  (Workflow #515 FREE-TOUCH: the module's touch is free; nothing binds or unbinds, no frame carries
-  a binding's generation, and the writer's session presses as soon as its handshake is done). Before
-  anything is pressed the device layer checks one thing: the width and height of the screen the
+- **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) goes on the kept
+  session (one session of its own before 0.12.183) (Workflow #515 FREE-TOUCH: the module's touch is
+  free; nothing binds or unbinds, no frame carries a binding's generation, and the writer's session
+  presses as soon as its handshake is done). Before anything is pressed the device layer checks
+  one thing: the width and height of the screen the
   session's `capabilities` answer are the frame's the input rests on and, when that frame's
   producer read one (an ACIPB frame's header), its rotation too (`capture_frame_stale` with
   `frame_stale`); `capabilities` refused are `capabilities_unanswered`. No package, user or window
@@ -253,6 +256,21 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
   binding gave among them) is `input_backend_operation_failed` and is never asked again. Since
   FREE-TOUCH (0.12.175) `not_in_front`, `bind_refused`, `bound_other_package` and
   `bound_other_user` are no longer given; they stay in `acipb_problem` as released words.
+- **The kept session** (since 0.12.183; the coordinator's rulings of 12-20 on the kept session).
+  The touch keeps the session its open's handshake made. Each gesture asks its `capabilities` once
+  and presses on it. No `ping` is sent between inputs; the module's idle watchdog may end it.
+  Before a gesture the session is closed and a new one opened when its child ended, a line came
+  that nothing asked for, an answer said its connection is closing, the hello's `idle_timeout_ms`
+  less one second has passed since its last answer, or it took 90,000 requests (a constant of this
+  build). Nothing is pressed before the new one is open. The new one repeats the handshake alone
+  (no self-check); its `capabilities` are the gesture's one screen read, and its open is recorded
+  in the open's shape, passed or failed. A failure that pressed nothing keeps the session while its
+  connection stays alive. A failure once something may have been pressed closes it: its outcome
+  stays as it is, never replayed, and the next gesture opens another. A `capabilities` or a `down`
+  refused, not executed, with `DISPLAY_NOT_INTERACTIVE` is `device_asleep` (`input_unavailable`):
+  nothing is pressed and nothing wakes the phone. The touch's close closes the session's input,
+  reads its exit and confirms its child ended (one resource); an end it cannot confirm fails the
+  close with the resources unconfirmed. A touch dropped without its close ends its session's child.
 - **The admission** (fix round 1). An input this touch does not perform is denied before its intent,
   nothing sent and no input record written, on a code of no ladder class: a coordinate input that
   rests on no frame the Runtime committed is `input_acipb_frame_required` (`frame_missing`); a point
