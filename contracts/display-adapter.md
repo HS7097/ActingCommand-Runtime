@@ -1748,8 +1748,10 @@ as a translation, section 8, "Translations").
   the allowance) and found exactly once (`matches` 1). **Early stop:** the coarse scan, smallest
   first, stops once its best score so far is at least 0.800 and two coarse steps in a row lie more
   than 0.050 below it; a step that does not lie so far below starts the count again, since
-  neighbouring steps jitter. The constants are the Lab's (`LAYOUT_PROBE_SWEEP_HIGH_MILLI`,
-  `LAYOUT_PROBE_SWEEP_DROP_MILLI`, `LAYOUT_PROBE_SWEEP_DROP_STEPS`). **The best** is the highest
+  neighbouring steps jitter. The constants are the kernel's (`CALIBRATION_HIGH_MILLI`,
+  `CALIBRATION_DROP_MILLI`, `CALIBRATION_DROP_STEPS`; the Lab names them
+  `LAYOUT_PROBE_SWEEP_HIGH_MILLI`, `LAYOUT_PROBE_SWEEP_DROP_MILLI`,
+  `LAYOUT_PROBE_SWEEP_DROP_STEPS`). **The best** is the highest
   score; factors that bring the frame to the same scale frame score alike, so of a run of
   neighbouring candidates of that score the middle one (the lower of two middles). **The time
   limit** `sweep_limit_s` (1 to 600, default 60) holds for the whole sweep, read on the Lab's clock
@@ -1760,6 +1762,13 @@ as a translation, section 8, "Translations").
   candidate scored, by factor; whether the coarse scan stopped early; `complete` false where the
   time limit ended the sweep where it got. A best that does not qualify is answered as it is. With
   `factor_milli` it is `validation_failed` (`conflicting`), as is a sweep option without `sweep`.
+  Workflow #522 C1 (since 0.12.183; the coordinator's rulings of 12-20 on the first-run
+  calibration): the sweep and the scoring of a candidate are the execution kernel's
+  (`display_calibration`), the code the Runtime's first-run calibration is to run, which besides
+  takes steps of 0.1, 0.01 and 0.001, a wider range swept only when the frame's range has no
+  qualifying candidate, and a placement by where the marks lie; the probe gives it its range and
+  its two steps and none of these, so its answer is as before. A candidate whose scale frame cannot
+  hold a mark's template scores 0 and does not qualify, where it failed the sweep before.
 - **What the answer holds.** Mark and page ids, rectangles, offsets, scores and thresholds,
   counts, the frame's size, the base's, the factor and the scale frame's size, the room, the
   tolerance, the places, the classes and the readings; no pixel, no text read from the frame and no

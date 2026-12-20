@@ -57,6 +57,10 @@ mod gate_463_g1;
 // Workflow #463 SEL-GRID G2: a shared read's lines through the vision boundary.
 mod gate_463_g2;
 
+// Workflow #522 C1: the kernel's sweep of a display's factor, on scores a function gives and on a
+// frame drawn here.
+mod gate_522_c1;
+
 /// A scheduler-shaped step witness for driving the kernel's write entries directly.
 #[cfg(test)]
 fn step_witness() -> Arc<actingcommand_contract::FencedWrite> {

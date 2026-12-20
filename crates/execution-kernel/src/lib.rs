@@ -10,6 +10,9 @@
 mod bundle;
 mod codes;
 mod contained_task;
+// Workflow #522 C1: the sweep of a display's factor, the Lab's layout probe's and the Runtime's
+// first-run calibration's.
+mod display_calibration;
 mod drive;
 mod environment;
 mod error;
@@ -34,6 +37,14 @@ pub use codes::{
     ExternalRunStage, GuardProblem, LoadingEventKind, ProgramProblem,
 };
 pub use contained_task::*;
+pub use display_calibration::{
+    CALIBRATION_DROP_MILLI, CALIBRATION_DROP_STEPS, CALIBRATION_HIGH_MILLI,
+    CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationFrame, CalibrationMark,
+    CalibrationMatching, CalibrationPlacement, CalibrationPlan, CalibrationPlanError,
+    CalibrationPoint, CalibrationScoreError, CalibrationSweep, calibration_best,
+    calibration_frame_range, calibration_layout, calibration_steps, calibration_window,
+    sweep_calibration,
+};
 pub use drive::*;
 pub use environment::*;
 pub use error::*;
