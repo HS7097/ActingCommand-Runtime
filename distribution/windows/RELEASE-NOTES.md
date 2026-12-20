@@ -9,6 +9,85 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.182
+
+预发布。`runtime-client` 抬到 35，`package` 抬到 54，`actingd-config` 抬到 61。装上以后现有的包和调度照旧跑。看得见的变化四件：接管时的「实时」状态整条接通了——Runtime 会判画面、按暂停，Lab 的 `takeover` 可以声明它，实时接管下每按一下自动判一次，另有「现在就停」「解除」「走一小段」三行；监控台实时画面的四个请求可以用了，任务取到的帧会顺手给开着的画面；安装时少算好几遍散列（按勘查的估算，一次部署少读约三成的盘，没有实测）；关子进程时不再把已经退出的进程报成「没确认关干净」。另有一件只记不用的：包里可以声明「跑成功以后账面加减多少」，Runtime 照着记账、读数来了对一下，调度还不读这本账。
+
+### 装之前要知道的
+
+- **`runtime-client` 现在是 [18, 35]。** 35 是实时接管的判断：`RealtimeControl` 的回答里多了 `judgement`（按了没有、判成什么、看了几帧），一步「走一小段」多了 `resumed` 和 `ran_ms`；没按上、没确认时回执是失败的，但带着回答。33、34 的客户端不发这个请求，不受影响。35 的客户端对着 v0.12.181 及以前的 Runtime 发按后判、解除、走一小段，会得到 `not_implemented`。
+- **`package` 现在是 [3, 54]。** 54 是任务文件里的 `resource_bookings`。不写它的包修订不变，可以直接装、直接退；写了它的包要 v0.12.182 以上：更早的安装器在计划阶段就拒（`interface_edge`），更早的 Runtime 在准入以前拒（`resource_declaration_invalid`）。
+- **`actingd-config` 现在是 [5, 61]。** 61 是配置里新的一节 `live_view`，九个键，都有缺省值，不写这一节的配置文件修订不变。退回 61 以下的版本以前，先把这一节从文件里拿掉。
+- **`realtime.json` 的点击目标收紧了。** 从这一版起，暂停键、继续键点名的目标必须给得出一个可以按的框：模板目标可以；颜色、文字、模型目标要自己声明 `click` 才行；`offset` 只认模板目标。给不出框的在制包检查时就报 `target_boxless`。这个文件还没有任何包在用。
+- `ledger` 和别的接口与 v0.12.181 一样。
+
+### 改动
+
+- **接管时的「实时」状态：Runtime 会判画面、按暂停了。** 智能体声明一次接管是实时的以后，`RealtimeControl` 的几个动作现在都有行为：
+  - 声明成实时的那一刻就判一次：认出战斗页就按暂停键，并等到认出已暂停页为止；已经暂停着就什么都不按。
+  - 「按后判」同样判一次。「解除」按继续键并确认游戏在跑。「走一小段」先解除、让游戏跑 `run_ms`（1 到 10000 毫秒）、再暂停，回答里的 `ran_ms` 是实际跑了多久。
+  - 只有认出声明包里别的页才答「不在战斗里」。认不出画面、两套声明同时认出、战斗页认出了但暂停键的目标没认出来，都是「没按」（`realtime_not_pressed`，值 `realtime_evidence` 说缺什么）。按了却没等到已暂停页是「没确认」（`realtime_unconfirmed`）。这两种回执是失败的，但带着回答，写明按了几次、看了哪些帧。
+  - 已经按下去以后才出的故障（取帧、识别、输入、租约），一律结束成「没确认」，原来的故障码挂在 `caused_by` 上：一次按压不会因为后面出错而被说成没按过。
+  - 「隔多久才许再按」跨请求也守：同一种页上紧接着的下一个请求，要等上一次按下以后过了声明的间隔才再按。
+  - 每一种时限、次数都取自游戏的声明；回答里最多留离结论最近的 64 帧，一共取了几帧另外计数。客户端等回执的时间按这个动作最坏要多久算，超时是「结果未知」。
+  - Runtime 重启以后重新装声明的包时，会核对它还是不是原来那个包；不是就拒（`realtime_declaration_invalid`，`package_changed`），请智能体重新声明。
+- **Lab：`takeover --mode normal|realtime`，新行 `takeover mode`。** 不写 `--mode` 就是普通接管，回答只多一个 `mode`。写 `realtime` 时，等这台设备上的应用都持有了，再向 Runtime 声明实时；回答里多一段 `realtime`（声明了哪几套、这一刻判成什么）。
+  - 声明成立与否只看回执带不带回答：回执完成，接管成功；回执失败但带着回答（没按上、没确认），接管照样成功，回答里写明差在哪，并带一条警告——游戏这时可能还在跑；回执失败、不带回答，声明没成立，这一次拿到的持有全部放掉，这一行用 Runtime 的码失败。
+  - `takeover mode <应用> --takeover <接管号> --mode <模式>` 在接管中途切换，MCP 工具名 `ac_takeover_mode`。
+  - 两种情形在持有任何东西以前就拒：程序根的清单上 `runtime-client` 不到 35（`runtime_operation_unsupported`）；被点名的应用正被别人不带期限的暂停拿着，这次接管只是借用（`lab_realtime_hold_borrowed`）。
+  - `handback` 和到期都不替智能体解除游戏里的暂停，游戏原样留着。
+- **Lab：实时接管下每按一下自动判一次；新行 `realtime pause`、`realtime resume`、`realtime step`。**
+  - `tap`、`swipe`、`long-tap`（不带 `--record`）、`key`、`do --capture`（不带 `--dry-run` 和 `--record`）在实时接管下发出去以后，Lab 请 Runtime 判一次：还在战斗里就按暂停并确认。回答里多 `realtime`（判成什么）和 `look`（判时那一帧做的图）。普通接管下、不在接管里的按压，回答逐字节不变。
+  - 按压已经发出去、这一行后来失败的（比如没等到目标页），照样判一次：这一行仍用它原来的码失败，细节里多 `realtime` 和 `look`，判本身没成时再多一个 `realtime_outcome`。确定没发出去的不判。
+  - 按压成功、判却没按上、没确认或没有回答时，这一行算失败（退出码 1），按压自己的回答放在 `details.press` 里：它已经发出去了，不要重发。
+  - 为了知道在不在接管里，返回键以外的键和 `do --capture` 按之前多读一次状态（读不到带一条警告 `lab_realtime_status_unread`，按压照发）；程序根的清单上 `runtime-client` 不到 35 时什么都不多读、不多发。
+  - `realtime pause`（现在就判一次并暂停）、`realtime resume`（解除）、`realtime step --ms <n>`（走一小段再停）各发一次请求，回答 `{instance, realtime, look}`。普通接管下三行都失败（`realtime_not_declared`）。
+  - 给了「取到画面静止为止」那几个时间参数的按压，在实时接管下被拒（`conflicting`）。`text` 不算按压，不判。
+- **监控台实时画面：四个请求可以用了。** `OpenLiveView` 开一路画面（一路是一台设备的，点名这台设备上任何一个应用都行），回答里是一块只读共享内存的名字和大小；`RenewLiveView` 续租，`CloseLiveView` 关，`LiveViewStatus` 查。
+  - 帧从哪来：这台设备上任何会话取到的每一帧（任务、Lab 操作、只读观察、探针），取到的那一刻顺手复制一份给开着的画面，缩放以后写进共享内存。不另外取帧，不写任何记录，不落盘，不进日志。任务不跑时没有新帧（状态是 `paused`、`backend_not_streaming`）；给模拟器另开的流在后面的版本。
+  - 取帧后端本身就是连续视频流的（这一版只有 scrcpy 取帧后端），在设备会话里把流直接交给画面：有流时画面跟着流走、状态是 `live`，不再靠任务取帧顺手给；流断了退回上面的办法，这一路不结束；设备会话关了，画面暂停（`session_closed`）。
+  - 对任务的代价：没开画面时每帧只多读一个标志、记三个数；开着时这台设备每次取帧多一次整帧复制（1080p 约一毫秒量级），跨过取帧的用时都含它，`capture_acquire_us` 不含。记录的内容不变。
+  - 帧率上限取请求的 `max_fps` 和性能等级上限里较小的那个；等级上限是配置键 `live_view.fps_by_level.<等级>`，缺省依次是 60、30、30、15、10、0、0，为 0 时状态是 `paused`、`host_busy`。同时最多几路是 `live_view.max_streams`（缺省 2），原尺寸那一档的最长边上限是 `live_view.original_max_edge`（缺省 2560）。
+  - 一路画面在这些时候结束：关掉、租期到了没续、开它的连接断了、点名的应用被移除、帧比开的时候大、Runtime 停机、它自己出了故障。只有开它的那条连接能续和关。一路出故障只结束这一路。
+  - 守护日志在每一路开和结束时各记一行（`live_view_surface_mapped`、`live_view_surface_released`）：现在几路、共映射多少字节，只有数。
+  - 监控台那一侧还没有接这四个请求。
+- **资源账：包里可以声明，Runtime 照着记，只记不用。** 任务文件（任务格式 `0.9`）可以写 `resource_bookings`，1 到 16 条，每条说「在哪几个结局上、每趟一次或某个操作每确认一次、某个事实键加或减一个常数」，并且必须写 `max_runs`（一条真实读数上最多连着记几趟）。
+  - 一趟成功的运行结束时，Runtime 把这些加减记在这台应用的 `session.book` 上（每个键一行：压在哪条读数上、合计加减多少、几趟），从不改读数那个键本身。
+  - 调整照今天原样写回读数键；那个键有在用的行时，同一笔增减也记进这一行。
+  - 会让一行停下的：失败、取消、结局不在名单上、记过头（`max_runs`）、合计越出范围（`resource_book_underflow`）、调度目录里消耗或产出这个键却没写声明的任务跑完、从外面提交的直接运行、接管、不是运行发的输入、Runtime 重启。行停了以后要等下一条真实读数才重开。
+  - 账写不进去只记一条警告（`resource_book_unwritten`），不改变这一趟的结局和记录。
+  - 启动包、回主页的包、前置层的包写了声明会在准入时被拒。
+  - 这一版没有任何评估、花费门或调度读这本账；没有包写声明时，Runtime 一步都不多走。
+- **资源账：读数来了对一下。** Runtime 发布一个键的真实读数时，这个键有在用的行、并且这一行压着的正是被换掉的那条记录，就把读数和账上的值比一下。对得上什么都不记；对不上记一条警告 `resource_book_drift`，挂在这一趟运行下面，这一行停下，下一条真实读数再重开。
+  - 不会回复的键必须正好相等。只被一个会回复的池子读、池子的作用域正好是这个应用的键，按回复规则算一个范围：从账的时刻起逐笔往前推，回复只在低于容量时发生、最多到容量。
+  - 别的情形不比（几个规则不同的会回复池子、作用域更宽、没有生效目录）。
+  - 警告里只带读数比期望的范围高出或低了多少（`drift_by`），不带读数本身和期望值；日志行不带任何数。
+  - 不设「连续错几次」的门，不改声明，也不学一个新量。
+- **安装：收尾不再为了数文件个数把现行树整树重算一遍。** 更新和回滚的答复里的 `verified`，现在取 `verify_tree` 那一步核过的文件数（自动回滚以后取回滚那一步核过的），记在这一步的证据里。旧版本工具开的操作被新版本接着做完时，按现行两份清单的条目数算。清单读不出时 `verified` 是 0，同时带一条注记说明，不再悄悄写 0。
+- **安装：状态读（`op status`）只读现行的清单。** 回滚窗口那几行以前要把现行树整树核一遍才给，现在只读两份清单。现行树被人改过时，这几行照清单给值（以前是空）。它是只读的展示，不是核验。
+- **安装：新开的一次更新里，每个要换的文件少算三遍散列。** 以前换一个文件要算五遍（复制前看一眼现行文件、核复制出来的那份、换前再看一眼现行文件、换完核新文件、最后整树核）；现在两遍（复制出来的那份、最后整树核）。两次「换前看一眼」只在这次更新刚在写锁下把现行树整树核过、这一步还没开始时省；接着做（`op resume`）一个字不变。换完的那一次交给紧接着的整树核；没有整树核那一步的操作（换配置等）照旧换完当场核，清单文件换完也照旧当场核。
+- **合同：玩家占用的结算写准了。** `final` 的意思是监控台不用再读这一条，不是它永不再变：同一个纪元里，后来的状态列出了这台实例、又显示这次请求的，可以再结算一次；纪元变了的不再结算。只改了合同文字、注释和一条测试，行为没变。
+- **修复：关子进程时把已经退出的进程报成「没确认关干净」。** 结束一个子进程以后，Runtime 每 25 毫秒看一次它退出没有；主机忙时最后一次查看可能睡过了期限，进程其实已经退出也被报成没退出。现在期限到了再补查一次。进程列举那条路上，读管道的线程原来和结束进程共用一个期限，结束进程把期限用完以后它们就一点时间都没有了；现在它们的期限从结束以后起算。
+- **结果码目录：更正 3 个码的文字**（`lease_busy`、`planning_result_encode_failed`、`invalid_receipt_outcome`），名字、类别、取值都没变。
+
+### 已知的，这一版没改
+
+- 实时接管：各游戏的「战斗中暂停」声明包还没有，所以现在还没有哪款游戏真用得上；暂停着就按不动的游戏要智能体自己先发「解除」再按。
+- 监控台实时画面：监控台那一侧还没接；任务不跑时没有新帧；取帧后端配成自动选、又一帧都没取过的应用，开画面会答 `live_view_unsupported`，这个词不贴切。
+- 资源账：还没有包写声明，调度也不读账。
+- 一台设备上有成员进不了游戏时，这台设备不会歇；重启以后在第一次切换应用以前也不会歇。
+
+### 接口
+
+`actingd-config` [5, 61]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 18]、`runtime-client` [18, 35]、`package` [3, 54]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。`actingd-config` 从 60 抬到 61，`runtime-client` 从 34 抬到 35，`package` 从 53 抬到 54，别的和 v0.12.181 一样。
+
+### 新的结果码
+
+- 接管的实时状态：`realtime_not_pressed`、`realtime_unconfirmed`；Lab 这一侧 `lab_realtime_hold_borrowed`、`lab_realtime_status_unread`、`lab_realtime_takeover_missing`。`realtime_not_declared` 名字和取值没变，从 Runtime 自己的目录挪进了合同库的共用码表（Lab 现在也发它）。
+- 实时画面：`request_open_live_view_completed`、`request_renew_live_view_completed`、`request_close_live_view_completed`、`request_live_view_status_completed`、`live_view_unsupported`、`live_view_unknown`、`live_view_streams_exhausted`、`live_view_frame_size_unknown`、`live_view_frame_too_large`、`live_view_surface_failed`（词表 `live_view_surface_step`）、`live_view_surface_mapped`、`live_view_surface_released`。
+- 资源账：`resource_book_unwritten`、`resource_book_underflow`、`resource_book_drift`；位置 `write_run_resource_book`、`stop_resource_book`。
+- 新的值：`realtime_press`、`realtime_evidence`、`realtime_set`、`realtime_limit`、`presses`、`captures`、`mapped_bytes`、`booked_runs`、`base_observed_at_unix_ms`、`book_as_of_unix_ms`、`first_run_id`、`last_run_id`、`drift_by`。
+
 ## v0.12.181
 
 预发布。`package` 抬到 53，`runtime-client` 抬到 34。装上以后现有的包和调度照旧跑。看得见的变化五件：空闲计划不再把设备停掉几分钟后又叫起来；设了「空闲回主页歇着」却一直没歇时留一条说明原因的记录；Lab 的 `runs`、`diagnose`、`report export` 改走运行索引；排程规则多一种不写钟点的「每个记账日一次」触发，制包工具对写死钟点的规则和没有活动档案的服给警告；一步没确认的失败带上这一步最后一次输入的用时。另有三件只铺了底、还没有行为：接管时的「实时」状态、资源账、监控台实时画面。结果码目录又写定 1032 条，十二条现行版本没有程序发出的登记退役。
