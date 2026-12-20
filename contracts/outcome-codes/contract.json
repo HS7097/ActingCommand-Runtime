@@ -562,8 +562,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "Lease admission or a related operation is blocked. A current lease holder is not required.",
-      "common_causes": "An active holder or eligible waiter has precedence, or a pause or blackout gates the claim. A player hold, pending member close or pause release can also block work. A drill can be refused if a recovery ladder already holds or waits for the instance.",
-      "handling": "Read the specific outcome first. Check the holder, queue and admission gates, including any pending close or release. For a refused drill, check all running and waiting recovery ladders, not just drills."
+      "common_causes": "An active holder, an eligible waiter, a pause, a blackout, a player hold or a pending member close can block work. A recovery ladder holding or waiting for the instance can block a drill. For a tool's quiet_or_lift pause, handback fails if an obstacle remains at the caller's grace deadline.",
+      "handling": "Read the specific outcome first. For scheduling_pause_release_busy, check what blocked handback at the grace deadline, such as an active lease, an outstanding reset or a busy admission guard. For a refused drill, check running and waiting recovery ladders. Otherwise check the holder, queue, gates and any pending member close."
     },
     "lease_cooldown": {
       "category": "error",
@@ -3165,7 +3165,7 @@
       "since": "0.12.0",
       "description": "A defensive check failed while encoding a planning document or building a planning result. The host treats non-size contract failures on this path as fatal and reports runtime_halted.",
       "common_causes": "Examples include serialization failure, an invalid planning document, an unusable strategy report reference or a proposal and preview that do not agree. The contract also uses this code when it cannot encode a result component for size accounting.",
-      "handling": "Inspect the inner check, document identity, report reference and proposal/preview pair. Check host state before further work. Size violations use planning_document_size_invalid or planning_response_size_invalid instead."
+      "handling": "Start with the reported operation and inputs. The host discards the original contract code. Check the document identity and, for prepare_strategic_report, the report reference and proposal/preview pair. Check host state before further work. Size violations use planning_document_size_invalid or planning_response_size_invalid instead."
     },
     "policy_detection_budget_missing": {
       "category": "error",
@@ -6081,7 +6081,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The receipt outcome conflicts with the request, state or result. The outer error is runtime_receipt_build_failed during host receipt construction, runtime_receipt_invalid on client validation or policy_run_receipt_invalid on the scheduled-run recheck.",
+      "description": "The receipt outcome conflicts with the request, state or result. Direct contract checks return this code. The host reports runtime_receipt_build_failed on receipt construction, the client reports runtime_receipt_invalid on validation and the scheduled-run recheck reports policy_run_receipt_invalid. None retains this code as a cause.",
       "common_causes": "Checks include the expected success code, the failure projection and result-specific evidence. The receipt_state_outcome check depends on the operation and receipt state; material, Lab and scheduling results have additional constraints.",
       "handling": "Compare the request kind, state, result variant and specific outcome. For a failure check the projected Runtime code. A valid receipt alone does not establish task completion."
     },

@@ -138,7 +138,9 @@ fn one(problem: StandardPackProblem, pointer: &str) -> Problems {
 }
 
 /// What the tools read of [`PACKAGE`]: a `recognize_only` package of the game and server `test`,
-/// 1280 by 720, with the example's pages and targets and a target that gives no box.
+/// 1280 by 720, with the example's pages and targets (Realtime S3 fix round 1: the pause button and
+/// the corner template targets, the resume button a target that declares its `click`) and a target
+/// that gives no box.
 fn package() -> RealtimePackage {
     RealtimePackage {
         listed_server: "test".to_owned(),
@@ -157,10 +159,10 @@ fn package() -> RealtimePackage {
         .map(str::to_owned)
         .collect(),
         targets: [
-            ("battle/pause_button", true),
-            ("paused/resume_button", true),
-            ("boss/hud_corner", true),
-            ("boss/label", false),
+            ("battle/pause_button", RealtimeTargetBox::Matched),
+            ("paused/resume_button", RealtimeTargetBox::Declared),
+            ("boss/hud_corner", RealtimeTargetBox::Matched),
+            ("boss/label", RealtimeTargetBox::Boxless),
         ]
         .into_iter()
         .map(|(id, boxed)| (id.to_owned(), boxed))
@@ -607,6 +609,50 @@ fn realtime_s1_the_references_hold_the_package_its_pages_targets_and_boxes() {
         ),
         one(RealtimeTargetBoxless, "/servers/0/sets/0/pause/target_id")
     );
+    // Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, item 7): the box the
+    // Runtime's judgement presses. An `offset` click takes a template's matched box only, so one
+    // that follows a target declaring its `click` gives none; a `target` click takes that `click`.
+    assert_eq!(
+        referenced(
+            &with(
+                "/servers/0/sets/1/pause/target_id",
+                json!("paused/resume_button")
+            ),
+            &packages(package())
+        ),
+        one(RealtimeTargetBoxless, "/servers/0/sets/1/pause/target_id")
+    );
+    for (boxed, presses) in [
+        (RealtimeTargetBox::Matched, [true, true, true]),
+        (RealtimeTargetBox::Declared, [true, false, true]),
+        (RealtimeTargetBox::Boxless, [false, false, true]),
+    ] {
+        let clicks = [
+            RealtimeClick::Target {
+                target_id: "t".to_owned(),
+            },
+            RealtimeClick::Offset {
+                target_id: "t".to_owned(),
+                offset: RealtimeBox {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+            },
+            RealtimeClick::Rect(RealtimeBox {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            }),
+        ];
+        assert_eq!(
+            clicks.map(|click| click.presses_on(boxed)),
+            presses,
+            "{boxed:?}"
+        );
+    }
     assert_eq!(
         referenced(
             &example,

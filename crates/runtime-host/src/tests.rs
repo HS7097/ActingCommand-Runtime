@@ -906,6 +906,10 @@ mod gate_468_s5;
 // row counts only under its hold, also after a restart; after a press under a normal takeover
 // nothing is captured, leased or recorded.
 mod gate_realtime_s2;
+// Realtime S3: what a realtime takeover judges and presses under its own lease after a press, at
+// its declaration, on a resume and on a step; nothing pressed without safe evidence, a press not
+// confirmed in time failing the request, the lease let go on every path.
+mod gate_realtime_s3;
 
 // The console's live view, S0 (`runtime-client` 34): an open past a bound of the contract is
 // `invalid_live_view_request`, recording nothing (S2 serves the four requests; its gate below).

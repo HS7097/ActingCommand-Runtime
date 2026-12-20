@@ -2228,9 +2228,13 @@ impl RuntimeClient {
     /// unexpected, and one that its contract type's own check refuses is
     /// `invalid_realtime_control`; the Runtime's refusals (`realtime_hold_missing`,
     /// `realtime_declaration_absent`, `realtime_declaration_invalid`, `realtime_not_declared`,
-    /// `not_implemented`, ...) come with their code. Send it only to a Runtime whose manifest
-    /// declares `runtime-client` 33 or later: one that does not know the request drops the
-    /// connection, which this call reports as `runtime_operation_unsupported`.
+    /// ...) come with their code. Realtime S3 (`runtime-client` 35): a judgement that fell short
+    /// (`realtime_not_pressed`, `realtime_unconfirmed`) comes as such an error, its answer on the
+    /// error's received receipt; the receipt is waited for as long as the action judges at most
+    /// (`actingcommand_contract::realtime_control_receipt_wait`). Send it only to a Runtime whose
+    /// manifest declares `runtime-client` 33 or later (35 or later for a realtime takeover's
+    /// judgement): one that does not know the request drops the connection, which this call
+    /// reports as `runtime_operation_unsupported`.
     pub fn realtime_control(
         &self,
         instance_alias: &str,
@@ -7756,6 +7760,20 @@ pub(super) fn receipt_response_timeout(
                     ClientLocation::RuntimeApplyInstanceChange.location(),
                 )
             })
+        }
+        // Realtime S3 fix round 1 (`runtime-client` 35; the coordinator's rulings of 12-20 on S3,
+        // item 3): a `RealtimeControl` waits the longest its action judges under the format's
+        // bounds plus the IO margin, by the contract crate's formula the Lab reads too. A receipt
+        // that does not come in time is `runtime_receipt_timeout`, a result not known.
+        RuntimeOperation::RealtimeControl { action, .. } => {
+            actingcommand_contract::realtime_control_receipt_wait(action, io_timeout).ok_or_else(
+                || {
+                    RuntimeClientError::fatal(
+                        ClientCode::RuntimeReceiptTimeoutOverflow,
+                        ContractLocation::RealtimeControl.location(),
+                    )
+                },
+            )
         }
         _ => Ok(io_timeout),
     }
