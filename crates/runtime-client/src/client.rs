@@ -2228,9 +2228,11 @@ impl RuntimeClient {
     /// unexpected, and one that its contract type's own check refuses is
     /// `invalid_realtime_control`; the Runtime's refusals (`realtime_hold_missing`,
     /// `realtime_declaration_absent`, `realtime_declaration_invalid`, `realtime_not_declared`,
-    /// `not_implemented`, ...) come with their code. Send it only to a Runtime whose manifest
-    /// declares `runtime-client` 33 or later: one that does not know the request drops the
-    /// connection, which this call reports as `runtime_operation_unsupported`.
+    /// ...) come with their code. Realtime S3: a judgement that fell short
+    /// (`realtime_not_pressed`, `realtime_unconfirmed`) comes as such an error, its answer on the
+    /// error's received receipt. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 33 or later: one that does not know the request drops the connection,
+    /// which this call reports as `runtime_operation_unsupported`.
     pub fn realtime_control(
         &self,
         instance_alias: &str,

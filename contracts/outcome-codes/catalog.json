@@ -3232,6 +3232,26 @@
     "realtime_problem": {
       "type": "vocab:realtime_problem",
       "description": "Why a game root's realtime.json, or the package its entry of the application's server names, does not serve a realtime declaration, on realtime_declaration_invalid (Realtime S2, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+    },
+    "realtime_press": {
+      "type": "vocab:realtime_press",
+      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+    },
+    "realtime_evidence": {
+      "type": "vocab:realtime_evidence",
+      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+    },
+    "realtime_set": {
+      "type": "id",
+      "description": "The id of the set of a realtime declaration whose page a realtime judgement saw, pressed on or looked for, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+    },
+    "presses": {
+      "type": "integer",
+      "description": "How many times a realtime judgement pressed its set's click, at most the set's max_presses, on realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+    },
+    "captures": {
+      "type": "integer",
+      "description": "How many frames a realtime judgement read, each a capture transaction of its package's frame plan, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
     }
   },
   "vocabularies": {
@@ -12694,6 +12714,41 @@
         },
         "click_outside": {
           "description": "A click's box does not fit the base of the entry's package: a rect box not within it, or an offset box wider or higher than it or moved by its width or height or more."
+        }
+      }
+    },
+    "realtime_press": {
+      "description": "The click of a set a realtime judgement is about, the value realtime_press of realtime_not_pressed and realtime_unconfirmed and a judgement's press in the answer (Realtime S3; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
+        "enum": "RealtimePress"
+      },
+      "tokens": {
+        "pause": {
+          "description": "The set's pause click: after a press, at a realtime declaration and at a step's end."
+        },
+        "resume": {
+          "description": "The set's resume click: a resume and a step's start."
+        }
+      }
+    },
+    "realtime_evidence": {
+      "description": "What the screen lacked for a press a realtime judgement could make safely, the value realtime_evidence of realtime_not_pressed, one word per cause; nothing was pressed (Realtime S3; the coordinator's rulings of 12-20, items 1, 7 and 9; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
+        "enum": "RealtimeEvidence"
+      },
+      "tokens": {
+        "unrecognized": {
+          "description": "No frame within the declaration's settle_within_ms showed a page of its package that decides the judgement (none matched, or the evaluation was not complete); never read as not in battle."
+        },
+        "target_missing": {
+          "description": "The last frame showed the set's page to press on, and the click's target did not resolve on it."
+        },
+        "ambiguous": {
+          "description": "A frame showed pages of two sets, or a set's page beside another page of the package."
         }
       }
     }

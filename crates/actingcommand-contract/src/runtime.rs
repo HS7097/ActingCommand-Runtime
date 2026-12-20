@@ -4914,8 +4914,8 @@ pub enum RuntimeOperation {
     /// a realtime takeover does after a press, to resume or to step (`RealtimeControl`), under the
     /// hold whose pause reason is `hold_reason`: the application's own pause, that reason and a
     /// deadline, or the request is refused before anything is read or written. `holder_id` is the
-    /// holder the request's own lease takes where an action presses (a later slice). A debugging
-    /// operation; not on the UI list.
+    /// holder the request's own lease takes where an action judges and presses (Realtime S3). A
+    /// debugging operation; not on the UI list.
     RealtimeControl {
         instance_alias: String,
         holder_id: HolderId,
@@ -6755,6 +6755,48 @@ impl RuntimeReceipt {
         Ok(receipt)
     }
 
+    /// Realtime S3 (the coordinator's rulings of 12-20, item 1): a `RealtimeControl` receipt. An
+    /// answer whose judgement fell short ([`RealtimeControlAnswer::fell_short`]) is the request's
+    /// failure: it carries `failure_outcome`, the host's failure as the receipt outcome, on top,
+    /// and the answer beside it, as a contained Lab operation's failed receipt carries its record;
+    /// any other answer is completed and carries none.
+    pub fn realtime_controlled(
+        request: &RuntimeRequest,
+        terminal: Option<TerminalEvent>,
+        answer: Box<RealtimeControlAnswer>,
+        failure_outcome: Option<Outcome>,
+    ) -> RuntimeContractResult<Self> {
+        let (state, outcome) = match (answer.fell_short(), failure_outcome) {
+            (true, Some(outcome)) => (RuntimeReceiptState::Failed, outcome),
+            (false, None) => (
+                RuntimeReceiptState::Completed,
+                receipt_state_outcome(request, RuntimeReceiptState::Completed)?,
+            ),
+            _ => {
+                return Err(RuntimeContractError::new(
+                    RuntimeContractCode::InvalidReceiptOutcome,
+                ));
+            }
+        };
+        let receipt = Self {
+            schema_version: RUNTIME_RECEIPT_SCHEMA_VERSION.to_string(),
+            request_id: request.request_id,
+            correlation_id: request.correlation_id,
+            state,
+            terminal,
+            result: Some(RuntimeResult::RealtimeControlled { answer }),
+            outcome: OutcomeEnvelope::new(&outcome, Detail::Full),
+            resource_declaration: None,
+            resource_declaration_event: None,
+            resource_targets_rejection: None,
+            channel: None,
+            via: None,
+            initiator: None,
+        };
+        receipt.validate()?;
+        Ok(receipt)
+    }
+
     /// A receipt whose request did not fail: admitted, observed, queued, completed or cancelled,
     /// with its result and the outcome of its state.
     pub fn success(
@@ -7009,10 +7051,17 @@ impl RuntimeReceipt {
                 if failure_state
                     && self.state == result.receipt_state()
                     && result.failure.as_ref().is_some_and(|failure| Some(failure.error.code) == runtime_code));
+        // Realtime S3 (the coordinator's rulings of 12-20, item 1): a realtime judgement that fell
+        // short fails its request and its answer rides on the failed receipt.
+        let recorded_realtime_failure = matches!(&self.result,
+            Some(RuntimeResult::RealtimeControlled { answer })
+                if self.state == RuntimeReceiptState::Failed && answer.fell_short());
         // A request that did not fail answers with its result; a refusal or failure with none,
-        // except the lab operation and the material read, whose results record their failure.
+        // except the lab operation, the material read and a realtime judgement, whose results
+        // record their failure.
         if !recorded_lab_failure
             && !recorded_material_failure
+            && !recorded_realtime_failure
             && failure_state == self.result.is_some()
         {
             return Err(RuntimeContractError::new(
@@ -7141,6 +7190,15 @@ impl RuntimeReceipt {
                 }
             }
             Some(RuntimeResult::Status { status }) => status.validate()?,
+            // Realtime S3: an answer whose judgement fell short is a failed receipt, and only it.
+            Some(RuntimeResult::RealtimeControlled { answer }) => {
+                answer.validate()?;
+                if answer.fell_short() != (self.state == RuntimeReceiptState::Failed) {
+                    return Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidReceiptOutcome,
+                    ));
+                }
+            }
             // Workflow #429 R-7a: a completed receipt whose result keeps its own shape.
             Some(RuntimeResult::PlayerHoldAcquired(acquired)) => {
                 acquired.validate()?;

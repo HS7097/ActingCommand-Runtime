@@ -14,16 +14,24 @@
 //! writes (`contracts/runtime-fact-store.md`). Why a declaration or its package does not serve is
 //! the value `realtime_problem` of `realtime_declaration_invalid` ([`RealtimeProblem`]).
 //!
-//! S2 builds the shapes, the hold check, the declaration and the fact; what the Runtime does after
-//! a press, on a resume and on a step under a realtime takeover is a later slice's (the Runtime
-//! answers `not_implemented` until then). Ids are opaque strings; no game is named here.
+//! S2 builds the shapes, the hold check, the declaration and the fact. Realtime S3 (since
+//! 0.12.181) adds what the Runtime saw and pressed: a realtime takeover's after-press, its
+//! declaration (the coordinator's rulings of 12-20, item 2: judged once at once), a resume and a
+//! step answer their judgements ([`RealtimeJudgement`]), each frame they read with the pages it
+//! showed, and a step the time the battle ran. A judgement that pressed nothing for want of safe
+//! evidence (`realtime_not_pressed`) or pressed without seeing its page in time
+//! (`realtime_unconfirmed`) fails its request, its answer carried on the failed receipt, as a
+//! contained Lab operation's record is (item 1); a declaration's first judgement never fails the
+//! declaration. Ids are opaque strings; no game is named here.
 
-use super::{RuntimeContractError, RuntimeContractResult, validate_instance_alias};
+use super::{
+    LabOperationFrame, RuntimeContractError, RuntimeContractResult, validate_instance_alias,
+};
 use crate::codes::RuntimeContractCode;
 use crate::standard_pack::MAX_STANDARD_PACK_PAGE_ID_BYTES;
 use crate::{
-    MAX_REALTIME_REFERENCE_BYTES, MAX_REALTIME_RESUME_LEAD_MS, MAX_REALTIME_SERVER_BYTES,
-    MAX_REALTIME_SETS,
+    InstanceId, MAX_REALTIME_PRESSES, MAX_REALTIME_REFERENCE_BYTES, MAX_REALTIME_RESUME_LEAD_MS,
+    MAX_REALTIME_SERVER_BYTES, MAX_REALTIME_SETS, RequestId,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -36,6 +44,15 @@ pub const REALTIME_HOLDS_FACT_KEY: &str = "host.realtime_holds";
 /// The longest `run_ms` of a `step` (the coordinator's rulings of 12-20, item 13: a contract
 /// constant); the shortest is 1.
 pub const MAX_REALTIME_STEP_MS: u64 = 10_000;
+
+/// Realtime S3: the most frames one judgement reads ([`RealtimeJudgement::frames`]). A bound of the
+/// answer's shape, which lists every frame it read, so that it fits one frame of the Runtime's
+/// connection; a judgement that reaches it before its declared time ends as at that time.
+pub const MAX_REALTIME_JUDGEMENT_FRAMES: usize = 64;
+
+/// Realtime S3: the schema of the terminal record of a `RealtimeControl` that judged
+/// ([`RealtimeControlRecord`]), an artifact of the request.
+pub const REALTIME_CONTROL_RECORD_SCHEMA: &str = "actingcommand.realtime-control.v1";
 
 /// A takeover's mode: `normal` (the default, nothing after a press) or `realtime`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -127,7 +144,9 @@ impl RealtimeDeclarationView {
 }
 
 /// `RealtimeControl`'s answer (`RuntimeResult::RealtimeControlled`): the application, its mode
-/// under the request's hold and, for a realtime mode, its declaration.
+/// under the request's hold and, for a realtime declaration, its declaration. Realtime S3: under a
+/// realtime takeover also what the Runtime saw and pressed: the judgement of the action and, for a
+/// step, the judgement of its resume and how long the battle ran.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RealtimeControlAnswer {
@@ -135,16 +154,52 @@ pub struct RealtimeControlAnswer {
     pub mode: RealtimeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declaration: Option<RealtimeDeclarationView>,
+    /// Realtime S3: the judgement of a realtime takeover's after-press, of its declaration (made
+    /// at once; it never fails the declaration), of a resume, or of a step's pause at its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judgement: Option<Box<RealtimeJudgement>>,
+    /// Realtime S3: a step's start, the judgement of its resume, which is not confirmed on its own:
+    /// the frames of its pause tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed: Option<Box<RealtimeJudgement>>,
+    /// Realtime S3: how long a step let the battle run, in milliseconds on the Runtime's clock:
+    /// from its resume's input with the set's `resume_lead_ms` after it (or the frame that found
+    /// the battle running) to its pause's first input (or the frame that ended the step); present
+    /// whenever the step's pause was judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_ms: Option<u64>,
 }
 
 impl RealtimeControlAnswer {
-    /// The answer's own shape: a valid alias, a declaration with the mode `realtime` and none
-    /// with `normal`, a declaration that holds together; `invalid_realtime_control` otherwise.
+    /// The answer's own shape: a valid alias; with the mode `normal` nothing more; with
+    /// `realtime` a declaration or a judgement, each that holds together, a step's resume a
+    /// judgement of the resume beside the judgement of a pause, and `ran_ms` exactly when both
+    /// are there; `invalid_realtime_control` otherwise.
     pub fn validate(&self) -> RuntimeContractResult<()> {
         validate_instance_alias(&self.instance_alias)?;
         let holds = match (self.mode, &self.declaration) {
-            (RealtimeMode::Normal, None) => true,
-            (RealtimeMode::Realtime, Some(declaration)) => declaration.is_well_formed(),
+            (RealtimeMode::Normal, None) => {
+                self.judgement.is_none() && self.resumed.is_none() && self.ran_ms.is_none()
+            }
+            (RealtimeMode::Realtime, declaration) => {
+                declaration
+                    .as_ref()
+                    .is_none_or(RealtimeDeclarationView::is_well_formed)
+                    && (declaration.is_some() || self.judgement.is_some() || self.resumed.is_some())
+                    && [&self.judgement, &self.resumed]
+                        .into_iter()
+                        .flatten()
+                        .all(|judged| judged.is_well_formed())
+                    && self.resumed.as_ref().is_none_or(|resumed| {
+                        declaration.is_none() && resumed.press == RealtimePress::Resume
+                    })
+                    && (self.resumed.is_none()
+                        || self
+                            .judgement
+                            .as_ref()
+                            .is_none_or(|judged| judged.press == RealtimePress::Pause))
+                    && self.ran_ms.is_some() == (self.resumed.is_some() && self.judgement.is_some())
+            }
             _ => false,
         };
         if holds {
@@ -153,6 +208,197 @@ impl RealtimeControlAnswer {
             Err(invalid_realtime_control())
         }
     }
+
+    /// Realtime S3 (the coordinator's rulings of 12-20, item 1): whether a judgement of the action
+    /// fell short (`realtime_not_pressed`, `realtime_unconfirmed`), which fails the request, its
+    /// answer carried on its failed receipt; a declaration's own judgement never does (item 2: the
+    /// declaration stands, the answer saying what the judgement saw).
+    pub fn fell_short(&self) -> bool {
+        self.declaration.is_none()
+            && [&self.judgement, &self.resumed]
+                .into_iter()
+                .flatten()
+                .any(|judged| judged.fell_short())
+    }
+}
+
+crate::outcome_vocabulary! {
+    /// Realtime S3 (vocabulary `realtime_press`): the click of a set a judgement is about: its
+    /// pause (after a press, at a realtime declaration, at a step's end) or its resume (a resume, a
+    /// step's start). The value `realtime_press` of `realtime_not_pressed` and
+    /// `realtime_unconfirmed`, and a judgement's [`RealtimeJudgement::press`].
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum RealtimePress: "realtime_press" {
+        /// The set's `pause` click.
+        Pause => "pause",
+        /// The set's `resume` click.
+        Resume => "resume",
+    }
+}
+
+crate::outcome_vocabulary! {
+    /// Realtime S3 (vocabulary `realtime_evidence`; the coordinator's rulings of 12-20, items 1, 7
+    /// and 9): what the screen lacked for a press a judgement could make safely, the value
+    /// `realtime_evidence` of `realtime_not_pressed`; nothing was pressed.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum RealtimeEvidence: "realtime_evidence" {
+        /// No frame within the judgement's time showed a page of the declaration's package that
+        /// decides it (none matched, or the evaluation was not complete); never read as "not in
+        /// battle" (item 7).
+        Unrecognized => "unrecognized",
+        /// The last frame showed the page of a set to press on, and the click's target did not
+        /// resolve on it.
+        TargetMissing => "target_missing",
+        /// A frame showed pages of two sets, or a set's page beside another page of the package.
+        Ambiguous => "ambiguous",
+    }
+}
+
+/// Realtime S3: what a judgement decided ([`RealtimeJudgement::verdict`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RealtimeVerdict {
+    /// The set's pause was pressed and its paused page seen.
+    Paused,
+    /// A paused page of one set was seen before anything was pressed: nothing was.
+    AlreadyPaused,
+    /// A page of the package that is no set's was seen: the battle is over or was never on, and
+    /// nothing more was pressed (`presses` says whether a press came before it).
+    NotInBattle,
+    /// The set's resume was pressed and its battle page seen without a paused page; for a step's
+    /// start, pressed (its pause's frames tell whether it took).
+    Resumed,
+    /// A battle page of one set without a paused page was seen before anything was pressed:
+    /// nothing was.
+    AlreadyRunning,
+}
+
+impl RealtimeVerdict {
+    /// Whether the verdict answers a judgement of `press`.
+    const fn answers(self, press: RealtimePress) -> bool {
+        matches!(
+            (self, press),
+            (Self::NotInBattle, _)
+                | (Self::Paused | Self::AlreadyPaused, RealtimePress::Pause)
+                | (Self::Resumed | Self::AlreadyRunning, RealtimePress::Resume)
+        )
+    }
+}
+
+/// Realtime S3: why a judgement ended without its verdict ([`RealtimeJudgement::shortfall`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RealtimeShortfall {
+    /// Nothing was pressed: the screen did not give the evidence a safe press needs
+    /// (`realtime_not_pressed`); the game may still be running.
+    NotPressed { evidence: RealtimeEvidence },
+    /// The click was pressed and the page it leads to was not seen in time
+    /// (`realtime_unconfirmed`): the press was sent, the game's state is not known.
+    Unconfirmed,
+}
+
+/// Realtime S3: one frame a judgement read ([`RealtimeJudgement::frames`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RealtimeFrame {
+    /// The frame, captured and committed under the request's lease; its picture stays on this
+    /// machine, as every captured frame's.
+    pub frame: LabOperationFrame,
+    /// Whether the declaration's package was evaluated whole on it; a frame that was not decides
+    /// nothing.
+    pub complete: bool,
+    /// The pages of the package that matched it, ids without the game prefix, in the package's
+    /// order.
+    pub pages: Vec<String>,
+    /// When its capture began: milliseconds after the judgement began, on the Runtime's clock.
+    pub at_ms: u64,
+}
+
+/// Realtime S3: what one judgement of a realtime takeover saw and did. It reads frames one after
+/// another, the first at once, until a page decides it, its declared time passed or
+/// [`MAX_REALTIME_JUDGEMENT_FRAMES`] were read; it ends with a verdict or a shortfall, exactly one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RealtimeJudgement {
+    pub press: RealtimePress,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<RealtimeVerdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortfall: Option<RealtimeShortfall>,
+    /// The set whose page decided it, or whose page it pressed on or found without its target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_id: Option<String>,
+    /// That set's `operable_while_paused`: only told, never enforced (the coordinator's rulings of
+    /// 12-20, item 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operable_while_paused: Option<bool>,
+    /// How many times the click was pressed: 0 to the set's `max_presses`.
+    pub presses: u64,
+    /// The milliseconds from its start to its end, on the Runtime's clock.
+    pub waited_ms: u64,
+    pub frames: Vec<RealtimeFrame>,
+}
+
+impl RealtimeJudgement {
+    /// Whether it ended without its verdict.
+    pub const fn fell_short(&self) -> bool {
+        self.shortfall.is_some()
+    }
+
+    /// Whether it holds together: a verdict of its click or a shortfall, never both; no press
+    /// before `already_paused`, `already_running` or `not_pressed`, at least one before `paused`,
+    /// `resumed` and `unconfirmed`, never more than [`MAX_REALTIME_PRESSES`]; a set, with its flag,
+    /// for every verdict and shortfall but `not_in_battle` and an `unrecognized` or `ambiguous`
+    /// screen; 1 to [`MAX_REALTIME_JUDGEMENT_FRAMES`] frames, each read within `waited_ms`, each
+    /// page id of the page id's bound.
+    pub fn is_well_formed(&self) -> bool {
+        let (presses_fit, needs_set) = match (self.verdict, self.shortfall) {
+            (Some(verdict), None) if verdict.answers(self.press) => match verdict {
+                RealtimeVerdict::AlreadyPaused | RealtimeVerdict::AlreadyRunning => {
+                    (self.presses == 0, true)
+                }
+                RealtimeVerdict::Paused | RealtimeVerdict::Resumed => (self.presses >= 1, true),
+                RealtimeVerdict::NotInBattle => (true, false),
+            },
+            (None, Some(RealtimeShortfall::NotPressed { evidence })) => (
+                self.presses == 0,
+                evidence == RealtimeEvidence::TargetMissing,
+            ),
+            (None, Some(RealtimeShortfall::Unconfirmed)) => (self.presses >= 1, true),
+            _ => (false, false),
+        };
+        presses_fit
+            && self.presses <= MAX_REALTIME_PRESSES
+            && self.set_id.is_some() == self.operable_while_paused.is_some()
+            && (!needs_set || self.set_id.is_some())
+            && self
+                .set_id
+                .as_deref()
+                .is_none_or(|set_id| realtime_text(set_id, MAX_STANDARD_PACK_PAGE_ID_BYTES))
+            && (1..=MAX_REALTIME_JUDGEMENT_FRAMES).contains(&self.frames.len())
+            && self.frames.iter().all(|frame| {
+                frame.at_ms <= self.waited_ms
+                    && frame
+                        .pages
+                        .iter()
+                        .all(|page| realtime_text(page, MAX_STANDARD_PACK_PAGE_ID_BYTES))
+            })
+    }
+}
+
+/// Realtime S3: the terminal record of a `RealtimeControl` that judged
+/// ([`REALTIME_CONTROL_RECORD_SCHEMA`]), an artifact of the request written once its lease was let
+/// go: the request, the application, the action and the answer, as the receipt carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RealtimeControlRecord {
+    pub schema_version: String,
+    pub request_id: RequestId,
+    pub instance_id: InstanceId,
+    pub action: RealtimeAction,
+    pub answer: RealtimeControlAnswer,
 }
 
 crate::outcome_vocabulary! {

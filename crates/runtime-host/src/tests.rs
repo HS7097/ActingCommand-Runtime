@@ -899,6 +899,10 @@ mod gate_468_s5;
 // row counts only under its hold, also after a restart; after a press under a normal takeover
 // nothing is captured, leased or recorded.
 mod gate_realtime_s2;
+// Realtime S3: what a realtime takeover judges and presses under its own lease after a press, at
+// its declaration, on a resume and on a step; nothing pressed without safe evidence, a press not
+// confirmed in time failing the request, the lease let go on every path.
+mod gate_realtime_s3;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

@@ -26585,6 +26585,58 @@
       "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed.",
       "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
       "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume."
+    },
+    "realtime_not_pressed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "realtime_press": "required",
+        "realtime_evidence": "required",
+        "captures": "required",
+        "waited_ms": "required",
+        "realtime_set": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S3 (runtime-client 33; the coordinator's rulings of 12-20, items 1, 7 and 9; contracts/runtime-interface.md, RealtimeControl): a realtime judgement of the application (alias) about its set's pause or resume click (realtime_press) found no evidence within the declaration's settle_within_ms that the click could be pressed safely, over captures frames and waited_ms: realtime_evidence says what the screen lacked (unrecognized: no frame showed a page of the declaration's package that decides it, which is never read as not in battle; target_missing: the last frame showed the set's page to press on and the click's target did not resolve on it; ambiguous: a frame showed pages of two sets, or a set's page beside another page of the package), realtime_set the set where one was seen. Nothing was pressed; the game may still be running. Failed (operation realtime_control); the answer, with every frame read and the pages it showed, rides on the failed receipt and is written as the request's terminal record. A realtime declaration's own judgement never fails the declaration: its answer tells the same.",
+      "common_causes": "A cut-scene, an effect or a fade over the battle for longer than settle_within_ms; a screen the declaration's package has no page for; a pause button its template does not find on that frame; two sets whose pages can both match one frame.",
+      "handling": "Look at the frames of the answer, then judge again (a resume or a step) or take the screen by hand; give the package the pages and targets the screen showed, or settle_within_ms the time the screen takes to settle. Do not read it as the battle having ended."
+    },
+    "realtime_unconfirmed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "realtime_press": "required",
+        "realtime_set": "required",
+        "presses": "required",
+        "captures": "required",
+        "waited_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S3 (runtime-client 33; the coordinator's rulings of 12-20, item 1; contracts/runtime-interface.md, RealtimeControl): a realtime judgement of the application (alias) pressed its set's (realtime_set) pause or resume click (realtime_press) presses times and did not see the page the click leads to (the set's paused page after a pause; its battle page without a paused page after a resume) within the set's confirm_within_ms after the last press, over captures frames and waited_ms; for a step, a paused page of the set still shown after its resume was pressed. The press was sent and must not be sent again blindly; the game's state is not known. Failed (operation realtime_control); the answer, with every frame read, rides on the failed receipt and is written as the request's terminal record. A realtime declaration's own judgement never fails the declaration.",
+      "common_causes": "A pause menu or a countdown that takes longer than confirm_within_ms to show; a paused page or a battle page the declaration's package does not recognise on this device; a click that lands beside its button, or a battle that takes no press while paused.",
+      "handling": "Look at the frames of the answer before pressing anything; if the game runs, judge again or pause it by hand. Give the set the confirm_within_ms its screens need, or the package a paused page that is recognised; repress_after_ms and max_presses bound a press sent again."
     }
   },
   "locations": {

@@ -887,7 +887,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the default `tag.workbench_patterns`. A record of another shape (another
   source, not a record list, a row this build does not write) fails the
   request that reads it (`invalid_runtime_state_fact`, operation
-  `realtime_control`). A build before it never reads or writes it.
+  `realtime_control`). A build before it never reads or writes it. Realtime S3:
+  a realtime takeover's judgements read the row and keep the entry's package
+  loaded in memory for it, a cache only (dropped with the row or its hold, and
+  loaded again from the game root when wanted, so after a restart); nothing of
+  a judgement is a fact.
 
 `contracts/actingd-check-config.md` lists the subsystems and parameters
 `actingd` reports; the Lab's `facts --program` returns both records as part of

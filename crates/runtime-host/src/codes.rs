@@ -4716,6 +4716,19 @@ actingcommand_contract::outcome_codes! {
         /// Error (since 0.12.181). A `resume` or a `step` of an application (`alias`) whose
         /// takeover under the hold (`hold_reason`) is not realtime. Denied; nothing is pressed.
         NotDeclared => "realtime_not_declared": error / none,
+        /// Error (since 0.12.181; Realtime S3; the coordinator's rulings of 12-20, items 1 and 7).
+        /// A realtime judgement of the application (`alias`) about its set's click
+        /// (`realtime_press`) found no evidence that the click could be pressed safely within its
+        /// declared time: what the screen lacked is `realtime_evidence`, over `captures` frames
+        /// and `waited_ms` (`realtime_set` where a set's page was seen). Nothing was pressed; the
+        /// game may still be running. Failed, the answer on the receipt.
+        NotPressed => "realtime_not_pressed": error / none,
+        /// Error (since 0.12.181; Realtime S3; the coordinator's rulings of 12-20, item 1). A
+        /// realtime judgement of the application (`alias`) pressed its set's (`realtime_set`)
+        /// click (`realtime_press`) `presses` times and did not see the page the click leads to
+        /// within the set's `confirm_within_ms`, over `captures` frames and `waited_ms`. The press
+        /// was sent; the game's state is not known. Failed, the answer on the receipt.
+        Unconfirmed => "realtime_unconfirmed": error / none,
     }
 }
 // ---- Realtime S2: end ----
