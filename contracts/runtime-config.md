@@ -1548,8 +1548,15 @@ start and instance for a game that declares none. It never takes a higher tier: 
 the application nor stops the emulator, owes no wake and has no row in `host.idle_state`. A rest
 needs no way back, so no startup package or `start_emulator` is asked of it and no
 `startup_package` warning is given. Its threshold is range-checked only: `auto`'s order of the
-three gaps is not asked. For the scheduler it is as `none`: an instance under it is no sleeper
-(its plans keep the wakes of gates without a time, "What wakes an idle instance" below). Memory
+three gaps is not asked. For the evaluator it is as `none`: an instance under it is never asleep
+and no sleeper of #484's look ahead ("What wakes an idle instance" below). Since 0.12.180 (the
+owner's ruling of 12-20; production: a device whose members all name it never rested, the plan's
+next wake always a regenerating pool's next step, closer than the threshold) the plan its rest is
+decided by is read as a sleeper's: on it, and on every member of its device of several whose plan
+that rest reads, a decision a gate without a time holds and one whose wake is only a regenerating
+pool's next projection step contribute no wake (as below for an instance whose idle action can
+stop its emulator); nothing runs at those times, the application stays open, and the evaluation in
+which a task can be dispatched dispatches it. Memory
 relief and the ladder's emulator-restart hand-off never stop its emulator (as for `none`); when
 every emulator on is one relief may not stop, it says so once, `emulator_relief_unavailable`, as
 before. An instance idle after another action whose action becomes `return_home` is woken at once
@@ -1778,8 +1785,10 @@ a task can be dispatched finds it due and wakes the instance. A decision a time-
 keeps contributing that gate's release, and one whose trigger has not come its trigger's time.
 #486 ASLEEP-2 (ruling 2): the same holds on an instance whose idle action in effect can close its
 application, `close_app` and `auto` at any tier, with its startup package in effect, whose closed
-application the trigger's time would start for nothing. On an instance whose idle action is `none`,
-or one it cannot take (no startup package), the plan is as before.
+application the trigger's time would start for nothing. Since 0.12.180 the same holds for the plan
+a `return_home` rest is decided by (the `idle` section above). On an instance whose idle action is
+`none` (and no member of a device of several whose member in front rests), or one it cannot take
+(no startup package), the plan is as before.
 
 A regenerating pool's next step wakes no such instance either (#486 ASLEEP-2, ruling 7; production
 v0.12.77 on 11-22: instances set to `stop_emulator`, and before them to `close_app`, never idled,
@@ -1795,8 +1804,9 @@ before; the one in which the candidate would be selected wakes the asleep instan
 (`instance_asleep_wake_due`), one wake lead later than a wake at the crossing would have (the
 evaluator names no time at which a projection crosses a threshold). A wake a time names stays: a
 clock or timeline time of the trigger, a cooldown's end, a budget's release, an activity window's
-opening, a deadline, a reading's expiry. An instance whose idle action is `none`, and the plan the
-evaluation's own rows show, are as before.
+opening, a deadline, a reading's expiry. Since 0.12.180 such a step wakes nothing in the plan a
+`return_home` rest is decided by either (the `idle` section above). An instance whose idle action
+is `none`, and the plan the evaluation's own rows show, are as before.
 
 A consumer below its pool's trigger line wakes an asleep instance only when the pool reaches the
 line (#503 WAKE, since 0.12.101, [v012-register.md](v012-register.md) §1.549; the owner's direction

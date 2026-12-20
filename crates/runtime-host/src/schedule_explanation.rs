@@ -68,7 +68,10 @@ pub(crate) struct IdleGates<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct IdleSleepers<'a> {
     /// The instances whose idle action in effect can stop their emulator or close their
-    /// application, by alias (`HostShared::idle_sleepers_for_policy`).
+    /// application, by alias (`HostShared::idle_sleepers_for_policy`), and (Workflow #526 rest
+    /// plan, 0.12.180, the owner's ruling of 12-20) those whose plan a rest is decided by
+    /// (`HostShared::idle_resters_for_policy`: `return_home`, and every member of such a member's
+    /// device of several), whose plan is read here as a sleeper's and nowhere else.
     pub(crate) instances: &'a BTreeSet<String>,
     /// Ruling 7: the next projection step of each regenerating pool the evaluation read
     /// (`actingcommand_policy::pool_projection_steps`). A decision's wake that is one of them is
@@ -214,8 +217,12 @@ struct InstanceRows {
 /// for the plan the stop is decided by too, since a wake only ever moves earlier. #486 ASLEEP-2
 /// (register §1.506, ruling 2): so does an instance whose idle action in effect can close its
 /// application (`close_app`, and `auto` at any tier, its startup package in effect: the same
-/// set), whose closed application the time would start for nothing. On every other instance (its
-/// idle action `none`, or none it can take) the plan is as before.
+/// set), whose closed application the time would start for nothing. Workflow #526 rest plan
+/// (0.12.180, the owner's ruling of 12-20): so does an instance whose plan a rest is decided by
+/// (`return_home`, and every member of such a member's device of several), whose rest the time
+/// would keep from ever coming; the application stays open, and the evaluation in which a task can
+/// be dispatched dispatches it. On every other instance (its idle action `none`, or none it can
+/// take) the plan is as before.
 ///
 /// #503 WAKE (0.12.101; register §1.549; `contracts/runtime-config.md`, "What wakes an idle
 /// instance"): a consumer an asleep instance holds below its pool's trigger line is not due, and

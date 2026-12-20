@@ -11,9 +11,11 @@
 //!   tier ever. Through the host a gap of a day rests X once by its game's return-home package,
 //!   recorded as `auto`'s rest, nothing stopped or kept, and later checks, a day away or with no
 //!   task planned, take no claim.
-//! - (c) What the idle side hands a policy cycle (the closed instances, those held stopped or
-//!   closed, the sleepers) is the same under `return_home` as under `none`, before and after a
-//!   rest; under `close_app` the same instance is a sleeper.
+//! - (c) What the idle side hands the evaluator as a policy cycle starts (the closed instances,
+//!   those held stopped or closed, the sleepers) is the same under `return_home` as under `none`,
+//!   before and after a rest; under `close_app` the same instance is a sleeper. Since 0.12.180 (the
+//!   owner's ruling of 12-20) the set the idle plan alone reads as a sleeper's names it under
+//!   `return_home` (its rest's plan), and nothing under `none` or `close_app`.
 //! - (d) Relief may not stop it: of two idle emulators the one under `stop_emulator` is stopped
 //!   though the other comes first by alias, and with only `return_home` instances on, nothing is
 //!   stopped and `emulator_relief_unavailable` is told once.
@@ -321,11 +323,14 @@ fn a1_h1_a_rest_runs_once_however_far_the_next_task_and_nothing_is_stopped_or_ke
     host.close().expect("close the host");
 }
 
-// (c) The same input under `none` and under `return_home`: what the idle side hands a policy cycle
-// as it starts (the closed instances, those whose emulator is held stopped or whose application is
-// held closed, and the sleepers whose plans take no wake from a gate without a time) is the same,
-// all empty, at the start and after a check that rests X under `return_home` (and takes nothing
-// under `none`). Under `close_app`, which may close the application, X is a sleeper.
+// (c) The same input under `none` and under `return_home`: what the idle side hands the evaluator as
+// a policy cycle starts (the closed instances, those whose emulator is held stopped or whose
+// application is held closed, and the sleepers of the look ahead) is the same, all empty, at the
+// start and after a check that rests X under `return_home` (and takes nothing under `none`). Under
+// `close_app`, which may close the application, X is a sleeper. The owner's ruling of 12-20
+// (0.12.180): the instances whose plan a rest is decided by, which the idle plan alone reads as a
+// sleeper's (no wake from a gate without a time or a pool's next step), name X under `return_home`,
+// at the start and after the rest, and nothing under `none` or `close_app`.
 #[test]
 fn a1_h2_the_scheduler_reads_it_as_none() {
     let inputs_of = |action: &str, ends: u64| {
@@ -364,20 +369,43 @@ fn a1_h2_the_scheduler_reads_it_as_none() {
 
     let (none_start, none_after) = inputs_of("none", 0);
     let (home_start, home_after) = inputs_of("return_home", 1);
-    assert_eq!(home_start, none_start, "at the start");
-    assert_eq!(home_after, none_after, "after a rest");
-    for inputs in [&home_start, &home_after] {
+    for (home, none, at) in [
+        (&home_start, &none_start, "at the start"),
+        (&home_after, &none_after, "after a rest"),
+    ] {
+        assert_eq!(
+            (
+                &home.closed,
+                &home.held_stopped,
+                &home.held_closed,
+                &home.sleepers
+            ),
+            (
+                &none.closed,
+                &none.held_stopped,
+                &none.held_closed,
+                &none.sleepers
+            ),
+            "{at}: the evaluator reads it as none"
+        );
         for set in [
-            &inputs.closed,
-            &inputs.held_stopped,
-            &inputs.held_closed,
-            &inputs.sleepers,
+            &home.closed,
+            &home.held_stopped,
+            &home.held_closed,
+            &home.sleepers,
+            &none.resters,
         ] {
-            assert!(set.is_empty(), "{inputs:?}");
+            assert!(set.is_empty(), "{at}: {home:?} {none:?}");
         }
+        assert_eq!(
+            home.resters,
+            BTreeSet::from([X_ALIAS.to_owned()]),
+            "{at}: the owner's ruling of 12-20, its rest's plan read as a sleeper's"
+        );
     }
     let (close_start, _) = inputs_of("close_app", 0);
     assert!(close_start.sleepers.contains(X_ALIAS), "{close_start:?}");
+    assert!(close_start.resters.is_empty(), "{close_start:?}");
 }
 
 // (d) The planner lets relief take no stop of an instance under `return_home`, however free (the

@@ -755,6 +755,13 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// (`HostShared::idle_sleepers_for_policy`): their idle plan takes no wake from a decision a
     /// gate without a time holds. Only the plan reads it.
     pub(crate) idle_sleepers: &'a BTreeSet<String>,
+    /// Workflow #526 rest plan (0.12.180, the owner's ruling of 12-20): the instances whose idle
+    /// plan a rest is decided by (`HostShared::idle_resters_for_policy`: `return_home`, and every
+    /// member of such a member's device of several). Their idle plan, as a sleeper's, takes no wake
+    /// from a decision a gate without a time holds nor from one whose wake is only a regenerating
+    /// pool's next projection step; nothing else reads it (the look ahead's `idle_sleepers` and
+    /// the evaluation's `asleep` do not name them for it).
+    pub(crate) idle_resters: &'a BTreeSet<String>,
     /// Workflow #490 ENTRY-A (`scheduling-blackout.md`, "Order of the deferrals", position 4b):
     /// each instance a scheduled run's failure at its entry blocked, by alias, as the host held them
     /// when the cycle's inputs were read; every candidate of such an instance waits.
@@ -4842,6 +4849,7 @@ impl PolicyHost {
             availability_withdrawals,
             asleep,
             idle_sleepers,
+            idle_resters,
             entry_blocked,
             failure_paced,
             maintenance_probe,
@@ -5866,11 +5874,15 @@ impl PolicyHost {
                 Err(error) => self.idle_look_ahead_failures.push(error.outcome()),
             }
         }
+        // #486 ASLEEP-1 fix round 1 (#486 ASLEEP-2, rulings 2 and 7): the instances whose idle plan
+        // takes no wake from a decision a gate without a time holds, nor from one whose wake is
+        // only a regenerating pool's next step: those whose idle action can put them to sleep and
+        // (Workflow #526 rest plan, 0.12.180) those whose plan a rest is decided by.
+        let plan_sleepers = idle_sleepers | idle_resters;
         // #486 ASLEEP-2 (register §1.506, ruling 7): the next projection step of each regenerating
-        // pool this evaluation read, as the evaluator finds them, for the idle plan of the
-        // instances whose idle action can put them to sleep; none is read while there is no such
-        // instance.
-        let pool_steps = if idle_sleepers.is_empty() {
+        // pool this evaluation read, as the evaluator finds them, for the idle plan of those
+        // instances; none is read while there is no such instance.
+        let pool_steps = if plan_sleepers.is_empty() {
             BTreeSet::new()
         } else {
             // #455 P2 (register §1.505): with the readings the evaluation was given.
@@ -5917,11 +5929,11 @@ impl PolicyHost {
                     store_tasks: &store_tasks,
                 },
             },
-            // #486 ASLEEP-1 fix round 1 (#486 ASLEEP-2, rulings 2 and 7): the instances whose idle
-            // plan takes no wake from a decision a gate without a time holds, nor from one whose
-            // wake is only a regenerating pool's next step.
+            // #486 ASLEEP-1 fix round 1 (#486 ASLEEP-2, rulings 2 and 7; Workflow #526 rest plan):
+            // the instances whose idle plan takes no wake from a decision a gate without a time
+            // holds, nor from one whose wake is only a regenerating pool's next step.
             crate::schedule_explanation::IdleSleepers {
-                instances: idle_sleepers,
+                instances: &plan_sleepers,
                 pool_steps: &pool_steps,
             },
         );

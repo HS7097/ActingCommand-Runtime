@@ -869,6 +869,11 @@ mod gate_526_a2;
 // member's plan read as one; none known in front, the member in front paused or under `none`, or a
 // member fenced or held by a player: nothing; another member's pause does not hold it.
 mod gate_526_a3a;
+// Workflow #526 rest plan (0.12.180): a device group of several under `return_home`, driven by the
+// policy's dispatches and its own cycles, rests its member in front once past a regenerating pool's
+// steps; a task due within the threshold keeps it from resting; a rest whose payload is lost on its
+// worker leaves the member free to rest in its next stretch.
+mod gate_526_rest;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
