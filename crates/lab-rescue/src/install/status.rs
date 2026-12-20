@@ -286,7 +286,10 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
         .map(|bytes| format!("sha256:{}", files::sha256_bytes(&bytes)));
     let leftovers = leftovers_of(&paths).map(|found| found.len()).unwrap_or(0);
     // The rollback window's cheap parts toward each kept build other than the live one.
-    let live_speaks = super::adopt::verify_live(STATUS, &paths)
+    // DEPLOY-READ (the coordinator's ruling of 12-20): the live declaration read from the live
+    // manifests alone, no listed file read or hashed (a read-only display, never a verification);
+    // a live tree whose files differ from its manifests gives its rows as its manifests say.
+    let live_speaks = super::manifest::read_build(&paths.root)
         .ok()
         .and_then(|live| live.speaks());
     let window = state

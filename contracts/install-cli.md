@@ -414,7 +414,12 @@ stopped, and until INST-3 it leaves the configuration alone.
 12. The lock released and `current.json` renamed `current.json.finished-<ms>`.
 
 Result: done (`install_operation_id`, `commit_sha`, `installation_changed: true`) with the
-members `operation_id`, `from_commit`, `to_commit`, `replaced`, `added`, `verified`,
+members `operation_id`, `from_commit`, `to_commit`, `replaced`, `added`, `verified` (since
+0.12.182, the coordinator's ruling of 12-20: the files `verify_tree` verified, journalled in its
+evidence as `files_verified`, or after an automatic rollback those its `reverse_files` verified;
+the tree is not hashed again for the count. An operation an earlier build journalled without it
+counts the live manifests' entries; a manifest that cannot be read gives 0 with its
+`live_build_invalid` as a `note` link),
 `running_renamed: [{pid, mcp_serve}]` and `next` (the undo form; `since` 0.12.36 a composite whose
 start spawned leaves it out when the edges below would refuse that undo, register §1.242). When
 `running_renamed` is not
@@ -500,7 +505,10 @@ edges or the gate ("Undo and resume", below).
 register, the committed configuration SHA-256 and whether a candidate exists, the unfinished
 operation, the last finished operations, the leftovers count, and the rollback window's cheap
 parts (`rollback_window`, one row `{commit, ledger_edge_passes}` per kept build but the live one;
-whether an owner started since the live build's operation). A row tells **the ledger's edge
+whether an owner started since the live build's operation). The cheap parts read manifests only:
+since 0.12.182 (the coordinator's ruling of 12-20) the live side is read from the live manifests,
+no file verified or hashed, so a live tree whose files differ from its manifests gives its rows as
+its manifests say (`null` before). A row tells **the ledger's edge
 only** (the live build's `ledger` `max` within the kept build's range, as the plan's
 `previous_max_in_next`), not the other edges: a plan toward a kept build whose row is `true` can
 still be refused by another edge. So since 0.12.75 (#480 PG-2e, register §1.485) a kept build

@@ -372,6 +372,12 @@ impl Build {
             _ => false,
         }
     }
+
+    /// DEPLOY-READ (the coordinator's ruling of 12-20): how many files the two manifests list,
+    /// neither manifest itself counted.
+    pub(crate) fn listed_files(&self) -> usize {
+        self.runtime.files.len() + self.tools.files.len()
+    }
 }
 
 /// Why a build folder does not verify.
@@ -383,6 +389,32 @@ pub(crate) enum BuildProblem {
     Commits,
     /// Listed files that differ.
     Files(Vec<FileProblem>),
+}
+
+/// DEPLOY-READ (the coordinator's ruling of 12-20): reads both manifests of the build below `base`
+/// and checks them as [`verify_build`] does (each readable, its paths below its folder and listed
+/// once, both naming one 40-hex commit) without reading any listed file: what `install status`
+/// reads of the live build for its rollback window.
+pub(crate) fn read_build(base: &Path) -> Result<Build, BuildProblem> {
+    let read = |half: Half| -> Result<BuildManifest, BuildProblem> {
+        let manifest = read_manifest(&base.join(half.dir()))
+            .map_err(|cause| BuildProblem::Manifest(half, Some(cause)))?;
+        if manifest.paths_valid() {
+            Ok(manifest)
+        } else {
+            Err(BuildProblem::Manifest(half, None))
+        }
+    };
+    let runtime = read(Half::Runtime)?;
+    let tools = read(Half::Tools)?;
+    if runtime.commit_sha != tools.commit_sha || !files::is_commit(&runtime.commit_sha) {
+        return Err(BuildProblem::Commits);
+    }
+    Ok(Build {
+        commit: runtime.commit_sha.clone(),
+        runtime,
+        tools,
+    })
 }
 
 /// Reads both manifests of the build below `base` and checks every listed file.

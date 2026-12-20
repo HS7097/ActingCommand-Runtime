@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 39] = [
+pub static READ_HERE: [Reads; 40] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -200,9 +200,11 @@ pub static READ_HERE: [Reads; 39] = [
     // Workflow #515 FOCUS-READ: what is in front of an instance's device now.
     reads("foreground", &["instance"]),
     // #517 TAKEOVER: an application taken over until a deadline, and handed back by its takeover
-    // id (fix round 1).
-    reads("takeover", &["instance", "minutes"]),
+    // id (fix round 1). Realtime S4: the takeover's mode, declared at the takeover and switched by
+    // its takeover id.
+    reads("takeover", &["instance", "minutes", "mode"]),
     reads("handback", &["instance", "takeover"]),
+    reads("takeover mode", &["instance", "takeover", "mode"]),
     // Workflow #467 RPT-1: the problem report of the errors view.
     reads(
         "report export",

@@ -3358,6 +3358,23 @@
       "common_causes": "The pause response carried a cause indicating that quietness was not established or the pause was already lifted or retained during shutdown.",
       "handling": "Check the instance's current pause, stage, cause and ownership. Do not repeat a pause or release an unrelated hold; use the owning operation's release path when applicable."
     },
+    "lab_realtime_hold_borrowed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "pause_reason": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Realtime S4 (the coordinator's rulings of 12-20; contracts/lab-two-entries.md section 9.3, \"Taking an application over\"): the result: takeover --mode realtime was asked of an application (alias) that another party's pause without a deadline holds (pause_reason). A takeover borrows such a pause and holds nothing of its own on that application, so it has no hold to declare its mode under, whether the application is alone on its device or beside members the takeover could hold. The operation: refused after the takeover's status and facts reads, before any member is held and before any RealtimeControl is sent; nothing was held or changed, and the game was left as it was.",
+      "common_causes": "A person's pause, another tool's pause without a deadline, or a pause whose reason merely looks like a takeover id, on the application named.",
+      "handling": "Have whoever made that pause resume it, then take the application over again in realtime mode; or take it over in normal mode (borrowing the pause), where no pause is pressed after a press."
+    },
     "run_index_not_covering": {
       "category": "warning",
       "ladder_class": "none",
