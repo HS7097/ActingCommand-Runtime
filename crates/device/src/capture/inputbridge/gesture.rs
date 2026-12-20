@@ -94,8 +94,16 @@
 //!   nothing (`PlanUnusable`, its session closed): no `ping` keeps a session alive in a gesture.
 //! - **The time it asks again within** is its caller's: the input's own time limit
 //!   ([`inputbridge_gesture_within`]); [`inputbridge_gesture`] keeps the bounds' own.
+//!
+//! Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session): the touch
+//! `acipb` keeps its session between two gestures, so an ask may be one on that session (its
+//! screen read once, then the gesture) instead of one session's four steps. The screen's step is
+//! split in its two halves ([`inputbridge_read_screen`], [`inputbridge_check_screen`]), so that a
+//! session opened again reads its screen once, for its open's record and for the gesture alike;
+//! the asks again are [`inputbridge_asks`]'s, whatever an ask is. Nothing else changes: a failure
+//! once something may have been pressed still closes its session in the step, its outcome as it
+//! is, never asked again.
 
-use super::InputBridgeSource;
 use super::answer::{
     InputBridgeAnswer, InputBridgeCapabilities, InputBridgePoint, InputBridgePoints,
     InputBridgeSlot, InputBridgeTouch,
@@ -107,6 +115,7 @@ use super::class::{
 use super::run::{
     InputBridgeChildProblem, InputBridgeProblem, InputBridgeRefused, InputBridgeSession,
 };
+use super::{InputBridgeBounds, InputBridgeSource};
 use crate::{DeviceError, PreparedSegmentedSwipePlan, SegmentedSwipeEvent};
 use std::thread;
 use std::time::Duration;
@@ -348,7 +357,8 @@ pub struct AskEnd {
     pub hello_read: bool,
     pub closing: Option<InputBridgeClosing>,
     pub unconfirmed: Option<Box<DeviceError>>,
-    /// Its child's own time, from its start to its end.
+    /// Its child's own time, from its start to its end. Workflow #515 ACIPB-KEEP: an ask on a
+    /// kept session counts from the ask's start.
     pub spent: Duration,
 }
 
@@ -590,24 +600,45 @@ pub fn inputbridge_open(
 /// when `frame` carries its screen's rotation (Workflow #515 ACIPB-WIRE), its rotation is it
 /// (`FrameStale` else). A failing answer is `CapabilitiesRefused` (or an outcome not known); each
 /// hands the session back running. Nothing of a package, a user or a window focus is checked: the
-/// module binds none, and the Runtime's foreground gate read the focus before the input.
+/// module binds none, and the Runtime's foreground gate read the focus before the input. Workflow
+/// #515 ACIPB-KEEP: [`inputbridge_read_screen`], then [`inputbridge_check_screen`].
 pub fn inputbridge_screen(
     session: InputBridgeSession,
     frame: InputBridgeFrameSize,
+) -> Result<(InputBridgeSession, InputBridgeCapabilities), InputBridgeStepFailed> {
+    let (session, screen) = inputbridge_read_screen(session)?;
+    let session = inputbridge_check_screen(session, screen, frame)?;
+    Ok((session, screen))
+}
+
+/// Workflow #515 ACIPB-KEEP: the first half of [`inputbridge_screen`]: asks `session`'s
+/// `capabilities`, the screen they answer, or the failure: a failing answer hands the session back
+/// running, an answer that did not come or could not be read ends it.
+pub fn inputbridge_read_screen(
+    session: InputBridgeSession,
 ) -> Result<(InputBridgeSession, InputBridgeCapabilities), InputBridgeStepFailed> {
     let before = InputBridgeStep::BeforeDown;
     let (session, answer) = session
         .capabilities()
         .map_err(|refused| InputBridgeStepFailed::over(AskEnd::unanswered(before, refused)))?;
-    let screen = match answer {
-        InputBridgeAnswer::Failed(failure) => {
-            return Err(InputBridgeStepFailed::running(
-                session,
-                InputBridgeTouchFailure::answered(before, failure),
-            ));
-        }
-        InputBridgeAnswer::Done(screen) => screen,
-    };
+    match answer {
+        InputBridgeAnswer::Failed(failure) => Err(InputBridgeStepFailed::running(
+            session,
+            InputBridgeTouchFailure::answered(before, failure),
+        )),
+        InputBridgeAnswer::Done(screen) => Ok((session, screen)),
+    }
+}
+
+/// Workflow #515 ACIPB-KEEP: the second half of [`inputbridge_screen`]: the width and height of
+/// `screen`, which `session`'s `capabilities` answered, are `frame`'s and, when `frame` carries
+/// one, so is its rotation; else nothing is sent and the session is handed back running
+/// (`FrameStale`).
+pub fn inputbridge_check_screen(
+    session: InputBridgeSession,
+    screen: InputBridgeCapabilities,
+    frame: InputBridgeFrameSize,
+) -> Result<InputBridgeSession, InputBridgeStepFailed> {
     if screen.width != frame.width
         || screen.height != frame.height
         || frame
@@ -616,10 +647,14 @@ pub fn inputbridge_screen(
     {
         return Err(InputBridgeStepFailed::running(
             session,
-            InputBridgeTouchFailure::at(before, InputBridgeTouchProblem::FrameStale, None),
+            InputBridgeTouchFailure::at(
+                InputBridgeStep::BeforeDown,
+                InputBridgeTouchProblem::FrameStale,
+                None,
+            ),
         ));
     }
-    Ok((session, screen))
+    Ok(session)
 }
 
 /// ACIPB-T1A, step 3: one gesture of `plan` on `session`: the session's next `gesture_id`, then the
@@ -767,13 +802,26 @@ pub fn inputbridge_gesture_within(
             };
         }
     };
-    let bounds = source.bounds;
+    inputbridge_asks(source.bounds, within, || ask(source, frame, &plan))
+}
+
+/// Workflow #515 ACIPB-KEEP: the asks of one gesture, each `ask` (one session's, or one on the
+/// touch's kept session): done, or the failure of the last, with the asks again before it, what its
+/// close met and what of its children could not be confirmed. It asks again as
+/// [`inputbridge_gesture_within`] does: only when `AskEnd::asks_again` says so and the asks have
+/// used no more than `within`, after the bounds' `ask_waits` (slept when no child runs), three asks
+/// at most.
+pub fn inputbridge_asks(
+    bounds: InputBridgeBounds,
+    within: Duration,
+    mut ask: impl FnMut() -> AskEnd,
+) -> InputBridgeGestureEnd {
     let mut waits = bounds.ask_waits.into_iter();
     let mut asked_again = Vec::new();
     let mut asks = 1_u32;
     let mut spent = Duration::ZERO;
     loop {
-        let end = ask(source, frame, &plan);
+        let end = ask();
         spent = spent.saturating_add(end.spent);
         let again = end.asks_again() && spent <= within;
         match (end.failure, waits.next()) {

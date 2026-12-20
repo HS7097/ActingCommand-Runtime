@@ -258,7 +258,9 @@ pub enum InputBridgeTouchProblem {
     /// The session's first line is not a hello the Runtime reads (another protocol among them).
     HelloUnreadable,
     /// The hello says that input is not available (the phone sleeps): not asked again; the Runtime
-    /// wakes no phone.
+    /// wakes no phone. Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept
+    /// session, 3): so is a session's `capabilities` or `down` refused, not executed, because the
+    /// display takes no touch (`DISPLAY_NOT_INTERACTIVE`), its word beside: nothing was pressed.
     InputUnavailable,
     /// Workflow #515 FREE-TOUCH: the session's `capabilities` were refused by a failing answer, its
     /// words beside: no screen to check the gesture against, nothing sent, never asked again.
@@ -396,13 +398,21 @@ impl InputBridgeTouchFailure {
     /// before the `down` it can only be the `capabilities`' (Workflow #515 FREE-TOUCH:
     /// `CapabilitiesRefused`); from the `down` on, `CANCELLED_CLEANED` is `GestureCancelled`, and
     /// `REJECTED_NOT_EXECUTED` is `LayoutChanged` when its word says the layout or the device
-    /// changed, `TouchRejected` otherwise.
+    /// changed, `TouchRejected` otherwise. Workflow #515 ACIPB-KEEP (the coordinator's rulings of
+    /// 12-20 on the kept session, 3): before the press and at it, `REJECTED_NOT_EXECUTED` with
+    /// `DISPLAY_NOT_INTERACTIVE` is `InputUnavailable` (the phone sleeps); after the press it stays
+    /// as it was, the press standing.
     pub const fn answered(step: InputBridgeStep, failure: InputBridgeFailure) -> Self {
         let problem = match (step, failure.word, failure.disposition) {
             (_, None, _)
             | (_, _, InputBridgeDisposition::Unknown | InputBridgeDisposition::Executed) => {
                 InputBridgeTouchProblem::OutcomeUnknown
             }
+            (
+                InputBridgeStep::BeforeDown | InputBridgeStep::Down,
+                Some(InputBridgeFailureWord::DisplayNotInteractive),
+                InputBridgeDisposition::RejectedNotExecuted,
+            ) => InputBridgeTouchProblem::InputUnavailable,
             (InputBridgeStep::BeforeDown, Some(_), _) => {
                 InputBridgeTouchProblem::CapabilitiesRefused
             }
