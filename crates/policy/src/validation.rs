@@ -999,6 +999,17 @@ fn validate_task(
         descriptor,
         diagnostics,
     );
+    // The coordinator's ruling of 12-20: a `once_per_window` stands in the trigger alone; in the
+    // `feedback_stop`, at its root or through `all` and `any`, it is refused at the predicate, V1
+    // and V2 alike (one under a `not` there is refused by the `not`).
+    refuse_once_per_window(
+        &task.feedback_stop,
+        &format!("{path}/feedback_stop"),
+        OncePerWindowPlace::FeedbackStop,
+        map,
+        descriptor,
+        diagnostics,
+    );
     // SS-5: a probe admits its task, so it stands in the trigger alone, outside every `not`. A
     // V1 document is refused at the member itself (`validate_predicate_node`).
     if map.schema_version.as_deref() == Some(SCHEDULING_SCHEMA_VERSION_V2) {
@@ -1614,6 +1625,14 @@ fn validate_predicate_node(
         PredicateSpec::Not { predicate } => {
             let child_path = format!("{path}/predicate");
             refuse_missed_under_not(predicate, &child_path, map, descriptor, diagnostics);
+            refuse_once_per_window(
+                predicate,
+                &child_path,
+                OncePerWindowPlace::UnderNot,
+                map,
+                descriptor,
+                diagnostics,
+            );
             validate_predicate_node(
                 predicate,
                 &child_path,
@@ -1900,6 +1919,9 @@ fn validate_predicate_node(
             );
             validate_comparison_value(*comparison, value, path, map, descriptor, diagnostics);
         }
+        // The coordinator's ruling of 12-20: no member; its place under a `not` is refused where
+        // the `not` is validated.
+        PredicateSpec::OncePerWindow {} => {}
     }
 }
 
@@ -2149,6 +2171,73 @@ fn refuse_missed_under_not(
         )),
         PredicateSpec::Not { .. }
         | PredicateSpec::Clock { missed: None, .. }
+        | PredicateSpec::OncePerWindow {}
+        | PredicateSpec::TimelineActive { .. }
+        | PredicateSpec::ResourceProjection { .. }
+        | PredicateSpec::Fact { .. }
+        | PredicateSpec::RecordDeadline { .. }
+        | PredicateSpec::FactTimeReached { .. }
+        | PredicateSpec::DependencyCompleted { .. }
+        | PredicateSpec::Outcome { .. } => {}
+    }
+}
+
+/// The coordinator's ruling of 12-20: where a `once_per_window` may not stand.
+#[derive(Clone, Copy)]
+enum OncePerWindowPlace {
+    /// Under a `not`.
+    UnderNot,
+    /// In a task's `feedback_stop`.
+    FeedbackStop,
+}
+
+impl OncePerWindowPlace {
+    /// What the refusal there says.
+    fn text(self) -> &'static str {
+        match self {
+            Self::UnderNot => "once_per_window cannot stand under not",
+            Self::FeedbackStop => "once_per_window cannot stand in a feedback_stop",
+        }
+    }
+}
+
+/// The coordinator's ruling of 12-20 (`contracts/scheduling/README.md`, "Once per activity
+/// window"): a `once_per_window` makes its task due while the task has not ended successfully in
+/// its window, so it stands only where its truth makes the task due, in a trigger outside every
+/// `not`. Under a `not` (a place not opened for now) and in a `feedback_stop` ("not yet succeeded
+/// in this window" is no stop, and after a failure it would keep the rule from being tried again)
+/// it is `predicate_uncomputable` at the predicate, saying which `place`. `predicate` at `path` is
+/// the child of a `not` or a task's `feedback_stop`, walked through `all` and `any`; a `not` below
+/// it refuses its own subtree when it is validated, so each predicate is refused once.
+fn refuse_once_per_window(
+    predicate: &PredicateSpec,
+    path: &str,
+    place: OncePerWindowPlace,
+    map: &SourceMap,
+    descriptor: Option<(&str, u64)>,
+    diagnostics: &mut Vec<CatalogDiagnostic>,
+) {
+    match predicate {
+        PredicateSpec::All { predicates } | PredicateSpec::Any { predicates } => {
+            for (index, child) in predicates.iter().enumerate() {
+                refuse_once_per_window(
+                    child,
+                    &format!("{path}/predicates/{index}"),
+                    place,
+                    map,
+                    descriptor,
+                    diagnostics,
+                );
+            }
+        }
+        PredicateSpec::OncePerWindow {} => diagnostics.push(map.diagnostic(
+            CatalogDiagnosticCode::PredicateUncomputable,
+            path,
+            place.text(),
+            descriptor,
+        )),
+        PredicateSpec::Not { .. }
+        | PredicateSpec::Clock { .. }
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::ResourceProjection { .. }
         | PredicateSpec::Fact { .. }
@@ -2250,6 +2339,7 @@ fn refuse_misplaced_probe(
         )),
         PredicateSpec::Fact { .. }
         | PredicateSpec::Clock { .. }
+        | PredicateSpec::OncePerWindow {}
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::ResourceProjection { .. }
         | PredicateSpec::RecordDeadline { .. }

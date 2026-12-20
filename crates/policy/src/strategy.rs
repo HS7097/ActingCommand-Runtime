@@ -1143,6 +1143,7 @@ fn rewrite_predicate_task_ids(predicate: &mut PredicateSpec, mapping: &BTreeMap<
             }
         }
         PredicateSpec::Clock { .. }
+        | PredicateSpec::OncePerWindow {}
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::ResourceProjection { .. }
         | PredicateSpec::Fact { .. }
@@ -1462,6 +1463,7 @@ fn require_game_predicate_scopes(predicate: &PredicateSpec, game_id: &str) -> St
             require_game_scope(scope, game_id, "template fact predicate")
         }
         PredicateSpec::Clock { .. }
+        | PredicateSpec::OncePerWindow {}
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::ResourceProjection { .. }
         | PredicateSpec::DependencyCompleted { .. }

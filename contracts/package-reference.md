@@ -1239,8 +1239,11 @@ data files beside its package directories, one directory per game below the conf
   never refused. `standard-pack check`, `package bundle --realtime`, `resource verify` and
   `standard-pack build` check it; the installer's `place` places it after `goals.json` and sets it
   aside when a later bundle carries none; a bundle that carries it declares `package` [53, 53]
-  (row 53), and `place` refuses one that declares less (`realtime_undeclared`). No Runtime reader
-  opens it yet.
+  (row 53), and `place` refuses one that declares less (`realtime_undeclared`). Realtime S2 (since
+  0.12.181): the Runtime reads it only when a takeover is declared realtime (`RealtimeControl`,
+  [runtime-interface.md](runtime-interface.md)), and of it only the entry of the application's
+  server, held to its package as the tools hold it; its start, its runs and the scheduler never
+  read it, so a file that is refused or absent refuses that declaration and nothing else.
 - **`loading.json`** (Workflow #407 LOAD-1, since 0.12.37; [resource-declarations.md](resource-declarations.md),
   "Loading pages"). Optional; laid with its `loading/` templates by `package bundle --loading`, for
   audit only. What runs is each pack's own copy (`resources/loading.json`), which the pack's

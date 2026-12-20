@@ -281,6 +281,9 @@ fn c2_runtime_guard_covers_policy_and_runtime_owned_core_siblings() {
         // Workflow #392 DA-1 (model 392 v1.2 §13): the display adapter is Runtime-owned core.
         "crates/display-adapter",
         "crates/host-metrics",
+        // The console's live view, slice S1 (the coordinator's rulings of 12-20): the surface is
+        // Runtime-owned core.
+        "crates/live-view-surface",
         "crates/policy",
         "crates/runtime-database",
         "crates/runtime-state",
@@ -1535,6 +1538,62 @@ fn c3b_selection_policy_is_a_pure_decision_crate() {
     }
 }
 
+/// The console's live view, slice S1 (since 0.12.181; the coordinator's rulings of 12-20;
+/// `contracts/live-view-surface.md`): the live view's frames live in memory only. The surface's
+/// crate depends on no workspace package but the contract and host-metrics, so on no host,
+/// kernel, artifact store or ledger, and none of its sources names the file system, the artifact
+/// store, the frame store, the capture pipeline or those crates.
+const LIVE_VIEW_SURFACE_DEPENDENCY_ALLOW_LIST: &[(&str, &[&str])] = &[(
+    "actingcommand-live-view-surface",
+    &["actingcommand-contract", "actingcommand-host-metrics"],
+)];
+
+#[test]
+fn live_view_surface_reaches_no_file_store_or_ledger() {
+    let violations = workspace_dependency_allow_list_violations(
+        &workspace_metadata(),
+        LIVE_VIEW_SURFACE_DEPENDENCY_ALLOW_LIST,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(
+        violations.is_empty(),
+        "live view surface dependency violations:\n{}",
+        violations.join("\n")
+    );
+
+    let root = workspace_root();
+    let mut sources = Vec::new();
+    collect_rust_files(&root.join("crates/live-view-surface/src"), &mut sources);
+    assert!(
+        !sources.is_empty(),
+        "crates/live-view-surface contains no Rust source files"
+    );
+    let mut findings = Vec::new();
+    for path in sources {
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        for forbidden in [
+            "std::fs",
+            "fs::",
+            "artifact_store",
+            "FrameStore",
+            "CapturePipeline",
+            "actingcommand_execution_kernel",
+            "actingcommand_ledger",
+            "actingcommand_runtime_host",
+        ] {
+            if source.contains(forbidden) {
+                findings.push(format!("{} names {forbidden}", path.display()));
+            }
+        }
+    }
+    assert!(
+        findings.is_empty(),
+        "the live view surface may touch no file and no record store:\n{}",
+        findings.join("\n")
+    );
+}
+
 #[test]
 fn persisted_event_is_opaque_and_query_matching_is_ledger_owned() {
     let root = workspace_root();
@@ -2257,6 +2316,9 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // takes no origin gate here, as QueryEvents; the channel decides at the door (the UI list holds
     // it since Workflow #468 S5, 0.12.181).
     "QueryRuns",
+    // Realtime S2 (`runtime-client` 33): a takeover's realtime state, a debugging operation that
+    // takes no origin gate here; the channel decides at the door (the UI list does not hold it).
+    "RealtimeControl",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

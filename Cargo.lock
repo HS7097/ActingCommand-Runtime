@@ -309,6 +309,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "actingcommand-live-view-surface"
+version = "0.1.0"
+dependencies = [
+ "actingcommand-contract",
+ "actingcommand-host-metrics",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "actingcommand-mcp-entry-g2"
 version = "0.1.0"
 dependencies = [

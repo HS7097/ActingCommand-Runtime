@@ -626,6 +626,9 @@ outcome_keys! {
     limit_us: integer,
     // Since 0.12.179: a signal's quantile over one window of the slow judgment.
     observed_us: integer,
+    // Since 0.12.181: the backend's span of one committed input, the last of a step that was not
+    // confirmed (one input's, never a window's quantile).
+    touch_response_us: integer,
     // ---- Workflow #385 P-m: end ----
     // ---- Workflow #411 B15 R0 (declared remedies, contracts/remedies.md): begin ----
     need: token,
@@ -1083,4 +1086,8 @@ outcome_keys! {
     // select's scan refused a later viewport by the need it measured (`required_ms` is that need,
     // not the declared one; `candidate_sample_budget_insufficient`). ----
     required_measured: boolean,
+    // ---- Realtime S2 (`runtime-client` 33; contracts/runtime-interface.md, `RealtimeControl`):
+    // why a game root's `realtime.json` or the package it names does not serve a realtime
+    // declaration (`realtime_declaration_invalid`). ----
+    realtime_problem: vocab(realtime_problem),
 }

@@ -8995,9 +8995,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports invalid application identity. IDLE-1: an idle close_app found no application id for the instance's game and server in the game's standard pack root applications.json (servers.<server>.application_id; the root, the file or the member is missing or unreadable), or one that is not the instance's assigned application (application_id the declared one); the action fails for this instance only, which is left as it is. The detail says which.",
-      "common_causes": "No standard_packs.root is configured, the game's root holds no applications.json, or the instance's configured application_id differs from the one its game's root declares.",
-      "handling": "Install the game's standard pack root with its applications.json, or make the instance's application_id the one it declares; or set the instance's idle.action to none."
+      "description": "The Runtime host reports invalid application identity. IDLE-1: an idle close_app found no application id for the instance's game and server in the game's standard pack root applications.json (servers.<server>.application_id; the root, the file or the member is missing or unreadable), or one that is not the instance's assigned application (application_id the declared one); the action fails for this instance only, which is left as it is. The detail says which. Realtime S2 (since 0.12.181): a RealtimeControl that declares a takeover realtime for an application (alias) the configuration gives no game and server (no policy identity) is Denied with it (operation realtime_control), before any file is read; nothing is written.",
+      "common_causes": "No standard_packs.root is configured, the game's root holds no applications.json, or the instance's configured application_id differs from the one its game's root declares. For a realtime declaration: the instance has no game and server in the configuration.",
+      "handling": "Install the game's standard pack root with its applications.json, or make the instance's application_id the one it declares; or set the instance's idle.action to none. For a realtime declaration: give the instance its game and server in the configuration, or take it over in normal mode."
     },
     "invalid_capacity_sample_target": {
       "category": "error",
@@ -26487,6 +26487,104 @@
       "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: an external step's runner declares probe.level frames, and this build keeps no images of a lent step: its greeting asks events, it keeps the program's events, and every image the program sends anyway is read, counted and dropped (the step's probe then is not complete). One warning a step, written once its process tree ended. The operation: the step and its run go on.",
       "common_causes": "A runner configured for a later build's image probe.",
       "handling": "None for the run; set probe.level to events to have no warning, or run a build that keeps images."
+    },
+    "realtime_hold_missing": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "hold_reason": "required",
+        "pause_reason": "optional",
+        "due_at_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33; contracts/runtime-interface.md, RealtimeControl): the application (alias) is not held by the hold the request names: no pause of its own holds it, or its pause is not of the request's reason (hold_reason, compared as a string), or it has no deadline. pause_reason and due_at_unix_ms are the pause found, when one holds the application. Denied before anything is read or written, whatever the action (operation realtime_control); a row of host.realtime_holds written under an earlier hold counts for nothing.",
+      "common_causes": "The takeover ended: its hold was handed back or resumed, lifted at its deadline, or displaced by a person's pause; or the request names another takeover's reason, or a pause that is not a takeover's (a person's has no deadline).",
+      "handling": "Take the application over again and declare its mode under the new hold; send the reason of the hold the takeover holds. The game was left as it was: nothing was pressed."
+    },
+    "realtime_declaration_absent": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "game": "required",
+        "server": "required",
+        "path": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33; the coordinator's rulings of 12-20, item 5): a takeover of the application (alias) was declared realtime and its game root (game) declares no realtime battles for its server (server): no standard_packs.root is set, the game has no root, the root holds no realtime.json (path, where it would be), or the file has no entry of the server. Denied (operation realtime_control); nothing is written, and the takeover stays as it was.",
+      "common_causes": "The game's resource pack does not declare yet how its realtime battles pause on this server, or the bundle that does is not placed.",
+      "handling": "Take the application over in normal mode; have the game's resource pack declare realtime.json for the server and place it, then declare again."
+    },
+    "realtime_declaration_invalid": {
+      "category": "error",
+      "ladder_class": "declaration_error",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "game": "required",
+        "server": "required",
+        "realtime_problem": "required",
+        "json_pointer": "required",
+        "path": "optional",
+        "standard_pack_problem": "optional",
+        "package_id": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33; the coordinator's rulings of 12-20, item 9): a takeover of the application (alias) was declared realtime and its game root's realtime.json (path), or the package (package_id) its entry of the application's server names, does not serve: realtime_problem says why (file_invalid, package_not_listed, package_unreadable, identity_mismatch, package_ineligible, page_unknown, target_unknown, target_boxless, click_outside), at json_pointer in the file, with standard_pack_problem where the contract crate's reader or its check of the references named the problem. Only the entry of the application's server is held to its package. Denied (operation realtime_control); nothing is written, and the takeover stays as it was.",
+      "common_causes": "realtime.json edited by hand or for another version of its package, a package not placed with the bundle, or a package whose pages or targets were renamed.",
+      "handling": "Fix the file or the package at json_pointer (actinglab standard-pack check and package bundle --realtime show every problem), place the root again and declare again; take the application over in normal mode meanwhile."
+    },
+    "realtime_not_declared": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "hold_reason": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed.",
+      "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
+      "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume."
     }
   },
   "locations": {

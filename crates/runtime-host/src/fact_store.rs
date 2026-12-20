@@ -273,6 +273,7 @@ impl CatalogReadFacts {
             }
             PredicateSpec::ResourceProjection { .. }
             | PredicateSpec::Clock { .. }
+            | PredicateSpec::OncePerWindow {}
             | PredicateSpec::TimelineActive { .. }
             | PredicateSpec::DependencyCompleted { .. }
             | PredicateSpec::Outcome { .. } => {}

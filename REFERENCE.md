@@ -132,7 +132,7 @@ There are four workflows in total: three CI workflows and the on-demand `release
 
 ## Workspace members
 
-The workspace declares 39 members, resolver `3`, a workspace-level edition of 2024, all `publish = false`.
+The workspace declares 40 members, resolver `3`, a workspace-level edition of 2024, all `publish = false`.
 
 ### apps (8)
 
@@ -147,7 +147,7 @@ The workspace declares 39 members, resolver `3`, a workspace-level edition of 20
 | apps/mcp-entry-g2 | actingcommand-mcp-entry-g2 | bin `actingcommand-mcp-entry-g2` | The MCP entry's second generation (Workflow #434 LAB-5G5a; Tools half since v0.12.57, placed by hand in `<root>\mcp-entry\g2\`): pipes JSON-RPC to the installed build's `actinglab-mcp.exe` and switches it, between calls, on the plan of `actinglab mcp plan --entry-protocol 2` |
 | apps/vision-provider-check | actingcommand-vision-provider-check | bin | Lists vision model folders and their content identities, and reads provider startup facts from a Runtime ledger; loads no model |
 
-### crates (28)
+### crates (29)
 
 | Path | Package | Responsibility |
 | --- | --- | --- |
@@ -163,6 +163,7 @@ The workspace declares 39 members, resolver `3`, a workspace-level edition of 20
 | crates/lab-rescue | actingcommand-lab-rescue | The Lab's rescue and installation module (Workflow #434 LAB-3; Windows only): the installer that was actingctl's (`install`, `mcp-entry`), `start`, `restart` and `agent-channel`, moved unchanged (actingctl is deleted since LAB-7); and the rescue rows actinglab serves on them (the journal's `initiator`, no confirmation parameters, guards that report, only its own hold, the composites `deploy`, `config replace`, `instance add`, `place` and `alive`) |
 | crates/ledger | actingcommand-ledger | Recoverable single-writer storage for the global runtime event ledger |
 | crates/ledger-forensics | actingcommand-ledger-forensics | Read-only forensics over the GlobalLedger and verified evidence archives |
+| crates/live-view-surface | actingcommand-live-view-surface | The console's live view surface (since v0.12.181; Windows only): one local named shared memory section per view, layout v1 (a header and three seqlocked slots of RGBA8 pictures), its writer and its read-only reader; frames in memory only, no file; no caller yet |
 | crates/onnx-provider-support | actingcommand-onnx-provider-support | Engine-side ORT lifetime: idempotent init, cancellable watchdog |
 | crates/pack-containment | actingcommand-pack-containment | Loads and verifies sealed resource packs, including projection and recognition metadata checks |
 | crates/page-detector | actingcommand-page-detector | Evaluates declarative page sets against recognition results |

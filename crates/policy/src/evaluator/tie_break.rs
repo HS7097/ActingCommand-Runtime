@@ -35,7 +35,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Amounts, EvaluationTime, InstanceSnapshot, PlacementContext, PredicateTruth,
+    Amounts, EvaluationTime, InstanceSnapshot, OwnWindow, PlacementContext, PredicateTruth,
     TaskRuntimeSnapshot, dependency_served, evaluate_predicate, project_pool_value,
     referenced_integer,
 };
@@ -379,7 +379,8 @@ fn measure_condition(
     context: &PlacementContext<'_>,
 ) {
     match condition {
-        // A window: an event's validity, or a clock occurrence's grace.
+        // A window: an event's validity, or a clock occurrence's grace. Neither reads the pair's
+        // activity window (a `once_per_window` does, and is not measured here).
         PredicateSpec::TimelineActive { .. }
         | PredicateSpec::Clock {
             missed: Some(_), ..
@@ -388,6 +389,7 @@ fn measure_condition(
             match evaluate_predicate(
                 condition,
                 own,
+                OwnWindow::default(),
                 scope,
                 context.facts,
                 context.pool_specs,

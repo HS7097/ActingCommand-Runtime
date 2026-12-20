@@ -3461,6 +3461,8 @@ pub(crate) mod test_spellings {
             PersistContainedTaskStabilityComparison => "persist_contained_task_stability_comparison",
             // #385 P-k: a test pins the pacing factor an instance's runs are handed.
             PinPacingFactorForTest => "pin_pacing_factor_for_test",
+            // Since 0.12.181: a test scripts the backend's span of the next committed inputs.
+            ScriptTouchResponsesForTest => "script_touch_responses_for_test",
             PolicyOutcomeKeySnapshotForTest => "policy_outcome_key_snapshot_for_test",
             ProcessTestRequest => "process_test_request",
             QueryTestPersistedEvents => "query_test_persisted_events",
@@ -4690,3 +4692,32 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 // ---- #503 EMU-UNSTOP: end ----
+
+// ---- Realtime S2 (`runtime-client` 33; `RealtimeControl`): begin ----
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of `RealtimeControl`, a takeover's realtime state (Realtime S2; the
+    /// coordinator's rulings of 12-20, item 9: one code for one cause). No existing code fits: the
+    /// scheduling pause's codes judge a pause request, not whether a takeover's hold is still the
+    /// one its holder names, and a game root's `realtime.json` is read by this request alone.
+    pub(crate) enum RealtimeCode {
+        /// Error (since 0.12.181). The application (`alias`) is not held by the hold the request
+        /// names: its own pause is not of the request's reason (`hold_reason`) or has no deadline
+        /// (`pause_reason` and `due_at_unix_ms` the pause found, when one holds it). Denied before
+        /// anything is read or written, whatever the action.
+        HoldMissing => "realtime_hold_missing": error / none,
+        /// Error (since 0.12.181). The application's game root (`game`) declares no realtime
+        /// battles for its server (`server`): no standard-pack root is set, the game has no root,
+        /// the root holds no `realtime.json` (`path`), or the file has no entry of the server.
+        /// Denied; nothing is written, and the takeover stays as it was.
+        DeclarationAbsent => "realtime_declaration_absent": error / declaration_error,
+        /// Error (since 0.12.181). The game root's `realtime.json` (`path`), or the package its
+        /// entry of the application's server names (`package_id`), does not serve the declaration
+        /// for the reason `realtime_problem` gives, at `json_pointer` (with `standard_pack_problem`
+        /// where the contract crate's reader or check named it). Denied; nothing is written.
+        DeclarationInvalid => "realtime_declaration_invalid": error / declaration_error,
+        /// Error (since 0.12.181). A `resume` or a `step` of an application (`alias`) whose
+        /// takeover under the hold (`hold_reason`) is not realtime. Denied; nothing is pressed.
+        NotDeclared => "realtime_not_declared": error / none,
+    }
+}
+// ---- Realtime S2: end ----
