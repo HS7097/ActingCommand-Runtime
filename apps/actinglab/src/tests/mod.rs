@@ -225,6 +225,11 @@ mod gate_517_takeover;
 // warning; a Runtime too old and a borrowed application are refused before anything is held.
 #[path = "gate_realtime_s4.rs"]
 mod gate_realtime_s4;
+// Realtime S5: under a takeover, a press asks the Runtime's judgement after it: a normal takeover
+// and none answer it byte for byte as before, a realtime one adds `realtime` and the paused look or
+// fails it; `realtime pause|resume|step` answer their judgement and look.
+#[path = "gate_realtime_s5.rs"]
+mod gate_realtime_s5;
 // A pause lifted by hand (0.12.183): `task lift` sends one `LiftTaskPause` with its word (`checked`
 // when none is given) to a Runtime that serves it; a word of no list and a Runtime that does not
 // serve it are refused before anything is sent.

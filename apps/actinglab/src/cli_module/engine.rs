@@ -35,7 +35,7 @@ pub(crate) enum Line {
 
 /// The command of every row actinglab's own command serves: the row's name, the command's words
 /// and how the row's command line reaches it.
-pub(crate) const COMMANDS: [(&str, &[&str], Line); 78] = [
+pub(crate) const COMMANDS: [(&str, &[&str], Line); 81] = [
     ("app launch", &["session", "app", "launch"], Line::Declared),
     (
         "app restart",
@@ -48,6 +48,10 @@ pub(crate) const COMMANDS: [(&str, &[&str], Line); 78] = [
     ("long-tap", &["long-tap"], Line::AsWritten),
     // #517 LOOK-2: one frame of an instance, now or until still, with a small JPEG of it.
     ("look", &["look"], Line::AsWritten),
+    // Realtime S5: a realtime takeover's pause now, its resume and a step of it.
+    ("realtime pause", &["realtime", "pause"], Line::AsWritten),
+    ("realtime resume", &["realtime", "resume"], Line::AsWritten),
+    ("realtime step", &["realtime", "step"], Line::AsWritten),
     ("key", &["key"], Line::AsWritten),
     ("text", &["text"], Line::AsWritten),
     ("touch-probe", &["touch-probe"], Line::AsWritten),

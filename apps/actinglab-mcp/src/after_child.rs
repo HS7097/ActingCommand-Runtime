@@ -90,6 +90,16 @@ const REGRESSION_PARTS: [&str; 1] = ["counts"];
 /// path and how the screen was taken), whose image is attached beside the line; #517 LOOK-2: and
 /// of a line of `look`.
 const LOOK_PARTS: [&str; 1] = ["look"];
+/// Realtime S5 fix round (the coordinator's rulings of 12-20 on S5, item 10): `do`'s frame parts
+/// and, under a realtime takeover, its look, in that order.
+const DO_PARTS: [&str; 6] = [
+    "frame_coordinates",
+    "frame_path",
+    "preview",
+    "next_frame",
+    "after_attachment",
+    "look",
+];
 /// POOL-VIEW fix round 1 (the coordinator's ruling P7): the rows whose line is never written to a
 /// file, `pools`, whose answer holds an account's numbers. This server serves `pools` in its own
 /// process (`lab_ops::core_ops`, which cuts its answer to the budget); should a child ever answer
@@ -133,8 +143,10 @@ struct LabRow {
 /// `do` alone, the Lab requests the Runtime records (`lab.request`). #463 RC-1: and `resource
 /// regression` (`ac_resource_regression`), whose answer grows with the cases of a checkout. #517
 /// LOOK: and the rows that take `look` (`tap`, `swipe`, `long-tap`), each keeping its look; #517
-/// LOOK-2: and the row `look`, keeping its look the same way.
-static LAB_ROWS: [LabRow; 8] = [
+/// LOOK-2: and the row `look`, keeping its look the same way. Realtime S5: and `key` and the three
+/// realtime rows, whose lines carry a look under a realtime takeover, the same way; its fix round
+/// (item 10): `do` keeps that look too, after its frame parts.
+static LAB_ROWS: [LabRow; 12] = [
     LabRow {
         row: "record stop",
         kept: Kept::Together {
@@ -150,7 +162,7 @@ static LAB_ROWS: [LabRow; 8] = [
     },
     LabRow {
         row: "do",
-        kept: Kept::EachInOrder(&FRAME_PARTS),
+        kept: Kept::EachInOrder(&DO_PARTS),
         capture_recorded: true,
     },
     LabRow {
@@ -178,6 +190,26 @@ static LAB_ROWS: [LabRow; 8] = [
         kept: Kept::EachInOrder(&LOOK_PARTS),
         capture_recorded: false,
     },
+    LabRow {
+        row: "key",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "realtime pause",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "realtime resume",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
+    LabRow {
+        row: "realtime step",
+        kept: Kept::EachInOrder(&LOOK_PARTS),
+        capture_recorded: false,
+    },
 ];
 
 /// The entry of [`LAB_ROWS`] of the row `row`, if it has one.
@@ -194,7 +226,10 @@ fn lab_row(row: &str) -> Option<&'static LabRow> {
 /// LOOK: of a success line of a call that asked for a look, the image its `look.path` names
 /// (`look::image_of`), within `look_image` (its bound and, fix round 1, G5, the folder its file
 /// must lie in), answered beside the line and never in it (so never in an export either); one not
-/// attached is the warning `mcp_look_image_not_attached`, joined after the line's own.
+/// attached is the warning `mcp_look_image_not_attached`, joined after the line's own. Realtime
+/// S5 (the coordinator's rulings of 12-20 on S5, item 7): the image of every line that names one
+/// (`look::shown`): a success line's `look`, a failure line's `details.look`, whether the call
+/// asked for a look or not.
 pub(crate) fn answered(
     row: &str,
     tool: &str,
@@ -229,17 +264,17 @@ pub(crate) fn answered(
     } else {
         Vec::new()
     };
-    let image = if code == 0 && look::asked(row, params) {
-        match look::image_of(&child_line, look_image) {
-            Some(Ok(image)) => Some(image),
-            Some(Err(not_attached)) => {
-                added.push(not_attached);
-                None
-            }
-            None => None,
+    // Realtime S5 (the coordinator's rulings of 12-20 on S5, item 7): the image of the look the
+    // line names, a success's or a failure's details', asked for or not.
+    let image = match look::shown(row, &child_line, code != 0)
+        .and_then(|shown| look::image_of(shown, look_image))
+    {
+        Some(Ok(image)) => Some(image),
+        Some(Err(not_attached)) => {
+            added.push(not_attached);
+            None
         }
-    } else {
-        None
+        None => None,
     };
     let line = overflow_rule(row, child_line, code, req_id.as_deref(), added, budget);
     let exit = Exit {

@@ -660,6 +660,12 @@ crate::outcome_codes! {
         // 28) end their step with it when the status shows one where they would hold or borrow,
         // one per instance (key `alias`).
         SchedulingPauseHeldUntilDeadline => "scheduling_pause_held_until_deadline": error / none,
+        // Realtime S2 (0.12.181; `runtime-client` 33): a `resume` or a `step` of an application
+        // (key `alias`) whose takeover under the hold (key `hold_reason`) is not realtime; the
+        // runtime host denies it and presses nothing. Realtime S5 fix round (0.12.182; the
+        // coordinator's rulings of 12-20 on S5, item 11): actinglab's `realtime pause` under a
+        // normal takeover fails with it too, so it is the contract's (it was the runtime host's).
+        RealtimeNotDeclared => "realtime_not_declared": error / none,
     }
 }
 

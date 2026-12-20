@@ -19041,6 +19041,28 @@
       "common_causes": "The console read the state of its views.",
       "handling": "Nothing to do; read each view's state."
     },
+    "realtime_not_declared": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "hold_reason": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed. Realtime S5 fix round (0.12.182; the coordinator's rulings of 12-20 on S5, item 11): actinglab's realtime pause of an application under a normal takeover fails with it too (exit 1, alias the application, hold_reason its takeover id), after the one RealtimeControl after_press the Runtime answered with the takeover's mode; nothing was pressed. Two owners emit it, so it is the contract's (it was the runtime host's).",
+      "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
+      "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume or pause."
+    },
     "request_lift_task_pause_completed": {
       "category": "success",
       "ladder_class": "none",

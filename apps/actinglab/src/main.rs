@@ -216,6 +216,8 @@ mod package_cli;
 mod package_tool;
 pub mod project_interface;
 mod readonly_cli;
+// Realtime S5: a realtime takeover's pause after every press, and `realtime pause|resume|step`.
+mod realtime;
 mod recognition_regression;
 // Workflow #434 LAB-5G4c: `record draft`, the binding draft of a `record stop` answer.
 mod record_draft;
@@ -435,8 +437,9 @@ const OWN_COMMANDS: [&str; 35] = [
 /// actinglab's command groups whose every subcommand word is theirs, as [`execute`] dispatches
 /// them: the group answers a word it does not know with its own refusal, as before LAB-2.
 /// Workflow #467 RPT-1: `report` is no group of its own any more; `report export` is the
-/// operation table's row. Workflow #392 DA-L0: `layout`, whose one word is `probe`.
-const OWN_GROUPS: [&str; 11] = [
+/// operation table's row. Workflow #392 DA-L0: `layout`, whose one word is `probe`. Realtime S5:
+/// `realtime`, whose words are `pause`, `resume` and `step`.
+const OWN_GROUPS: [&str; 12] = [
     "env",
     "lab",
     "package",
@@ -446,6 +449,7 @@ const OWN_GROUPS: [&str; 11] = [
     "resource",
     "standard-pack",
     "layout",
+    "realtime",
     "runtime",
     "session",
 ];
@@ -668,6 +672,10 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
         }
         // Workflow #392 DA-L0: `layout probe`, offline, the operation table's row of those words.
         [group, sub] if group == "layout" => layout_cli::run_layout(sub, &invocation.args),
+        // Realtime S5: a realtime takeover's pause now, its resume and a step of it.
+        [group, sub] if group == "realtime" => {
+            realtime::run_realtime(sub, &invocation.global, &invocation.args)
+        }
         [group, sub] if group == "runtime" => {
             runtime_slice_cli::run(sub, &invocation.global, &invocation.args)
         }
