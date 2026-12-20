@@ -1259,10 +1259,13 @@ fn run_session(
                         Some(InputFrameContext::captured(frame_id, frame));
                 }
                 // The console's live view, S2: the frame the backend gave, handed to the tap
-                // before the answer; without a subscription one atomic read, and the frame, the
-                // answer and every record stay as they are whatever the tap does.
+                // before the answer. Without a view its size and backend are noted (three atomic
+                // stores) and one flag is read; with one, it is copied into a spare frame the
+                // view's writer made, never into memory allocated here. The frame, the answer and
+                // every record stay as they are whatever the tap does; the time a copy takes is
+                // inside the capture's own span, never inside `capture_acquire_us`.
                 if let Ok(frame) = &result {
-                    tap.offer(&instance_alias, frame);
+                    tap.offer(frame);
                 }
                 match result {
                     Ok(frame) => response.send(Ok(frame)).map_err(|_| {

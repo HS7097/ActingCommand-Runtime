@@ -117,8 +117,8 @@ pub struct DefaultsFile {
     /// Workflow #515 NAMED-TAP: no package a tap may name (`[]`).
     #[serde(default)]
     pub named_tap: Option<NamedTapFile>,
-    /// The console's live view, S2: two views, 60 frames a second at most, 2560 pixels for the
-    /// original tier, and the frames a second each performance level allows.
+    /// The console's live view, S2: two views, 2560 pixels for the original tier, and the frames a
+    /// second each performance level allows.
     #[serde(default)]
     pub live_view: Option<LiveViewFile>,
     /// Workflow #407 PF-1: a capacity decision per 1 MiB of a stream.

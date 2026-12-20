@@ -2779,12 +2779,8 @@ fn a4_each_request_kind_that_completes_has_its_own_success_code() {
         // register §1.308).
         Kind::RunInstanceTask,
         Kind::EditResourceTarget,
-        // The console's live view, S0 (`runtime-client` 34): refused `not_implemented` until the
-        // slices that serve them.
-        Kind::OpenLiveView,
-        Kind::RenewLiveView,
-        Kind::CloseLiveView,
-        Kind::LiveViewStatus,
+        // The console's live view's four requests complete since S2 (0.12.182), each with its own
+        // success code.
     ];
     let mut seen = std::collections::BTreeSet::new();
     for kind in RuntimeOperationKind::ALL {

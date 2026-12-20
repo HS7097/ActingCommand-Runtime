@@ -2,54 +2,79 @@
 
 //! The console's live view, slice S2 (since 0.12.182; `runtime-client` 34, `actingd-config` 61;
 //! the owner's direction that the console shows a device's screen live, in memory only; the
-//! coordinator's rulings of 12-20; `contracts/live-view.md`): the hub. It serves the four
-//! requests of a view, keeps the table of views in memory and gives each view one writer thread,
-//! which copies the frames the device's sessions take into the view's shared memory surface
-//! (`actingcommand-live-view-surface`).
+//! coordinator's rulings of 12-20, and of 12-20 on S2; `contracts/live-view.md`): the hub. It
+//! serves the four requests of a view, keeps the table of views in memory and gives each view one
+//! writer thread, which copies the frames the device's sessions take into the view's shared memory
+//! surface (`actingcommand-live-view-surface`).
 //!
-//! - **One view, one device** (the coordinator's rulings of 12-20, item 8). `OpenLiveView` names
-//!   any application of the device; the view's mailbox is subscribed to the frame tap of every
-//!   application of the device (`ExecutionKernel::frame_tap`), so a frame any of their sessions
-//!   takes reaches the view, and its slot names the session's alias.
+//! - **One view, one device** (the rulings of 12-20, item 8). `OpenLiveView` names any application
+//!   of the device; the view's mailbox is subscribed to the frame tap of every application of the
+//!   device (`ExecutionKernel::frame_tap`), so a frame any of their sessions takes reaches the
+//!   view, and its slot names the session's alias.
 //! - **Nothing is recorded or kept.** No request of a view writes a record; a frame goes from the
 //!   tap's mailbox, resampled to RGBA8, into the surface and nowhere else: no file, frame store,
-//!   artifact, record or log. The table lives in memory and ends with the Runtime.
+//!   artifact, record or log. The table lives in memory and ends with the Runtime. The daemon's log
+//!   has one line at each open and end of a view (`live_view_surface_mapped`,
+//!   `live_view_surface_released`): how many views are open and the bytes their surfaces map,
+//!   numbers alone (the rulings on S2, item 3).
+//! - **The spares** (the rulings on S2, item 1). A session's worker copies a frame only into a
+//!   spare frame its view's mailbox holds; the open and then the writer make them, sized by the
+//!   largest latest frame of the device's applications (`FrameMailbox::keep_ready`), and a frame
+//!   the writer has written goes back to them (`TappedFrame::give_back`).
 //! - **The state** (`contracts/live-view.md`, "The words of a view"), read at each wake of the
 //!   writer and at each request: `paused` `instance_fenced` while an application of the device is
 //!   fenced, `device_lent` while one is lent, `host_busy` while the frames a second the device's
 //!   performance level allows (`live_view.fps_by_level`) are 0; otherwise `following_work` while a
 //!   lease holds the device, else `paused` `backend_not_streaming` (no work holds it and nothing is
-//!   taken for the view in this slice). A frame another reader takes meanwhile (an observation, a
-//!   monitor probe) is still shown; one that comes under the first three pauses is left out.
+//!   taken for the view in this slice). A pause means the view's own source gives nothing; a frame
+//!   another reader takes meanwhile (an observation, a monitor probe) is still shown, within the
+//!   cap (the rulings on S2, item 6), so only `host_busy`'s cap of 0 shows none.
 //! - **The cap.** The view takes one frame each time its mailbox's gate is open; the writer opens
 //!   the gate again once a second divided by the cap has passed since the frame it wrote. The cap
 //!   is the request's `max_fps`, or the level's when that is lower (`performance_level`).
+//! - **The answer's sizes and backend.** An original view is sized by the latest frame any session
+//!   of the device took since the Runtime started, which every session notes with or without a
+//!   view (the rulings on S2, item 5). `capture_backend` is the backend the named application's
+//!   session uses, read off its latest frame as a run's record names it, or, before its first, the
+//!   one its session's open selects (item 4).
 //! - **The lease.** A view ends `expired` once the Runtime clock passes its lease unrenewed,
 //!   `connection_closed` when the connection that opened it closes (`cleanup_connection`),
 //!   `closed` by `CloseLiveView`, `instance_removed` once the application it named is removed,
 //!   `geometry_outgrew` when a frame needs more than a slot holds, `runtime_stopping` at the
-//!   shutdown and `internal_failure` when its mailbox, its writer or its thread failed. An ended
-//!   view is told to `LiveViewStatus` until the connection that opened it closes.
+//!   shutdown and `internal_failure` when its mailbox, its spares, its writer or its thread failed.
+//!   Only the connection that opened a view renews or closes it; another one's request finds it
+//!   unknown (item 8). An ended view is told to `LiveViewStatus` until the connection that opened
+//!   it closes.
 //!
 //! A view's failure ends that view alone: the frames, answers and records of the work, every
-//! other view and the Runtime go on. Locks: the table and the device sizes are leaf locks; a
-//! view's own state lock is taken after every lock of the host it reads is released, and under it
-//! only the leaf locks of the kernel's tap points, the mailbox and the device sizes.
+//! other view and the Runtime go on.
+//!
+//! **Locks** (the rulings on S2, item 10). Every lock of the host a view reads (the registry, the
+//! instance table, fences, lends, the performance directives, the scheduler) is taken alone, each
+//! released before the next and before any lock below. The table lock is not a leaf: an open holds
+//! it while it subscribes the view's mailbox to the device's tap points (each point's list of
+//! mailboxes, a leaf) and, when the view's writer does not start, while it ends the view (the
+//! view's state lock, then the mailbox's own locks). A view's state lock is taken with no table
+//! lock held, and under it only the mailbox's own locks (its slot and its spares, leaves). An end
+//! takes the view's state lock and releases it, then the tap points' lists and the mailbox's
+//! locks, then the state lock again, then the table lock. The writer threads' list is taken alone.
+//! No path takes the table lock under any of these, so no two of them wait on each other.
 
 use super::*;
-use crate::codes::{HostCode, LiveViewCode};
+use crate::codes::{HostCode, LiveViewCode, LiveViewSurfaceStep};
 use crate::time::RuntimeClockSample;
 use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::{
-    CaptureExtent, CaptureFrameTransform, CaptureGeometryObservation, CaptureInsets,
-    CaptureRotation, CaptureRotationObservation, LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewClosed,
-    LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason, LiveViewMemoryStatus, LiveViewOpened,
-    LiveViewPause, LiveViewRenewed, LiveViewRequest, LiveViewSource, LiveViewState,
-    LiveViewStatusEntry, LiveViewStatusRead, LiveViewSurface, PerformanceControlLevel,
-    RuntimeCaptureBackend,
+    CaptureBackendName, CaptureExtent, EmulatorCapability, EmulatorCapabilityImplementation,
+    LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewClosed, LiveViewEdge, LiveViewEnd,
+    LiveViewFpsCapReason, LiveViewOpened, LiveViewPause, LiveViewRenewed, LiveViewRequest,
+    LiveViewSource, LiveViewState, LiveViewStatusEntry, LiveViewStatusRead, LiveViewSurface,
+    PerformanceControlLevel, RuntimeCaptureBackend,
 };
 use actingcommand_device::{CaptureBackendChoice, PixelFormat};
-use actingcommand_execution_kernel::{FrameMailbox, FrameTapPoint, TappedFrame};
+use actingcommand_execution_kernel::{
+    FrameMailbox, FrameTapPoint, LatestFrame, TappedFrame, TappedGeometry,
+};
 use actingcommand_runtime_config::LiveViewConfig;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -64,14 +89,10 @@ const ENDED_KEPT_PER_CONNECTION: usize = 8;
 /// Where the frames of this slice come from: the work's (and every other reader's) own.
 const SOURCE: LiveViewSource = LiveViewSource::Work;
 
-/// The hub's memory (a field of the host): the table of views, the device sizes and the writer
-/// threads. Each is a leaf lock.
+/// The hub's memory (a field of the host): the table of views and the writer threads.
 #[derive(Default)]
 pub(super) struct LiveViews {
     table: Mutex<ViewTable>,
-    /// The size of the latest frame a view of each device received, by device key: what the
-    /// original tier is sized by.
-    device_sizes: Mutex<BTreeMap<InstanceId, (u32, u32)>>,
     /// The writer threads not joined yet.
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -86,6 +107,20 @@ struct ViewTable {
     ended: BTreeMap<u64, Arc<View>>,
     /// Set by the shutdown: no view opens any more.
     stopping: bool,
+}
+
+impl ViewTable {
+    /// The daemon's line `code` of the views open now: how many (`count`) and the bytes their
+    /// surfaces map (`mapped_bytes`), numbers alone.
+    fn memory_line(&self, code: LiveViewCode) -> Outcome {
+        let views = u64::try_from(self.open.len()).unwrap_or(u64::MAX);
+        let bytes = self
+            .open
+            .values()
+            .map(|view| view.mapped_bytes)
+            .fold(0, u64::saturating_add);
+        Outcome::new(code).count(views).mapped_bytes(bytes)
+    }
 }
 
 /// What a view's state says, besides its counts.
@@ -112,9 +147,10 @@ enum SurfaceBound {
     LongestEdge(u32),
 }
 
-/// Why a surface could not be made: the native detail, and the system's error code when a call
-/// refused.
+/// Why a surface or its writer could not be made: the step that failed, the native detail, and
+/// the system's error code when a call refused.
 struct SurfaceRefusal {
+    step: LiveViewSurfaceStep,
     detail: String,
     os_error: Option<u32>,
 }
@@ -127,15 +163,6 @@ enum WriteRefusal {
     Failed,
 }
 
-/// The placing parts of a frame's capture geometry (never its source, which names a device).
-#[derive(Debug, Clone, Copy)]
-struct PlacedGeometry {
-    logical_display: CaptureExtent,
-    rotation: Option<CaptureRotation>,
-    transform: Option<CaptureFrameTransform>,
-    safe_insets: Option<CaptureInsets>,
-}
-
 /// One frame resampled for a view: RGBA8, top row first.
 struct ScaledFrame {
     session_alias: String,
@@ -145,7 +172,7 @@ struct ScaledFrame {
     image: CaptureExtent,
     /// Device pixels per picture pixel: numerator and denominator.
     scale: (u32, u32),
-    geometry: Option<PlacedGeometry>,
+    geometry: Option<TappedGeometry>,
     pixels: Vec<u8>,
 }
 
@@ -156,8 +183,6 @@ struct View {
     /// The application `OpenLiveView` named, and its id.
     instance_alias: String,
     instance_id: InstanceId,
-    /// The device's key, by which its frame size is kept.
-    device: InstanceId,
     /// The tap points of the device's applications, which the mailbox is subscribed to.
     taps: Vec<Arc<FrameTapPoint>>,
     mailbox: Arc<FrameMailbox>,
@@ -182,8 +207,9 @@ struct ViewState {
 
 /// What a view's state follows, read from the host before the view's lock is taken.
 struct Conditions {
-    /// A pause under which no frame is shown: fenced, lent or no frames at the level.
-    hold: Option<LiveViewPause>,
+    /// Why the view's own source gives nothing beyond the device's being idle: fenced, lent or no
+    /// frames at the level.
+    pause: Option<LiveViewPause>,
     level: PerformanceControlLevel,
     level_cap: u32,
     /// A lease holds the device.
@@ -220,18 +246,29 @@ fn stopping() -> RequestFailure {
     ))
 }
 
-/// `live_view_surface_failed`, with the system's error code when a call refused.
+/// `live_view_surface_failed` with the step that failed (`live_view_surface_step`, the rulings
+/// on S2, item 10), and the system's error code when a call refused.
 fn surface_failed(refused: SurfaceRefusal) -> RequestFailure {
-    let error = RuntimeHostError::request(
-        LiveViewCode::SurfaceFailed,
-        ContractLocation::LiveViewOpen,
-        RuntimeErrorCode::RuntimeUnavailable,
+    let SurfaceRefusal {
+        step,
+        detail,
+        os_error,
+    } = refused;
+    denied(
+        RuntimeHostError::request(
+            LiveViewCode::SurfaceFailed,
+            ContractLocation::LiveViewOpen,
+            RuntimeErrorCode::RuntimeUnavailable,
+        )
+        .with_native_detail(detail)
+        .with_outcome_values(|outcome| {
+            let outcome = outcome.live_view_surface_step(step);
+            match os_error {
+                Some(os_error) => outcome.os_error(os_error),
+                None => outcome,
+            }
+        }),
     )
-    .with_native_detail(refused.detail);
-    denied(match refused.os_error {
-        Some(os_error) => error.with_outcome_values(|outcome| outcome.os_error(os_error)),
-        None => error,
-    })
 }
 
 /// The cap a view is held to and why: the request's rate, or the level's when that is lower.
@@ -245,7 +282,7 @@ fn cap_of(request: &LiveViewRequest, level_cap: u32) -> (u32, LiveViewFpsCapReas
 
 /// The status `conditions` give a view of `request`.
 fn shown_of(conditions: &Conditions, request: &LiveViewRequest) -> ShownStatus {
-    let phase = match conditions.hold {
+    let phase = match conditions.pause {
         Some(pause) => Phase::Paused(pause),
         None if conditions.working => Phase::FollowingWork,
         None => Phase::Paused(LiveViewPause::BackendNotStreaming),
@@ -264,16 +301,30 @@ fn frame_interval_ms(fps_cap: u32) -> u64 {
     1_000_u64.div_ceil(u64::from(fps_cap.max(1)))
 }
 
-/// The capture backend a view names for an application: the one its configuration names. An
-/// automatic choice, a fixture backend or no configuration names none.
-fn configured_capture_backend(
-    resolved: &crate::ResolvedExecutionInstance,
-) -> Option<RuntimeCaptureBackend> {
-    let word = resolved.configuration()?.capture_backend.clone();
-    if let Ok(backend) = serde_json::from_value(serde_json::Value::String(word.clone())) {
+/// The answer's word for the backend that gave a frame; `None` for a simulation's fixture, which
+/// no answer names.
+const fn runtime_backend(backend: CaptureBackendName) -> Option<RuntimeCaptureBackend> {
+    Some(match backend {
+        CaptureBackendName::FixtureSimulation => return None,
+        CaptureBackendName::AdbScreencap => RuntimeCaptureBackend::AdbScreencap,
+        CaptureBackendName::AdbScreencapEncode => RuntimeCaptureBackend::AdbScreencapEncode,
+        CaptureBackendName::AdbScreencapRawGzip => RuntimeCaptureBackend::AdbScreencapRawGzip,
+        CaptureBackendName::DroidcastRaw => RuntimeCaptureBackend::DroidcastRaw,
+        CaptureBackendName::NemuIpc => RuntimeCaptureBackend::NemuIpc,
+        CaptureBackendName::Scrcpy => RuntimeCaptureBackend::Scrcpy,
+        CaptureBackendName::AcibScreenCapture => RuntimeCaptureBackend::AcibScreenCapture,
+        CaptureBackendName::Acipb => RuntimeCaptureBackend::Acipb,
+    })
+}
+
+/// The backend an open of a capture named `word` selects: a backend's own word, or a
+/// configuration's choice as the device crate's open resolves it (`adb` selects `adb_screencap`).
+/// An automatic choice selects none before it runs.
+fn backend_named(word: &str) -> Option<RuntimeCaptureBackend> {
+    if let Ok(backend) = serde_json::from_value(serde_json::Value::String(word.to_owned())) {
         return Some(backend);
     }
-    match CaptureBackendChoice::parse(&word).ok()? {
+    match CaptureBackendChoice::parse(word).ok()? {
         CaptureBackendChoice::Adb => Some(RuntimeCaptureBackend::AdbScreencap),
         CaptureBackendChoice::DroidcastRaw => Some(RuntimeCaptureBackend::DroidcastRaw),
         CaptureBackendChoice::NemuIpc => Some(RuntimeCaptureBackend::NemuIpc),
@@ -281,6 +332,47 @@ fn configured_capture_backend(
         CaptureBackendChoice::Acipb => Some(RuntimeCaptureBackend::Acipb),
         CaptureBackendChoice::Auto | CaptureBackendChoice::AutoFastest => None,
     }
+}
+
+/// The capture backend a view of an application names (the rulings on S2, item 4): the one its
+/// session uses, read off the latest frame the session took (`latest`), the very backend a run's
+/// record names for its frames; before the session's first frame, the one its session's open
+/// selects: its capability table's frame row (an iOS handset's `acib_screen_capture` included),
+/// else its configuration's choice. `None` when it gives a view no frame it can name: a
+/// simulation's fixture, a frame row this build does not implement, or no backend named.
+fn view_capture_backend(
+    latest: Option<LatestFrame>,
+    resolved: &crate::ResolvedExecutionInstance,
+) -> Option<RuntimeCaptureBackend> {
+    if let Some(latest) = latest {
+        return runtime_backend(latest.backend);
+    }
+    if let Some(capabilities) = resolved.capabilities() {
+        // The row as the registry selected it: its availability is not verified before an open
+        // (`unverified`), and only an implementation this build lacks gives no frame.
+        let row = capabilities.evidence(EmulatorCapability::CaptureFrame);
+        if row.implementation() != Some(EmulatorCapabilityImplementation::Supported) {
+            return None;
+        }
+        return backend_named(row.evidence_ref());
+    }
+    backend_named(&resolved.configuration()?.capture_backend)
+}
+
+/// The latest frame any of `taps` noted since the Runtime started.
+fn device_latest(taps: &[Arc<FrameTapPoint>]) -> Option<LatestFrame> {
+    taps.iter()
+        .filter_map(|tap| tap.latest())
+        .max_by_key(|latest| latest.number)
+}
+
+/// The bytes a spare frame of a view of `taps` holds: the largest latest frame among them, so a
+/// frame of any of the device's applications fits; `None` before any took a frame.
+fn spare_bytes(taps: &[Arc<FrameTapPoint>]) -> Option<usize> {
+    taps.iter()
+        .filter_map(|tap| tap.latest())
+        .filter_map(|latest| latest.spare_bytes())
+        .max()
 }
 
 fn greatest_common_divisor(mut first: u32, mut second: u32) -> u32 {
@@ -344,22 +436,6 @@ fn resampled(frame: &TappedFrame, width: u32, height: u32) -> Option<Vec<u8>> {
     Some(pixels)
 }
 
-/// The placing parts of `geometry`, when the frame's producer observed it.
-fn placed(geometry: &CaptureGeometryObservation) -> Option<PlacedGeometry> {
-    let CaptureGeometryObservation::Observed(geometry) = geometry else {
-        return None;
-    };
-    Some(PlacedGeometry {
-        logical_display: geometry.logical_display_extent,
-        rotation: match geometry.rotation {
-            CaptureRotationObservation::Observed { rotation, .. } => Some(rotation),
-            CaptureRotationObservation::NotProvidedBySource => None,
-        },
-        transform: geometry.frame_transform,
-        safe_insets: geometry.safe_insets,
-    })
-}
-
 /// `frame` resampled for a view of `edge`, written at `written_at_unix_ms`; `None` when it cannot
 /// be (the view ends `internal_failure`).
 fn scaled(frame: &TappedFrame, edge: LiveViewEdge, written_at_unix_ms: u64) -> Option<ScaledFrame> {
@@ -370,7 +446,7 @@ fn scaled(frame: &TappedFrame, edge: LiveViewEdge, written_at_unix_ms: u64) -> O
     };
     let image = CaptureExtent::new(width, height)?;
     Some(ScaledFrame {
-        session_alias: frame.session_alias.clone(),
+        session_alias: frame.session_alias.to_string(),
         captured_at_unix_ms: frame
             .captured_at
             .duration_since(UNIX_EPOCH)
@@ -381,7 +457,7 @@ fn scaled(frame: &TappedFrame, edge: LiveViewEdge, written_at_unix_ms: u64) -> O
         device,
         image,
         scale,
-        geometry: placed(&frame.geometry),
+        geometry: frame.geometry,
         pixels: resampled(frame, width, height)?,
     })
 }
@@ -389,21 +465,6 @@ fn scaled(frame: &TappedFrame, edge: LiveViewEdge, written_at_unix_ms: u64) -> O
 impl LiveViews {
     fn table(&self) -> MutexGuard<'_, ViewTable> {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn device_size(&self, device: InstanceId) -> Option<(u32, u32)> {
-        self.device_sizes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&device)
-            .copied()
-    }
-
-    fn note_device_size(&self, device: InstanceId, size: (u32, u32)) {
-        self.device_sizes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(device, size);
     }
 
     /// Keeps `handle`, and joins the threads that ended already.
@@ -451,9 +512,9 @@ impl View {
     }
 }
 
-/// The writer thread of `view`: it serves the view (`HostShared::pump_live_view`) at each frame and
-/// at least every [`WAKE_INTERVAL`], until the view ends or the host is gone. A panic of a pump
-/// ends the view `internal_failure` and nothing else.
+/// The writer thread of `view`: it serves the view (`HostShared::pump_live_view`) at each frame,
+/// at each frame that found no spare, and at least every [`WAKE_INTERVAL`], until the view ends or
+/// the host is gone. A panic of a pump ends the view `internal_failure` and nothing else.
 fn serve_view(host: &Weak<HostShared>, view: &Arc<View>) {
     loop {
         let Some(shared) = host.upgrade() else {
@@ -489,7 +550,9 @@ impl HostShared {
         }
         let registered = self.resolve_instance(instance_alias)?;
         let resolved = self.resolve_registered_backend(&registered)?;
-        let capture_backend = configured_capture_backend(&resolved).ok_or_else(|| {
+        let kernel = self.execution().map_err(failed)?;
+        let named_latest = kernel.frame_tap(instance_alias).latest();
+        let capture_backend = view_capture_backend(named_latest, &resolved).ok_or_else(|| {
             denied(
                 refusal(LiveViewCode::Unsupported, operation)
                     .with_outcome_values(|outcome| outcome.alias(instance_alias)),
@@ -497,16 +560,22 @@ impl HostShared {
         })?;
         let settings = self.live_view_settings().map_err(failed)?;
         let instance_id = registered.instance_id();
-        let device = self.device_key(instance_id);
+        let taps = self
+            .device_aliases(instance_id)
+            .map_err(failed)?
+            .iter()
+            .map(|alias| kernel.frame_tap(alias))
+            .collect::<Vec<_>>();
         let bound = match request.edge {
             LiveViewEdge::Scaled { max_edge } => SurfaceBound::LongestEdge(max_edge),
             LiveViewEdge::Original {} => {
-                let (width, height) = self.live_views.device_size(device).ok_or_else(|| {
+                let latest = device_latest(&taps).ok_or_else(|| {
                     denied(
                         refusal(LiveViewCode::FrameSizeUnknown, operation)
                             .with_outcome_values(|outcome| outcome.alias(instance_alias)),
                     )
                 })?;
+                let (width, height) = (latest.width, latest.height);
                 if width.max(height) > settings.original_max_edge {
                     return Err(denied(
                         refusal(LiveViewCode::FrameTooLarge, operation).with_outcome_values(
@@ -523,15 +592,9 @@ impl HostShared {
                 SurfaceBound::Extent { width, height }
             }
         };
-        let taps = self
-            .device_aliases(instance_id)
-            .map_err(failed)?
-            .iter()
-            .map(|alias| self.execution().map(|kernel| kernel.frame_tap(alias)))
-            .collect::<RuntimeHostResult<Vec<_>>>()
-            .map_err(failed)?;
         let host = self.own_handle.get().cloned().ok_or_else(|| {
             surface_failed(SurfaceRefusal {
+                step: LiveViewSurfaceStep::WriterThread,
                 detail: "the host's own handle is not set; no writer can serve the view".to_owned(),
                 os_error: None,
             })
@@ -541,6 +604,13 @@ impl HostShared {
             .map_err(failed)?;
         let shown = shown_of(&conditions, request);
         let now = self.clock.sample().map_err(failed)?;
+        // The spares the first copies go into, made here, never on a session's worker; when the
+        // device took no frame yet, its first frame finds none and the writer makes them.
+        let mailbox = Arc::new(FrameMailbox::new());
+        if let Some(bytes) = spare_bytes(&taps) {
+            // One the memory is not given for now is made by the writer, or the view ends.
+            let _ = mailbox.keep_ready(bytes);
+        }
 
         let mut table = self.live_views.table();
         if table.stopping {
@@ -569,9 +639,8 @@ impl HostShared {
             connection_id,
             instance_alias: instance_alias.to_owned(),
             instance_id,
-            device,
             taps,
-            mailbox: Arc::new(FrameMailbox::new()),
+            mailbox,
             request: *request,
             settings,
             mapped_bytes: answered.bytes,
@@ -588,7 +657,7 @@ impl HostShared {
         for tap in &view.taps {
             tap.subscribe(&view.mailbox);
         }
-        if conditions.hold.is_none() {
+        if shown.fps_cap > 0 {
             view.mailbox.open_gate();
         }
         let served = Arc::clone(&view);
@@ -607,6 +676,7 @@ impl HostShared {
                     surface.end(LiveViewEnd::InternalFailure, now.unix_ms);
                 }
                 return Err(surface_failed(SurfaceRefusal {
+                    step: LiveViewSurfaceStep::WriterThread,
                     detail: format!("the view's writer thread did not start: {error}"),
                     os_error: error
                         .raw_os_error()
@@ -616,8 +686,10 @@ impl HostShared {
         };
         table.last_id = view_id;
         table.open.insert(view_id, view);
+        let line = table.memory_line(LiveViewCode::SurfaceMapped);
         drop(table);
         self.live_views.keep_thread(handle);
+        self.fatal.report_live_view_memory(&line);
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: None,
@@ -636,12 +708,17 @@ impl HostShared {
         })
     }
 
-    /// `RenewLiveView`: the view's lease runs its length again from now. A view not open (never,
-    /// or ended, its lease lapsing at this very read included) is `live_view_unknown`.
-    pub(super) fn renew_live_view(&self, view_id: u64) -> Result<OperationSuccess, RequestFailure> {
+    /// `RenewLiveView`: the view's lease runs its length again from now. A view not open for
+    /// `connection_id` (never, another connection's, or ended, its lease lapsing at this very read
+    /// included) is `live_view_unknown`.
+    pub(super) fn renew_live_view(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+    ) -> Result<OperationSuccess, RequestFailure> {
         let operation = ContractLocation::LiveViewRenew;
         let view = self
-            .open_live_view_of(view_id)
+            .open_live_view_of(connection_id, view_id)
             .ok_or_else(|| unknown(operation))?;
         self.pump_live_view(&view);
         let now = self.clock.sample().map_err(failed)?;
@@ -667,11 +744,16 @@ impl HostShared {
     }
 
     /// `CloseLiveView`: the view's frame waiting in its mailbox is written, then the view ends
-    /// `closed`; the answer carries its counts, which its surface's header holds too.
-    pub(super) fn close_live_view(&self, view_id: u64) -> Result<OperationSuccess, RequestFailure> {
+    /// `closed`; the answer carries its counts, which its surface's header holds too. A view not
+    /// open for `connection_id` is `live_view_unknown`.
+    pub(super) fn close_live_view(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+    ) -> Result<OperationSuccess, RequestFailure> {
         let operation = ContractLocation::LiveViewClose;
         let view = self
-            .open_live_view_of(view_id)
+            .open_live_view_of(connection_id, view_id)
             .ok_or_else(|| unknown(operation))?;
         self.pump_live_view(&view);
         let now = self.clock.sample().map_err(failed)?;
@@ -801,24 +883,15 @@ impl HostShared {
         }
     }
 
-    /// The performance status's `live_view`: the views open and the bytes their surfaces map;
-    /// `None` while no view is open.
-    pub(super) fn live_view_memory(&self) -> Option<LiveViewMemoryStatus> {
-        let table = self.live_views.table();
-        let views = u64::try_from(table.open.len()).unwrap_or(u64::MAX);
-        (views > 0).then(|| LiveViewMemoryStatus {
-            views,
-            mapped_bytes: table
-                .open
-                .values()
-                .map(|view| view.mapped_bytes)
-                .fold(0, u64::saturating_add),
-        })
-    }
-
-    /// The open view `view_id`, if there is one.
-    fn open_live_view_of(&self, view_id: u64) -> Option<Arc<View>> {
-        self.live_views.table().open.get(&view_id).cloned()
+    /// The view `view_id` while it is open and `connection_id` opened it (the rulings on S2, item
+    /// 8: only the connection that opened a view renews or closes it).
+    fn open_live_view_of(&self, connection_id: ConnectionId, view_id: u64) -> Option<Arc<View>> {
+        self.live_views
+            .table()
+            .open
+            .get(&view_id)
+            .filter(|view| view.connection_id == connection_id)
+            .cloned()
     }
 
     /// The aliases of the applications of `instance_id`'s device, itself included.
@@ -860,7 +933,7 @@ impl HostShared {
             .active_lease(instance_id)
             .is_some();
         let level_cap = settings.level_cap(level);
-        let hold = if fenced {
+        let pause = if fenced {
             Some(LiveViewPause::InstanceFenced)
         } else if lent {
             Some(LiveViewPause::DeviceLent)
@@ -870,7 +943,7 @@ impl HostShared {
             None
         };
         Ok(Conditions {
-            hold,
+            pause,
             level,
             level_cap,
             working,
@@ -879,8 +952,8 @@ impl HostShared {
     }
 
     /// Serves `view` now: its lease, its state, the frame and the frames left out in its mailbox,
-    /// its heartbeat and its gate. Returns how long its writer may sleep before the next serve, or
-    /// `None` once the view has ended (by this serve or before).
+    /// its heartbeat, its spares and its gate. Returns how long its writer may sleep before the
+    /// next serve, or `None` once the view has ended (by this serve or before).
     fn pump_live_view(&self, view: &View) -> Option<Duration> {
         if matches!(view.state().shown.phase, Phase::Ended(_)) {
             return None;
@@ -943,7 +1016,9 @@ impl HostShared {
         }
         let mut left_out = taken.left_out;
         if let Some(frame) = taken.frame {
-            if conditions.hold.is_some() {
+            // A pause stops the view's own source alone: a frame another reader took is shown
+            // within the cap, and only a cap of 0 (`host_busy`) leaves it out.
+            if shown.fps_cap == 0 {
                 left_out = left_out.saturating_add(1);
             } else {
                 let picture = scaled(&frame, view.request.edge, now.unix_ms)
@@ -957,16 +1032,21 @@ impl HostShared {
                 state.next_frame_at_monotonic_ms = now
                     .monotonic_ms
                     .saturating_add(frame_interval_ms(shown.fps_cap));
-                self.live_views
-                    .note_device_size(view.device, (frame.width, frame.height));
             }
+            TappedFrame::give_back(frame);
         }
         if left_out > 0 {
             surface.add_dropped(left_out);
             state.dropped = state.dropped.saturating_add(left_out);
         }
         surface.heartbeat(now.unix_ms);
-        if conditions.hold.is_some() {
+        // The spares the next copies go into, made here: never on a session's worker.
+        if let Some(bytes) = spare_bytes(&view.taps)
+            && !view.mailbox.keep_ready(bytes)
+        {
+            return Err(LiveViewEnd::InternalFailure);
+        }
+        if shown.fps_cap == 0 {
             view.mailbox.shut_gate();
             return Ok(Some(WAKE_INTERVAL));
         }
@@ -983,9 +1063,10 @@ impl HostShared {
     }
 
     /// Ends `view` with `end`: it is unsubscribed from every tap, its mailbox closed (a frame
-    /// still in it counted left out), its surface ended with the last heartbeat
+    /// still in it counted left out, its spares freed), its surface ended with the last heartbeat
     /// `heartbeat_unix_ms`, and it leaves the open views (kept among the ended ones when
-    /// `keep_ended`). Returns its final counts, `None` when it had ended already.
+    /// `keep_ended`), which the daemon's log says. Returns its final counts, `None` when it had
+    /// ended already.
     fn end_live_view(
         &self,
         view: &View,
@@ -1020,7 +1101,11 @@ impl HostShared {
             surface.end(end, heartbeat_unix_ms);
         }
         let mut table = self.live_views.table();
-        if let Some(ended) = table.open.remove(&view.id)
+        let removed = table.open.remove(&view.id);
+        let line = removed
+            .is_some()
+            .then(|| table.memory_line(LiveViewCode::SurfaceReleased));
+        if let Some(ended) = removed
             && keep_ended
         {
             let connection_id = ended.connection_id;
@@ -1036,6 +1121,10 @@ impl HostShared {
                 table.ended.remove(&id);
             }
         }
+        drop(table);
+        if let Some(line) = line {
+            self.fatal.report_live_view_memory(&line);
+        }
         Some(counts)
     }
 }
@@ -1044,13 +1133,15 @@ impl HostShared {
 #[cfg(windows)]
 mod surface {
     use super::{
-        Phase, PlacedGeometry, ScaledFrame, ShownStatus, SurfaceBound, SurfaceRefusal, WriteRefusal,
+        LiveViewSurfaceStep, Phase, ScaledFrame, ShownStatus, SurfaceBound, SurfaceRefusal,
+        WriteRefusal,
     };
     use actingcommand_contract::{LiveViewEnd, LiveViewFpsCapReason, LiveViewPause};
+    use actingcommand_execution_kernel::TappedGeometry;
     use actingcommand_live_view_surface::{
         EndWord, FpsCapReason, FrameGeometry, FrameMeta, FrameSource, ImageBound, ImageScale,
-        PauseWord, SurfaceError, SurfaceSize, SurfaceSpec, SurfaceWriter, ViewState, ViewStatus,
-        WriteError,
+        PauseWord, SurfaceError, SurfaceSize, SurfaceSpec, SurfaceWriter, SystemCall, ViewState,
+        ViewStatus, WriteError,
     };
 
     /// The header's size, every surface's.
@@ -1062,12 +1153,39 @@ mod surface {
         writer: SurfaceWriter,
     }
 
+    /// The step of a system call of the surface crate, word for word.
+    const fn call_step(call: SystemCall) -> LiveViewSurfaceStep {
+        match call {
+            SystemCall::OpenProcessToken => LiveViewSurfaceStep::OpenProcessToken,
+            SystemCall::GetTokenInformation => LiveViewSurfaceStep::GetTokenInformation,
+            SystemCall::InitializeAcl => LiveViewSurfaceStep::InitializeAcl,
+            SystemCall::AddAccessAllowedAceEx => LiveViewSurfaceStep::AddAccessAllowedAceEx,
+            SystemCall::InitializeSecurityDescriptor => {
+                LiveViewSurfaceStep::InitializeSecurityDescriptor
+            }
+            SystemCall::SetSecurityDescriptorDacl => LiveViewSurfaceStep::SetSecurityDescriptorDacl,
+            SystemCall::SetSecurityDescriptorControl => {
+                LiveViewSurfaceStep::SetSecurityDescriptorControl
+            }
+            SystemCall::CreateFileMapping => LiveViewSurfaceStep::CreateFileMapping,
+            SystemCall::OpenFileMapping => LiveViewSurfaceStep::OpenFileMapping,
+            SystemCall::MapViewOfFile => LiveViewSurfaceStep::MapViewOfFile,
+            SystemCall::VirtualQuery => LiveViewSurfaceStep::VirtualQuery,
+        }
+    }
+
     fn refusal(error: SurfaceError) -> SurfaceRefusal {
-        let os_error = match error {
-            SurfaceError::System { os_error, .. } => Some(os_error),
-            _ => None,
+        let (step, os_error) = match error {
+            SurfaceError::System { call, os_error } => (call_step(call), Some(os_error)),
+            SurfaceError::Size(_) => (LiveViewSurfaceStep::Size, None),
+            SurfaceError::RandomSource(_)
+            | SurfaceError::NameTaken
+            | SurfaceError::NotSurfaceName => (LiveViewSurfaceStep::Name, None),
+            SurfaceError::InitialStatusEnded => (LiveViewSurfaceStep::InitialStatus, None),
+            SurfaceError::NotLiveView(_) => (LiveViewSurfaceStep::Layout, None),
         };
         SurfaceRefusal {
+            step,
             detail: format!("{error:?}"),
             os_error,
         }
@@ -1124,7 +1242,7 @@ mod surface {
         }
     }
 
-    fn geometry(placed: PlacedGeometry) -> FrameGeometry {
+    const fn geometry(placed: TappedGeometry) -> FrameGeometry {
         FrameGeometry {
             logical_display: placed.logical_display,
             rotation: placed.rotation,
@@ -1219,7 +1337,9 @@ mod surface {
 /// The surface of a view on a platform without one: none can be made.
 #[cfg(not(windows))]
 mod surface {
-    use super::{ScaledFrame, ShownStatus, SurfaceBound, SurfaceRefusal, WriteRefusal};
+    use super::{
+        LiveViewSurfaceStep, ScaledFrame, ShownStatus, SurfaceBound, SurfaceRefusal, WriteRefusal,
+    };
     use actingcommand_contract::LiveViewEnd;
 
     pub(super) const HEADER_BYTES: u64 = 4_096;
@@ -1235,6 +1355,7 @@ mod surface {
             _heartbeat_unix_ms: u64,
         ) -> Result<Self, SurfaceRefusal> {
             Err(SurfaceRefusal {
+                step: LiveViewSurfaceStep::Platform,
                 detail: "the live view's surface exists on Windows only".to_owned(),
                 os_error: None,
             })

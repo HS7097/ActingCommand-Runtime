@@ -38,7 +38,9 @@ pub use drive::*;
 pub use environment::*;
 pub use error::*;
 pub use failure_frames::*;
-pub use frame_tap::{FrameMailbox, FrameTapPoint, MailboxTake, TappedFrame};
+pub use frame_tap::{
+    FrameMailbox, FrameTapPoint, LatestFrame, MailboxTake, TappedFrame, TappedGeometry,
+};
 pub use kernel::*;
 pub use maintenance::*;
 pub use monitor::*;

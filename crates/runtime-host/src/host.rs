@@ -8718,9 +8718,8 @@ struct HostShared {
     pause_carry_ons: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
     /// #480 PG-2c: this host's own handle, given to those threads (weak, set once at the start).
     own_handle: OnceLock<std::sync::Weak<HostShared>>,
-    /// The console's live view, S2 (`live_view.rs`): the views, open and ended, the latest frame
-    /// size of each device a view received and the views' writer threads (memory only; leaf
-    /// locks, see the module).
+    /// The console's live view, S2 (`live_view.rs`): the views, open and ended, and their writer
+    /// threads (memory only; the module says which lock is taken under which).
     live_views: live_view::LiveViews,
 }
 

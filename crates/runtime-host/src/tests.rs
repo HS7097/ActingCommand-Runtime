@@ -911,8 +911,8 @@ mod gate_realtime_s2;
 // `invalid_live_view_request`, recording nothing (S2 serves the four requests; its gate below).
 mod gate_live_view_s0;
 // The console's live view, S2: the hub and the frame tap on a fake device, read through the
-// surface's reader (Windows only, as the surface): a run's frames reach the view, the run's records
-// are the same with a view open or without, and each end, pause and refusal of a view.
+// surface's reader (Windows only, as the surface): a run's frames reach the view, the whole ledger
+// is the same with a view open or without, and each end, pause and refusal of a view.
 #[cfg(windows)]
 mod gate_live_view_s2;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares

@@ -4795,34 +4795,79 @@ actingcommand_contract::outcome_codes! {
 // ---- The console's live view, S2 (`contracts/live-view.md`): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's refusals of the four requests of the console's live view (S2, since 0.12.182;
-    /// the coordinator's rulings of 12-20; one code for one cause, the cause's detail in a value).
-    /// A request past a bound of the contract keeps the contract's `invalid_live_view_request`, an
-    /// unknown application `instance_unknown` and a Runtime that stops `runtime_stopping`.
+    /// the coordinator's rulings of 12-20; one code for one cause, the cause's detail in a value),
+    /// and the two daemon lines of a view's memory. A request past a bound of the contract keeps
+    /// the contract's `invalid_live_view_request`, an unknown application `instance_unknown` and a
+    /// Runtime that stops `runtime_stopping`.
     pub(crate) enum LiveViewCode {
         /// Error (since 0.12.182). An `OpenLiveView` while `live_view.max_streams` views
         /// (`limit_count`) are open already, whatever their connection or device. Denied; no
         /// surface is made.
         StreamsExhausted => "live_view_streams_exhausted": error / none,
         /// Error (since 0.12.182). A `RenewLiveView` or a `CloseLiveView` of a view the Runtime
-        /// does not hold open, or a `LiveViewStatus` of one it does not know: never opened, ended
-        /// (its end is told once more to its own connection only), or opened by a connection that
-        /// closed or before a restart. Denied.
+        /// does not hold open for the request's connection (another connection's is unknown to
+        /// it), or a `LiveViewStatus` of one it does not know: never opened, ended (its end is told
+        /// once more to its own connection only), or opened by a connection that closed or before
+        /// a restart. Denied.
         Unknown => "live_view_unknown": error / none,
-        /// Error (since 0.12.182). The view's surface could not be made: its shared memory
-        /// (`os_error` when a system call refused) or the writer that serves it. Denied; nothing of
-        /// the view is kept.
+        /// Error (since 0.12.182). The view's surface or the writer that serves it could not be
+        /// made; `live_view_surface_step` names the step (a system call of the surface, its size,
+        /// its name, the writer's thread), `os_error` the system's code when a call refused.
+        /// Denied; nothing of the view is kept.
         SurfaceFailed => "live_view_surface_failed": error / none,
         /// Error (since 0.12.182). An `OpenLiveView` of the original tier on a device (`alias`)
-        /// whose frame size the Runtime does not know yet: no view of it has received a frame
-        /// since the Runtime started. Denied.
+        /// none of whose sessions has taken a frame since the Runtime started, so its size is not
+        /// known. Denied.
         FrameSizeUnknown => "live_view_frame_size_unknown": error / none,
         /// Error (since 0.12.182). An `OpenLiveView` of the original tier on a device (`alias`)
         /// whose latest frame (`frame_width`, `frame_height`) has a longer edge than
         /// `live_view.original_max_edge` (`limit_count`). Denied.
         FrameTooLarge => "live_view_frame_too_large": error / none,
-        /// Error (since 0.12.182). An `OpenLiveView` of an application (`alias`) whose
-        /// configuration names no capture backend a view can name. Denied.
+        /// Error (since 0.12.182). An `OpenLiveView` of an application (`alias`) that gives a view
+        /// no frame it can name: its session's frames are a simulation's, or the capture its
+        /// session would open is none this build implements. Denied.
         Unsupported => "live_view_unsupported": error / none,
+        /// Info (since 0.12.182; the coordinator's rulings of 12-20 on S2, item 3). A view opened:
+        /// the views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
+        /// line only, numbers and nothing of a frame.
+        SurfaceMapped => "live_view_surface_mapped": info / none,
+        /// Info (since 0.12.182; the same item). A view ended and its surface was given up: the
+        /// views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
+        /// line only, numbers and nothing of a frame.
+        SurfaceReleased => "live_view_surface_released": info / none,
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// The console's live view, S2 (the coordinator's rulings of 12-20 on S2, item 10): the step
+    /// of making a view's surface or its writer that failed (vocabulary `live_view_surface_step`;
+    /// `live_view_surface_failed` carries it). Each system call is a call of the surface crate's
+    /// own `SystemCall`, word for word.
+    pub enum LiveViewSurfaceStep: "live_view_surface_step" {
+        OpenProcessToken => "open_process_token",
+        GetTokenInformation => "get_token_information",
+        InitializeAcl => "initialize_acl",
+        AddAccessAllowedAceEx => "add_access_allowed_ace_ex",
+        InitializeSecurityDescriptor => "initialize_security_descriptor",
+        SetSecurityDescriptorDacl => "set_security_descriptor_dacl",
+        SetSecurityDescriptorControl => "set_security_descriptor_control",
+        CreateFileMapping => "create_file_mapping",
+        OpenFileMapping => "open_file_mapping",
+        MapViewOfFile => "map_view_of_file",
+        VirtualQuery => "virtual_query",
+        /// The surface's size: an empty picture, an overflow, or a size past its limit.
+        Size => "size",
+        /// The surface's name: the system's random source failed, or a section of the minted name
+        /// exists already.
+        Name => "name",
+        /// The status the surface was to start with.
+        InitialStatus => "initial_status",
+        /// What the surface's own check read back is no surface of its layout.
+        Layout => "layout",
+        /// The view's writer thread did not start.
+        WriterThread => "writer_thread",
+        /// The platform has no surface (it exists on Windows only).
+        Platform => "platform",
     }
 }
 // ---- The console's live view, S2: end ----

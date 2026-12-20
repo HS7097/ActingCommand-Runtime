@@ -238,24 +238,12 @@ pub struct FactStoresMemoryStatus {
     pub runtime_facts: u64,
 }
 
-/// The console's live view, S2 (since 0.12.182; `contracts/live-view.md`): the views open now and
-/// the bytes their surfaces map. A surface is a section the paging file backs, shareable with the
-/// console, so it is not one of the parts summed against the process's private bytes: it stands
-/// apart and is checked against nothing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LiveViewMemoryStatus {
-    pub views: u64,
-    pub mapped_bytes: u64,
-}
-
 /// #407 PERF-READ (register §1.280; since 0.12.41): the Runtime process's memory and the parts
 /// its owners hold, all read from memory. `process` is absent, never zero, when its sample
 /// failed or when the parts would claim more than it (the status then carries the warning
 /// `perf_memory_unavailable`). With `process`, the parts' bytes
 /// (frame stores, vision model loads, the capture queue, packages) never exceed its private
-/// bytes. Fact stores are counted in entries, not bytes. The console's live view, S2: `live_view`,
-/// present while a view is open, stands apart from the parts (`LiveViewMemoryStatus`).
+/// bytes. Fact stores are counted in entries, not bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeMemoryStatus {
@@ -267,10 +255,6 @@ pub struct RuntimeMemoryStatus {
     pub ledger_capture: LedgerCaptureMemoryStatus,
     pub packages: PackagesMemoryStatus,
     pub facts: FactStoresMemoryStatus,
-    /// The console's live view, S2: absent while no view is open, so a status without a view is
-    /// as before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub live_view: Option<LiveViewMemoryStatus>,
 }
 
 impl RuntimeMemoryStatus {

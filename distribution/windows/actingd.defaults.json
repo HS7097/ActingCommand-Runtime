@@ -659,7 +659,6 @@
   },
   "live_view": {
     "max_streams": 2,
-    "max_fps": 60,
     "original_max_edge": 2560,
     "fps_by_level": {
       "normal": 60,

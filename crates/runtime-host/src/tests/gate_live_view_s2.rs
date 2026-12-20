@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The console's live view, slice S2 (since 0.12.182; the coordinator's rulings of 12-20;
-// contracts/live-view.md), on a real host with a fake device and the Runtime's manual clock, the
-// console's side read through the surface crate's reader:
+// The console's live view, slice S2 (since 0.12.182; the coordinator's rulings of 12-20, and of
+// 12-20 on S2; contracts/live-view.md), on a real host with a fake device and the Runtime's manual
+// clock, the console's side read through the surface crate's reader. Where a view must show a
+// frame, an observation takes one of the device before the view opens, so that the open knows the
+// device's size and makes the spare frames the session's worker copies into (the rulings on S2,
+// items 1 and 5).
 // - s2_g1: a view opened, then a task run: the surface holds the run's frames, their numbers
-//   growing, the device's size, the picture's and the alias of the session that took them.
-// - s2_g2: the same task run on two hosts, one with a view open and one without: the run's records
-//   are the same, record by record, and the device took the same frames and inputs.
+//   growing, the device's size, the picture's and the alias of the session that took them; the
+//   answer names the backend the session uses.
+// - s2_g2: the same task run on two hosts, one with a view open (opened, renewed, read and closed
+//   around the run) and one without: each host's whole ledger, every record's whole content with
+//   its ids, times, positions and temporary root normalised, is the same record by record; no
+//   record names the open, the renew, the read or the close; the device took the same frames and
+//   inputs (the rulings on S2, item 2).
 // - s2_g3: the connection that opened a view ends: the view ends `connection_closed`.
 // - s2_g4: the manual clock past a view's lease ends it `expired`; renewed, it does not end.
-// - s2_g5: views open up to `live_view.max_streams`; one more is refused.
+// - s2_g5: views open up to `live_view.max_streams`; one more is refused; a connection that did
+//   not open a view neither renews nor closes it (item 8).
 // - s2_g6: a fenced application: `paused` `instance_fenced`.
 // - s2_g7: the host's level where dispatch is deferred: `paused` `host_busy`, cap 0.
 // - s2_g8: a close answers the view's two counts, as its surface holds them.
@@ -20,9 +28,9 @@
 
 use super::*;
 use actingcommand_contract::{
-    EventOrigin, InstanceStuckRecovery, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason,
-    LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState,
-    LiveViewStatusEntry, MAX_LIVE_VIEW_TTL_MS,
+    InstanceStuckRecovery, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason, LiveViewOpened,
+    LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState, LiveViewStatusEntry,
+    MAX_LIVE_VIEW_TTL_MS,
 };
 use actingcommand_live_view_surface::{
     EndWord, FrameRead, FrameSource, HeaderRead, HeaderSnapshot, LiveFrame, PauseWord, SurfaceName,
@@ -94,14 +102,9 @@ fn connection(number: u64) -> ConnectionId {
     ConnectionId::new(number).expect("connection")
 }
 
-/// `operation` as the request of `connection`, with a client's envelope.
-fn send(
-    host: &RuntimeHost,
-    ids: &IdentifierIssuer,
-    connection: ConnectionId,
-    operation: RuntimeOperation,
-) -> RuntimeReceipt {
-    let request = RuntimeRequest::new(
+/// `operation` as a client's request, with its envelope.
+fn request_of(ids: &IdentifierIssuer, operation: RuntimeOperation) -> RuntimeRequest {
+    RuntimeRequest::new(
         ids.mint_request_id().expect("request id"),
         ids.mint_correlation_id().expect("correlation id"),
         None,
@@ -110,9 +113,36 @@ fn send(
         SENT_AT,
         operation,
     )
-    .expect("runtime request");
-    host.process_request_for_test(&request, connection)
+    .expect("runtime request")
+}
+
+/// `operation` as the request of `connection`, with a client's envelope.
+fn send(
+    host: &RuntimeHost,
+    ids: &IdentifierIssuer,
+    connection: ConnectionId,
+    operation: RuntimeOperation,
+) -> RuntimeReceipt {
+    host.process_request_for_test(&request_of(ids, operation), connection)
         .expect("the request is answered")
+}
+
+/// A read-only observation of `instance_alias` by `connection`: its session takes a frame of the
+/// device.
+fn observe(host: &RuntimeHost, ids: &IdentifierIssuer, connection: ConnectionId, alias: &str) {
+    let observed = send(
+        host,
+        ids,
+        connection,
+        RuntimeOperation::ObserveReadonly {
+            instance_alias: alias.to_owned(),
+        },
+    );
+    assert_eq!(
+        observed.state(),
+        RuntimeReceiptState::Completed,
+        "{observed:?}"
+    );
 }
 
 /// A view of `instance_alias`'s device of `request`, opened by `connection`.
@@ -133,8 +163,11 @@ fn open_of(
         },
     );
     assert_eq!(
-        receipt.state(),
-        RuntimeReceiptState::Completed,
+        (receipt.state(), receipt.outcome().code().as_str()),
+        (
+            RuntimeReceiptState::Completed,
+            "request_open_live_view_completed"
+        ),
         "{receipt:?}"
     );
     let Some(RuntimeResult::LiveViewOpened { opened }) = receipt.result() else {
@@ -144,18 +177,18 @@ fn open_of(
     (**opened).clone()
 }
 
+/// The request of a scaled view of `ALIAS`'s device whose lease is the longest the contract
+/// allows.
+fn longest_lease() -> LiveViewRequest {
+    LiveViewRequest {
+        ttl_ms: MAX_LIVE_VIEW_TTL_MS,
+        ..LiveViewRequest::default()
+    }
+}
+
 /// A scaled view of `ALIAS`'s device whose lease is the longest the contract allows.
 fn open(host: &RuntimeHost, ids: &IdentifierIssuer, connection: ConnectionId) -> LiveViewOpened {
-    open_of(
-        host,
-        ids,
-        connection,
-        ALIAS,
-        LiveViewRequest {
-            ttl_ms: MAX_LIVE_VIEW_TTL_MS,
-            ..LiveViewRequest::default()
-        },
-    )
+    open_of(host, ids, connection, ALIAS, longest_lease())
 }
 
 /// The view `view_id` as `LiveViewStatus` answers it.
@@ -221,20 +254,14 @@ fn run_task(
 ) -> (RuntimeRequest, RuntimeReceipt) {
     let package = root.path().join(format!("{name}.zip"));
     fs::write(&package, neutral_contained_task_package(true)).expect("write the package");
-    let request = RuntimeRequest::new(
-        ids.mint_request_id().expect("request id"),
-        ids.mint_correlation_id().expect("correlation id"),
-        None,
-        EventActor::Cli,
-        EventSource::Cli,
-        SENT_AT,
+    let request = request_of(
+        ids,
         RuntimeOperation::run_contained_task(
             ALIAS,
             ids.mint_holder_id().expect("holder"),
             ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
         ),
-    )
-    .expect("runtime request");
+    );
     let receipt = host
         .process_request_for_test(&request, connection)
         .expect("the run is answered");
@@ -258,8 +285,10 @@ fn s2_g1_a_view_holds_the_runs_frames_numbered_up_with_their_size_and_session() 
     let host = lone_host(&root, &clock, configured_state());
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let console = connection(4_201);
+    observe(&host, &ids, console, ALIAS);
     let opened = open(&host, &ids, console);
     assert_eq!(opened.source, LiveViewSource::Work);
+    // The backend the session used for the observation's frame, as a run's record names it.
     assert_eq!(opened.capture_backend, RuntimeCaptureBackend::AdbScreencap);
     assert_eq!(
         (opened.fps_cap, opened.fps_cap_reason),
@@ -304,8 +333,11 @@ fn s2_g1_a_view_holds_the_runs_frames_numbered_up_with_their_size_and_session() 
         },
     );
     assert_eq!(
-        renewed.state(),
-        RuntimeReceiptState::Completed,
+        (renewed.state(), renewed.outcome().code().as_str()),
+        (
+            RuntimeReceiptState::Completed,
+            "request_renew_live_view_completed"
+        ),
         "{renewed:?}"
     );
     run_task(&host, &ids, &root, console, "second");
@@ -321,15 +353,146 @@ fn s2_g1_a_view_holds_the_runs_frames_numbered_up_with_their_size_and_session() 
     host.close().expect("close host");
 }
 
-/// The records of one run of the neutral task on a fresh host, with a view open or without, and
-/// what the fake device took: its captures and its inputs.
-type RunTrace = (
-    Vec<(EventType, EventSeverity, Sensitivity, EventOrigin)>,
-    RuntimeReceiptState,
-    usize,
-    Vec<InputAction>,
-);
+// ---- s2_g2: two hosts, a view open on one of them.
 
+/// Whether a member named `key` holds what two hosts doing the same work hold apart however alike
+/// they are: an instant or a measurement on a real clock, or a ledger position.
+fn measured_or_placed(key: &str) -> bool {
+    key.ends_with("_unix_ms")
+        || key.ends_with("_monotonic_ms")
+        || key.ends_with("_us")
+        || key.ends_with("_at")
+        || key.ends_with("sequence")
+        || matches!(
+            key,
+            "task_timing"
+                | "package_load_ms"
+                | "elapsed_ms"
+                | "duration_ms"
+                | "host_remaining_ms"
+                | "returned_bytes"
+                | "successful_returned_bytes"
+                | "local_day"
+                | "record_index"
+                | "input_ledger_position"
+                | "input_fact_revisions"
+                | "seed"
+        )
+}
+
+/// The members of the performance summary record whose value samples the machine, not the
+/// Runtime's work (as `gate_ord1c` names them); replaced inside that record only.
+const MACHINE_SAMPLES: [&str; 7] = [
+    "context",
+    "foreground",
+    "owned_processes",
+    "third_party_high_load",
+    "ledger_commits",
+    "capacity",
+    "pacing",
+];
+
+/// The texts of `root`'s path a record may hold: as given, canonical, with forward slashes, and
+/// its last component alone; the longest first.
+fn root_texts(root: &TempDir) -> Vec<String> {
+    let mut texts = vec![root.path().display().to_string()];
+    if let Ok(canonical) = root.path().canonicalize() {
+        texts.push(canonical.display().to_string());
+    }
+    let slashed = texts
+        .iter()
+        .map(|text| text.replace('\\', "/"))
+        .collect::<Vec<_>>();
+    texts.extend(slashed);
+    if let Some(name) = root.path().file_name() {
+        texts.push(name.to_string_lossy().into_owned());
+    }
+    texts.sort_by_key(|text| std::cmp::Reverse(text.len()));
+    texts
+}
+
+/// One host's ledger normalised: each run of 32 or more lowercase hexadecimal digits (a minted
+/// id, a digest) becomes the number of its first appearance in that ledger, so the same id or
+/// digest reads the same throughout and two ledgers compare by how their ids link records; the
+/// temporary root becomes `<root>`; a measured or placed member's value becomes `<measured>` when
+/// it has one (an absent or null member stays as it is).
+struct Normaliser {
+    roots: Vec<String>,
+    seen: BTreeMap<String, usize>,
+}
+
+impl Normaliser {
+    fn identity(&mut self, run: &str) -> String {
+        let next = self.seen.len();
+        format!("<id{}>", self.seen.entry(run.to_owned()).or_insert(next))
+    }
+
+    fn text(&mut self, text: &str) -> String {
+        let mut text = text.to_owned();
+        for root in &self.roots {
+            text = text.replace(root.as_str(), "<root>");
+        }
+        let mut written = String::with_capacity(text.len());
+        let mut run = String::new();
+        for character in text.chars() {
+            if matches!(character, '0'..='9' | 'a'..='f') {
+                run.push(character);
+                continue;
+            }
+            self.flush(&mut written, &mut run);
+            written.push(character);
+        }
+        self.flush(&mut written, &mut run);
+        written
+    }
+
+    fn flush(&mut self, written: &mut String, run: &mut String) {
+        if run.len() >= 32 {
+            let identity = self.identity(run);
+            written.push_str(&identity);
+        } else {
+            written.push_str(run);
+        }
+        run.clear();
+    }
+
+    fn value(&mut self, value: &mut Value, machine: &[&str]) {
+        match value {
+            Value::Object(members) => {
+                for (key, member) in members.iter_mut() {
+                    if (measured_or_placed(key) || machine.contains(&key.as_str()))
+                        && !member.is_null()
+                    {
+                        *member = json!("<measured>");
+                    } else {
+                        self.value(member, machine);
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for item in items.iter_mut() {
+                    self.value(item, machine);
+                }
+            }
+            Value::String(text) => *text = self.text(text),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+}
+
+/// What one host did, the view open or not: every record of its whole ledger, whole and
+/// normalised, but the frame cleaner's retention records, which it writes on its own time; the
+/// run's answer; the frames the device took and its inputs.
+struct RunTrace {
+    records: Vec<Value>,
+    answer: RuntimeReceiptState,
+    captures: usize,
+    inputs: Vec<InputAction>,
+}
+
+/// The neutral task run once on a fresh host after an observation, with a view open around it
+/// (opened before the run; renewed, read and closed after it) or without. With the view, no record
+/// names any of its four requests.
 fn traced_run(with_view: bool) -> RunTrace {
     let root = TempDir::new().expect("tempdir");
     let clock = manual_clock();
@@ -337,58 +500,126 @@ fn traced_run(with_view: bool) -> RunTrace {
     let host = lone_host(&root, &clock, Arc::clone(&state));
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let console = connection(4_202);
-    let view = with_view.then(|| open(&host, &ids, console));
-    let (request, receipt) = run_task(&host, &ids, &root, console, "traced");
-    if let Some(view) = &view {
-        let status = status_of(&host, &ids, console, view.view_id);
-        assert!(
-            status.frames_delivered >= 1,
-            "the tap gave the view a frame"
+    observe(&host, &ids, console, ALIAS);
+    let mut view_requests = Vec::new();
+    let opened = with_view.then(|| {
+        let request = request_of(
+            &ids,
+            RuntimeOperation::OpenLiveView {
+                instance_alias: ALIAS.to_owned(),
+                request: longest_lease(),
+            },
+        );
+        let receipt = host
+            .process_request_for_test(&request, console)
+            .expect("the open is answered");
+        view_requests.push(request);
+        let Some(RuntimeResult::LiveViewOpened { opened }) = receipt.result() else {
+            panic!("an opened view: {receipt:?}");
+        };
+        opened.view_id
+    });
+    let (_, receipt) = run_task(&host, &ids, &root, console, "traced");
+    if let Some(view_id) = opened {
+        for operation in [
+            RuntimeOperation::RenewLiveView { view_id },
+            RuntimeOperation::LiveViewStatus {
+                view_id: Some(view_id),
+            },
+            RuntimeOperation::CloseLiveView { view_id },
+        ] {
+            let request = request_of(&ids, operation);
+            let answered = host
+                .process_request_for_test(&request, console)
+                .expect("the request is answered");
+            assert_eq!(
+                answered.state(),
+                RuntimeReceiptState::Completed,
+                "{answered:?}"
+            );
+            if let Some(RuntimeResult::LiveViewClosed { closed }) = answered.result() {
+                assert!(
+                    closed.frames_delivered >= 1,
+                    "the tap gave the view a frame"
+                );
+            }
+            view_requests.push(request);
+        }
+        assert_eq!(
+            view_requests.len(),
+            4,
+            "the open, the renew, the read and the close"
         );
     }
+    for request in &view_requests {
+        assert!(
+            host.query_persisted_events_for_test(EventQuery {
+                request_id: Some(request.request_id()),
+                ..EventQuery::default()
+            })
+            .expect("the request's records")
+            .is_empty(),
+            "a request of the view recorded nothing: {:?}",
+            request.operation().kind()
+        );
+    }
+    let mut normaliser = Normaliser {
+        roots: root_texts(&root),
+        seen: BTreeMap::new(),
+    };
     let records = host
-        .query_persisted_events_for_test(EventQuery {
-            request_id: Some(request.request_id()),
-            ..EventQuery::default()
-        })
-        .expect("the run's records")
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the whole ledger")
         .iter()
+        .filter(|event| event.payload().artifact_retention().is_none())
         .map(|event| {
-            (
-                event.event_type(),
-                event.severity(),
-                event.sensitivity(),
-                event.origin().clone(),
-            )
+            let machine: &[&str] = if event.event_type() == EventType::PerformanceSummary {
+                &MACHINE_SAMPLES
+            } else {
+                &[]
+            };
+            let mut record = serde_json::to_value(event).expect("a record encodes");
+            normaliser.value(&mut record, machine);
+            record
         })
         .collect::<Vec<_>>();
-    assert!(!records.is_empty(), "the run recorded");
+    assert!(!records.is_empty(), "the host recorded");
     host.close().expect("close host");
-    (
+    RunTrace {
         records,
-        receipt.state(),
-        state.capture_count.load(Ordering::Acquire),
-        state.input_actions.lock().expect("fake inputs").clone(),
-    )
+        answer: receipt.state(),
+        captures: state.capture_count.load(Ordering::Acquire),
+        inputs: state.input_actions.lock().expect("fake inputs").clone(),
+    }
 }
 
 #[test]
 fn s2_g2_the_same_run_records_the_same_with_a_view_open_or_without() {
     let without = traced_run(false);
     let with = traced_run(true);
-    assert_eq!(
-        with.0.len(),
-        without.0.len(),
-        "{:?}\n{:?}",
-        with.0,
-        without.0
+    let differing = (0..with.records.len().max(without.records.len()))
+        .filter(|index| with.records.get(*index) != without.records.get(*index))
+        .map(|index| {
+            format!(
+                "record {index}: with the view {:#?}, without {:#?}",
+                with.records.get(index),
+                without.records.get(index)
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty() && with.records.len() == without.records.len(),
+        "{} records with the view, {} without:\n{}",
+        with.records.len(),
+        without.records.len(),
+        differing.join("\n")
     );
-    for (index, (seen, plain)) in with.0.iter().zip(&without.0).enumerate() {
-        assert_eq!(seen, plain, "record {index}");
-    }
-    assert_eq!(with.1, without.1, "the run's answer");
-    assert_eq!(with.2, without.2, "the view took no frame of its own");
-    assert_eq!(with.3, without.3, "the same inputs");
+    assert_eq!(with.answer, without.answer, "the run's answer");
+    assert_eq!(
+        with.captures, without.captures,
+        "the view took no frame of its own"
+    );
+    assert_eq!(with.inputs, without.inputs, "the same inputs");
 }
 
 #[test]
@@ -507,7 +738,19 @@ fn s2_g5_views_open_up_to_the_configured_limit_and_one_more_is_refused() {
     );
     assert_refused(&refused, "live_view_streams_exhausted");
     assert_eq!(refused.outcome().value("limit_count"), Some(&json!(2)));
-    // One closed, one opens again.
+    // A connection that did not open the view neither renews nor closes it.
+    for operation in [
+        RuntimeOperation::RenewLiveView {
+            view_id: first.view_id,
+        },
+        RuntimeOperation::CloseLiveView {
+            view_id: first.view_id,
+        },
+    ] {
+        let foreign = send(&host, &ids, connection(4_215), operation);
+        assert_refused(&foreign, "live_view_unknown");
+    }
+    // Its own connection closes it, and one opens again.
     let closed = send(
         &host,
         &ids,
@@ -516,7 +759,14 @@ fn s2_g5_views_open_up_to_the_configured_limit_and_one_more_is_refused() {
             view_id: first.view_id,
         },
     );
-    assert_eq!(closed.state(), RuntimeReceiptState::Completed, "{closed:?}");
+    assert_eq!(
+        (closed.state(), closed.outcome().code().as_str()),
+        (
+            RuntimeReceiptState::Completed,
+            "request_close_live_view_completed"
+        ),
+        "{closed:?}"
+    );
     open(&host, &ids, connection(4_225));
     host.close().expect("close host");
 }
@@ -613,6 +863,7 @@ fn s2_g8_a_close_answers_the_views_two_counts_as_its_surface_holds_them() {
     let host = lone_host(&root, &clock, configured_state());
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let console = connection(4_208);
+    observe(&host, &ids, console, ALIAS);
     let opened = open(&host, &ids, console);
     let reader = reader_of(&opened);
     run_task(&host, &ids, &root, console, "counted");
@@ -675,13 +926,8 @@ fn s2_g9_a_request_past_a_bound_and_an_unknown_view_are_refused() {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let console = connection(4_209);
     // S0's refusal stays: a rate past 60, sent as a client that skipped its own check.
-    let valid = RuntimeRequest::new(
-        ids.mint_request_id().expect("request id"),
-        ids.mint_correlation_id().expect("correlation id"),
-        None,
-        EventActor::Cli,
-        EventSource::Cli,
-        SENT_AT,
+    let valid = request_of(
+        &ids,
         RuntimeOperation::OpenLiveView {
             instance_alias: ALIAS.to_owned(),
             request: LiveViewRequest {
@@ -689,8 +935,7 @@ fn s2_g9_a_request_past_a_bound_and_an_unknown_view_are_refused() {
                 ..LiveViewRequest::default()
             },
         },
-    )
-    .expect("runtime request");
+    );
     let mut wire = serde_json::to_value(valid).expect("request JSON");
     wire["operation"]["request"]["max_fps"] = json!(61);
     let past = serde_json::from_value::<RuntimeRequest>(wire).expect("the frame decodes");
@@ -723,6 +968,11 @@ fn s2_g9_a_request_past_a_bound_and_an_unknown_view_are_refused() {
         console,
         RuntimeOperation::LiveViewStatus { view_id: None },
     );
+    assert_eq!(
+        none.outcome().code().as_str(),
+        "request_live_view_status_completed",
+        "{none:?}"
+    );
     let Some(RuntimeResult::LiveViewStatusRead { status }) = none.result() else {
         panic!("a status read: {none:?}");
     };
@@ -753,22 +1003,14 @@ fn s2_g10_a_frame_another_applications_session_on_the_device_takes_reaches_the_v
     .expect("the device group's host");
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let console = connection(4_210);
+    let observer = connection(4_220);
+    // The other application's session takes a frame first: the device's size is known when the
+    // view opens.
+    observe(&host, &ids, observer, OTHER);
     // The view names one application; the other one's session takes the frame.
     let opened = open(&host, &ids, console);
     let reader = reader_of(&opened);
-    let observed = send(
-        &host,
-        &ids,
-        connection(4_220),
-        RuntimeOperation::ObserveReadonly {
-            instance_alias: OTHER.to_owned(),
-        },
-    );
-    assert_eq!(
-        observed.state(),
-        RuntimeReceiptState::Completed,
-        "{observed:?}"
-    );
+    observe(&host, &ids, observer, OTHER);
     let status = status_of(&host, &ids, console, opened.view_id);
     assert_eq!(status.instance_alias, ALIAS);
     assert!(status.frames_delivered >= 1, "{status:?}");
