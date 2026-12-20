@@ -191,7 +191,9 @@ pub use foreground_view::*;
 // before; `min` stays 18, declared [18, 31]. Workflow #515 NAMED-TAP shares revision 31 (no
 // release between them): the optional request member `Input.named_application_id`, which only a
 // plain tap that names the package of the window it is for sends (an `Input` without it is byte
-// for byte that of 30).
+// for byte that of 30). Revision 32 (Workflow #468 S4b): the request kind `QueryRuns` with its
+// result `RunsQueried` (`query_runs.rs`), which no client of 31 sends; every earlier request is
+// answered as before; `min` stays 18, declared [18, 32].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4891,6 +4893,15 @@ pub enum RuntimeOperation {
     ForegroundView {
         instance_alias: String,
     },
+    // Workflow #468 S4b (`runtime-client` 32; `query_runs.rs`): one page of a window's runs, a read
+    // no client of revision 31 sends.
+    /// Reads one page of the runs of a window (`QueryRuns`): the ledger's run index chooses the
+    /// runs and each run's own records give its row, at one snapshot, under the coverage the index
+    /// answers it with (`contracts/global-ledger-query.md`, "QueryRuns by the run index"). A
+    /// general read that records nothing.
+    QueryRuns {
+        request: Box<QueryRunsRequest>,
+    },
 }
 
 impl RuntimeOperation {
@@ -4997,6 +5008,9 @@ impl RuntimeOperation {
                 })?;
                 page.validate()
             }
+            // Workflow #468 S4b: the request as its contract type checks it, a refusal
+            // `invalid_query_runs`.
+            Self::QueryRuns { request } => request.validate().map_err(RuntimeContractError::from),
             Self::ReadMaterial { request } => request.validate(),
             Self::ProjectInterface { request } => request.validate().map_err(|_| {
                 RuntimeContractError::new(RuntimeContractCode::InvalidProjectInterfaceRequest)
@@ -5507,6 +5521,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::DisplayRuleView { .. } => "RuntimeOperation::DisplayRuleView(<redacted>)",
             Self::PoolView { .. } => "RuntimeOperation::PoolView(<redacted>)",
             Self::ForegroundView { .. } => "RuntimeOperation::ForegroundView(<redacted>)",
+            Self::QueryRuns { .. } => "RuntimeOperation::QueryRuns(<typed-query>)",
         })
     }
 }
@@ -6509,6 +6524,12 @@ pub enum RuntimeResult {
     /// each display's window focus, read now.
     ForegroundViewed {
         view: ForegroundView,
+    },
+    /// Workflow #468 S4b (`runtime-client` 32): `QueryRuns`: one page of the window's runs, its
+    /// snapshot, where the next page starts and the coverage it was answered under, as the ledger
+    /// read it.
+    RunsQueried {
+        page: Box<QueryRunsPage>,
     },
 }
 

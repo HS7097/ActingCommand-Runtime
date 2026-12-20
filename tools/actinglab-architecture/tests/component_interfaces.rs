@@ -458,7 +458,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   kind `ForegroundView` with its result `ForegroundViewed`, which no client of 30 sends; every
 ///   earlier request is answered as before, so `min` stays: [18, 31]. Workflow #515 NAMED-TAP
 ///   shares revision 31: the optional request member `Input.named_application_id`, which only a
-///   plain tap that names a package sends.
+///   plain tap that names a package sends. Workflow #468 S4b raises `max` to 32: the request kind
+///   `QueryRuns` with its result `RunsQueried`, which no client of 31 sends; every earlier request
+///   is answered as before, so `min` stays: [18, 32].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -471,7 +473,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 18]),
     ("package", [3, 51]),
-    ("runtime-client", [18, 31]),
+    ("runtime-client", [18, 32]),
     ("runtime-outcomes", [1, 1]),
 ];
 

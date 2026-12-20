@@ -343,8 +343,9 @@ S4a, below) folds the same facts with it, so a `QueryRuns` row and a run status
 read can never disagree. `QueryRuns` (`QueryRunsRequest`, `QueryRunsPage`, see
 [runtime-interface.md](runtime-interface.md), "New request kinds") lists a
 window's runs: rows newest first by their first listing fact in the window, at
-one snapshot, under a coverage `{state, from_sequence?}`. No operation carries
-it yet.
+one snapshot, under a coverage `{state, from_sequence?}`. Workflow #468 S4b
+(since 0.12.179, `runtime-client` 32): the Runtime's request `QueryRuns` carries
+it and answers the ledger's page as it is, its coverage included.
 
 **QueryRuns by the run index** (Workflow #468 S4a, since 0.12.178; no interface
 revision moves, no configuration key). `GlobalLedger::query_runs` reads one page
@@ -393,6 +394,15 @@ package starts with it. A run whose records are no one run's status refuses the
 page with `ledger_run_inconsistent` (`anomaly=` and the record the run was found
 at, `sequence=`, in its detail). Once the read budget is spent (after the page's
 first examined run) the page ends with `next`: fewer rows, never an error.
+Workflow #468 S4b: the Runtime reads its pages with `GlobalLedger::query_runs_within`,
+which first counts, in the same transaction, the rows of the index the page
+would read to choose its runs (from the window's first record, or the extent's
+start when later, through the snapshot; on the asked instance with the intents'
+rows of no instance, or on every instance) and refuses the page whole past the
+bound it is given, `query_runs_window_too_wide` (`rows=`, `limit=` in its
+detail), before any row is read into memory; the Runtime gives
+`MAX_QUERY_RUNS_WINDOW_INDEX_ROWS` (245 760). A page the index cannot answer
+counts none.
 `QueryEvents` reads as before. Where it differs from runtime-client's run list,
 each a ledger it allows and rarely holds: a run by hand stopped in its entry
 phase, without a terminal, before an admitted run of its instance is not listed

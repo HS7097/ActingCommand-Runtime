@@ -64,6 +64,9 @@ pub use sqlite::scrub::SteppingScrubClock;
 pub use sqlite::scrub::{LedgerScrubClock, LedgerScrubPolicy, LedgerScrubStop};
 // Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
 pub use sqlite::run_facts::{LedgerRunFactsLine, LedgerRunFactsReport};
+// Workflow #468 S4b: the hold of the run index's fill, for a Runtime host's tests.
+#[cfg(any(test, feature = "test-hooks"))]
+pub use sqlite::run_facts::LedgerRunFactsClockGate;
 // #422 LN-7c Q (final-query §1): the frame cleaner's ledger query.
 pub use sqlite::frame_query::{
     DiagnosticAnswer, DiagnosticQueryAction, EvidenceCovers, EvidenceTarget, FrameChanges,
@@ -3218,6 +3221,30 @@ impl GlobalLedger {
         &self,
         request: actingcommand_contract::QueryRunsRequest,
     ) -> GlobalLedgerResult<actingcommand_contract::QueryRunsPage> {
+        self.query_runs_page(request, None)
+    }
+
+    /// Workflow #468 S4b: [`Self::query_runs`] for the Runtime's `QueryRuns` request, which bounds
+    /// the rows of the run index a page holds in memory: in the page's read transaction, before
+    /// any row is read, the rows from the window's first record (or the index's start, when
+    /// later) through the page's snapshot, on the request's instance with the dispatch intents of
+    /// no instance or on every instance, are counted, and more than `max_window_rows` refuses the
+    /// page whole, `query_runs_window_too_wide` (`rows=` and `limit=` in its detail), not fatal.
+    /// A page the index cannot answer (`unavailable`) counts none. The bound is the caller's.
+    pub fn query_runs_within(
+        &self,
+        request: actingcommand_contract::QueryRunsRequest,
+        max_window_rows: u64,
+    ) -> GlobalLedgerResult<actingcommand_contract::QueryRunsPage> {
+        self.query_runs_page(request, Some(max_window_rows))
+    }
+
+    /// One `QueryRuns` page, its window's rows bounded by `max_window_rows` when given.
+    fn query_runs_page(
+        &self,
+        request: actingcommand_contract::QueryRunsRequest,
+        max_window_rows: Option<u64>,
+    ) -> GlobalLedgerResult<actingcommand_contract::QueryRunsPage> {
         let operation = LedgerLocation::QueryLedgerRuns.location();
         request.validate().map_err(|invalid| {
             GlobalLedgerError::request(invalid.code(), operation)
@@ -3235,7 +3262,7 @@ impl GlobalLedger {
                 operation,
             ));
         }
-        let receiver = pool.submit_runs(request, self.reply_timeout)?;
+        let receiver = pool.submit_runs(request, max_window_rows, self.reply_timeout)?;
         reader_pool::ReaderPool::receive_runs(&receiver, self.reply_timeout)?
     }
 

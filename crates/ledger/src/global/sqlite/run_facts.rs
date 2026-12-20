@@ -463,15 +463,25 @@ const INSTANCE_WINDOW_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,tim
 // Only a dispatch intent's row may be of no instance (S2c).
 const UNPLACED_WINDOW_INTENTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id IS NULL AND sequence>=?1 AND sequence<=?2 ORDER BY sequence";
 const RUN_KEYS: &str = "SELECT sequence,kind,key FROM ledger_run_facts INDEXED BY ledger_run_facts_run WHERE run_id=?1 AND sequence>=?2 AND sequence<=?3 AND kind IN ('dispatch','admitted') ORDER BY sequence";
+// Workflow #468 S4b: how many rows the first three read, by the same keys, for the Runtime's bound
+// on a page's window (`super::query_runs::check_window_rows`); no row is read into memory.
+const COUNT_WINDOW_FACTS: &str =
+    "SELECT count(*) FROM ledger_run_facts WHERE sequence>=?1 AND sequence<=?2";
+const COUNT_INSTANCE_WINDOW_FACTS: &str = "SELECT count(*) FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id=?1 AND sequence>=?2 AND sequence<=?3";
+const COUNT_UNPLACED_WINDOW_INTENTS: &str = "SELECT count(*) FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id IS NULL AND sequence>=?1 AND sequence<=?2";
 
 /// Tests (Workflow #468 S4a): every statement `QueryRuns` adds on the run index, for the plan
-/// check (its statements on the link rows: `super::query_runs::link_statements`).
+/// check (its statements on the link rows: `super::query_runs::link_statements`). Workflow #468
+/// S4b: with the counts of the window's rows.
 #[cfg(test)]
-pub(super) const QUERY_STATEMENTS: [&str; 4] = [
+pub(super) const QUERY_STATEMENTS: [&str; 7] = [
     WINDOW_FACTS,
     INSTANCE_WINDOW_FACTS,
     UNPLACED_WINDOW_INTENTS,
     RUN_KEYS,
+    COUNT_WINDOW_FACTS,
+    COUNT_INSTANCE_WINDOW_FACTS,
+    COUNT_UNPLACED_WINDOW_INTENTS,
 ];
 
 /// Workflow #468 S4a: what a row of the index `QueryRuns` chooses its runs by is the row of.
@@ -600,6 +610,46 @@ pub(super) fn window_facts(
         .collect::<GlobalLedgerResult<Vec<_>>>()?;
     facts.sort_by_key(|fact| fact.sequence);
     Ok(facts)
+}
+
+/// Workflow #468 S4b: how many rows [`window_facts`] reads for the same range and instance,
+/// counted by the same keys without reading one into memory.
+pub(super) fn count_window_facts(
+    connection: &Connection,
+    instance: Option<&str>,
+    (low, high): (u64, u64),
+) -> GlobalLedgerResult<u64> {
+    let range = [integer(low), integer(high)];
+    match instance {
+        Some(instance) => {
+            let placed = count_rows(
+                connection,
+                COUNT_INSTANCE_WINDOW_FACTS,
+                &[
+                    SqlValue::Text(instance.to_owned()),
+                    integer(low),
+                    integer(high),
+                ],
+            )?;
+            let unplaced = count_rows(connection, COUNT_UNPLACED_WINDOW_INTENTS, &range)?;
+            Ok(placed.saturating_add(unplaced))
+        }
+        None => count_rows(connection, COUNT_WINDOW_FACTS, &range),
+    }
+}
+
+/// The one count a `count(*)` statement answers.
+fn count_rows(connection: &Connection, sql: &str, values: &[SqlValue]) -> GlobalLedgerResult<u64> {
+    let rows = read_rows_bound(connection, sql, values, None, &mut 0, false)?;
+    match rows.as_slice() {
+        [row] => match row.as_slice() {
+            [SqlValue::Integer(count)] => {
+                u64::try_from(*count).map_err(|_| unreadable_row("row=count"))
+            }
+            _ => Err(unreadable_row("row=count")),
+        },
+        _ => Err(unreadable_row("row=count")),
+    }
 }
 
 /// Workflow #468 S4a: the dispatch intents' and main admissions' rows of `run` (its canonical
@@ -1955,13 +2005,14 @@ pub(super) fn verify_stored(
 }
 
 /// The fill's clock: the process's.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-hooks")))]
 fn fill_clock(_root: &Path) -> Arc<dyn LedgerScrubClock> {
     process_clock()
 }
 
-/// Tests: the clock a gate armed for `root` names, else the process's.
-#[cfg(test)]
+/// Tests: the clock a gate armed for `root` names, else the process's. Workflow #468 S4b: also for
+/// the tests of other crates (`test-hooks`), whose Runtime's writer's fill a gate holds.
+#[cfg(any(test, feature = "test-hooks"))]
 fn fill_clock(root: &Path) -> Arc<dyn LedgerScrubClock> {
     lock(gated_clocks())
         .iter()
@@ -1971,36 +2022,35 @@ fn fill_clock(root: &Path) -> Arc<dyn LedgerScrubClock> {
 }
 
 /// Tests: the roots whose fill runs on a clock of the test's, with that clock.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 type GatedClocks = Mutex<Vec<(std::path::PathBuf, Arc<dyn LedgerScrubClock>)>>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 fn gated_clocks() -> &'static GatedClocks {
     static CLOCKS: std::sync::OnceLock<GatedClocks> = std::sync::OnceLock::new();
     CLOCKS.get_or_init(Default::default)
 }
 
 /// Tests: while armed for a state root, the run index fill of a writer opened there runs on the
-/// test's clock (a `SteppingScrubClock` of its own, never the scrub's).
-#[cfg(test)]
-pub(crate) struct LedgerRunFactsClockGate {
+/// test's clock (a `SteppingScrubClock` of its own, never the scrub's). Workflow #468 S4b: also
+/// for the tests of other crates (`test-hooks`): a Runtime host's test holds its fill so that the
+/// index stays as the test left it.
+#[cfg(any(test, feature = "test-hooks"))]
+pub struct LedgerRunFactsClockGate {
     root: std::path::PathBuf,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 impl LedgerRunFactsClockGate {
     /// Arms the gate for `state_root`, an existing directory.
-    pub(crate) fn arm(
-        state_root: &Path,
-        clock: Arc<dyn LedgerScrubClock>,
-    ) -> std::io::Result<Self> {
+    pub fn arm(state_root: &Path, clock: Arc<dyn LedgerScrubClock>) -> std::io::Result<Self> {
         let root = state_root.canonicalize()?;
         lock(gated_clocks()).push((root.clone(), clock));
         Ok(Self { root })
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 impl Drop for LedgerRunFactsClockGate {
     fn drop(&mut self) {
         lock(gated_clocks()).retain(|(gated, _)| *gated != self.root);

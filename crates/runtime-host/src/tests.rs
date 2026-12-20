@@ -121,6 +121,9 @@ mod gate_0122_a7t;
 // #385 P-k1b (v0.12.x, host key 110), register §1.107: the host hands each step its instance's
 // pacing factor, keeps its own deadline on the wall clock and settles on budget time.
 mod gate_0122_pk1b;
+// A scheduled success its settlement rewrites as over its runtime budget leaves its pair no
+// outcome while the Runtime runs, as a restart does, so the next policy cycle is not fatal.
+mod gate_budget_rewrite;
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the settled path and the gap a step is handed.
 mod gate_act1;
 // LOAD-3 (Workflow #407, register §1.260): a run's loading page rows under
@@ -874,6 +877,10 @@ mod gate_526_a3a;
 // steps; a task due within the threshold keeps it from resting; a rest whose payload is lost on its
 // worker leaves the member free to rest in its next stretch.
 mod gate_526_rest;
+// Workflow #468 S4b: `QueryRuns` through runtime-client on a real host answers the ledger's page,
+// its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
+// them; the console's connection is refused, and a window past the bound refused whole.
+mod gate_468_s4b;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

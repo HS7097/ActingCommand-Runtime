@@ -219,6 +219,9 @@ crate::outcome_codes! {
         // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's device
         // now.
         ForegroundViewCompleted => "request_foreground_view_completed": success / none,
+        // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, read by the
+        // ledger's run index.
+        QueryRunsCompleted => "request_query_runs_completed": success / none,
     }
 }
 
@@ -911,6 +914,9 @@ crate::outcome_codes! {
         InvalidStartReport => "invalid_start_report": error / none,
         // #422 P32 B-1 (since 0.12.27): a `QueryRuns` request or answer of the wrong shape.
         InvalidQueryRuns => "invalid_query_runs": error / none,
+        // Workflow #468 S4b (`runtime-client` 32): a `QueryRuns` page whose window holds more rows
+        // of the run index than the Runtime reads for one page, refused whole.
+        QueryRunsWindowTooWide => "query_runs_window_too_wide": error / none,
         // Workflow #429 R-7a (register §1.233, since 0.12.35): the player hold's contract
         // checks (contracts/player-hold.md). `invalid_player_hold_origin` is retired in 0.12.58
         // with the source gate (Workflow #434 LAB-6S1b).
@@ -1405,6 +1411,9 @@ crate::outcome_locations! {
         PublishFact => "publish_fact",
         PublishFacts => "publish_facts",
         QueryRuntimeEvents => "query_runtime_events",
+        /// Workflow #468 S4b (`runtime-client` 32): a `QueryRuns` page, as the client's request and
+        /// the host's handling of it name it.
+        QueryRuntimeRuns => "query_runtime_runs",
         QueueLease => "queue_lease",
         ReadInstanceState => "read_instance_state",
         ReadLedgerViews => "read_ledger_views",
