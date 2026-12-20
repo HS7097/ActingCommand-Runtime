@@ -59,10 +59,10 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, Outcome> 
 
 /// The SHA-256 (lowercase hex) and the size of a file, read in pieces.
 pub(crate) fn sha256_file(path: &Path) -> io::Result<(String, u64)> {
-    // DEPLOY-READ (the coordinator's ruling of 12-20): test builds count every file hashed
+    // DEPLOY-READ (the coordinator's ruling of 12-20): test builds note every file hashed
     // ([`hashed`]).
     #[cfg(test)]
-    hashed::record();
+    hashed::record(path);
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];
@@ -227,24 +227,32 @@ pub(crate) fn plain(path: &Path) -> String {
     }
 }
 
-/// Test builds only (DEPLOY-READ, the coordinator's ruling of 12-20): how many files this thread
-/// asked `sha256_file` to hash, which the gates that pin a read hashing no file read. A document
-/// read whole and hashed in memory (`sha256_bytes`, the configuration's digest) is not counted.
+/// Test builds only (DEPLOY-READ, the coordinator's ruling of 12-20): the files this thread asked
+/// `sha256_file` to hash, as it was given each one, which the gates that pin a read hashing no
+/// file read, and (0.12.182) those that pin which step of an operation hashed which file. A
+/// document read whole and hashed in memory (`sha256_bytes`, the configuration's digest) is not
+/// counted.
 #[cfg(test)]
 pub(crate) mod hashed {
-    use std::cell::Cell;
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
 
     thread_local! {
-        static FILES: Cell<usize> = const { Cell::new(0) };
+        static FILES: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// One more file hashed.
-    pub(crate) fn record() {
-        FILES.set(FILES.get() + 1);
+    /// One more file hashed: `path`.
+    pub(crate) fn record(path: &Path) {
+        FILES.with_borrow_mut(|files| files.push(path.to_path_buf()));
     }
 
-    /// The files hashed since the last call.
+    /// How many files were hashed since the last call of this or of [`take_paths`].
     pub(crate) fn take() -> usize {
+        take_paths().len()
+    }
+
+    /// The files hashed since the last call of this or of [`take`], in order.
+    pub(crate) fn take_paths() -> Vec<PathBuf> {
         FILES.take()
     }
 }

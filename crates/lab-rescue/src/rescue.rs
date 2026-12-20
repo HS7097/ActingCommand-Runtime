@@ -108,7 +108,7 @@ use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
 use crate::install::{
     self, Answer, Face, config_swap, instance_add, instance_change, instance_device,
-    instance_remove, place,
+    instance_remove, place, update,
 };
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
@@ -1865,7 +1865,7 @@ fn commit(
     // Workflow #479 INST-H: the hold's reason, whose pause of a changed instance is handed over to
     // the instance's own.
     let held_by = begun.as_ref().map(|begun| &begun.hold.reason);
-    let mut swapped = match crate::install::update::run(operation, loaded) {
+    let mut swapped = match update::run(operation, loaded, update::Entered::Continued) {
         Ok(swapped) => swapped,
         // Workflow #515 START-ROLLBACK: the new file did not start and the return to the file it
         // replaced stopped before its end (a swap not put back, a Runtime found running; fix round
@@ -2038,7 +2038,7 @@ fn hot(
         Some(&staged),
     )?;
     let operation_id = operation.id().to_owned();
-    let applied = match crate::install::update::run(operation, loaded) {
+    let applied = match update::run(operation, loaded, update::Entered::Continued) {
         Ok(applied) => applied,
         // The journal stays for `op resume` and `undo`: an apply with no answer leaves the file in
         // place and the step started (ruling 28).
@@ -2418,7 +2418,7 @@ fn remove_commit(
         Some(&staged),
     )?;
     let operation_id = operation.id().to_owned();
-    let applied = match crate::install::update::run(operation, loaded) {
+    let applied = match update::run(operation, loaded, update::Entered::Continued) {
         Ok(applied) => applied,
         // Ruling 92: no answer settles the apply: the file and the pause stay, the journal is
         // unfinished, for `op resume`.
@@ -2882,7 +2882,7 @@ fn place(context: &Context<'_>, params: Params<'_>) -> Exit {
             },
         )?;
         let operation_id = operation.id().to_owned();
-        let placed = match crate::install::update::run(operation, &loaded) {
+        let placed = match update::run(operation, &loaded, update::Entered::Continued) {
             Ok(placed) => placed,
             // C3 (the coordinator's ruling of 12-08 on the Lab's gaps): the items placed and
             // checked, the release of the hold owed (`place::release_waiting`): the operation stays
@@ -3024,7 +3024,7 @@ fn place_cold(
         Some(context.initiator),
     )?;
     let operation_id = operation.id().to_owned();
-    let placed = crate::install::update::run(operation, loaded)?;
+    let placed = update::run(operation, loaded, update::Entered::Continued)?;
     if stops(&placed) {
         return Ok(stopped(context, steps, placed));
     }

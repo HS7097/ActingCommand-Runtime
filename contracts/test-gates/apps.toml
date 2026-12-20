@@ -3010,6 +3010,18 @@ tests = [
 ]
 incident = ["DEPLOY-READ"]
 
+# DEPLOY-READ slice 2 (0.12.182; the coordinator's ruling of 12-20; contracts/install-cli.md, "Steps"), the installer on the fake host of fixture.rs, the files hashed noted by the test-only files::hashed and sorted by the host's hooks (a plan's first check-config, the end of each step): a fresh update apply hashes in its plan under the writer lock every listed file of the live tree and of the kept build once and the four manifests of its file plan, then each staged part once after its copy, nothing at the swap of a listed file, a manifest once after its swap, and verify_tree every listed file in place, so each file swapped in is hashed twice after the plan (t6); an update stopped between the two renames of a swap and resumed looks at that swap's file first and checks it after, and every swap after it the same (t7); an update stopped after its first stage_file, journalled done or started with its part complete, resumes with the part's source moved away without copying it again, a started one looked at once (t8); a file damaged right after its swap is found by verify_tree (live_build_modified, the update interrupted), found again by a resume as it is, and once put right the resume ends the update with the tree verifying (t9); config replace with no Runtime (no verify_tree) still looks at its part and the file before staging and checks the file right after its swap (t10). No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t6_a_fresh_update_hashes_each_file_it_swaps_in_twice_after_its_plan",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t7_a_resumed_swap_looks_first_and_checks_after_as_before",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t8_a_resume_does_not_copy_a_part_staged_already",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t9_a_file_damaged_after_its_swap_is_found_by_verify_tree",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t10_a_configuration_swap_is_checked_right_after_as_before",
+]
+incident = ["DEPLOY-READ"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"
