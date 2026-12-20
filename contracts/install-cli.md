@@ -3041,6 +3041,13 @@ end (also at the end of an undo).
 
 Each step has a postcondition checked on the disk or the Runtime; it never trusts the journal's
 state alone, so a step repeated after a crash is either already true or done again safely.
+Since 0.12.182 (the coordinator's ruling of 12-20), the one exception is an `update apply` or
+`rollback apply` that opened its operation just now, its plan having verified the live tree and
+the target build under the same writer lock: a `stage_file` or `swap_file` step its journal
+records as not started runs without that look first, and a listed file such a swap puts in place
+is not hashed again there (its part was; the `verify_tree` step after it hashes it in place; a
+manifest is still checked after its swap). `resume` and every other command look first as the
+table says, and its postconditions are unchanged.
 
 | Step | Postcondition | `resume` | `undo` |
 |---|---|---|---|
