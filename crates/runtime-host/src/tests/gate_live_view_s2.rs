@@ -474,9 +474,31 @@ impl Normaliser {
                     self.value(item, machine);
                 }
             }
-            Value::String(text) => *text = self.text(text),
+            Value::String(text) => *text = json_shard(self.text(text)),
             Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
+    }
+}
+
+/// The object key of a JSON artifact with its two-digit shard as `<shard>`: the shard comes from
+/// the digest of the artifact's content, which holds this host's own ids, so it differs between two
+/// hosts that wrote the same thing. A frame's shard, from its pixels, stays and is compared.
+fn json_shard(text: String) -> String {
+    const PREFIX: &str = "artifacts/";
+    let Some(found) = text.find(PREFIX) else {
+        return text;
+    };
+    let shard = found + PREFIX.len();
+    let bytes = text.as_bytes();
+    let hexadecimal = |index: usize| bytes.get(index).is_some_and(u8::is_ascii_hexdigit);
+    if text.ends_with(".json")
+        && hexadecimal(shard)
+        && hexadecimal(shard + 1)
+        && bytes.get(shard + 2) == Some(&b'/')
+    {
+        format!("{}<shard>{}", &text[..shard], &text[shard + 2..])
+    } else {
+        text
     }
 }
 
