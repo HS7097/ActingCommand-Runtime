@@ -2911,6 +2911,86 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
+# Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20, 22, 24 and 25; contracts/resource-readings.md, "Reconciliation"), the plan of a run's end: a reading of a key no pool regenerates that equals the row's value writes and tells nothing and a row opens on it as before; a reading above or below ends the row (ended, drift, end_by the run) resting on the reading with its sums kept and tells how far outside it lay (3, -9) with the row's runs, base and as_of instants and first and latest runs; a run that books the key opens nothing on that reading and opens a row on the next real reading
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p1_a_key_that_does_not_regenerate_reads_exactly_its_value",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 21): a run that books the key and reads it expects the row's value with its own changes confirmed on or before the reading's frame; the change confirmed after it is booked on the row the reading opens; a reading that holds none of the run's changes, or all of them, drifts and books nothing of the run
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p2_a_run_that_books_and_reads_the_key_expects_its_changes_before_the_frame",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 20): a row that rests on an adjustment's write is compared, at the next real reading that replaces that write, with its own value (a match tells nothing, 5 above drifts); a reading that replaced another record than the one the row rests on is not compared
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p3_a_row_resting_on_an_adjustment_s_write_is_compared_with_its_value",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 22): a regenerating key reads within a range, the value regenerated from as_of to the reading in whole periods up to it and the most that could have regenerated between the base and as_of plus one period's rounding; the capacity caps both bounds and a value above it does not regenerate; the time between the base and as_of widens the upper bound alone; within the range nothing is told, one below or above drifts by how far (-1, 1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p4_a_regenerating_key_reads_within_a_range",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 22): which pools give a key of one instance its rule: none that regenerates, exactly; regenerating pools all of exactly the instance's scope and one rule, that rule's range; pools of different amounts or capacities and a pool of a server's scope leave the key not compared; another instance's pool, a static snapshot pool and a pool of another key are left out; a key with no rule and a run whose confirmation could not be counted are not compared and tell nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p5_which_pools_give_a_rule_and_which_keys_are_not_compared",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 20): only a reading that is the run's first record of a key whose row is in force is kept to be compared; a reading after the run's own adjustment write of the key and a key with no row in force are not; a key read twice is compared on its first reading, which the second supersedes; a drifted reading the run read again after is told and the run books on the later reading
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p6_a_run_s_first_reading_of_a_key_in_force_is_the_one_compared",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (rulings 20 to 26), end to end on a manual Runtime clock whose instants the fake device stamps its frames with, the key's pool not regenerating: a direct run that reads the key and gains 5 of it matches (no warning, a row on its reading, the comparison having read the key), then drifts above (one Warning resource_book_drift under that run, drift_by 7 with the row's runs, instants and runs and no other value, the reading published as it reads, the run a success, the row ended drift on that reading with its sums kept); a run that only books opens nothing on that reading; the next reading opens a row; a later one drifts below (-15); no resource_book_unwritten, nothing latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e1_a_run_s_own_reading_matches_or_drifts_and_the_next_reading_opens_a_row",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 22), end to end on a manual Runtime clock: the rule of the catalog in force (the key's pool regenerating 1 every six minutes up to 120) gives a range: 43 read where 40 is booked a quarter of an hour after its base tells nothing and a row opens on it; 60 read where 48 to 50 is expected drifts by 10
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_force",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (rulings 20 and 26), end to end on a manual Runtime clock: with no row in force (an ended one) a run that reads the key reads no key's record or rule for the comparison and tells nothing; with a row in force, a run that only reads the key is compared (drift_by 5); a client's own PublishFact of the key replaces the row's record and is not compared, the row as it was
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e3_a_reading_run_is_compared_a_client_s_publication_is_not_and_no_row_reads_nothing",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 26), end to end on a manual Runtime clock: the rules of the run's reading cannot be read (as a catalog that cannot be read): one Warning resource_book_unwritten caused by that failure, no drift, the run a success on done with no outcome, its reading published as it reads and its row opened on its own reading as before; nothing latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e4_a_rule_that_cannot_be_read_compares_nothing_and_changes_nothing_of_the_run",
+]
+incident = ["#522 BOOK-B3"]
+
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
 coverage = "Y"

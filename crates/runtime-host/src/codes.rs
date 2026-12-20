@@ -3320,6 +3320,9 @@ pub(crate) mod test_spellings {
     actingcommand_contract::outcome_codes! {
         /// Test-only codes of injected and scaffolding failures.
         pub(crate) enum TestCode {
+            // Workflow #522 BOOK-B3: a read of the rules of a run's readings made to fail, as a
+            // catalog that cannot be read fails it.
+            BookRulesUnreadForTest => "book_rules_unread_for_test": error / none,
             ContainedTaskCheckpointTestHookAlreadyInstalled => "contained_task_checkpoint_test_hook_already_installed": error / none,
             // Workflow #453 S12: a hand-over of `actingd claim-state-root` stopped after one of
             // its steps, as a process that died there would.
@@ -3469,6 +3472,9 @@ pub(crate) mod test_spellings {
             // Workflow #437 MAPP-1c: a test reads the queue-order lock of an instance's device.
             QueueOrderLockForTest => "queue_order_lock_for_test",
             ReadContainedTaskCheckpointTestControl => "read_contained_task_checkpoint_test_control",
+            // Workflow #522 BOOK-B3: a test makes the next read of the rules of a run's readings
+            // fail.
+            RefuseBookRulesForTest => "refuse_book_rules_for_test",
             ReadFailureDetailForTest => "read_failure_detail_for_test",
             // #71 FLK-07: the test client takes a handle to the Runtime's fatal state.
             ReadFatalStateForTest => "read_fatal_state_for_test",
@@ -4077,6 +4083,15 @@ actingcommand_contract::outcome_codes! {
         /// integer): nothing of the run is booked and the key's row ends (`underflow`, the word for
         /// either side). Keys `alias`, `fact_key`, `booked_runs`; never an amount.
         Underflow => "resource_book_underflow": warning / none,
+        /// Warning (Workflow #522 BOOK-B3; the coordinator's rulings of 12-20 on B3, rulings 20 to
+        /// 24). A real reading a run published of a key whose row was in force on the record it
+        /// replaced lay outside what the book expected: the row ends (`drift`) resting on the
+        /// reading, so no row opens on it; the next real reading opens one as before. Under the
+        /// run's links. Keys `alias`, `fact_key`, `booked_runs`, `base_observed_at_unix_ms`,
+        /// `book_as_of_unix_ms`, `first_run_id`, `last_run_id` and `drift_by` (how far outside:
+        /// positive above, negative below); never the reading or the expectation, and the daemon's
+        /// log line names no number.
+        Drift => "resource_book_drift": warning / none,
     }
 }
 
