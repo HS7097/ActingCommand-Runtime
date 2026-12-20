@@ -115,6 +115,17 @@ pub(super) struct RunBookCell {
 }
 
 impl RunBookCell {
+    /// A cell that has noted nothing, which a run's control starts with (a constant function, as
+    /// the control's own constructor is one).
+    pub(super) const fn new() -> Self {
+        Self {
+            package: OnceLock::new(),
+            catalog_task: OnceLock::new(),
+            confirmations: Mutex::new(Vec::new()),
+            uncounted: OnceLock::new(),
+        }
+    }
+
     /// Ruling 12: notes the catalog task the run is a dispatch of.
     pub(super) fn note_catalog_task(&self, task_id: &str) {
         let _ = self.catalog_task.set(task_id.to_owned());

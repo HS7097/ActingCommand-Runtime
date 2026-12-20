@@ -1320,7 +1320,7 @@ impl ContainedRunControl {
             entry_started: std::sync::OnceLock::new(),
             policy_dispatch: std::sync::OnceLock::new(),
             lease: std::sync::OnceLock::new(),
-            run_book: super::resource_book::RunBookCell::default(),
+            run_book: super::resource_book::RunBookCell::new(),
         }
     }
 
