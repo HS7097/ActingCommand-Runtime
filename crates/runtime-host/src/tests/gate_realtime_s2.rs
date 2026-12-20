@@ -1,0 +1,1000 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Realtime S2 (`runtime-client` 33; the owner's direction that a takeover is normal or realtime;
+//! the coordinator's rulings of 12-20; contracts/runtime-interface.md, `RealtimeControl`;
+//! contracts/runtime-fact-store.md, `host.realtime_holds`), through the host's own request entry:
+//!
+//! - a: a tool's hold of A with a deadline and a game root whose `realtime.json` holds A's server:
+//!   declaring realtime answers the declaration and writes A's one row (its hold's reason and
+//!   deadline, its game, server and package, when it was declared); after a press A is realtime,
+//!   which a later slice serves (`not_implemented`).
+//! - b: declaring normal drops the row; after a press is answered `normal`; a resume and a step are
+//!   `realtime_not_declared`; a step's `run_ms` outside 1 to 10 000 is refused by the request's
+//!   own check (`invalid_realtime_control`).
+//! - c: a game root without `realtime.json`, and a file without an entry of A's server, are
+//!   `realtime_declaration_absent`; nothing is written.
+//! - d: each problem of the file and of the package it names is `realtime_declaration_invalid` with
+//!   its `realtime_problem` (a refused file, a package `bundle.json` does not list, one that cannot
+//!   be read, one of another server, one that is not `recognize_only`, an unknown page, an unknown
+//!   target, a box outside the base), its pointer in the file (an entry's place kept), the contract
+//!   crate's own word where it has one and the package; the check's every word maps to its own
+//!   `realtime_problem`; nothing is written.
+//! - e: no pause, a pause of another reason and a pause without a deadline are each
+//!   `realtime_hold_missing`, whatever the action, with the reason and deadline found.
+//! - f: C, whom the configuration gives no game and server, is `invalid_application_identity`.
+//! - g: a row counts for nothing once its hold is resumed (`realtime_hold_missing`), held again
+//!   with another deadline (`normal`) or displaced by a person's pause (`realtime_hold_missing`
+//!   with the person's reason); the row stays until the next write.
+//! - h: the row and the hold come back with a restart, and the row still counts.
+//! - i: after a press under a normal takeover nothing is captured, no lease is taken and nothing is
+//!   recorded for the request.
+//!
+//! Every game, server, package, page and target is made up. A manual Runtime clock; nothing sleeps.
+
+use super::gate_369_s6c::of_request;
+use super::*;
+use crate::codes::{HostCode, RealtimeCode};
+use crate::host::reference_problem;
+use actingcommand_contract::{
+    FactScalar, HolderId, InstanceStuckRecovery, REALTIME_HOLDS_FACT_KEY, RealtimeAction,
+    RealtimeControlAnswer, RealtimeDeclarationView, RealtimeMode, RealtimeProblem, RealtimeSetView,
+    RuntimeFactScope, SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
+    StandardPackProblem,
+};
+use serde_json::{Value, json};
+
+const A: &str = POLICY_INSTANCE_ALIAS;
+/// An instance the configuration gives no game and server.
+const C: &str = "fixture-instance-c";
+const GAME: &str = "neutral";
+const SERVER: &str = "test";
+/// The `recognize_only` package of the realtime declaration.
+const REALTIME_PACK: &str = "neutral.test.realtime";
+/// A `navigable_route` package.
+const ROUTE_PACK: &str = "neutral.test.route";
+/// A `recognize_only` package whose control declaration names another server.
+const ELSEWHERE_PACK: &str = "neutral.test.elsewhere";
+/// A package `bundle.json` lists whose directory holds nothing.
+const BROKEN_PACK: &str = "neutral.test.broken";
+/// A package `bundle.json` does not list.
+const ABSENT_PACK: &str = "neutral.test.absent";
+/// The reason of the tool's holds here.
+const HOLD: &str = "neutral.hold";
+/// A reason no hold here has.
+const OTHER: &str = "neutral.other";
+/// The reason of a person's pause.
+const PERSON: &str = "person.stop";
+const MINUTE_MS: u64 = 60_000;
+const COMPLETED: &str = "request_realtime_control_completed";
+
+// ---- The packages and the game root.
+
+/// A pack of the game: its execution mode, the server its control declares, its entry and target
+/// page and one operation per `(id, from, to)`; its pages are the ones these name, each told by
+/// the colour of the first pixel, a colour probe `<page>_colour` that gives a box.
+struct Pack {
+    package_id: &'static str,
+    mode: &'static str,
+    server: &'static str,
+    entry: &'static str,
+    target: &'static str,
+    operations: Vec<(&'static str, &'static str, &'static str)>,
+}
+
+/// The colour of the first pixel that tells `page`.
+fn colour(page: &str) -> [u8; 3] {
+    match page {
+        "battle_field" => [0, 0, 255],
+        "battle_paused" => [255, 0, 0],
+        "result" => [255, 255, 255],
+        other => panic!("no page {other}"),
+    }
+}
+
+impl Pack {
+    /// Writes the pack as a package directory: its control, its resource table and its task.
+    fn write(&self, directory: &Path) {
+        let mut pages = BTreeSet::from([self.entry, self.target]);
+        for (_, from, to) in &self.operations {
+            pages.insert(*from);
+            pages.insert(*to);
+        }
+        let control = json!({
+            "schema_version": "Lab-1y.control.v2",
+            "package_id": self.package_id,
+            "execution_mode": self.mode,
+            "game": GAME,
+            "server": self.server,
+            "resolution": {"width": 16, "height": 9},
+            "entry_task_id": "task",
+            "capture_interval_ms": 10,
+            "step_timeout_ms": 600,
+            "timeout_ms": 8000,
+            "max_steps": 2
+        });
+        let task = json!({
+            "schema_version": "0.9",
+            "task_id": "task",
+            "game": GAME,
+            "server_scope": [self.server],
+            "locale": "en-US",
+            "goal": "Realtime S2 fixture",
+            "coordinate_space": {"width": 16, "height": 9},
+            "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
+            "color_probes": pages
+                .iter()
+                .map(|page| json!({
+                    "id": format!("{page}_colour"),
+                    "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 1, "height": 1}},
+                    "expected": colour(page)
+                }))
+                .collect::<Vec<_>>(),
+            "page_rules": pages
+                .iter()
+                .map(|page| ((*page).to_owned(), json!({"required": [format!("{page}_colour")]})))
+                .collect::<serde_json::Map<_, _>>(),
+            "entry_page": self.entry,
+            "target_page": self.target,
+            "operations": self
+                .operations
+                .iter()
+                .map(|(id, from, to)| json!({
+                    "id": id,
+                    "from": from,
+                    "to": to,
+                    "click": {"kind": "point", "x": 1, "y": 0},
+                    "unguarded_trusted_coordinate": true,
+                    "retryable": false
+                }))
+                .collect::<Vec<_>>()
+        });
+        for (path, value) in [
+            ("control.json", control),
+            (
+                "resources/operations/resources.json",
+                json!({"schema_version": "1.0", "resources": [], "resource_count": 0}),
+            ),
+            ("resources/operations/task/task.json", task),
+        ] {
+            let path = directory.join(path);
+            fs::create_dir_all(path.parent().expect("pack file parent")).expect("pack directory");
+            fs::write(path, serde_json::to_vec_pretty(&value).expect("pack JSON"))
+                .expect("pack file");
+        }
+    }
+}
+
+/// A `recognize_only` pack of `battle_field`, `battle_paused` and `result` whose control declares
+/// `server`.
+fn realtime_pack(package_id: &'static str, server: &'static str) -> Pack {
+    Pack {
+        package_id,
+        mode: "recognize_only",
+        server,
+        entry: "battle_field",
+        target: "battle_field",
+        operations: vec![
+            ("see_paused", "battle_paused", "battle_field"),
+            ("see_result", "result", "battle_field"),
+        ],
+    }
+}
+
+/// A `navigable_route` pack from `battle_field` to `result`.
+fn route_pack() -> Pack {
+    Pack {
+        package_id: ROUTE_PACK,
+        mode: "navigable_route",
+        server: SERVER,
+        entry: "battle_field",
+        target: "result",
+        operations: vec![("finish", "battle_field", "result")],
+    }
+}
+
+/// The game root below `packs`: every pack written but the broken one, which `bundle.json` lists
+/// beside them all; no `realtime.json` yet.
+fn game_root(packs: &Path) -> PathBuf {
+    let root = packs.join(GAME);
+    fs::create_dir_all(&root).expect("game root");
+    for pack in [
+        realtime_pack(REALTIME_PACK, SERVER),
+        realtime_pack(ELSEWHERE_PACK, "other"),
+        route_pack(),
+    ] {
+        pack.write(&root.join(pack.package_id));
+    }
+    let listed = [REALTIME_PACK, ELSEWHERE_PACK, ROUTE_PACK, BROKEN_PACK]
+        .iter()
+        .map(|package_id| {
+            json!({
+                "package_id": package_id,
+                "server": SERVER,
+                "entry_task_id": "task",
+                "path": format!("packs/{package_id}"),
+                "file_count": 3,
+                "byte_count": 64
+            })
+        })
+        .collect::<Vec<_>>();
+    fs::write(
+        root.join("bundle.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema_version": "actingcommand.bundle.v4",
+            "game": GAME,
+            "packs": listed
+        }))
+        .expect("bundle JSON"),
+    )
+    .expect("bundle index");
+    root
+}
+
+/// One set of battle `field` of `battle` and `paused` pages, paused by `pause` and resumed by
+/// `resume`.
+fn battle_set(battle: &str, paused: &str, pause: Value, resume: Value) -> Value {
+    json!({
+        "id": "field",
+        "battle_pages": [battle],
+        "paused_pages": [paused],
+        "pause": pause,
+        "resume": resume,
+        "confirm_within_ms": 1500,
+        "max_presses": 1,
+        "repress_after_ms": 800,
+        "resume_lead_ms": 0,
+        "operable_while_paused": true
+    })
+}
+
+/// The set that keeps every rule over the realtime pack: its pause follows a colour probe's box,
+/// its resume is a box within the base.
+fn sound_set() -> Value {
+    battle_set(
+        "battle_field",
+        "battle_paused",
+        json!({"kind": "target", "target_id": "battle_field_colour"}),
+        json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
+    )
+}
+
+/// A server's entry naming `package_id` with `set`.
+fn entry(server: &str, package_id: &str, set: Value) -> Value {
+    json!({"server": server, "package_id": package_id, "settle_within_ms": 2000, "sets": [set]})
+}
+
+/// A `realtime.json` of `entries`.
+fn declaration(entries: Vec<Value>) -> Value {
+    json!({"schema_version": "actingcommand.realtime.v1", "game": GAME, "servers": entries})
+}
+
+/// The declaration of A's server over the realtime pack, which keeps every rule.
+fn accepted() -> Value {
+    declaration(vec![entry(SERVER, REALTIME_PACK, sound_set())])
+}
+
+// ---- The host.
+
+/// The policy identities of the test configuration with A's game and server this game's.
+fn identities() -> PolicyInputSnapshot {
+    let mut facts = policy_facts();
+    for instance in &mut facts.instances {
+        instance.game_id = GAME.to_owned();
+        instance.server_id = SERVER.to_owned();
+    }
+    PolicyInputSnapshot::new(facts, policy_resources())
+}
+
+/// A and C, each alone on a bound device endpoint of its own, stuck recovery off, the resident
+/// monitor loop held, a manual Runtime clock, and a standard-pack root of the game.
+struct Realtime {
+    host: RuntimeHost,
+    clock: Arc<ManualRuntimeClock>,
+    states: BTreeMap<&'static str, Arc<FakeState>>,
+    ids: BTreeMap<&'static str, InstanceId>,
+    root: TempDir,
+    packs: TempDir,
+    next_connection: AtomicU64,
+}
+
+impl Realtime {
+    fn start() -> Self {
+        let root = TempDir::new().expect("tempdir");
+        let packs = TempDir::new().expect("packs tempdir");
+        game_root(packs.path());
+        let ids = [A, C]
+            .into_iter()
+            .map(|alias| (alias, instance_id()))
+            .collect::<BTreeMap<_, _>>();
+        let states = [A, C]
+            .into_iter()
+            .map(|alias| (alias, Arc::new(FakeState::default())))
+            .collect::<BTreeMap<_, _>>();
+        for state in states.values() {
+            state.observed_open.store(true, Ordering::Release);
+        }
+        let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+        let host = Self::host(&root, &packs, &clock, &ids, &states);
+        Self {
+            host,
+            clock,
+            states,
+            ids,
+            root,
+            packs,
+            next_connection: AtomicU64::new(8_000),
+        }
+    }
+
+    fn host(
+        root: &TempDir,
+        packs: &TempDir,
+        clock: &Arc<ManualRuntimeClock>,
+        ids: &BTreeMap<&'static str, InstanceId>,
+        states: &BTreeMap<&'static str, Arc<FakeState>>,
+    ) -> RuntimeHost {
+        let config = config(root)
+            .with_policy_inputs(identities())
+            .with_runtime_clock(clock.clone())
+            .with_standard_packs_root(Some(packs.path().to_owned()))
+            .with_stuck_recovery(
+                [A, C]
+                    .iter()
+                    .map(|alias| {
+                        (
+                            (*alias).to_owned(),
+                            InstanceStuckRecovery {
+                                enabled: false,
+                                cooldown_secs: 600,
+                            },
+                        )
+                    })
+                    .collect(),
+            );
+        let entries = states
+            .iter()
+            .map(|(alias, state)| ((*alias).to_owned(), ids[alias], Arc::clone(state)))
+            .collect::<Vec<_>>();
+        let host = RuntimeHost::start(
+            config,
+            Arc::new(FakeProvider::from_entries(entries).with_device_endpoints()),
+        )
+        .expect("start the host");
+        host.hold_monitor_loop_for_test()
+            .expect("hold the resident monitor loop");
+        host
+    }
+
+    /// The host closed and started again on the same state root and the same packs.
+    fn restart(self) -> Self {
+        let Self {
+            host,
+            clock,
+            states,
+            ids,
+            root,
+            packs,
+            ..
+        } = self;
+        assert!(
+            host.fatal_error().expect("runtime health").is_none(),
+            "the Runtime ran before its restart"
+        );
+        host.close().expect("close the host");
+        let host = Self::host(&root, &packs, &clock, &ids, &states);
+        Self {
+            host,
+            clock,
+            states,
+            ids,
+            root,
+            packs,
+            next_connection: AtomicU64::new(9_000),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.clock.sample().expect("the clock").unix_ms
+    }
+
+    /// The game root's `realtime.json` written as `value`.
+    fn declare_file(&self, value: &Value) {
+        fs::write(
+            self.packs.path().join(GAME).join("realtime.json"),
+            serde_json::to_vec_pretty(value).expect("realtime JSON"),
+        )
+        .expect("realtime.json");
+    }
+
+    fn request(operation: RuntimeOperation) -> RuntimeRequest {
+        runtime_request(&IdentifierIssuer::new().expect("issuer"), operation)
+    }
+
+    fn submit(&self, request: &RuntimeRequest) -> RuntimeReceipt {
+        let connection = ConnectionId::new(self.next_connection.fetch_add(1, Ordering::AcqRel))
+            .expect("a test connection");
+        self.host
+            .process_request_for_test(request, connection)
+            .expect("the request's receipt")
+    }
+
+    fn send(&self, operation: RuntimeOperation) -> RuntimeReceipt {
+        self.submit(&Self::request(operation))
+    }
+
+    /// A raw request frame whose operation is `operation` as JSON, past the request's own check,
+    /// as a client of another build could send it.
+    fn send_wire(&self, operation: Value) -> RuntimeReceipt {
+        let mut wire =
+            serde_json::to_value(Self::request(RuntimeOperation::Health)).expect("request JSON");
+        wire["operation"] = operation;
+        let request = serde_json::from_value::<RuntimeRequest>(wire).expect("the frame decodes");
+        self.submit(&request)
+    }
+
+    /// `action` on `alias` under the hold of `reason`.
+    fn control(&self, alias: &str, reason: &str, action: RealtimeAction) -> RuntimeReceipt {
+        self.send(control(alias, reason, action))
+    }
+
+    /// A tool's hold of `alias` with the deadline `due`: answered Completed.
+    fn hold(&self, alias: &str, due: u64) {
+        let held = self.send(pause(
+            alias,
+            HOLD,
+            SchedulingPauseMode::QuietOrLift,
+            Some(due),
+        ));
+        assert_eq!(held.state(), RuntimeReceiptState::Completed, "{held:?}");
+    }
+
+    /// A person's resume of `alias`: answered Completed.
+    fn resume(&self, alias: &str) {
+        let resumed = self.send(RuntimeOperation::ResumeScheduling {
+            scope: SchedulingPauseScope::Instance {
+                instance_alias: alias.to_owned(),
+            },
+            expected: None,
+            person_dealt_with: false,
+        });
+        assert_eq!(
+            resumed.state(),
+            RuntimeReceiptState::Completed,
+            "{resumed:?}"
+        );
+    }
+
+    /// A person's pause of `alias` (no deadline): answered Completed.
+    fn person_pause(&self, alias: &str) {
+        let paused = self.send(pause(alias, PERSON, SchedulingPauseMode::Stand, None));
+        assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    }
+
+    /// The rows of `host.realtime_holds`, `None` without the fact.
+    fn rows(&self) -> Option<Vec<BTreeMap<String, FactScalar>>> {
+        self.host
+            .runtime_fact_for_test(&RuntimeFactScope::Runtime, REALTIME_HOLDS_FACT_KEY)
+            .expect("the fact store reads")
+            .map(|record| match record.value {
+                ContractFactValue::RecordList(rows) => rows,
+                other => panic!("host.realtime_holds is a record list: {other:?}"),
+            })
+    }
+
+    fn close(self) {
+        assert!(
+            self.host.fatal_error().expect("runtime health").is_none(),
+            "the Runtime keeps running"
+        );
+        self.host.close().expect("close the host");
+    }
+}
+
+fn holder() -> HolderId {
+    *IdentifierIssuer::new()
+        .expect("issuer")
+        .mint_holder_id()
+        .expect("holder")
+        .transport()
+}
+
+fn control(alias: &str, reason: &str, action: RealtimeAction) -> RuntimeOperation {
+    RuntimeOperation::RealtimeControl {
+        instance_alias: alias.to_owned(),
+        holder_id: holder(),
+        hold_reason: SchedulingPauseReason::new(reason).expect("hold reason"),
+        action,
+    }
+}
+
+fn pause(
+    alias: &str,
+    reason: &str,
+    pause_mode: SchedulingPauseMode,
+    expires_at_unix_ms: Option<u64>,
+) -> RuntimeOperation {
+    RuntimeOperation::PauseScheduling {
+        scope: SchedulingPauseScope::Instance {
+            instance_alias: alias.to_owned(),
+        },
+        pause_reason: SchedulingPauseReason::new(reason).expect("pause reason"),
+        drain_timeout_ms: 1_000,
+        pause_mode,
+        expires_at_unix_ms,
+    }
+}
+
+const fn declare(mode: RealtimeMode) -> RealtimeAction {
+    RealtimeAction::Declare { mode }
+}
+
+/// The answer of a completed receipt.
+#[track_caller]
+fn answered(receipt: &RuntimeReceipt) -> RealtimeControlAnswer {
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert_eq!(receipt.outcome().code().as_str(), COMPLETED, "{receipt:?}");
+    let Some(RuntimeResult::RealtimeControlled { answer }) = receipt.result() else {
+        panic!("a realtime answer: {receipt:?}");
+    };
+    (**answer).clone()
+}
+
+/// The answer that `alias` is normal.
+fn normal(alias: &str) -> RealtimeControlAnswer {
+    RealtimeControlAnswer {
+        instance_alias: alias.to_owned(),
+        mode: RealtimeMode::Normal,
+        declaration: None,
+    }
+}
+
+/// Denied with `code`, answering nothing, its operation the request's.
+#[track_caller]
+fn assert_refused(receipt: &RuntimeReceipt, code: &str) {
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+    assert_eq!(receipt.outcome().code().as_str(), code, "{receipt:?}");
+    assert!(receipt.result().is_none(), "{receipt:?}");
+}
+
+/// The value `key` of `receipt`'s outcome.
+fn value(receipt: &RuntimeReceipt, key: &str) -> Option<Value> {
+    receipt.outcome().value(key).cloned()
+}
+
+/// The row of A that a declaration under the hold whose deadline is `due` writes, declared at
+/// `since`.
+fn row(due: u64, since: u64) -> BTreeMap<String, FactScalar> {
+    let text = |value: &str| FactScalar::String(value.to_owned());
+    BTreeMap::from([
+        ("instance_alias".to_owned(), text(A)),
+        ("hold_reason".to_owned(), text(HOLD)),
+        ("hold_due_unix_ms".to_owned(), FactScalar::TimestampMs(due)),
+        ("mode".to_owned(), text("realtime")),
+        ("game".to_owned(), text(GAME)),
+        ("server".to_owned(), text(SERVER)),
+        ("package_id".to_owned(), text(REALTIME_PACK)),
+        ("since_unix_ms".to_owned(), FactScalar::TimestampMs(since)),
+    ])
+}
+
+/// The one row of `rows`, A's under the hold whose deadline is `due`, declared between `before`
+/// and `after` on the Runtime's clock.
+#[track_caller]
+fn assert_one_row(rows: Option<Vec<BTreeMap<String, FactScalar>>>, due: u64, window: (u64, u64)) {
+    let rows = rows.expect("host.realtime_holds is recorded");
+    let [written] = rows.as_slice() else {
+        panic!("one row: {rows:?}");
+    };
+    let Some(FactScalar::TimestampMs(since)) = written.get("since_unix_ms") else {
+        panic!("since_unix_ms: {written:?}");
+    };
+    assert!(
+        (window.0..=window.1).contains(since),
+        "declared within the request: {written:?}"
+    );
+    assert_eq!(written, &row(due, *since));
+}
+
+// ---- The tests.
+
+#[test]
+fn realtime_s2_a_declaring_realtime_answers_the_declaration_and_writes_the_row() {
+    let held = Realtime::start();
+    held.declare_file(&accepted());
+    let due = held.now() + 10 * MINUTE_MS;
+    held.hold(A, due);
+    let before = held.now();
+    let declared = held.control(A, HOLD, declare(RealtimeMode::Realtime));
+    let after = held.now();
+    assert_eq!(
+        answered(&declared),
+        RealtimeControlAnswer {
+            instance_alias: A.to_owned(),
+            mode: RealtimeMode::Realtime,
+            declaration: Some(RealtimeDeclarationView {
+                game: GAME.to_owned(),
+                server: SERVER.to_owned(),
+                package_id: REALTIME_PACK.to_owned(),
+                sets: vec![RealtimeSetView {
+                    id: "field".to_owned(),
+                    operable_while_paused: true,
+                    resume_lead_ms: 0,
+                }],
+            }),
+        }
+    );
+    assert_one_row(held.rows(), due, (before, after));
+    // A is realtime: what follows a press is a later slice's.
+    let pressed = held.control(A, HOLD, RealtimeAction::AfterPress);
+    assert_refused(&pressed, "not_implemented");
+    assert_eq!(
+        value(&pressed, "operation"),
+        Some(json!("realtime_control"))
+    );
+    held.close();
+}
+
+#[test]
+fn realtime_s2_b_declaring_normal_drops_the_row_and_a_resume_or_step_is_not_declared() {
+    let held = Realtime::start();
+    held.declare_file(&accepted());
+    let due = held.now() + 10 * MINUTE_MS;
+    held.hold(A, due);
+    answered(&held.control(A, HOLD, declare(RealtimeMode::Realtime)));
+    assert_eq!(held.rows().map(|rows| rows.len()), Some(1));
+
+    assert_eq!(
+        answered(&held.control(A, HOLD, declare(RealtimeMode::Normal))),
+        normal(A)
+    );
+    assert_eq!(held.rows(), Some(Vec::new()), "the row is dropped");
+    assert_eq!(
+        answered(&held.control(A, HOLD, RealtimeAction::AfterPress)),
+        normal(A)
+    );
+    for action in [RealtimeAction::Resume, RealtimeAction::Step { run_ms: 100 }] {
+        let refused = held.control(A, HOLD, action);
+        assert_refused(&refused, RealtimeCode::NotDeclared.as_str());
+        assert_eq!(value(&refused, "alias"), Some(json!(A)));
+        assert_eq!(value(&refused, "hold_reason"), Some(json!(HOLD)));
+    }
+    // A step of no time or of more than the bound is refused by the request's own check, sent as
+    // a client that skipped it would send it.
+    for run_ms in [0, 10_001] {
+        let mut step = serde_json::to_value(control(A, HOLD, RealtimeAction::Step { run_ms: 100 }))
+            .expect("operation JSON");
+        step["action"]["run_ms"] = json!(run_ms);
+        assert_refused(&held.send_wire(step), "invalid_realtime_control");
+    }
+    held.close();
+}
+
+#[test]
+fn realtime_s2_c_no_file_and_no_entry_of_the_server_are_absent() {
+    let held = Realtime::start();
+    held.hold(A, held.now() + 10 * MINUTE_MS);
+    // The game root holds no `realtime.json`.
+    let absent = held.control(A, HOLD, declare(RealtimeMode::Realtime));
+    assert_refused(&absent, RealtimeCode::DeclarationAbsent.as_str());
+    assert_eq!(value(&absent, "alias"), Some(json!(A)));
+    assert_eq!(value(&absent, "game"), Some(json!(GAME)));
+    assert_eq!(value(&absent, "server"), Some(json!(SERVER)));
+    assert!(value(&absent, "path").is_some(), "{absent:?}");
+    // The file declares another server only.
+    held.declare_file(&declaration(vec![entry(
+        "other",
+        REALTIME_PACK,
+        sound_set(),
+    )]));
+    assert_refused(
+        &held.control(A, HOLD, declare(RealtimeMode::Realtime)),
+        RealtimeCode::DeclarationAbsent.as_str(),
+    );
+    assert_eq!(held.rows(), None, "nothing is written");
+    held.close();
+}
+
+#[test]
+fn realtime_s2_d_each_problem_of_the_declaration_is_invalid_with_its_word() {
+    let held = Realtime::start();
+    held.hold(A, held.now() + 10 * MINUTE_MS);
+    let outside = json!({"kind": "rect", "x": 14, "y": 0, "width": 4, "height": 4});
+    let cases = [
+        // A file the reader refuses: no server entry at all.
+        (
+            declaration(Vec::new()),
+            "file_invalid",
+            "/servers",
+            Some("realtime_out_of_limits"),
+            None,
+        ),
+        // A's server second in the file: its entry's place is kept.
+        (
+            declaration(vec![
+                entry("other", REALTIME_PACK, sound_set()),
+                entry(SERVER, ABSENT_PACK, sound_set()),
+            ]),
+            "package_not_listed",
+            "/servers/1/package_id",
+            Some("package_not_listed"),
+            Some(ABSENT_PACK),
+        ),
+        (
+            declaration(vec![entry(SERVER, BROKEN_PACK, sound_set())]),
+            "package_unreadable",
+            "/servers/0/package_id",
+            None,
+            Some(BROKEN_PACK),
+        ),
+        (
+            declaration(vec![entry(SERVER, ELSEWHERE_PACK, sound_set())]),
+            "identity_mismatch",
+            "/servers/0/package_id",
+            Some("realtime_identity_mismatch"),
+            Some(ELSEWHERE_PACK),
+        ),
+        (
+            declaration(vec![entry(SERVER, ROUTE_PACK, sound_set())]),
+            "package_ineligible",
+            "/servers/0/package_id",
+            Some("realtime_package_ineligible"),
+            Some(ROUTE_PACK),
+        ),
+        (
+            declaration(vec![entry(
+                SERVER,
+                REALTIME_PACK,
+                battle_set(
+                    "boss_field",
+                    "battle_paused",
+                    json!({"kind": "target", "target_id": "battle_field_colour"}),
+                    json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
+                ),
+            )]),
+            "page_unknown",
+            "/servers/0/sets/0/battle_pages/0",
+            Some("realtime_page_unknown"),
+            Some(REALTIME_PACK),
+        ),
+        (
+            declaration(vec![entry(
+                SERVER,
+                REALTIME_PACK,
+                battle_set(
+                    "battle_field",
+                    "battle_paused",
+                    json!({"kind": "target", "target_id": "boss_corner"}),
+                    json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
+                ),
+            )]),
+            "target_unknown",
+            "/servers/0/sets/0/pause/target_id",
+            Some("realtime_target_unknown"),
+            Some(REALTIME_PACK),
+        ),
+        (
+            declaration(vec![entry(
+                SERVER,
+                REALTIME_PACK,
+                battle_set(
+                    "battle_field",
+                    "battle_paused",
+                    json!({"kind": "target", "target_id": "battle_field_colour"}),
+                    outside,
+                ),
+            )]),
+            "click_outside",
+            "/servers/0/sets/0/resume",
+            Some("realtime_click_outside"),
+            Some(REALTIME_PACK),
+        ),
+    ];
+    for (file, problem, pointer, word, package_id) in cases {
+        held.declare_file(&file);
+        let refused = held.control(A, HOLD, declare(RealtimeMode::Realtime));
+        assert_refused(&refused, RealtimeCode::DeclarationInvalid.as_str());
+        assert_eq!(value(&refused, "realtime_problem"), Some(json!(problem)));
+        assert_eq!(
+            value(&refused, "json_pointer"),
+            Some(json!(pointer)),
+            "{problem}"
+        );
+        assert_eq!(
+            value(&refused, "standard_pack_problem"),
+            word.map(|word| json!(word)),
+            "{problem}"
+        );
+        assert_eq!(
+            value(&refused, "package_id"),
+            package_id.map(|package_id| json!(package_id)),
+            "{problem}"
+        );
+        assert_eq!(value(&refused, "alias"), Some(json!(A)), "{problem}");
+        assert_eq!(value(&refused, "game"), Some(json!(GAME)), "{problem}");
+        assert_eq!(value(&refused, "server"), Some(json!(SERVER)), "{problem}");
+        assert!(value(&refused, "path").is_some(), "{problem}");
+    }
+    assert_eq!(held.rows(), None, "nothing is written");
+    // Each word of the check of the references has its own `realtime_problem`, a target that
+    // gives no box to press included.
+    for (word, problem) in [
+        (
+            StandardPackProblem::PackageNotListed,
+            RealtimeProblem::PackageNotListed,
+        ),
+        (
+            StandardPackProblem::RealtimeIdentityMismatch,
+            RealtimeProblem::IdentityMismatch,
+        ),
+        (
+            StandardPackProblem::RealtimePackageIneligible,
+            RealtimeProblem::PackageIneligible,
+        ),
+        (
+            StandardPackProblem::RealtimePageUnknown,
+            RealtimeProblem::PageUnknown,
+        ),
+        (
+            StandardPackProblem::RealtimeTargetUnknown,
+            RealtimeProblem::TargetUnknown,
+        ),
+        (
+            StandardPackProblem::RealtimeTargetBoxless,
+            RealtimeProblem::TargetBoxless,
+        ),
+        (
+            StandardPackProblem::RealtimeClickOutside,
+            RealtimeProblem::ClickOutside,
+        ),
+    ] {
+        assert_eq!(reference_problem(word), problem, "{word:?}");
+    }
+    held.close();
+}
+
+#[test]
+fn realtime_s2_e_no_hold_another_reason_and_no_deadline_are_each_a_missing_hold() {
+    let held = Realtime::start();
+    held.declare_file(&accepted());
+    let actions = [declare(RealtimeMode::Realtime), RealtimeAction::AfterPress];
+    // No pause holds A.
+    for action in actions {
+        let refused = held.control(A, HOLD, action);
+        assert_refused(&refused, RealtimeCode::HoldMissing.as_str());
+        assert_eq!(value(&refused, "alias"), Some(json!(A)));
+        assert_eq!(value(&refused, "hold_reason"), Some(json!(HOLD)));
+        assert_eq!(value(&refused, "pause_reason"), None);
+        assert_eq!(value(&refused, "due_at_unix_ms"), None);
+    }
+    // A hold of another reason.
+    let due = held.now() + 10 * MINUTE_MS;
+    held.hold(A, due);
+    for action in actions {
+        let refused = held.control(A, OTHER, action);
+        assert_refused(&refused, RealtimeCode::HoldMissing.as_str());
+        assert_eq!(value(&refused, "hold_reason"), Some(json!(OTHER)));
+        assert_eq!(value(&refused, "pause_reason"), Some(json!(HOLD)));
+        assert_eq!(value(&refused, "due_at_unix_ms"), Some(json!(due)));
+    }
+    // A person's pause, which has no deadline, named by its own reason.
+    held.resume(A);
+    held.person_pause(A);
+    for action in actions {
+        let refused = held.control(A, PERSON, action);
+        assert_refused(&refused, RealtimeCode::HoldMissing.as_str());
+        assert_eq!(value(&refused, "pause_reason"), Some(json!(PERSON)));
+        assert_eq!(value(&refused, "due_at_unix_ms"), None);
+    }
+    assert_eq!(held.rows(), None, "nothing is written");
+    held.close();
+}
+
+#[test]
+fn realtime_s2_f_an_application_without_a_game_and_server_is_refused() {
+    let held = Realtime::start();
+    held.declare_file(&accepted());
+    held.hold(C, held.now() + 10 * MINUTE_MS);
+    let refused = held.control(C, HOLD, declare(RealtimeMode::Realtime));
+    assert_refused(&refused, HostCode::InvalidApplicationIdentity.as_str());
+    assert_eq!(value(&refused, "alias"), Some(json!(C)));
+    assert_eq!(held.rows(), None, "nothing is written");
+    // What needs no identity is answered.
+    assert_eq!(
+        answered(&held.control(C, HOLD, RealtimeAction::AfterPress)),
+        normal(C)
+    );
+    held.close();
+}
+
+#[test]
+fn realtime_s2_g_a_row_counts_no_more_once_its_hold_is_resumed_held_again_or_displaced() {
+    let held = Realtime::start();
+    held.declare_file(&accepted());
+    let first = held.now() + 10 * MINUTE_MS;
+    held.hold(A, first);
+    answered(&held.control(A, HOLD, declare(RealtimeMode::Realtime)));
+    let written = held.rows();
+    // Resumed: no hold.
+    held.resume(A);
+    assert_refused(
+        &held.control(A, HOLD, RealtimeAction::AfterPress),
+        RealtimeCode::HoldMissing.as_str(),
+    );
+    // Held again by the same reason with another deadline: the row was another hold's.
+    let second = first + MINUTE_MS;
+    held.hold(A, second);
+    assert_eq!(
+        answered(&held.control(A, HOLD, RealtimeAction::AfterPress)),
+        normal(A)
+    );
+    assert_eq!(held.rows(), written, "nothing cleans the row up");
+    // Declared again under this hold, then displaced by a person's pause.
+    answered(&held.control(A, HOLD, declare(RealtimeMode::Realtime)));
+    held.person_pause(A);
+    let displaced = held.control(A, HOLD, RealtimeAction::AfterPress);
+    assert_refused(&displaced, RealtimeCode::HoldMissing.as_str());
+    assert_eq!(value(&displaced, "pause_reason"), Some(json!(PERSON)));
+    let rows = held.rows().expect("the fact");
+    assert_eq!(
+        rows.len(),
+        1,
+        "the row stays until the next write: {rows:?}"
+    );
+    held.close();
+}
+
+#[test]
+fn realtime_s2_h_the_row_and_its_hold_come_back_with_a_restart_and_the_row_still_counts() {
+    let held = Realtime::start();
+    held.declare_file(&accepted());
+    let due = held.now() + 10 * MINUTE_MS;
+    held.hold(A, due);
+    answered(&held.control(A, HOLD, declare(RealtimeMode::Realtime)));
+    let written = held.rows();
+    let held = held.restart();
+    assert_eq!(held.rows(), written, "the fact comes back");
+    // The hold came back with its deadline, so the row counts: A is realtime.
+    assert_refused(
+        &held.control(A, HOLD, RealtimeAction::AfterPress),
+        "not_implemented",
+    );
+    // And declared normal under it, the row is dropped.
+    assert_eq!(
+        answered(&held.control(A, HOLD, declare(RealtimeMode::Normal))),
+        normal(A)
+    );
+    assert_eq!(held.rows(), Some(Vec::new()));
+    held.close();
+}
+
+#[test]
+fn realtime_s2_i_after_a_press_under_a_normal_takeover_captures_nothing_and_takes_no_lease() {
+    let held = Realtime::start();
+    held.hold(A, held.now() + 10 * MINUTE_MS);
+    let captures = held.states[A].capture_count.load(Ordering::Acquire);
+    let request = Realtime::request(control(A, HOLD, RealtimeAction::AfterPress));
+    assert_eq!(answered(&held.submit(&request)), normal(A));
+    assert_eq!(
+        held.states[A].capture_count.load(Ordering::Acquire),
+        captures,
+        "no frame is captured"
+    );
+    assert!(
+        of_request(&held.host, request.request_id()).is_empty(),
+        "nothing is recorded for the request: no lease, no frame"
+    );
+    let (holder, waiting) = held
+        .host
+        .instance_claims_for_test(A)
+        .expect("the device's claims");
+    assert!(
+        holder.is_none() && waiting.is_empty(),
+        "no lease: {holder:?} {waiting:?}"
+    );
+    assert_eq!(held.rows(), None, "nothing is written");
+    held.close();
+}

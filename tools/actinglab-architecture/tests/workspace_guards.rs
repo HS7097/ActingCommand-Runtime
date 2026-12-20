@@ -2257,6 +2257,9 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // takes no origin gate here, as QueryEvents; the channel decides at the door (the UI list does
     // not hold it).
     "QueryRuns",
+    // Realtime S2 (`runtime-client` 33): a takeover's realtime state, a debugging operation that
+    // takes no origin gate here; the channel decides at the door (the UI list does not hold it).
+    "RealtimeControl",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",
