@@ -36,7 +36,10 @@ pub const MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES: usize = MAX_QUERY_RUNS_TASK_PREFI
 /// row. Three rows a run (its dispatch intent, its main admission and its terminal) for the
 /// 81 920 runs runtime-client's run list holds before it refuses its listing
 /// (`run_status_resident_limit_exceeded`): as many runs as that list holds fit, counting the runs
-/// recorded after `until_unix_ms` up to the snapshot too.
+/// recorded after `until_unix_ms` up to the snapshot too. Workflow #468 S4c (the coordinator's
+/// ruling of 12-20): a page with `task_prefix` or `package_prefix` on an index that starts at 1 is
+/// refused only when the rows of the index whose key starts with the prefix are past it too; it
+/// reads by whichever of the two holds fewer rows.
 pub const MAX_QUERY_RUNS_WINDOW_INDEX_ROWS: u64 = 245_760;
 
 /// A `QueryRuns` request or result the contract refuses, and the member it refuses.

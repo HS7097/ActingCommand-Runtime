@@ -194,10 +194,14 @@ actingcommand_contract::outcome_codes! {
         PolicyRecomputeWakeBudgetExceeded => "policy_recompute_wake_budget_exceeded": error / none,
         PolicyRecomputeTerminalMissing => "policy_recompute_terminal_missing": error / none,
         PolicyRecomputeWakeIdentityConflict => "policy_recompute_wake_identity_conflict": error / none,
-        PolicySubscriptionCursorInvalid => "policy_subscription_cursor_invalid": error / none,
+        // `policy_subscription_cursor_invalid` is retired in 0.12.180 (Workflow #378, the
+        // coordinator's ruling of 12-20): #383 AO-7 took away the policy monitor's first event
+        // page request.
         PolicyDriverSpawnFailed => "policy_driver_spawn_failed": error / none,
         PolicyDriverStopped => "policy_driver_stopped": error / none,
-        PolicySubscriptionRequestInvalid => "policy_subscription_request_invalid": error / none,
+        // `policy_subscription_request_invalid` is retired in 0.12.180 (Workflow #378, the
+        // coordinator's ruling of 12-20): #383 AO-7 took away the policy monitor's subscription
+        // request.
         PolicyDriverPanicked => "policy_driver_panicked": error / none,
         PolicyDriverReferenceLeaked => "policy_driver_reference_leaked": error / none,
         PolicyDriverSignalPoisoned => "policy_driver_signal_poisoned": error / none,

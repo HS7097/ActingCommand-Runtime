@@ -6,7 +6,7 @@
 // at its declaration gate (`UnknownField` at `/operations/<i>/external`), so such a pack takes the
 // `package` revision 47, which `standard-pack build`'s revision table
 // (`apps/actinglab/src/resource_verify/revision.rs`) counts for it and for no other; this build
-// declares [3, 52] (an OCR region between two templates raised it from [3, 47], Workflow #522 S4b
+// declares [3, 53] (an OCR region between two templates raised it from [3, 47], Workflow #522 S4b
 // to [3, 49], Workflow #463 SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51], a drag's pause
 // written as a range to [3, 52]). The zip entries are built in memory as the table reads them;
 // every name is made up.
@@ -78,7 +78,7 @@ fn revision_of(entries: &[Entry]) -> u64 {
 // An operation's `external` in a pack whose control names `linear_steps` needs 47, whatever it
 // holds (a declared step, `null`); the same task without it stays at 3, and the same member in a
 // `navigable_route` pack (refused by every build, `external requires linear_steps` in this one)
-// needs nothing either. This build's range, [3, 52], holds it, and one that ends at 46, every
+// needs nothing either. This build's range, [3, 53], holds it, and one that ends at 46, every
 // earlier build's, does not.
 #[test]
 fn s3_an_external_step_of_a_linear_steps_pack_needs_revision_47_and_nothing_else_does() {
@@ -104,7 +104,7 @@ fn s3_an_external_step_of_a_linear_steps_pack_needs_revision_47_and_nothing_else
         "the member in a page-graph pack"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 53]);
     assert!(package_edge_holds(own, [47, 47]));
     assert!(!package_edge_holds([3, 46], [47, 47]));
 }

@@ -156,6 +156,9 @@
 //!   `pause_ms` of a scan's `advance`, `reposition` or a seek's `within_page` holding an object, in
 //!   a pack of either mode, three rows of [`ROWS`]; a pause written as a whole number keeps its
 //!   revision.
+//! - **The game's realtime declaration**, 53 (Realtime S1): `realtime.json` at the root, by its
+//!   presence, as the installer's `place` reads it, whatever it holds (what it declares is `package
+//!   bundle --realtime`'s check, not the table's).
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -163,11 +166,11 @@
 use super::bundle::PACKAGE_REVISION;
 use actingcommand_contract::{
     GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
-    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
-    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
-    SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema, VARIABLES_PACKAGE_REVISION,
-    applications_write_system_ids, catalog_package_revision, goal_tables_package_revision,
-    notice_relative_path,
+    REALTIME_PACKAGE_REVISION, STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    STANDARD_PACK_REALTIME_FILE, SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema,
+    VARIABLES_PACKAGE_REVISION, applications_write_system_ids, catalog_package_revision,
+    goal_tables_package_revision, notice_relative_path,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1212,6 +1215,12 @@ fn entry_revision(
     }
     if name == STANDARD_PACK_GOAL_TABLES_FILE {
         return goal_tables_package_revision(bytes);
+    }
+    // Realtime S1: `realtime.json`, 53 (`REALTIME_PACKAGE_REVISION`), by its name at the zip's
+    // root, as the installer's `place` reads it, whatever it holds: an installer that knows no
+    // such root file refuses the zip at its `package` edge.
+    if name == STANDARD_PACK_REALTIME_FILE {
+        return REALTIME_PACKAGE_REVISION;
     }
     // Workflow #477 PC-1 fix round 1: `pack-catalog.json`, 16 (`CATALOG_PACKAGE_REVISION`), by its
     // name at the zip's root, so that an installer that knows no such root file refuses the zip at

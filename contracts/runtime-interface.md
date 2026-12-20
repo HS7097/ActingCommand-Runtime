@@ -544,7 +544,7 @@ application is in front; text and the reset are not checked. The handset's wake 
 | `PerformanceStatus` (#385 P-m; register §1.61 W15) | general | read (the shadow measurement's status, from memory; nothing read from or written to the ledger); #422 W1-8 (register W20, since 0.12.25): `ledger_read_pages {pages, total_ms, longest_ms, last_ms}`, the view pages the ledger's reader pool read since the start and their times, from the ledger's memory, absent without a pool; #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): `memory {process?, frame_stores, vision_models, ledger_capture, packages, facts}`, the process's counters and the parts its owners hold (the parts' bytes never above the private bytes; `process` absent, never zero, with `perf_memory_unavailable`), and `vision [{model_ref, kind, requests, inferences, lock_wait_total_us, lock_wait_longest_us, inference_total_us, inference_longest_us}]`, each vision model's lock waits and inference times since the start, both from memory ([performance-control.md](performance-control.md)) | cli `perf-status`; mcp `ac_overview` (block `performance`) | no |
 | `ScheduleExplanation{instance?, candidates}` (#386 SR-6b, MCP-19a; register §1.143, §3 W5) | general | read (the latest evaluation's not-run explanation, from the policy host's memory; nothing read from or written to the ledger) | cli `schedule`; mcp `ac_schedule`, `ac_overview` (`not_running`), `ac_diagnose` (`not_run`) | no |
 | `StartReport` (#421 INST-2; #421 deploy design §4; served since v0.12.19 under `runtime-client` 2, as `ScheduleExplanation` is: only actingctl of the same build sent it; Workflow #429 R-0c, register §1.216: part of `runtime-client` revision 3, as §3 W5 is, since it reads only memory and the console reads its `instructions_dropped`) | general | read (what the Runtime knows about its own start, from memory: the ledger open's eight phases, their sum, the deadline, `slow`, the owner read and the frame index note; the tagged state `load` or `seed`; the recovery's time; the pauses restored and the aliases dropped; the instructions restored (`instructions_restored`, those kept over a changed default included), the keys not restored (`instructions_dropped`: `config_override_dropped` or `config_override_superseded`) and, from v0.12.21 (#421 S2-IF), the keys restored although the default they override changed (`instructions_base_changed`, `config_override_base_changed`; informational, never in `instructions_dropped`; additive, absent when empty); the instances bound; the standard packs registered with their counts; the dispatches admitted per instance since the start; `ready_at_unix_ms` once ready; nothing read from or written to the ledger; success `request_start_report_completed`, a wrong shape `invalid_start_report`). A build before it drops the connection without a receipt; the client reports `runtime_operation_unsupported` and the installer checks from status, the configuration facts and the start log instead | cli: `actingctl install start` and the composite `install update apply … --start` (post-start checks) | no |
-| `QueryRuns{request}` (#422 P32 B-1: the request `QueryRunsRequest` `{instance_id?, since_unix_ms, until_unix_ms?, cursor?, limit, states?, dispatch?, task_prefix?, package_prefix?}` and the result `QueryRunsPage` defined in 0.12.27; Workflow #468 S4b, since 0.12.179, `runtime-client` 32: the operation, answered `RunsQueried{page}`) | general | read (not from an in-memory run summary: the ledger's reader pool reads one page in one read transaction at the point the writer published, a later page at its cursor's snapshot, the run index choosing the runs and each run's own records, folded by the contract's `RunFold`, giving its row; [global-ledger-query.md](global-ledger-query.md) "QueryRuns by the run index". The window's runs newest first by their first listing fact in it, each row a run's brief status, its order sequence, first fact and terminal times, policy task id, `settled` and `opened_in_window`; the page's snapshot; `next` `{snapshot_ledger_position, before_sequence}` while runs are left to examine (a page its read budget ended holds fewer rows and `next`, never an error); and the coverage `{state, from_sequence?}` the page was answered under: `complete`, the index covers the window from its first record through the snapshot and every run of it is listed but the few that contract names; `partial`, the index starts after the window's first record, at `from_sequence`, and only the runs ordered at or after it are listed, the reader listing the earlier ones the old way; `unavailable`, the index is missing, untrusted or does not reach the snapshot, no row and no `from_sequence`, the reader reading the window the old way. Neither `partial` nor `unavailable` is a failure: the Runtime answers the page as the ledger read it. Success `request_query_runs_completed`. A wrong request or cursor is `invalid_query_runs` (runtime-client refuses a wrong request before sending it, `runtime_request_invalid`), a run whose records are no one run's status `ledger_run_inconsistent`, a window that holds more than `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS` (245 760) rows of the run index `query_runs_window_too_wide` (counted from the window's first record through the snapshot, so a later `since_unix_ms` or an instance narrows it, not `until_unix_ms`), each Denied with the ledger's code and the operation `query_runtime_runs`, as a `QueryEvents` page's refusal is (the ledger's detail, the member, the anomaly or the count, stays in the ledger's error); a read the writer did not answer in time Failed `runtime_unavailable` with the ledger's code; nothing is recorded) | none yet: the Lab's `runs`, `diagnose` and report from Workflow #468 S5; not on the UI list | no |
+| `QueryRuns{request}` (#422 P32 B-1: the request `QueryRunsRequest` `{instance_id?, since_unix_ms, until_unix_ms?, cursor?, limit, states?, dispatch?, task_prefix?, package_prefix?}` and the result `QueryRunsPage` defined in 0.12.27; Workflow #468 S4b, since 0.12.179, `runtime-client` 32: the operation, answered `RunsQueried{page}`) | general | read (not from an in-memory run summary: the ledger's reader pool reads one page in one read transaction at the point the writer published, a later page at its cursor's snapshot, the run index choosing the runs and each run's own records, folded by the contract's `RunFold`, giving its row; [global-ledger-query.md](global-ledger-query.md) "QueryRuns by the run index". The window's runs newest first by their first listing fact in it, each row a run's brief status, its order sequence, first fact and terminal times, policy task id, `settled` and `opened_in_window`; the page's snapshot; `next` `{snapshot_ledger_position, before_sequence}` while runs are left to examine (a page its read budget ended holds fewer rows and `next`, never an error); and the coverage `{state, from_sequence?}` the page was answered under: `complete`, the index covers the window from its first record through the snapshot and every run of it is listed but the few that contract names; `partial`, the index starts after the window's first record, at `from_sequence`, and only the runs ordered at or after it are listed, the reader listing the earlier ones the old way; `unavailable`, the index is missing, untrusted or does not reach the snapshot, no row and no `from_sequence`, the reader reading the window the old way. Neither `partial` nor `unavailable` is a failure: the Runtime answers the page as the ledger read it. Success `request_query_runs_completed`. A wrong request or cursor is `invalid_query_runs` (runtime-client refuses a wrong request before sending it, `runtime_request_invalid`), a run whose records are no one run's status `ledger_run_inconsistent`, a window that holds more than `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS` (245 760) rows of the run index `query_runs_window_too_wide` (counted from the window's first record through the snapshot, so a later `since_unix_ms` or an instance narrows it, not `until_unix_ms`; Workflow #468 S4c: with `task_prefix` or `package_prefix` on an index that starts at 1, only when the index's rows whose key starts with the prefix are past it too), each Denied with the ledger's code and the operation `query_runtime_runs`, as a `QueryEvents` page's refusal is (the ledger's detail, the member, the anomaly or the count, stays in the ledger's error); a read the writer did not answer in time Failed `runtime_unavailable` with the ledger's code; nothing is recorded) | none yet: the Lab's `runs`, `diagnose` and report from Workflow #468 S5; not on the UI list | no |
 | `PoolView{instance_alias}` (POOL-VIEW, `runtime-client` 23; answered `PoolViewed{view}`; section "The pools of an application") | general | read (one application's pools read at the request from the catalog in force, the fact store and the list readings; records nothing and stores nothing) | ui (on the UI list, its first reader the console's resource bar); the Lab's `pools` (actinglab, mcp `ac_pools`) | no |
 | `ForegroundView{instance_alias}` (Workflow #515 FOCUS-READ, `runtime-client` 31; answered `ForegroundViewed{view}`; [application-lifecycle.md](application-lifecycle.md), "The foreground gate") | general | read (one instance's resumed activity and the window focus of each display that names one, two adb queries through its endpoint at the request; records nothing, writes and invalidates no fact; an adb child left unconfirmed fences the instance as the foreground gate's query does) | not on the UI list; the Lab's `foreground` (actinglab, mcp `ac_foreground`) | no |
 | a later #369 same-queue request, if any | option two | operation (lease family) | actinglab | yes |
@@ -1644,12 +1644,14 @@ In order; the first match decides.
    - general (reads, instructions, PublishFact and PublishFacts) → take;
    - option one or option two → `channel_request_refused`.
 5. Channel is `lab`:
-   - neither option installed → `lab_module_not_installed`, general reads included;
+   - neither option installed → `lab_module_not_installed`, general reads included (never
+     emitted; retired in 0.12.181);
    - general read → take;
    - general instruction (facts, shutdown request and upgrade state included) →
      `channel_request_refused`;
    - option-one kind: `lab_module_authoring` true → take; otherwise
-     `lab_module_option_disabled` with `lab_option` = `authoring`;
+     `lab_module_option_disabled` with `lab_option` = `authoring` (never emitted; retired in
+     0.12.181);
    - option-two kind: likewise with `lab_module_debugging`, `lab_option` = `debugging`.
 
 From U-6 a refusal's receipt carries its specific code, not only `InvalidRequest`.
@@ -1695,7 +1697,9 @@ LAB-6S3 (0.12.58) one channel is refused what its list does not hold: `ui`
 - Option two only: every option-two kind; no planning session, Lab observation page,
   artifact recognition, signature matching, package check or evidence export. MCP does
   not list the option-one tools, and actinglab's offline package tools refuse with
-  `lab_command_option_disabled`.
+  `lab_command_option_disabled` (not built: the authoring option only lists,
+  [lab-two-entries.md](lab-two-entries.md) section 8.3; the code, never emitted, is retired in
+  0.12.181).
 
 ## Records
 
@@ -1712,7 +1716,8 @@ LAB-6S3 (0.12.58) one channel is refused what its list does not hold: `ui`
 - A refused request is copied when an accepted one of its kind would be:
   `lab_module_not_installed`, `lab_module_option_disabled` and
   `channel_request_refused` on a write become `command.rejected`; a refused pure query
-  is only in its receipt.
+  is only in its receipt. (The first two were U-6's, which was not built; never emitted, they
+  are retired in 0.12.181.)
 - A request on an unbound connection has not passed the door: its refusal is only in
   the receipt.
 - Since Workflow #434 LAB-6S3 (0.12.58): a request the gate refuses on `ui` that G14
@@ -1963,6 +1968,12 @@ family's rows that had none (`ac_record_candidates`, `ac_record_amend`, `ac_reco
 - `--tier` is accepted and ignored: the server starts as usual and reports
   `mcp_tier_retired` once on stderr and in the `tools/list` warnings. A later release
   removes the argument.
+- The three bullets above (how MCP knows the options, the option tools' check, `--tier`) are
+  U-3's plan for `actingctl mcp-serve`, which was not built
+  ([lab-two-entries.md](lab-two-entries.md) section 11): the Lab's MCP server has no option gate
+  and refuses `--tier` (`actingctl_usage_invalid`). Their codes `lab_tool_option_disabled` and
+  `mcp_tier_retired`, never emitted, are retired in 0.12.180 (Workflow #378, the coordinator's
+  ruling of 12-20).
 - U-6 stops MCP's identity card, its per-write `client.action` record and the record
   after a Lab tool; G14's `mcp` and `via` replace them. MCP writes are `(Cli, Cli)`.
   Workflow #434 LAB-6S4a (0.12.63) (the coordinator's ruling N8 on board #434) stops the first two: a write
@@ -2026,6 +2037,12 @@ Both console connections bind `ui`; from U-6 both send `(User, Ui)`.
   refuses with `lab_command_option_disabled` (one JSON line, exit code 1, no file
   touched).
 - A refused actinglab command prints one JSON line and exits 1.
+- The package tools' judgement (the table's row "option one (package tools)" and the second
+  bullet) is U-3's plan for actinglab, which was not built: the authoring option only lists its
+  operations, and a call still runs ([lab-two-entries.md](lab-two-entries.md) section 8.3; Workflow
+  #434 LAB-5F fix 2). Its code `lab_command_option_disabled` and the host's
+  `lab_module_not_installed`, never emitted, are retired in 0.12.181 (Workflow #378, the
+  coordinator's ruling of 12-20).
 
 Scripts that called `actingctl task-run` call `actinglab run start <instance> <package>
 [--recovery <path>] [--deadline <duration>] [--wait <duration>]` (the operation table's row):
@@ -2328,8 +2345,8 @@ them.
 | `channel_binding_missing` | error | runtime-host (`channel_`) | an unbound connection sent a request other than the handshake (receipt only) | `operation` | U-6 |
 | `channel_binding_exists` | error | runtime-host (`channel_`) | a second BindChannel on one connection | `channel` | U-2 |
 | `channel_request_refused` | error | runtime-host (`channel_`) | the kind is not taken on this channel: an option kind on a counter, a general instruction on the Lab channel, an external approval anywhere; since Workflow #434 LAB-6S3, on `ui` a kind off the UI list or a setting outside the console's tiers | `operation`, `channel`; optional `config_key` (the first key refused) | LAB-6S3 (on `ui`); the rest U-6, as replaced by lab-two-entries.md §2.3 |
-| `lab_module_not_installed` | error | runtime-host (`lab_module_`) | neither option installed; any non-handshake request on the Lab channel | `operation` | U-6 |
-| `lab_module_option_disabled` | error | runtime-host (`lab_module_`) | the Lab is installed but not the kind's option | `operation`, `lab_option` | U-6 |
+| `lab_module_not_installed` | error | runtime-host (`lab_module_`) | neither option installed; any non-handshake request on the Lab channel | `operation` | U-6, not built: retired in 0.12.181, never emitted |
+| `lab_module_option_disabled` | error | runtime-host (`lab_module_`) | the Lab is installed but not the kind's option | `operation`, `lab_option` | U-6, not built: retired in 0.12.181, never emitted |
 | `upgrade_state_entered` | success | runtime-host (`upgrade_state_`) | `enter`: drained, own close accepted | `transition_id` | U-4 |
 | `upgrade_state_cancelled` | success | runtime-host (`upgrade_state_`) | `cancel` took effect | `transition_id` | U-4 |
 | `upgrade_state_released` | success | runtime-host (`upgrade_state_`) | `leave`: the new Runtime is released | `transition_id` | U-4 |
@@ -2342,13 +2359,19 @@ them.
 | `pack_registry_not_loaded` | info | runtime-host (`pack_registry_`) | a Runtime requester met an unloaded package: deferred or skipped | `package_id`; optional `instance_id` | U-3 |
 | `pack_registry_dispatch_withdrawn` | info | runtime-host (`pack_registry_`) | an unload withdrew an admitted, unstarted dispatch | `package_id`; optional `request_id`, `instance_id` | U-3 |
 | `client_channel_unsupported` | warning | runtime-client (`client_channel_`) | an old actingd dropped the connection on BindChannel; the client goes on unbound | `operation` | U-2 |
-| `client_channel_refused` | error | runtime-client (`client_channel_`) | the client library's Lab-only session check: the channel is not `lab` | `operation`, `channel` | U-6 |
-| `lab_tool_option_disabled` | error | actingctl (`lab_tool_`) | an MCP option tool whose option is not installed | `operation`, `lab_option`, `mcp_blocker` (= `installer_lab_option`) | U-3 |
-| `mcp_tier_retired` | warning | actingctl (`mcp_tier_`) | mcp-serve got the retired `--tier`; it starts as usual | `operation` | U-3 |
-| `lab_command_option_disabled` | error | actinglab (`lab_command_`) | an actinglab offline package tool without option one | `operation`, `lab_option` | U-3 |
+| `client_channel_refused` | error | runtime-client (`client_channel_`) | the client library's Lab-only session check: the channel is not `lab` | `operation`, `channel` | U-6, not built: retired in 0.12.180, never emitted |
+| `lab_tool_option_disabled` | error | actingctl (`lab_tool_`) | an MCP option tool whose option is not installed | `operation`, `lab_option`, `mcp_blocker` (= `installer_lab_option`) | U-3, not built: retired in 0.12.180, never emitted |
+| `mcp_tier_retired` | warning | actingctl (`mcp_tier_`) | mcp-serve got the retired `--tier`; it starts as usual | `operation` | U-3, not built: retired in 0.12.180, never emitted |
+| `lab_command_option_disabled` | error | actinglab (`lab_command_`) | an actinglab offline package tool without option one | `operation`, `lab_option` | U-3, not built: retired in 0.12.181, never emitted |
 
 - Workflow #434 LAB-6S4a (0.12.63) retires the five `upgrade_state_` codes, never emitted (U-4
   was not built).
+- Workflow #378 (0.12.180, the coordinator's ruling of 12-20) retires `client_channel_refused`,
+  `lab_tool_option_disabled` and `mcp_tier_retired`, never emitted (U-3 and U-6 were not built;
+  [lab-two-entries.md](lab-two-entries.md) section 11), and with them `lab_module_not_installed`,
+  `lab_module_option_disabled` and `lab_command_option_disabled`, never emitted either (the gate
+  judges no Lab option and the authoring option only lists, lab-two-entries.md sections 2.5 and
+  8.3).
 - `pack_registry_loaded` carries `package_id` only (M-PKG). Its result is
   `PackLoaded{key, named_by_catalog?}` (U-1).
 - U-0 registers the keys `channel` and `lab_option` and their vocabularies of the
@@ -2390,7 +2413,7 @@ hold yet are registered as retired then):
 | `invalid_agent_dispatcher_origin` | retired by LAB-6S1b (0.12.58) | none, as above |
 | `governance_authority_required` | retired with `RecordApprovalDecision` by LAB-6S4a (`retired_in` 0.12.63) | none |
 | `install_identity_required` | retired with `InstallTransition` by LAB-6S4a (`retired_in` 0.12.63; U-4 planned it) | none |
-| `runtime_debug_origin_invalid`, `runtime_authoring_origin_invalid` | U-6 | `client_channel_refused` |
+| `runtime_debug_origin_invalid`, `runtime_authoring_origin_invalid` | kept: U-6, which was to retire them, was not built; they are still the client's own check of a Lab session's envelope | none (U-6 planned `client_channel_refused`, retired in 0.12.180, never emitted) |
 | `tier_not_enabled` | retired by Workflow #434 LAB-7 (`retired_in` 0.12.168; U-3 planned it) with the first MCP server and its tiers | none: the Lab's MCP server has no tiers (U-3 planned `lab_tool_option_disabled`) |
 | `invalid_governance_identity_card` and the identity card's refusals | U-6 | none |
 
@@ -2403,7 +2426,10 @@ rule), `c4_client_source_unsupported` (C4). Since Workflow #434 LAB-6S1b
 key `required_tier` and the vocabulary `mcp_tier` (whose source is that enum), removes
 the `mcp_blocker` token `server_tier` and adds the token `installer_lab_option`. If a
 released snapshot holds them by then, they stay unused and lose their source, as #378's
-rules decide.
+rules decide. U-3 was not built ([lab-two-entries.md](lab-two-entries.md) section 11): Workflow
+#434 LAB-7 (0.12.168) deleted the `Tier` enum with `actingctl mcp-serve`, the key and the
+vocabulary stay without a source, and the token `installer_lab_option`, which only
+`lab_tool_option_disabled` was to carry, was never added (that code is retired in 0.12.180).
 
 ## Hand-off to #383 AO-0
 
