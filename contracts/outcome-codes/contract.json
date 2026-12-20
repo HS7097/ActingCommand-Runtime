@@ -18888,74 +18888,74 @@
     "admit_contained_observation": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): admit contained observation."
+      "description": "Checking admission for a contained observation, including the admission deadline and loading the observation bundle."
     },
     "apply_resource_targets": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): apply resource targets."
+      "description": "Applying the requested resource-target policy to its scope."
     },
     "assess_predictive_maintenance": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): assess predictive maintenance."
+      "description": "Assessing the selected maintenance trend and evidence for a prediction."
     },
     "cancel_contained_task": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): cancel contained task."
+      "description": "Requesting cancellation and reading the disposition of a contained task."
     },
     "cancel_queued_lease": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): cancel queued lease."
+      "description": "Cancelling a queued lease request before it becomes an active lease."
     },
     "capture_sequence": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): capture sequence."
+      "description": "Capturing the requested ordered sequence of frames."
     },
     "compile_proposal": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): compile proposal."
+      "description": "Compiling a proposed change and its preview for evaluation."
     },
     "control_instance": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): control instance."
+      "description": "Controlling the selected instance through the Runtime's instance control path."
     },
     "debug_package": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): debug package."
+      "description": "Executing the package debugging request in the authorized Lab session."
     },
     "declare_governance_identity": {
       "owner": "contract",
@@ -18968,10 +18968,10 @@
     "diagnostic_signatures": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): diagnostic signatures."
+      "description": "Accessing the ledger-backed diagnostic signature operations."
     },
     "discover_instances": {
       "owner": "contract",
@@ -18984,130 +18984,130 @@
     "export_evidence": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): export evidence."
+      "description": "Preparing and exporting the selected execution evidence."
     },
     "import_segment_ledger": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): import segment ledger."
+      "description": "Importing recorded ledger segments into the selected ledger scope."
     },
     "observe_foreground_application": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): observe foreground application."
+      "description": "Observing which application is currently in the foreground on the selected instance."
     },
     "observe_window_focus": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.175",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): observe the window focus of each display of an instance's device (Workflow #515 FOCUS-READ), the kernel's provider default and the host's registry; a provider without an ADB baseline refuses it at the stage application_foreground_unsupported."
+      "description": "Reading the window that has focus on each display of the instance."
     },
     "observe_readonly": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): observe readonly."
+      "description": "Requesting a read-only observation without entering the input path."
     },
     "open_capture_pipeline": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): open capture pipeline."
+      "description": "Opening the capture pipeline before frames can be obtained."
     },
     "open_runtime_state": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): open runtime state."
+      "description": "Opening and checking the Runtime's persisted state."
     },
     "pause_scheduling": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): pause scheduling."
+      "description": "Requesting a pause of scheduling in the selected scope."
     },
     "poll_queued_lease": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): poll queued lease."
+      "description": "Polling the disposition of an existing queued lease request."
     },
     "prepare_strategic_report": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): prepare strategic report."
+      "description": "Preparing a strategic report from the selected report inputs and evidence."
     },
     "project_policy_forward": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): project policy forward."
+      "description": "Projecting policy behavior over the requested forward horizon."
     },
     "project_policy_input_identity": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): project policy input identity."
+      "description": "Determining the input identity used for the policy projection."
     },
     "promote_proposal": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): promote proposal."
+      "description": "Promoting an eligible proposal into its next managed state."
     },
     "publish_fact": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): publish fact."
+      "description": "Publishing a single fact with its source and timing information."
     },
     "publish_facts": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): publish facts."
+      "description": "Publishing the set of facts supplied in one request."
     },
     "query_runtime_events": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): query runtime events."
+      "description": "Requesting events from the Runtime ledger for a bounded selection."
     },
     "query_runtime_runs": {
       "owner": "contract",
@@ -19120,139 +19120,139 @@
     "queue_lease": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): queue lease."
+      "description": "Placing a lease request in the admission queue."
     },
     "read_instance_state": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): read instance state."
+      "description": "Reading the current state of the selected instance."
     },
     "read_ledger_views": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): read ledger views."
+      "description": "Reading the requested ledger views and their coverage."
     },
     "read_projected_artifact_range": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): read projected artifact range."
+      "description": "Checking byte ranges and the read budget when reading projected artifact material, including cached reads."
     },
     "read_runtime_material": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): read runtime material."
+      "description": "Reading material associated with a Runtime record under the request's byte bounds."
     },
     "rebind_discovered_endpoint": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): rebind discovered endpoint."
+      "description": "Rebinding a previously discovered endpoint to the selected instance."
     },
     "recognize_artifact": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): recognize artifact."
+      "description": "Running recognition against a saved artifact."
     },
     "record_agent_response": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.137",
-      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind RecordAgentResponse. Was: an operation several owners name with one meaning (contract-owned, A2a D3): record agent response."
+      "description": "Retired in 0.12.137. Recording an agent response for the former agent session request."
     },
     "record_approval_decision": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): record approval decision."
+      "description": "Validating a proposed approval decision and its transition before recording it."
     },
     "record_capture_recognition": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): record capture recognition."
+      "description": "Recording the recognition evidence derived from a capture."
     },
     "record_client_action": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): record client action."
+      "description": "Checking a client action, including any evidence read it reports, and submitting it for recording."
     },
     "record_runtime_debug_event": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): record runtime debug event."
+      "description": "Recording a Runtime debugging event for the authorized session."
     },
     "recover_policy_execution": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): recover policy execution."
+      "description": "Reconciling a previous policy execution against its recorded admission and terminal evidence."
     },
     "register_diagnostic_signature": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): register diagnostic signature."
+      "description": "Registering a diagnostic signature for subsequent matching."
     },
     "release_lab_pin": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): release lab pin."
+      "description": "Releasing a pin on material retained by the Lab."
     },
     "release_lease": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): release lease."
+      "description": "Requesting a lease release or checking the wait and completion of that release."
     },
     "renew_lease": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): renew lease."
+      "description": "Requesting renewal of an existing lease."
     },
     "request_runtime_shutdown": {
       "owner": "contract",
@@ -19265,84 +19265,84 @@
     "resume_agent_session": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.137",
-      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind ResumeAgentSession. Was: an operation several owners name with one meaning (contract-owned, A2a D3): resume agent session."
+      "description": "Retired in 0.12.137. Resuming the former agent session from its recorded state."
     },
     "resume_scheduling": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): resume scheduling."
+      "description": "Requesting that scheduling resume for the selected pause scope."
     },
     "retire_diagnostic_signature": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): retire diagnostic signature."
+      "description": "Retiring an existing diagnostic signature from active matching."
     },
     "run_contained_task": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): run contained task."
+      "description": "Preparing, dispatching or processing a contained task run, including rejection before execution."
     },
     "sample_capacity": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): sample capacity."
+      "description": "Sampling available capacity for the selected storage target."
     },
     "start_agent_session": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.137",
-      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind StartAgentSession. Was: an operation several owners name with one meaning (contract-owned, A2a D3): start agent session."
+      "description": "Retired in 0.12.137. Starting an agent session under the former Runtime request contract."
     },
     "subscribe_runtime_events": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): subscribe runtime events."
+      "description": "Subscribing to Runtime event changes from a selected cursor."
     },
     "write_state_document": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): write state document."
+      "description": "Preparing and writing a persisted Runtime state document."
     },
     "compact_owner_file": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): compact owner file."
+      "description": "Compacting the persisted owner history while its ownership checks hold."
     },
     "control_emulator_instance": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): control emulator instance."
+      "description": "Controlling the emulator instance through its start, stop or restart operation."
     },
     "install_transition": {
       "owner": "contract",
@@ -19355,74 +19355,74 @@
     "recover_owner_compaction": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): recover owner compaction."
+      "description": "Recovering an interrupted compaction of the owner history."
     },
     "resource_target_view": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): resource target view."
+      "description": "Reading the effective resource targets for the selected scope."
     },
     "read_suspension_config": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): read suspension config."
+      "description": "Reading the configuration needed to describe suspended work."
     },
     "instance_discovery_unsupported": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Stage of an instance discovery refusal: the execution backend provider has no discovery surface (the kernel's default and the host's registry emit it)."
+      "description": "Reporting that an instance provider does not support discovery."
     },
     "application_foreground_unsupported": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Stage of a foreground application observation refusal: the execution backend provider has no ADB baseline (the kernel's default and the host's fixture emit it)."
+      "description": "Reporting that the provider does not support foreground application or window focus observation."
     },
     "resource_declaration_prepare": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Stage of a resource declaration rejection: preparing the contained task's declared resources."
+      "description": "Preparing the resource declarations of a contained task for use."
     },
     "connection_preparation": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation and a stage several owners name with one meaning (contract-owned, Workflow #387 D1c): an instance's connection preparation, the client's operation that waits for it and the stage a recovery ladder trigger names."
+      "description": "Preparing the instance connection, including the recovery stage and the receipt wait calculation for self-check or instance resume."
     },
     "acquire_player_hold": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): acquire player hold (Workflow #429 R-7a)."
+      "description": "Preparing, requesting or handling a handover of the selected instance to the player."
     },
     "release_player_hold": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): release player hold (Workflow #429 R-7a)."
+      "description": "Preparing, requesting or handling the release of a player hold on the selected instance."
     }
   }
 }
