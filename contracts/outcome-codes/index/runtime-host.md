@@ -588,8 +588,8 @@ hand. The [summary](README.md) says what each column means. 1272 codes.
 | `lab_input_outcome_effect_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab input outcome effect mismatch. |
 | `lab_input_outcome_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab input outcome mismatch. |
 | `lab_input_outcome_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab input outcome missing. |
-| `lab_module_not_installed` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md… |
-| `lab_module_option_disabled` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md… |
+| `lab_module_not_installed` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md… |
+| `lab_module_option_disabled` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md… |
 | `lab_operation_frame_limit_reached` | error | none | 0.12.11 | active | pending | written | #412 Lab B-3 S2 (ledger revision 4 row LR-10): a Lab operation that runs an operation its package declares lists every frame the kernel captures in its terminal… |
 | `lab_operation_lease_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab operation lease result invalid. |
 | `lab_operation_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab operation result invalid. |

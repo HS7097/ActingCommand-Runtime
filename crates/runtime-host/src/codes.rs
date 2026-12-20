@@ -1747,7 +1747,7 @@ actingcommand_contract::outcome_codes! {
         /// `operation`, `channel`).
         ChannelRequestRefused => "channel_request_refused": error / none,
         // `lab_module_not_installed` and `lab_module_option_disabled`, planned for U-6's gate,
-        // which was not built, are retired in 0.12.180 (Workflow #378, the coordinator's ruling of
+        // which was not built, are retired in 0.12.181 (Workflow #378, the coordinator's ruling of
         // 12-20): the gate judges no Lab option (contracts/lab-two-entries.md section 2.5), and
         // nothing emitted them.
         // Workflow #434 LAB-6S4a: `upgrade_state_entered`, `upgrade_state_cancelled`,
@@ -3079,7 +3079,7 @@ actingcommand_contract::outcome_locations! {
         UpdatePerformancePressures => "update_performance_pressures",
         UpdatePolicySchedulingOutcome => "update_policy_scheduling_outcome",
         UpdateRuntimeDebugRunOutcome => "update_runtime_debug_run_outcome",
-        // `upgrade_state` and `upgrade_state_status` are retired in 0.12.180 (Workflow #378, the
+        // `upgrade_state` and `upgrade_state_status` are retired in 0.12.181 (Workflow #378, the
         // coordinator's ruling of 12-20): their request kinds went in 0.12.63 (Workflow #434
         // LAB-6S4a).
         ValidateCatalogFailure => "validate_catalog_failure",

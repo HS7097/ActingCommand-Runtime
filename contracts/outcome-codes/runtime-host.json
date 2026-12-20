@@ -21149,8 +21149,8 @@
       "review": "pending",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
       "common_causes": "None: no release emitted it.",
       "handling": "None: nothing emits the code."
     },
@@ -21171,8 +21171,8 @@
       "review": "pending",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
       "common_causes": "None: no release emitted it.",
       "handling": "None: nothing emits the code."
     },
@@ -32429,8 +32429,8 @@
       "review": "pending",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): the request kind UpgradeState went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeState went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state."
     },
     "upgrade_state_status": {
       "owner": "runtime-host",
@@ -32438,8 +32438,8 @@
       "review": "pending",
       "status": "retired",
       "since": "0.12.0",
-      "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): the request kind UpgradeStateStatus went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state status."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeStateStatus went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state status."
     },
     "validate_catalog_failure": {
       "owner": "runtime-host",

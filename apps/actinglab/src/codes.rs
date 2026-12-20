@@ -7,7 +7,7 @@ actingcommand_contract::outcome_codes! {
     /// actinglab's registered codes.
     #[allow(dead_code)]
     pub(crate) enum ActinglabCode {
-        // #389 U-0's `lab_command_option_disabled`, planned for U-3, is retired in 0.12.180
+        // #389 U-0's `lab_command_option_disabled`, planned for U-3, is retired in 0.12.181
         // (Workflow #378, the coordinator's ruling of 12-20): Workflow #434 LAB-5F fix 2 took away
         // its one refusal before any release (the authoring option only lists, a call still runs).
         // ---- #391 MCP-391b (pending)

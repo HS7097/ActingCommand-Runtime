@@ -1586,7 +1586,7 @@ fn rec_content_8_a_draft_the_clock_gave_no_time_stays_the_runtimes() {
 
 /// The ruling's test 9, the tripwire of the content check's family: `SanitizationCode` has the 228
 /// codes it has had since Workflow #378 (the coordinator's ruling of 12-20) retired four in
-/// 0.12.180, and the table of what is not a record's own content
+/// 0.12.181, and the table of what is not a record's own content
 /// (`crate::events::NOT_RECORD_CONTENT`) is the one drawn when it had 232. The four
 /// (`invalid_diagnostic_detail_message`, `unsafe_diagnostic_detail_message`,
 /// `invalid_diagnostic_detail_sensitivity`, `invalid_policy_text`) were not in the table, and

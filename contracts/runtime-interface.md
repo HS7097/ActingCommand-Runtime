@@ -1645,13 +1645,13 @@ In order; the first match decides.
    - option one or option two → `channel_request_refused`.
 5. Channel is `lab`:
    - neither option installed → `lab_module_not_installed`, general reads included (never
-     emitted; retired in 0.12.180);
+     emitted; retired in 0.12.181);
    - general read → take;
    - general instruction (facts, shutdown request and upgrade state included) →
      `channel_request_refused`;
    - option-one kind: `lab_module_authoring` true → take; otherwise
      `lab_module_option_disabled` with `lab_option` = `authoring` (never emitted; retired in
-     0.12.180);
+     0.12.181);
    - option-two kind: likewise with `lab_module_debugging`, `lab_option` = `debugging`.
 
 From U-6 a refusal's receipt carries its specific code, not only `InvalidRequest`.
@@ -1699,7 +1699,7 @@ LAB-6S3 (0.12.58) one channel is refused what its list does not hold: `ui`
   not list the option-one tools, and actinglab's offline package tools refuse with
   `lab_command_option_disabled` (not built: the authoring option only lists,
   [lab-two-entries.md](lab-two-entries.md) section 8.3; the code, never emitted, is retired in
-  0.12.180).
+  0.12.181).
 
 ## Records
 
@@ -1717,7 +1717,7 @@ LAB-6S3 (0.12.58) one channel is refused what its list does not hold: `ui`
   `lab_module_not_installed`, `lab_module_option_disabled` and
   `channel_request_refused` on a write become `command.rejected`; a refused pure query
   is only in its receipt. (The first two were U-6's, which was not built; never emitted, they
-  are retired in 0.12.180.)
+  are retired in 0.12.181.)
 - A request on an unbound connection has not passed the door: its refusal is only in
   the receipt.
 - Since Workflow #434 LAB-6S3 (0.12.58): a request the gate refuses on `ui` that G14
@@ -2041,7 +2041,7 @@ Both console connections bind `ui`; from U-6 both send `(User, Ui)`.
   bullet) is U-3's plan for actinglab, which was not built: the authoring option only lists its
   operations, and a call still runs ([lab-two-entries.md](lab-two-entries.md) section 8.3; Workflow
   #434 LAB-5F fix 2). Its code `lab_command_option_disabled` and the host's
-  `lab_module_not_installed`, never emitted, are retired in 0.12.180 (Workflow #378, the
+  `lab_module_not_installed`, never emitted, are retired in 0.12.181 (Workflow #378, the
   coordinator's ruling of 12-20).
 
 Scripts that called `actingctl task-run` call `actinglab run start <instance> <package>
@@ -2345,8 +2345,8 @@ them.
 | `channel_binding_missing` | error | runtime-host (`channel_`) | an unbound connection sent a request other than the handshake (receipt only) | `operation` | U-6 |
 | `channel_binding_exists` | error | runtime-host (`channel_`) | a second BindChannel on one connection | `channel` | U-2 |
 | `channel_request_refused` | error | runtime-host (`channel_`) | the kind is not taken on this channel: an option kind on a counter, a general instruction on the Lab channel, an external approval anywhere; since Workflow #434 LAB-6S3, on `ui` a kind off the UI list or a setting outside the console's tiers | `operation`, `channel`; optional `config_key` (the first key refused) | LAB-6S3 (on `ui`); the rest U-6, as replaced by lab-two-entries.md §2.3 |
-| `lab_module_not_installed` | error | runtime-host (`lab_module_`) | neither option installed; any non-handshake request on the Lab channel | `operation` | U-6, not built: retired in 0.12.180, never emitted |
-| `lab_module_option_disabled` | error | runtime-host (`lab_module_`) | the Lab is installed but not the kind's option | `operation`, `lab_option` | U-6, not built: retired in 0.12.180, never emitted |
+| `lab_module_not_installed` | error | runtime-host (`lab_module_`) | neither option installed; any non-handshake request on the Lab channel | `operation` | U-6, not built: retired in 0.12.181, never emitted |
+| `lab_module_option_disabled` | error | runtime-host (`lab_module_`) | the Lab is installed but not the kind's option | `operation`, `lab_option` | U-6, not built: retired in 0.12.181, never emitted |
 | `upgrade_state_entered` | success | runtime-host (`upgrade_state_`) | `enter`: drained, own close accepted | `transition_id` | U-4 |
 | `upgrade_state_cancelled` | success | runtime-host (`upgrade_state_`) | `cancel` took effect | `transition_id` | U-4 |
 | `upgrade_state_released` | success | runtime-host (`upgrade_state_`) | `leave`: the new Runtime is released | `transition_id` | U-4 |
@@ -2362,7 +2362,7 @@ them.
 | `client_channel_refused` | error | runtime-client (`client_channel_`) | the client library's Lab-only session check: the channel is not `lab` | `operation`, `channel` | U-6, not built: retired in 0.12.180, never emitted |
 | `lab_tool_option_disabled` | error | actingctl (`lab_tool_`) | an MCP option tool whose option is not installed | `operation`, `lab_option`, `mcp_blocker` (= `installer_lab_option`) | U-3, not built: retired in 0.12.180, never emitted |
 | `mcp_tier_retired` | warning | actingctl (`mcp_tier_`) | mcp-serve got the retired `--tier`; it starts as usual | `operation` | U-3, not built: retired in 0.12.180, never emitted |
-| `lab_command_option_disabled` | error | actinglab (`lab_command_`) | an actinglab offline package tool without option one | `operation`, `lab_option` | U-3, not built: retired in 0.12.180, never emitted |
+| `lab_command_option_disabled` | error | actinglab (`lab_command_`) | an actinglab offline package tool without option one | `operation`, `lab_option` | U-3, not built: retired in 0.12.181, never emitted |
 
 - Workflow #434 LAB-6S4a (0.12.63) retires the five `upgrade_state_` codes, never emitted (U-4
   was not built).

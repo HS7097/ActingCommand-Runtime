@@ -85,7 +85,7 @@ crate::outcome_codes! {
         HolderMismatch => "holder_mismatch": error / none,
         #[serde(rename = "connection_mismatch")]
         ConnectionMismatch => "connection_mismatch": error / none,
-        // `readonly_capability_invalid` is retired in 0.12.180 (Workflow #378, the coordinator's
+        // `readonly_capability_invalid` is retired in 0.12.181 (Workflow #378, the coordinator's
         // ruling of 12-20): the host issues the read-only capture capability itself (before
         // 0.1.0), so no request brings one to refuse.
         #[serde(rename = "capture_failed")]
@@ -419,7 +419,7 @@ crate::outcome_codes! {
         OutcomeProjectionNotReady => "outcome_projection_not_ready": error / none,
         OwnerCompactionUnrecoverable => "owner_compaction_unrecoverable": error / none,
         OwnerSeekFailed => "owner_seek_failed": error / none,
-        // `package_read_failed` and `package_reference_invalid` are retired in 0.12.180 (Workflow
+        // `package_read_failed` and `package_reference_invalid` are retired in 0.12.181 (Workflow
         // #378, the coordinator's ruling of 12-20): Workflow #336 PKG-S1 (packages read by path,
         // before 0.12.0) took away their last emitters.
         PerformanceProcessCountOverflow => "performance_process_count_overflow": error / none,
@@ -1047,7 +1047,7 @@ crate::outcome_codes! {
         InvalidInputExecutionPlan => "invalid_input_execution_plan": error / none,
         InvalidInputProvenance => "invalid_input_provenance": error / none,
         // `invalid_diagnostic_detail_message`, `unsafe_diagnostic_detail_message` and
-        // `invalid_diagnostic_detail_sensitivity` are retired in 0.12.180 (Workflow #378, the
+        // `invalid_diagnostic_detail_sensitivity` are retired in 0.12.181 (Workflow #378, the
         // coordinator's ruling of 12-20): A3 (ledger revision 3, before 0.12.0) took the message
         // and its declared sensitivity off the diagnostic detail record.
         InvalidDiagnosticDetailToken => "invalid_diagnostic_detail_token": error / none,
@@ -1129,7 +1129,7 @@ crate::outcome_codes! {
         InvalidReleaseStageLifecycle => "invalid_release_stage_lifecycle": error / none,
         InvalidReleaseTransitionLifecycle => "invalid_release_transition_lifecycle": error / none,
         InvalidAgentSessionLifecycle => "invalid_agent_session_lifecycle": error / none,
-        // `invalid_policy_text` is retired in 0.12.180 (Workflow #378, the coordinator's ruling of
+        // `invalid_policy_text` is retired in 0.12.181 (Workflow #378, the coordinator's ruling of
         // 12-20): A3 (ledger revision 3, before 0.12.0) took the detail text off a policy reason.
         InvalidCatalogHash => "invalid_catalog_hash": error / none,
         InvalidMonitorOutcome => "invalid_monitor_outcome": error / none,
