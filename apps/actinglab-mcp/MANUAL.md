@@ -328,6 +328,12 @@ naming this file.
   takeover since) is `already_gone`, which is no failure. Neither waits for the deadline, and the
   hand-back does not go back to a home page: leave the instance on a page the scheduler's next
   task can start from.
+- `ac_takeover` takes `mode` (`normal` by default, or `realtime`), and `ac_takeover_mode`
+  (`instance`, `takeover`, `mode` required) switches it later (Realtime S4). Realtime is judged at
+  once: a battle the Runtime sees running is paused, and the answer's `realtime.judgement` says
+  what it saw and pressed. A judgement that fell short still leaves the takeover realtime, with
+  `warnings` holding `realtime_not_pressed` or `realtime_unconfirmed`: the game may still run, so
+  look before you think long. Neither the hand-back nor the deadline resumes the game.
 
 ## 7 What is listed and what is refused
 

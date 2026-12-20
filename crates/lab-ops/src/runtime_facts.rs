@@ -60,8 +60,9 @@ impl Reading {
     }
 }
 
-/// The `runtime\BUILD-MANIFEST.json` of the program root `root`.
-fn manifest_of(root: &Path) -> PathBuf {
+/// The `runtime\BUILD-MANIFEST.json` of the program root `root` (Realtime S4: also the manifest a
+/// realtime takeover's refusal names, `takeover::realtime_served`).
+pub(crate) fn manifest_of(root: &Path) -> PathBuf {
     root.join("runtime").join("BUILD-MANIFEST.json")
 }
 

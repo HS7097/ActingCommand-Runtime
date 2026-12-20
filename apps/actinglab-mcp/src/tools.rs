@@ -116,7 +116,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// `ac_handback`), served in this process (`lab_ops::core_ops`).
 /// Workflow #515 FOCUS-READ (`515-FOCUS`): its row `foreground` (`ac_foreground`), served in this
 /// process (`lab_ops::core_ops`).
-pub(crate) const ACTINGLAB_SLICES: [&str; 25] = [
+/// Realtime S4 (`REALTIME-S4`): its row `takeover mode` (`ac_takeover_mode`), served in this
+/// process (`lab_ops::core_ops`).
+pub(crate) const ACTINGLAB_SLICES: [&str; 26] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -139,6 +141,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 25] = [
     "POOL-VIEW",
     "R-6",
     "R-8",
+    "REALTIME-S4",
     "REC-ARCH",
     "RPT-1",
     "SP-ADOPT",
