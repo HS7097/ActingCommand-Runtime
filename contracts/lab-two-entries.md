@@ -1519,6 +1519,24 @@ expiry").
   borrowed, another takeover holds it) is `already_gone`, no failure; so is one whose resume the
   Runtime denied and whose next status read shows that pause no more. One that still shows it
   after a denial is `kept` with the denial, and fails the row. Nothing goes back to a home page.
+- **Normal or realtime** (Realtime S4, since 0.12.182; the coordinator's rulings of 12-20).
+  `takeover --mode realtime` (default `normal`, which sends nothing more and only adds `mode` to
+  the answer) declares the application named realtime once every member is held, one
+  `RealtimeControl` under the takeover id ([runtime-interface.md](runtime-interface.md)), which the
+  Runtime judges at once, pausing a battle it sees running; `takeover mode <instance> --takeover
+  <id> --mode normal|realtime` (`ac_takeover_mode`) switches it later, a normal declaration not
+  judged. Whether a declaration stands is read from its receipt alone: completed, the answer adds
+  `realtime` (the declaration's sets and what was judged); failed with the Runtime's answer on it
+  (`realtime_not_pressed`, `realtime_unconfirmed`), it stands all the same, exit 0, `realtime`
+  saying what fell short and `warnings` holding that outcome, for the game may still run; failed
+  without one, it does not stand: `takeover` releases every hold it made as its undo does and
+  fails with the Runtime's code, `released` naming them, and `takeover mode` fails leaving the
+  mode and the holds as they were. Before anything is held or sent, realtime and every `takeover
+  mode` are refused unless the install root's manifest declares `runtime-client` 35 or later
+  (`runtime_operation_unsupported`, operation `realtime_control`), and a realtime takeover of an
+  application held by another party's pause without a deadline, which it would only borrow, is
+  refused (`lab_realtime_hold_borrowed`). `handback` and the deadline resume nothing in the game:
+  it is left as it is, paused or not.
 
 ### 9.4 Changing the table
 

@@ -151,17 +151,18 @@ pub(crate) const READ_LIST_ROWS: [&str; 32] = [
 ];
 
 /// The table-driven rows: the row's declared words are what reaches the code. The CLI module
-/// serves `run start`, `run stop`, `reset`, `drill` and (#517 TAKEOVER) `takeover` and `handback`
-/// itself (`core_ops`); `user-config` and `user-config set` reach actinglab's own `user-config
-/// get|set` as the row's declared positionals only (`engine::Line::Declared`). Slice B1 ties the
-/// names their code reads to their rows.
-pub(crate) const TABLE_DRIVEN_ROWS: [&str; 8] = [
+/// serves `run start`, `run stop`, `reset`, `drill`, (#517 TAKEOVER) `takeover` and `handback` and
+/// (Realtime S4) `takeover mode` itself (`core_ops`); `user-config` and `user-config set` reach
+/// actinglab's own `user-config get|set` as the row's declared positionals only
+/// (`engine::Line::Declared`). Slice B1 ties the names their code reads to their rows.
+pub(crate) const TABLE_DRIVEN_ROWS: [&str; 9] = [
     "run start",
     "run stop",
     "reset",
     "drill",
     "takeover",
     "handback",
+    "takeover mode",
     "user-config",
     "user-config set",
 ];

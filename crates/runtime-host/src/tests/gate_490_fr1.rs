@@ -117,6 +117,36 @@ fn admit_reading(
     refresh
 }
 
+/// [`admit_reading`] (no approval) of a reading whose run before on the instance still holds its
+/// lease (the settlement hook releases none), lapsed by now (the 5 s TTL of `config`). The lease
+/// sweep's thread ends a lapsed lease under the instance's admission guard, without its key
+/// (`expire_due_leases`, `cleanup_expired_if_guard_free`); on a loaded CI runner its records and
+/// the session's close held the guard past the admission's 100 ms retry, which refused the
+/// admission `dispatch_instance_contended` (h3 at its backoff's end, as `gate_490_entry_a`'s
+/// `admit_at` met it). So the lapsed lease is ended here, on this thread, by the sweep's own scan,
+/// which waits for a scan of the sweep under way; the sweep's scans are then held off until the
+/// admission is done, so nothing else holds the guard at the admission.
+fn admit_reading_after_the_run_before(
+    host: &RuntimeHost,
+    evaluation: &PolicyEvaluation,
+) -> DispatchIntent {
+    host.expire_due_leases_for_test()
+        .expect("end the run before's lapsed lease");
+    let scan = host
+        .hold_lease_expiry_scan_for_test()
+        .expect("hold the lease sweep's expiry scan");
+    let (holder, waiting) = host
+        .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("instance claims");
+    assert!(
+        holder.is_none() && waiting.is_empty(),
+        "the lease before has ended and nothing waits for the key: {holder:?}, {waiting:?}"
+    );
+    let refresh = admit_reading(host, evaluation, false);
+    drop(scan);
+    refresh
+}
+
 /// What a reading settles with when the artifact store fails under it: `artifact_store_failure`,
 /// raised only as fatal, its class severe.
 fn severe() -> PolicyExecutionInput {
@@ -323,7 +353,7 @@ fn fr1_h3_a_severe_failure_of_the_reading_counts_once_and_it_reads_again_after_i
     // At the backoff's end the reading is dispatched and admitted.
     let evaluation = evaluate_at(&host, &clock, backoff_end, 34);
     assert_not_paused(&evaluation, "at the backoff's end");
-    let refresh = admit_reading(&host, &evaluation, false);
+    let refresh = admit_reading_after_the_run_before(&host, &evaluation);
     assert_eq!(refresh.task_id, FACT_REFRESH_TASK_ID);
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
