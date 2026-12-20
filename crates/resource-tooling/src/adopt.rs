@@ -4851,8 +4851,8 @@ fn drift(
 
 /// The subsystems `requires` must name for what `rule` writes
 /// (`contracts/standard-pack-schedule.md`, "`requires`"), each once, in this order: a fixed
-/// value, a fact reference, a pool fact reference, a probe, a monthly clock, a consumption read
-/// from a fact, a queue wait.
+/// value, a fact reference, a pool fact reference, a probe, a monthly clock, a `once_per_window`
+/// predicate, a consumption read from a fact, a queue wait.
 fn required_words(rule: &Map<String, Value>) -> Vec<&'static str> {
     let mut words = Vec::new();
     if rule.contains_key(SCHEDULE_RULE_FIXED_VALUE_MEMBER) {
@@ -4907,6 +4907,13 @@ fn predicate_words(node: &Value, words: &mut Vec<&'static str>) {
         && actingcommand_policy::is_monthly_clock_schedule(members.get("schedule"))
     {
         add_word(words, actingcommand_policy::CLOCK_MONTHLY_SUBSYSTEM);
+    }
+    // The coordinator's ruling of 12-20: a `once_per_window` predicate.
+    if kind == Some(actingcommand_policy::ONCE_PER_WINDOW_KIND) {
+        add_word(
+            words,
+            actingcommand_policy::TRIGGER_ONCE_PER_WINDOW_SUBSYSTEM,
+        );
     }
     if let Some(Value::Array(children)) = members.get("predicates") {
         for child in children {
