@@ -7,7 +7,7 @@
 // pack whose task file writes it takes the `package` revision 49, which `standard-pack build`'s
 // revision table (`apps/actinglab/src/resource_verify/revision.rs`) counts for it, in a pack of
 // either mode, whatever it holds; a task file without it keeps its revision. This build declares
-// [3, 52] (Workflow #463 SELECT-STAY raised it from [3, 49] to [3, 50], Workflow #522 S4d to
+// [3, 53] (Workflow #463 SELECT-STAY raised it from [3, 49] to [3, 50], Workflow #522 S4d to
 // [3, 51], a drag's pause written as a range to [3, 52]). The zip entries are built in memory as
 // the table reads them; every name is made up.
 
@@ -79,7 +79,7 @@ fn rect() -> Value {
 
 // A display anchor needs 49 wherever a task file writes it, on a target of each family or on a
 // colour check alone, whatever it holds (a word, `null`), in a pack of either mode; the same
-// targets without it stay at 3. This build's range, [3, 52], holds it, and one that ends at 48,
+// targets without it stay at 3. This build's range, [3, 53], holds it, and one that ends at 48,
 // every earlier build's, does not.
 #[test]
 fn s4b_a_display_anchor_needs_revision_49_and_a_task_without_it_keeps_its_revision() {

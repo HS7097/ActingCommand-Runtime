@@ -580,7 +580,7 @@ fn named_tables(class: &str) -> Value {
 // revision table (`standard-pack build`'s): a zip whose `goal-tables.json` writes `names` needs
 // 32, whatever the member holds, and the same file without the member keeps 28; the name
 // written inside a table counts nothing (the reader refuses it there). This build declares
-// [3, 52] (Workflow #506 S1, register §1.564, raised it from [3, 32] to [3, 33], Workflow #506 S2,
+// [3, 53] (Workflow #506 S1, register §1.564, raised it from [3, 32] to [3, 33], Workflow #506 S2,
 // register §1.570, to [3, 34], Workflow #506 S5, register §1.571, to [3, 35], Workflow #506 S4,
 // register §1.572, to [3, 36], Workflow #500 SEEK to [3, 37], Workflow #482 K1-S1 to [3, 38],
 // Workflow #482 K1-L and K1-S2 to [3, 39], Workflow #482 LOOP-EMPTY to [3, 40], Workflow #479

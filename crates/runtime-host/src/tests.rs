@@ -360,6 +360,10 @@ mod gate_503_spc1;
 // does not stop on an end of its package on which a run did nothing once per rule and end, and
 // activates as without it.
 mod gate_end_not_stopped;
+// TIME-LINT and PROFILE-LINT (0.12.181): the scheduler workbench records a rule whose trigger waits
+// on a clock that fixes a time no reset gives once per rule, and a server of the rules without an
+// activity profile once per server, and activates as without them.
+mod gate_time_lint;
 // #503 PLACE-R (0.12.107; register §1.569): a placement that changes a package and not the
 // catalogue is read at the workbench's next check: the remedy table and the recognition
 // maintenance packages' marks are read again.
@@ -877,6 +881,9 @@ mod gate_526_a3a;
 // steps; a task due within the threshold keeps it from resting; a rest whose payload is lost on its
 // worker leaves the member free to rest in its next stretch.
 mod gate_526_rest;
+// Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): on an instance that can sleep
+// or rest, a decision its cooldown defers wakes the plan at the cooldown's end; elsewhere as before.
+mod gate_idle_cool_plan;
 // Workflow #468 S4b: `QueryRuns` through runtime-client on a real host answers the ledger's page,
 // its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
 // them; the console's connection is refused, and a window past the bound refused whole.

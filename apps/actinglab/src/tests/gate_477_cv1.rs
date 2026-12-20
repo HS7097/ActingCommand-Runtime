@@ -41,7 +41,7 @@ fn own_package_range() -> [u64; 2] {
     }
 }
 
-/// A version 2 catalog needs 24 and a version 1 catalog 16; this build declares [3, 52] (Workflow
+/// A version 2 catalog needs 24 and a version 1 catalog 16; this build declares [3, 53] (Workflow
 /// #477 LR-1, register §1.513, raised it to 25, Workflow #455 TK-1, register §1.532, to 26,
 /// Workflow #503 LIST-A, register §1.533, to 27, Workflow #455 RR1, register §1.535, to 28,
 /// Workflow #503 LIST-B, register §1.536, to 29, Workflow #503 LIST-C, register §1.541, to 30,

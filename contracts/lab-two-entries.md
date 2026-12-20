@@ -218,7 +218,8 @@ capture, pacing, host shutdown handling) is no request and never passes the gate
 - `ChannelVia` and every `via` member.
 - The Lab options' part in the gate: `lab_module_debugging` retires and `lab_module_authoring`
   means only "listed by default" (section 8.3). The host then emits neither
-  `lab_module_not_installed` nor `lab_module_option_disabled` (section 12).
+  `lab_module_not_installed` nor `lab_module_option_disabled` (section 12); never emitted, both
+  are retired in 0.12.181 (Workflow #378, the coordinator's ruling of 12-20).
 
 ### 2.6 What a refusal answers and records
 
@@ -1572,7 +1573,8 @@ today's codes for the rest. The codes this contract uses:
 - `channel_binding_missing`, `channel_binding_exists`, `invalid_bind_channel`;
 - `lab_command_option_disabled` (`operation`, `lab_option`): registered, and not emitted for the
   authoring option, whose key only lists (section 8.3; LAB-5F fix 2): the design's
-  `lab_module_not_installed` is a host code, and the host no longer judges modules;
+  `lab_module_not_installed` is a host code, and the host no longer judges modules. Never
+  emitted, it is retired in 0.12.181 (Workflow #378, the coordinator's ruling of 12-20);
 - `actingctl_usage_invalid` (`argument`, `variable`) for a bad option or `ACTINGCOMMAND_INITIATOR`.
   The plan had LAB-7 move actingctl's codes into actinglab's fragment; as built (0.12.168) they
   stay in `contracts/outcome-codes/actingctl.json`, whose owner `actingctl` is the crate
@@ -1590,7 +1592,8 @@ today's codes for the rest. The codes this contract uses:
   LABDO-1 added it, not a slice of this contract.
 
 After LAB-6 the host emits neither `lab_module_not_installed` nor `lab_module_option_disabled`
-(open point 8).
+(open point 8). Nothing ever emitted them: Workflow #378 retires both in 0.12.181 (the
+coordinator's ruling of 12-20).
 
 LAB-6S1b (0.12.58) retires the origin codes of `RuntimeRequest::validate()`, which nothing emits
 once its origin gates are gone: `invalid_shutdown_origin`, `invalid_install_transition_origin`,
@@ -1631,7 +1634,8 @@ the five kinds emitted (register §1.287, "Slice LAB-6S4a"). `invalid_client_ori
    `user-config` and `user-config set`, two `debugging` rows of the table (`lab-operations.json`),
    which do what they did; tests and `external-tools/NOTICE.md` use them, so they stay.
 8. **The two host codes** `lab_module_not_installed` and `lab_module_option_disabled` lose their
-   emitter at LAB-6; whether the catalog retires them is LAB-6's.
+   emitter at LAB-6; whether the catalog retires them is LAB-6's. Settled (Workflow #378, the
+   coordinator's ruling of 12-20): retired in 0.12.181; nothing ever emitted them.
 9. **The MCP tool count.** The table has one operation per CLI form (168 in LAB-0's v1; 170 since
    LAB-2 added the two `user-config` rows), so MCP would list
    that many tools. LAB-5 may present a family (`record`, `package`, `emu`) as one tool with an

@@ -521,7 +521,7 @@ run-duration samples. It leaves out two more:
    and every other key evaluate as before.
 
 A ledger that holds no record under `inventory.list.` and no record list over 256 rows projects
-byte for byte as before. Since 0.12.180 (Workflow #522 BOOK-B1) the projection also leaves out every
+byte for byte as before. Since 0.12.181 (Workflow #522 BOOK-B1) the projection also leaves out every
 `session.book` record ("Resource book facts"), so its facts and their `fact_snapshot_id` are the same
 with a book and without it.
 
@@ -1466,7 +1466,7 @@ E ([scheduling/README.md](scheduling/README.md), "Settlement Feedback And Eligib
   before it as `policy_facts_stale`. With no sample, with the switch off, or with the package's id
   not read yet, the members are absent and the input is today's, byte for byte.
 
-## Resource book facts (Workflow #522 BOOK-B1, since 0.12.180)
+## Resource book facts (Workflow #522 BOOK-B1, since 0.12.181)
 
 The owner's plan for v1.0.0 books what a run that succeeded gained and spent, so that fewer readings
 are needed; the coordinator's rulings of 12-20 set the shape. This slice adds the record alone: no

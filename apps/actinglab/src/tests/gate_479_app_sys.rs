@@ -7,7 +7,7 @@
 // member by the contract crate's one check and refuses a word of no system and a system written
 // twice as it refuses the table's other faults, naming the place; a table without the member is
 // valid as before. The revision table counts a table that writes the member as `package` 41, and
-// one without it as nothing of its own; this build declares [3, 52], which holds 41 (the drag
+// one without it as nothing of its own; this build declares [3, 53], which holds 41 (the drag
 // within a sought page and OCR-BAND raised it from 41, LINEAR-IDENTITY from 42, MAINT-HOLD from
 // 43, LINEAR-AGAIN from 44, READ-LOUD from 45, Workflow #501 S3 from 46, an OCR region between two
 // templates from 47, Workflow #522 S4b from 48, Workflow #463 SELECT-STAY from 49, Workflow #522

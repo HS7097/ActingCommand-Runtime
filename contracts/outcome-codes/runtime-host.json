@@ -21147,11 +21147,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "From #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
-      "common_causes": "The installation was set up or upgraded without a Lab option; an actinglab.exe copied back by hand.",
-      "handling": "Tick a Lab option on the installer's Lab page, or pass acsetup --lab; the Runtime reads the options at its next start."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "lab_module_option_disabled": {
       "category": "error",
@@ -21168,11 +21169,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "From #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
-      "common_causes": "Only one of the two Lab options was ticked in the installer.",
-      "handling": "Tick the other option on the installer's Lab page, or pass acsetup --lab; it takes effect at the next start."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "upgrade_state_entered": {
       "category": "success",
@@ -24992,7 +24994,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.180",
+      "since": "0.12.181",
       "description": "Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which only the Runtime's own write of the book publishes. A client's PublishFact or PublishFacts (a package's, the Lab's, any request's), and any other publication path of the Runtime, is refused before the fact write gate and nothing is appended; a publication of another session. key is taken as before. Not fatal.",
       "common_causes": "A script or an agent that copies or restores an instance's facts, its resource book included; a client that writes the book to correct what it holds.",
       "handling": "Leave the key out: only the Runtime writes the book. A book rests on the real readings of its keys and is never edited: to change what it holds for a key, publish a reading of that key (its resource. or inventory. key) instead."
@@ -25017,7 +25019,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.180",
+      "since": "0.12.181",
       "description": "Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation write_resource_book; alias the instance) met a stored session.book record that the version 1 format cannot read whole. resource_book_problem says why; member names the row member at fault, fact_key the row's key and schema_version the version the record declares, where the problem names them and the text fits the value. No row of the record is taken: the write starts from no book, replaces the record whole with what it writes, and the host goes on. One runtime.failed record with system links per record met, and the same line in the daemon's log; neither names an amount.",
       "common_causes": "A record written by another Runtime version (a later format version, or rows of a shape this version does not read), a restored or edited ledger, or a defect of the Runtime's own write of the book.",
       "handling": "None for the instance: the write replaced the record whole, and the rows it held are not restored. If it recurs on one Runtime version, keep the warning and the record's fact.published event and report them as a defect of the Runtime."
@@ -32517,17 +32519,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: upgrade state."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeState went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state."
     },
     "upgrade_state_status": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: upgrade state status."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeStateStatus went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state status."
     },
     "validate_catalog_failure": {
       "owner": "runtime-host",
@@ -33790,7 +33794,7 @@
       "layer": "host",
       "review": "pending",
       "status": "active",
-      "since": "0.12.180",
+      "since": "0.12.181",
       "description": "A Runtime host operation (Workflow #522 BOOK-B1): an instance's resource book session.book read, changed and published whole in one fact.published, in one hold of the fact write gate (HostShared::write_resource_book); a stored record it cannot read is replaced whole."
     },
     "write_run_resource_book": {

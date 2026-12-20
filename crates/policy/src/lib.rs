@@ -185,6 +185,9 @@ mod tests {
     // #486 ASLEEP-1 (0.12.77; register §1.497): an asleep instance is judged as if it were
     // available, and nothing is selected on it.
     mod gate_486_asleep;
+    // Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): a decision its cooldown
+    // defers carries the cooldown's end beside its own wake, never serialized.
+    mod gate_idle_cool;
     // #455 P1 (0.12.78; register §1.504): a pool may declare that its inventory is read from rows
     // of a list (`list_rows`); its checks, the composer's `requires`, and no reading before P2.
     mod gate_455_p1;
@@ -295,6 +298,10 @@ mod tests {
     // STOP-LINT (0.12.168): the comparison of a rule bounded by nothing of its own with the ends
     // of its package on which a run did nothing.
     mod gate_end_not_stopped;
+
+    // TIME-LINT and PROFILE-LINT (0.12.181): a clock of a rule's trigger that fixes a time no
+    // reset of the file gives, and a server of the rules without an activity profile.
+    mod gate_time_lint;
 
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'

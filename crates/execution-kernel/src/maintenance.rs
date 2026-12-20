@@ -91,6 +91,10 @@ pub struct NavigationPackageDescriptor {
     store_update: bool,
     /// Workflow #453 S8: [`PreparedContainedTask::recognition_models`].
     recognition_models: Vec<(String, String)>,
+    /// Realtime S1: [`PreparedContainedTask::recognition_target_boxes`].
+    recognition_targets: BTreeMap<String, bool>,
+    /// Realtime S1: [`PreparedContainedTask::target_sample_frames`].
+    target_sample_frames: usize,
 }
 
 impl PreparedContainedTask {
@@ -115,6 +119,8 @@ impl PreparedContainedTask {
             preprocess_divergences: self.preprocess_divergences(),
             store_update: self.declares_store_update(),
             recognition_models: self.recognition_models(),
+            recognition_targets: self.recognition_target_boxes(),
+            target_sample_frames: self.target_sample_frames(),
         }
     }
 }
@@ -168,6 +174,16 @@ impl NavigationPackageDescriptor {
     /// model_sha256)`, each once, in byte order of the reference, then of the identity.
     pub fn recognition_models(&self) -> &[(String, String)] {
         &self.recognition_models
+    }
+    /// Realtime S1: its recognition targets by id, each with whether it gives a box to press (a
+    /// template, colour, colour digest, OCR or NN target does).
+    pub fn recognition_targets(&self) -> &BTreeMap<String, bool> {
+        &self.recognition_targets
+    }
+    /// Realtime S1: the frames one recognition of it takes, its target consensus's largest
+    /// count; 1 without a target consensus.
+    pub fn target_sample_frames(&self) -> usize {
+        self.target_sample_frames
     }
 }
 

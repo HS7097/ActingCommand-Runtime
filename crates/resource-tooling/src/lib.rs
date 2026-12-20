@@ -226,10 +226,21 @@ mod gate_482_k1c;
 #[cfg(test)]
 mod gate_end_not_stopped;
 
+// TIME-LINT and PROFILE-LINT: standard-pack check and package bundle --schedule warn of a clock of
+// a rule's trigger that fixes a time no reset gives, and of a server without an activity profile.
+#[cfg(test)]
+mod gate_time_lint;
+
 // Workflow #479 APP-SYS: package bundle and standard-pack check hold a server's
 // `system_application_ids` to the one check of the member.
 #[cfg(test)]
 mod gate_479_app_sys;
+
+// Realtime S1: package bundle --realtime and standard-pack check hold a game root's
+// `realtime.json` to the packages it names, refuse or warn of each problem and warn of a slow
+// recognition.
+#[cfg(test)]
+mod gate_realtime_s1;
 
 // D1 (the coordinator's ruling of 12-08 on the Lab's gaps): standard-pack check refuses a root
 // whose packages' variables break the root check.
@@ -256,6 +267,8 @@ mod standard_pack_catalog;
 mod standard_pack_check;
 // Workflow #455 G-R1: `goals.json` in `package bundle --goals` and `standard-pack check`.
 mod standard_pack_goals;
+// Realtime S1: `realtime.json` in `package bundle --realtime` and `standard-pack check`.
+mod standard_pack_realtime;
 // ROUT-L RL-1a: `schedule.json` in `package bundle`, `standard-pack check` and `compose`.
 mod standard_pack_schedule;
 // Workflow #464 P3: `standard-pack ready`, the one function that judges a pack's readiness.

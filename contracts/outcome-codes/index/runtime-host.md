@@ -588,8 +588,8 @@ hand. The [summary](README.md) says what each column means. 1276 codes.
 | `lab_input_outcome_effect_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab input outcome effect mismatch. |
 | `lab_input_outcome_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab input outcome mismatch. |
 | `lab_input_outcome_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab input outcome missing. |
-| `lab_module_not_installed` | error | none | 0.12.0 | active | pending | written | From #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging… |
-| `lab_module_option_disabled` | error | none | 0.12.0 | active | pending | written | From #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option… |
+| `lab_module_not_installed` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md… |
+| `lab_module_option_disabled` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md… |
 | `lab_operation_frame_limit_reached` | error | none | 0.12.11 | active | pending | written | #412 Lab B-3 S2 (ledger revision 4 row LR-10): a Lab operation that runs an operation its package declares lists every frame the kernel captures in its terminal… |
 | `lab_operation_lease_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab operation lease result invalid. |
 | `lab_operation_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab operation result invalid. |
@@ -1070,8 +1070,8 @@ hand. The [summary](README.md) says what each column means. 1276 codes.
 | `release_transition_effect_unresolved` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
 | `request_terminal_event_duplicated` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports request terminal event duplicated. |
 | `request_terminal_event_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports request terminal event missing. |
-| `resource_book_key_reserved` | error | none | 0.12.180 | active | pending | written | Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which… |
-| `resource_book_record_unreadable` | warning | none | 0.12.180 | active | pending | written | Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation… |
+| `resource_book_key_reserved` | error | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which… |
+| `resource_book_record_unreadable` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation… |
 | `resource_book_underflow` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B2 (contracts/resource-readings.md, Bookings): booking a run's changes of fact_key on the instance's resource book (alias) would have taken… |
 | `resource_book_unwritten` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B2 (Fail Loud; contracts/resource-readings.md, Bookings): an instance's resource book session.book (alias the instance) could not take a… |
 | `resource_close_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource close instance missing. |
