@@ -49,7 +49,7 @@ column means. 211 codes.
 | `install_caveat_noted` | warning | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation… |
 | `install_command_done` | success | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) did what was asked (contracts/install-cli.md); operation names the command. |
 | `install_command_refused` | error | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says… |
-| `install_operation_interrupted` | fatal | none | 0.12.12 | active | settled | written | A step of the installer operation install_operation_id failed after it had changed the disk, or the operation could not end (its end journalled,… |
+| `install_operation_interrupted` | fatal | none | 0.12.12 | active | settled | written | The journalled installation operation did not finish cleanly. |
 | `install_process_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | mcp-serve --root names another install root than the process runs from. |
 | `install_process_state_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | mcp-serve --state-root names another state root than the install's configuration. |
 | `install_root_unresolved` | error | none | 0.12.0 | active | pending | TBD | actinglab does not run from an install root. |

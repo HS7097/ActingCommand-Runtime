@@ -77,9 +77,9 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_contained_task_paused` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task paused. |
 | `runtime_contained_task_prepared_client_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task prepared client mismatch. |
 | `runtime_contained_task_recovery_failed` | error | none | 0.12.0 | active | settled | written | The client could not finish recovery after a contained task timed out. |
-| `runtime_contained_task_recovery_required` | error | none | 0.12.0 | active | settled | written | The cancellation check reported that the contained task still requires recovery. |
+| `runtime_contained_task_recovery_required` | error | none | 0.12.0 | active | settled | written | CancelContainedTask returned RecoveryRequired while the client was cancelling a contained task and checking whether a reset was needed. |
 | `runtime_contained_task_recovery_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The recovery wait could not be represented as a deadline on the client's monotonic clock. |
-| `runtime_contained_task_response_timeout` | error | none | 0.12.0 | active | settled | written | The client reached the contained task's response deadline. |
+| `runtime_contained_task_response_timeout` | error | none | 0.12.0 | active | settled | written | The client timed out waiting for a run_contained_task receipt, or the Runtime returned a receipt cancelling a task at its deadline. |
 | `runtime_contained_task_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task timeout overflow. |
 | `runtime_debug_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime debug origin invalid. |
 | `runtime_debug_package_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime debug package invalid. |
@@ -179,12 +179,12 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_official_ocr_terminal_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr terminal identity mismatch. |
 | `runtime_official_ocr_terminal_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr terminal payload invalid. |
 | `runtime_operation_unsupported` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime operation unsupported. |
-| `runtime_owner_epoch_changed` | error | none | 0.12.0 | active | settled | written | The Runtime identified by the new handshake is not the owner epoch to which the session was bound. |
+| `runtime_owner_epoch_changed` | error | none | 0.12.0 | active | settled | written | The client detected an owner epoch different from the one bound to its session. |
 | `runtime_planning_document_decode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime planning document decode failed. |
 | `runtime_planning_document_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime planning document encode failed. |
 | `runtime_player_hold_prepared_client_mismatch` | error | none | 0.12.35 | active | pending | written | A prepared player hold request was submitted on a client handle other than the one that prepared it; nothing was sent. |
-| `runtime_player_hold_settled` | warning | none | 0.12.35 | active | settled | written | A player hold request's receipt never arrived, and Status confirmed its final state or that it was not performed (contracts/player-hold.md, the settlement… |
-| `runtime_player_hold_unconfirmed` | error | none | 0.12.35 | active | settled | written | The player hold receipt was lost and status did not establish the effect of this attempt. |
+| `runtime_player_hold_settled` | warning | none | 0.12.35 | active | settled | written | The client obtained no usable player hold receipt but status established a settled outcome. |
+| `runtime_player_hold_unconfirmed` | error | none | 0.12.35 | active | settled | written | The player hold request has no conclusive receipt and the status check did not determine its effect. |
 | `runtime_project_interface_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project interface invalid. |
 | `runtime_project_page_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project page invalid. |
 | `runtime_project_versions_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project versions invalid. |
@@ -208,7 +208,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_result_missing` | error | none | 0.12.0 | active | settled | written | A receipt reached the success path without the result required for the operation. |
 | `runtime_result_unexpected` | error | none | 0.12.0 | active | settled | written | The client received a result that does not match the submitted operation or the response shape that operation requires. |
 | `runtime_scheduling_resume_unconfirmed` | error | none | 0.12.0 | active | settled | written | The resume receipt was lost and the subsequent status check did not establish the result of this resume attempt. |
-| `runtime_shutdown_receipt_unconfirmed` | error | none | 0.12.0 | active | settled | written | The client could not confirm the shutdown request sent to the owner selected at connection time. |
+| `runtime_shutdown_receipt_unconfirmed` | error | none | 0.12.0 | active | settled | written | The client could not confirm delivery or acceptance of a shutdown addressed to the owner selected at connection time. |
 | `runtime_subscription_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime subscription request invalid. |
 | `runtime_subscription_timeout_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime subscription timeout invalid. |
 | `runtime_tcp_nodelay_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime tcp nodelay failed. |

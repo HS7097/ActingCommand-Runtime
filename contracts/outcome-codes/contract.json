@@ -283,8 +283,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's restart budget ran out and every start in its window ended in runtime_restart_required (Workflow #378 A6a, model sections 2.4 and 7.5): neither the Runtime nor the person operating it recovered it. The last start's terminal outcome is the caused_by link, with its panic_caught links. Only the watchdog decides it; at_unix_ms is when the budget ran out and limit_count the budget.",
-      "common_causes": "The restart budget was exhausted and each start in the observation window ended with runtime_restart_required.",
+      "description": "The watchdog exhausted its restart budget and every start in the observed window had a runtime_restart_required terminal outcome.",
+      "common_causes": "The watchdog found a nonempty window ending in a recorded terminal with runtime_restart_required for every attempt. A caught panic alone is insufficient.",
       "handling": "Keep the start logs and the terminal cause chain, including any panic_caught links. Diagnose the repeated failure before a deliberate start; do not loop the watchdog."
     },
     "runtime_restart_required": {
@@ -18883,7 +18883,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting a lease for an instance, including preparation of the request identity."
+      "description": "Requesting and admitting an instance lease, including client-side holder setup and the host's identity and performance checks."
     },
     "admit_contained_observation": {
       "owner": "contract",

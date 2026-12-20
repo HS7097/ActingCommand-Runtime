@@ -3228,9 +3228,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "A step of the installer operation install_operation_id failed after it had changed the disk, or the operation could not end (its end journalled, install\\current.json not renamed), or its ledger verification was still running at its deadline (ledger_verify_failed with pid and config_key, nothing swapped yet); operation names the journalled command (release stage, adopt, update, rollback and the like). The journal names the step; until actinglab op resume or undo runs, the root cannot run normally (a half-swapped program tree), and for an update or rollback the watchdog stands aside (watchdog_installer_unfinished). The step's own failure is the caused_by link. Exit 2.",
-      "common_causes": "A step failed after touching disk, finalizing the journal or current pointer failed, or ledger verification was still running at the deadline. A swap is not implied.",
-      "handling": "Read the installation operation's journal and check whether verification is still running. Resolve the cause first. Use the recorded operation ID with the supported resume or undo path; do not start a second installation over it."
+      "description": "The journalled installation operation did not finish cleanly. This does not establish that any program files were swapped. With the writer lock free, update, rollback, config_replace, new and vision_place block both watchdog and normal starts at the unfinished-operation check. So does pack_place unless its journal proves only hold release remains. An unfinished release_stage, adopt, stop, start or release_hold does not by itself block this check.",
+      "common_causes": "An operation step failed after a write, its journal or current marker could not be finalized, or ledger verification was still running at the deadline before any swap.",
+      "handling": "Inspect install_operation_id, the journal and caused_by. If the verification process is still running, check it first. Use the operation's supported resume or undo path after addressing the cause. An unreadable current marker can block startup without identifying a recoverable operation."
     },
     "lab_operation_completed": {
       "category": "success",
