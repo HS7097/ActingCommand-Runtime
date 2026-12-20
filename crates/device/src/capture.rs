@@ -44,6 +44,8 @@ mod acib;
 // backends `acipb`, its allowance for unused code taken away; public, so the Runtime's registry
 // and its tests reach its source and its launcher.
 pub mod inputbridge;
+// The console's live view, S3: the read-only handle of a backend's continuous stream.
+mod live_stream;
 mod nemu_input;
 // #402 RD-3: the scrcpy continuous-stream backend, an explicit choice on a handset or (#402
 // SCRCPY-EMU) an emulator.
@@ -67,6 +69,10 @@ pub use inputbridge::acipb::{
 // Workflow #515 ACIPB-WIRE fix round 1: the gesture the host's admission judges with
 // `acipb_gesture_refusal`.
 pub use inputbridge::gesture::InputBridgeGesture;
+pub use live_stream::{
+    LiveStream, LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture, LiveStreamSource,
+    LiveStreamWait,
+};
 pub use nemu_input::{
     InputCheckPhase, InputCheckStop, InputExecutionContext, InputOperationCheck, NemuAppIndex,
     NemuApplicationTarget, NemuFrameGeometry, NemuInputConfig, NemuInputSupport, NemuIpcSession,
@@ -147,6 +153,15 @@ pub trait CaptureBackend {
 
     fn vendor_stdio(&self) -> &[VendorStdioCapture] {
         &[]
+    }
+
+    /// The console's live view, S3 (the coordinator's rulings of 12-20 on S3, items 1 and 2): the
+    /// read-only handle of this backend's continuous stream, the same stream at every call while
+    /// it lives; `None` for a backend that keeps no stream (every snapshot backend). The handle
+    /// answers that the stream ended once this backend closes or is dropped. Wrappers forward the
+    /// backend they wrap. This getter performs no I/O, takes no lock and allocates nothing.
+    fn live_stream(&self) -> Option<LiveStream> {
+        None
     }
 }
 
@@ -751,6 +766,10 @@ impl CaptureBackend for SelectedCaptureBackend {
 
     fn vendor_stdio(&self) -> &[VendorStdioCapture] {
         self.backend.vendor_stdio()
+    }
+
+    fn live_stream(&self) -> Option<LiveStream> {
+        self.backend.live_stream()
     }
 }
 
@@ -1579,6 +1598,10 @@ impl CaptureBackend for PrimedCaptureBackend {
 
     fn vendor_stdio(&self) -> &[VendorStdioCapture] {
         self.inner.vendor_stdio()
+    }
+
+    fn live_stream(&self) -> Option<LiveStream> {
+        self.inner.live_stream()
     }
 
     fn close_once(

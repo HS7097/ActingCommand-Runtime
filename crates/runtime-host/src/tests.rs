@@ -919,6 +919,12 @@ mod gate_live_view_s0;
 // is the same with a view open or without, and each end, pause and refusal of a view.
 #[cfg(windows)]
 mod gate_live_view_s2;
+// The console's live view, S3: a device's stream on a fake device, read through the surface's
+// reader (Windows only): a view follows the stream off the tap, the whole ledger is the same with a
+// streaming view open or without, the stream withdrawn or ended hands the view back to the tap,
+// and the cap, the still screen, the pauses and the original tier's size.
+#[cfg(windows)]
+mod gate_live_view_s3;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
