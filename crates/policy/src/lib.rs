@@ -303,6 +303,10 @@ mod tests {
     // reset of the file gives, and a server of the rules without an activity profile.
     mod gate_time_lint;
 
+    // The coordinator's ruling of 12-20 (0.12.181): `once_per_window`, true while the task has not
+    // ended successfully in its activity window.
+    mod gate_once_per_window;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.

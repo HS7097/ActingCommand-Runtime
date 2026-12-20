@@ -958,6 +958,22 @@ impl HostShared {
                 action,
                 ..
             } => self.realtime_control(instance_alias, hold_reason, *action),
+            // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
+            // 12-20): the four requests of a view have their wire shapes; later slices serve them.
+            // Until then each is refused on every channel, records nothing and checks only what
+            // the contract checks (an open's alias and its request's bounds).
+            RuntimeOperation::OpenLiveView { .. } => Err(not_implemented(
+                actingcommand_contract::codes::ContractLocation::LiveViewOpen,
+            )),
+            RuntimeOperation::RenewLiveView { .. } => Err(not_implemented(
+                actingcommand_contract::codes::ContractLocation::LiveViewRenew,
+            )),
+            RuntimeOperation::CloseLiveView { .. } => Err(not_implemented(
+                actingcommand_contract::codes::ContractLocation::LiveViewClose,
+            )),
+            RuntimeOperation::LiveViewStatus { .. } => Err(not_implemented(
+                actingcommand_contract::codes::ContractLocation::LiveViewStatus,
+            )),
         }
     }
 }

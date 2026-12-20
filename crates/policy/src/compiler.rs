@@ -454,6 +454,7 @@ impl OutcomeKeyCollector<'_> {
                 },
             ),
             PredicateSpec::Clock { .. }
+            | PredicateSpec::OncePerWindow {}
             | PredicateSpec::TimelineActive { .. }
             | PredicateSpec::ResourceProjection { .. }
             | PredicateSpec::Fact { .. }

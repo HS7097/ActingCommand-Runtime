@@ -150,6 +150,7 @@ fn instance_fact_reads<'a>(predicate: &'a PredicateSpec, reads: &mut Vec<(&'a st
         | PredicateSpec::RecordDeadline { .. }
         | PredicateSpec::FactTimeReached { .. }
         | PredicateSpec::Clock { .. }
+        | PredicateSpec::OncePerWindow {}
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::ResourceProjection { .. }
         | PredicateSpec::DependencyCompleted { .. }
