@@ -1714,6 +1714,15 @@ impl IdlePlanner {
             .get(alias)
             .is_some_and(|entry| matches!(entry.phase, Phase::Rested))
     }
+
+    /// Workflow #526 rest plan, tests: the instance's phase, in its debug form, and when a check
+    /// last found it in use; none before its first check.
+    #[cfg(test)]
+    pub(crate) fn phase_for_test(&self, alias: &str) -> Option<(String, Option<u64>)> {
+        self.instances
+            .get(alias)
+            .map(|entry| (format!("{:?}", entry.phase), entry.in_use_at_unix_ms))
+    }
 }
 
 /// An active instance's check: the action, when every condition holds. IDLE-2: under `auto` the
