@@ -83,8 +83,18 @@
 //!   is the highest score, the middle of a run of equal scores (factors that bring the frame to the
 //!   same scale frame score alike). A time limit ends the sweep where it got, said in the answer.
 //!   The answer is the whole answer of a rule given at the best factor, with the sweep beside it.
+//!
+//! Workflow #522 C1 (since 0.12.183; the coordinator's rulings of 12-20 on the first-run
+//! calibration, items 10 and 16): the sweep and the scoring of a candidate are the kernel's
+//! (`actingcommand_execution_kernel::sweep_calibration`, `CalibrationFrame::score`), the ones the
+//! Runtime's first-run calibration takes. The probe gives it its range, its two steps and no wider
+//! range, and its finest step does not follow the place, so its answer is as before, byte for
+//! byte; a candidate whose scale frame cannot hold a mark's template now scores 0 and does not
+//! qualify, where it failed the sweep before.
 
-use crate::display_base::{OfflineDisplayRule, scene_size_unsupported, scene_under_rule};
+use crate::display_base::{
+    OfflineDisplayRule, scene_refused_under, scene_size_unsupported, scene_under_rule,
+};
 use crate::readonly::{load_evaluator, load_page_detector, recognition_scene};
 use crate::recording::marks::default_search;
 use crate::{
@@ -97,7 +107,11 @@ use actingcommand_contract::{
 use actingcommand_display_adapter::{
     DisplayMap, DisplayMapError, DisplayObservation, DisplayProblem, DisplayRule, Orientation,
 };
-use actingcommand_execution_kernel::lab_scene_on_base;
+use actingcommand_execution_kernel::{
+    CALIBRATION_DROP_MILLI, CALIBRATION_DROP_STEPS, CALIBRATION_HIGH_MILLI, CalibrationFrame,
+    CalibrationMark, CalibrationMatching, CalibrationPlan, CalibrationPoint, CalibrationScoreError,
+    calibration_frame_range, lab_scene_on_base, sweep_calibration,
+};
 use actingcommand_page_detector::{PageDefinition, PageDetector};
 use actingcommand_recognition::resample::resample_pixels;
 use actingcommand_recognition::{
@@ -154,14 +168,15 @@ pub const LAYOUT_PROBE_SWEEP_COARSE_STEP_MILLI: u32 = 10;
 /// 2400 pixels wide about a pixel of the scale frame.
 pub const LAYOUT_PROBE_SWEEP_FINE_STEP_MILLI: u32 = 1;
 /// Workflow #522 S2: the early stop's floor, in thousandths of a score: a coarse scan stops early
-/// only once its best score reaches it.
-pub const LAYOUT_PROBE_SWEEP_HIGH_MILLI: u16 = 800;
+/// only once its best score reaches it. Workflow #522 C1: the kernel's sweep's own.
+pub const LAYOUT_PROBE_SWEEP_HIGH_MILLI: u16 = CALIBRATION_HIGH_MILLI;
 /// Workflow #522 S2: how far, in thousandths of a score, a coarse step's score must lie below the
-/// best to count towards the early stop: neighbouring steps jitter by less.
-pub const LAYOUT_PROBE_SWEEP_DROP_MILLI: u16 = 50;
+/// best to count towards the early stop: neighbouring steps jitter by less. Workflow #522 C1: the
+/// kernel's sweep's own.
+pub const LAYOUT_PROBE_SWEEP_DROP_MILLI: u16 = CALIBRATION_DROP_MILLI;
 /// Workflow #522 S2: how many coarse steps in a row must lie that far below the best for the coarse
-/// scan to stop early: one alone may be a jitter.
-pub const LAYOUT_PROBE_SWEEP_DROP_STEPS: u32 = 2;
+/// scan to stop early: one alone may be a jitter. Workflow #522 C1: the kernel's sweep's own.
+pub const LAYOUT_PROBE_SWEEP_DROP_STEPS: u32 = CALIBRATION_DROP_STEPS;
 /// Workflow #522 S2: a sweep's time limit when the caller gives none, in seconds.
 pub const LAYOUT_PROBE_SWEEP_LIMIT_S: u32 = 60;
 
@@ -462,6 +477,28 @@ pub struct SweepPoint {
     pub qualified: bool,
 }
 
+impl SweepPoint {
+    /// Workflow #522 C1: a candidate of the kernel's sweep as the answer names it.
+    fn of(point: CalibrationPoint) -> Self {
+        Self {
+            factor_milli: point.factor_milli,
+            score: point.score,
+            qualified: point.qualified,
+        }
+    }
+
+    /// Workflow #522 C1: the candidate as the kernel's sweep takes it, with no position
+    /// difference, which the probe's sweep does not read.
+    fn calibration(self) -> CalibrationPoint {
+        CalibrationPoint {
+            factor_milli: self.factor_milli,
+            score: self.score,
+            qualified: self.qualified,
+            misplaced_px: None,
+        }
+    }
+}
+
 /// Workflow #522 S2: what a sweep of the factor did: its range, its steps, its time limit and the
 /// marks it judged by; every candidate it scored, by factor (`curve`); the best; whether its coarse
 /// scan stopped early, and whether it was done before its time limit (`complete` false: the time
@@ -580,6 +617,7 @@ impl<P: LabPorts> Lab<P> {
             }
         };
         // Workflow #522 S2: the sweep, under the Lab's clock, then the whole answer at its best.
+        // Workflow #522 C1: the kernel's sweep, each candidate scored by the kernel.
         let (ids, targets) = marks;
         let plan = SweepPlan::of(&sweep, base, (scene.width(), scene.height()))?;
         let clock = self.ports().clock();
@@ -590,9 +628,31 @@ impl<P: LabPorts> Lab<P> {
             anchor_area: sweep.anchor_area,
             insets: sweep.insets,
         };
+        // The first candidate's frame goes through the gate before a template is read, as the
+        // sweep took them before: a frame the gate refuses is refused first.
+        let first = rule_at(plan.from);
+        scene_under_rule(base, &scene, &first)?;
+        let judged_marks = targets
+            .into_iter()
+            .map(|target| probe.calibration_mark(target))
+            .collect::<LabResult<Vec<_>>>()?;
+        let layout = first.layout();
+        let search_clock = SearchClock::system();
+        let frame = CalibrationFrame {
+            base,
+            scene: &scene,
+            layout: &layout,
+            safe_insets: first.safe_insets(),
+            matching: CalibrationMatching {
+                marks: &judged_marks,
+                metric: evaluator.default_match_metric(),
+                allowance: evaluator.template_allowance(),
+                clock: &search_clock,
+            },
+        };
         let run = sweep_factors(
             plan,
-            |factor_milli| probe.score(&scene, &targets, rule_at(factor_milli)),
+            |factor_milli| probe.score(&frame, rule_at(factor_milli)),
             || Ok(clock.now_unix_ms()?.saturating_sub(started) >= limit_ms),
         )?;
         let best = run.best.ok_or_else(|| {
@@ -626,7 +686,7 @@ struct Probe<'a> {
     tolerance_px: u32,
 }
 
-impl Probe<'_> {
+impl<'a> Probe<'a> {
     /// Workflow #392 DA-L0: the answer on `frame` (see the module header); Workflow #522 S2: under
     /// `rule` when it was brought by one, which the answer names with its rooms and places down and
     /// each mark's place along each axis.
@@ -733,39 +793,49 @@ impl Probe<'_> {
         })
     }
 
-    /// Workflow #522 S2: one candidate of a sweep: `scene` brought by the kernel's frame gate under
-    /// `rule` ([`ScaleFrame::under`]) and each of `targets` searched once on it as
+    /// Workflow #522 S2: one candidate of a sweep: the frame brought by the kernel's frame gate
+    /// under `rule` and each mark it judges by searched once on its scale frame, as
     /// [`Search::template`] searches a mark (the comparison, threshold and allowance a run's
     /// recognition takes; no second comparison): the lowest of their scores, and whether each was
-    /// found exactly once.
+    /// found exactly once. Workflow #522 C1: scored by the kernel (`CalibrationFrame::score` of
+    /// `frame`, the gate under `rule`'s factor), refused as before: a frame the gate refuses
+    /// `lab_scene_size_unsupported` with its word, a mark that cannot be searched a device error.
     fn score(
         &self,
-        scene: &Scene,
-        targets: &[&TemplateTarget],
+        frame: &CalibrationFrame<'_>,
         rule: OfflineDisplayRule,
     ) -> LabResult<SweepPoint> {
-        let frame = ScaleFrame::under(self.base, scene, &rule)?;
-        let places = Places::new(frame.origin, frame.room, self.tolerance_px, true);
-        let mut search = Search {
-            evaluator: self.evaluator,
-            input: self.input,
-            scene: &frame.scene,
-            base: self.base,
-            spectra: RegionSpectra::default(),
-            clock: SearchClock::system(),
-        };
-        let mut lowest: Option<f32> = None;
-        let mut qualified = true;
-        for target in targets {
-            let mark = search.template(target, &places)?;
-            lowest = Some(lowest.map_or(mark.score, |low| low.min(mark.score)));
-            qualified = qualified && mark.found() && mark.matches == 1;
-        }
-        Ok(SweepPoint {
-            factor_milli: rule.factor_milli,
-            score: lowest.unwrap_or(0.0),
-            qualified,
-        })
+        let given = (frame.scene.width(), frame.scene.height());
+        let point = frame
+            .score(rule.factor_milli)
+            .map_err(|refused| match refused {
+                CalibrationScoreError::Refused(refusal) => {
+                    scene_refused_under(&refusal, given, self.base, &rule)
+                }
+                CalibrationScoreError::Unmapped => LabError::device(format!(
+                    "the frame gate answered no map for the {}x{} scene under the factor {}",
+                    given.0, given.1, rule.factor_milli
+                )),
+                CalibrationScoreError::Unsearched { mark, error } => LabError::device(format!(
+                    "the layout probe could not search the mark {mark}: {error}"
+                )),
+            })?;
+        Ok(SweepPoint::of(point))
+    }
+
+    /// Workflow #522 C1: the template mark `target` as the kernel's sweep judges it: the image of
+    /// its template the probe searches with ([`template_image`]), its size and its base place
+    /// ([`base_place`]), scored as recognition scores it.
+    fn calibration_mark(&self, target: &'a TemplateTarget) -> LabResult<CalibrationMark<'a>> {
+        let (png, template) = template_image(self.evaluator, self.input, target)?;
+        let base = base_place(region_rect(&target.region), template, self.base);
+        Ok(CalibrationMark::of(
+            self.evaluator.pack(),
+            target,
+            png,
+            template,
+            (base.x.at, base.y.at),
+        ))
     }
 }
 
@@ -851,22 +921,14 @@ pub(crate) struct SweepPlan {
 impl SweepPlan {
     /// The plan of `sweep` on a frame of `given` size (width, height) for the base `base`: its range
     /// as given, else the lower of the frame's width and height over the base's rounded down and the
-    /// higher rounded up, in thousandths, each held to the factor's bounds (1000 to 8000). Refused
-    /// `validation_failed`: a range whose start lies above its end, a step of 0, a fine step longer
-    /// than the coarse one.
+    /// higher rounded up, in thousandths, each held to the factor's bounds (1000 to 8000; Workflow
+    /// #522 C1: the kernel's `calibration_frame_range`). Refused `validation_failed`: a range whose
+    /// start lies above its end, a step of 0, a fine step longer than the coarse one.
     fn of(sweep: &LayoutSweep, base: (u32, u32), given: (u32, u32)) -> LabResult<Self> {
-        let (least, most) = crate::display_factor_bounds();
-        let over = |side: u32, base_side: u32| {
-            let scaled = u64::from(side) * 1000;
-            let base_side = u64::from(base_side.max(1));
-            (scaled / base_side, scaled.div_ceil(base_side))
-        };
-        let (across, down) = (over(given.0, base.0), over(given.1, base.1));
-        let held = |milli: u64| u32::try_from(milli).unwrap_or(u32::MAX).clamp(least, most);
-        let from = sweep
-            .from_milli
-            .unwrap_or_else(|| held(across.0.min(down.0)));
-        let to = sweep.to_milli.unwrap_or_else(|| held(across.1.max(down.1)));
+        let (frame_from, frame_to) =
+            calibration_frame_range(given, base, crate::display_factor_bounds());
+        let from = sweep.from_milli.unwrap_or(frame_from);
+        let to = sweep.to_milli.unwrap_or(frame_to);
         if from > to {
             return Err(LabError::usage(format!(
                 "the sweep's range runs from {from} to {to} thousandths: its start lies above its \
@@ -888,41 +950,39 @@ impl SweepPlan {
         })
     }
 
+    /// Workflow #522 C1: the kernel's plan of this one: its range, no wider range, its coarse step
+    /// and its fine step, its fine step not following the place.
+    fn calibration(&self) -> LabResult<CalibrationPlan> {
+        CalibrationPlan::new((self.from, self.to), None, vec![self.coarse, self.fine]).map_err(
+            |refused| {
+                LabError::usage(format!(
+                    "the sweep from {} to {} thousandths by {} coarse and {} fine is no plan: \
+                     {refused}; nothing was searched",
+                    self.from, self.to, self.coarse, self.fine
+                ))
+            },
+        )
+    }
+
     /// The coarse scan's factors: the range's start, then a coarse step at a time to its end, and
-    /// its end where no step lands on it.
+    /// its end where no step lands on it (Workflow #522 C1: the kernel's `calibration_steps`).
+    #[cfg(test)]
     pub(crate) fn coarse_factors(&self) -> Vec<u32> {
-        steps(self.from, self.to, self.coarse)
+        actingcommand_execution_kernel::calibration_steps(self.from, self.to, self.coarse)
     }
 
     /// The fine scan's factors around `centre`: from a coarse step below it to a coarse step above
     /// it, held to the range, a fine step at a time, and that window's end where no step lands on
-    /// it.
+    /// it (Workflow #522 C1: the kernel's `calibration_window`).
+    #[cfg(test)]
     pub(crate) fn fine_factors(&self, centre: u32) -> Vec<u32> {
-        steps(
-            centre.saturating_sub(self.coarse).max(self.from),
-            centre.saturating_add(self.coarse).min(self.to),
+        actingcommand_execution_kernel::calibration_window(
+            centre,
+            self.coarse,
+            (self.from, self.to),
             self.fine,
         )
     }
-}
-
-/// `from`, then `step` at a time while it stays at most `to`, and `to` where no step lands on it;
-/// none when `from` lies above `to`.
-fn steps(from: u32, to: u32, step: u32) -> Vec<u32> {
-    let step = step.max(1);
-    let mut factors = Vec::new();
-    let mut factor = from;
-    while factor <= to {
-        factors.push(factor);
-        match factor.checked_add(step) {
-            Some(next) => factor = next,
-            None => break,
-        }
-    }
-    if factors.last().is_some_and(|last| *last < to) {
-        factors.push(to);
-    }
-    factors
 }
 
 /// Workflow #522 S2: what a sweep scored: every candidate once, by factor; the best; whether its
@@ -943,90 +1003,39 @@ pub(crate) struct SweepRun {
 /// candidate that does not lie so far below starts the count again); the fine scan scores, a fine
 /// step at a time, the factors within a coarse step of the coarse scan's best that it has not
 /// scored. Past the time limit no further candidate is scored and the run is not complete. A score
-/// that is no finite number counts as 0.
+/// that is no finite number counts as 0. Workflow #522 C1: the kernel's sweep
+/// (`sweep_calibration`) of the plan's two steps, with no wider range and no following of the
+/// place; the best is the kernel's (`calibration_best`).
 pub(crate) fn sweep_factors(
     plan: SweepPlan,
     mut score: impl FnMut(u32) -> LabResult<SweepPoint>,
-    mut out_of_time: impl FnMut() -> LabResult<bool>,
+    out_of_time: impl FnMut() -> LabResult<bool>,
 ) -> LabResult<SweepRun> {
-    let high = f32::from(LAYOUT_PROBE_SWEEP_HIGH_MILLI) / 1000.0;
-    let fall = f32::from(LAYOUT_PROBE_SWEEP_DROP_MILLI) / 1000.0;
-    let mut scored = BTreeMap::<u32, SweepPoint>::new();
-    let mut complete = true;
-    let mut stopped_early = false;
-    let mut top: Option<f32> = None;
-    let mut below = 0_u32;
-    for factor in plan.coarse_factors() {
-        if !scored.is_empty() && out_of_time()? {
-            complete = false;
-            break;
-        }
-        let point = score(factor)?;
-        scored.insert(factor, point);
-        let value = rank(point.score);
-        match top {
-            Some(best) if value <= best => {
-                below = if best >= high && value < best - fall {
-                    below + 1
-                } else {
-                    0
-                };
-            }
-            _ => {
-                top = Some(value);
-                below = 0;
-            }
-        }
-        if below >= LAYOUT_PROBE_SWEEP_DROP_STEPS {
-            stopped_early = true;
-            break;
-        }
-    }
-    let coarse_best = best_point(&scored.values().copied().collect::<Vec<_>>());
-    if complete && let Some(centre) = coarse_best {
-        for factor in plan.fine_factors(centre.factor_milli) {
-            if scored.contains_key(&factor) {
-                continue;
-            }
-            if out_of_time()? {
-                complete = false;
-                break;
-            }
-            let point = score(factor)?;
-            scored.insert(factor, point);
-        }
-    }
-    let curve = scored.into_values().collect::<Vec<_>>();
-    let best = best_point(&curve);
+    let run = sweep_calibration(
+        &plan.calibration()?,
+        |factor| score(factor).map(SweepPoint::calibration),
+        out_of_time,
+    )?;
     Ok(SweepRun {
-        curve,
-        best,
-        stopped_early,
-        complete,
+        curve: run.curve.iter().copied().map(SweepPoint::of).collect(),
+        best: run.best().map(SweepPoint::of),
+        stopped_early: run.stopped_early,
+        complete: run.complete,
     })
-}
-
-/// A score as the sweep ranks it: itself when it is a finite number, else 0.
-fn rank(score: f32) -> f32 {
-    if score.is_finite() { score } else { 0.0 }
 }
 
 /// Workflow #522 S2: the best of `curve` (by factor): the highest score; of a run of neighbouring
 /// candidates of that score (factors that bring the frame to the same scale frame score alike), the
-/// middle one, the lower of two middles; `None` for no candidate.
+/// middle one, the lower of two middles; `None` for no candidate. Workflow #522 C1: the kernel's
+/// `calibration_best`, which the sweep's answer takes.
+#[cfg(test)]
 pub(crate) fn best_point(curve: &[SweepPoint]) -> Option<SweepPoint> {
-    let top = curve
+    let points = curve
         .iter()
-        .map(|point| rank(point.score))
-        .reduce(f32::max)?;
-    let first = curve
-        .iter()
-        .position(|point| rank(point.score).total_cmp(&top).is_eq())?;
-    let run = curve[first..]
-        .iter()
-        .take_while(|point| rank(point.score).total_cmp(&top).is_eq())
-        .count();
-    curve.get(first + run.saturating_sub(1) / 2).copied()
+        .copied()
+        .map(SweepPoint::calibration)
+        .collect::<Vec<_>>();
+    actingcommand_execution_kernel::calibration_best(&points).map(SweepPoint::of)
 }
 
 /// The pages the probe answers: the one `page` names, or every page of the package in its order.
@@ -1569,33 +1578,7 @@ impl Search<'_> {
 
     /// The template mark `target` searched over the whole scale frame (see the module header).
     fn template(&mut self, target: &TemplateTarget, places: &Places) -> LabResult<MarkProbe> {
-        // Workflow #392 V5b: the image the evaluator reads the template from, its variant's when
-        // the package was read for an instance's template variants and one of them holds it
-        // (`RecognitionEvaluator::template_variant`), else its own.
-        let path = match self.evaluator.template_variant(&target.id) {
-            Some(name) => {
-                actingcommand_contract::template_variant_path(name, &target.template_path)
-            }
-            None => target.template_path.clone(),
-        };
-        let png = self
-            .input
-            .resources
-            .loaded_bundle()
-            .resource_entry(&path)
-            .map_err(|error| {
-                LabError::package_invalid(format!(
-                    "the template {path} of the mark {} does not read: {error}",
-                    target.id
-                ))
-            })?;
-        let own = Scene::from_png(png).map_err(|error| {
-            LabError::package_invalid(format!(
-                "the template {path} of the mark {} does not decode: {error}",
-                target.id
-            ))
-        })?;
-        let template = (own.width(), own.height());
+        let (png, template) = template_image(self.evaluator, self.input, target)?;
         let pack = self.evaluator.pack();
         let threshold = pack.template_threshold(target);
         // #479 TPL-ALLOW: the request's allowance (the evaluator's), the bar every comparison of
@@ -1660,6 +1643,39 @@ impl Search<'_> {
             down: places.readings.then(|| places.down.reading(dy)),
         })
     }
+}
+
+/// The image the template of `target` is searched with and its size (width, height). Workflow #392
+/// V5b: the image the evaluator reads the template from, its variant's when the package was read
+/// for an instance's template variants and one of them holds it
+/// (`RecognitionEvaluator::template_variant`), else its own. Refused `package_invalid` when it does
+/// not read or does not decode.
+fn template_image<'i>(
+    evaluator: &RecognitionEvaluator,
+    input: &'i ReadonlyRecognitionInput,
+    target: &TemplateTarget,
+) -> LabResult<(&'i [u8], (u32, u32))> {
+    let path = match evaluator.template_variant(&target.id) {
+        Some(name) => actingcommand_contract::template_variant_path(name, &target.template_path),
+        None => target.template_path.clone(),
+    };
+    let png = input
+        .resources
+        .loaded_bundle()
+        .resource_entry(&path)
+        .map_err(|error| {
+            LabError::package_invalid(format!(
+                "the template {path} of the mark {} does not read: {error}",
+                target.id
+            ))
+        })?;
+    let own = Scene::from_png(png).map_err(|error| {
+        LabError::package_invalid(format!(
+            "the template {path} of the mark {} does not decode: {error}",
+            target.id
+        ))
+    })?;
+    Ok((png, (own.width(), own.height())))
 }
 
 /// The base place of a template of `template` size (width, height) searched in the declared box
