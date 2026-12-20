@@ -44,6 +44,7 @@ use super::gate_369_s6c::of_request;
 use super::*;
 use crate::codes::{HostCode, RealtimeCode};
 use crate::host::reference_problem;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::{
     FactScalar, HolderId, InstanceStuckRecovery, REALTIME_HOLDS_FACT_KEY, RealtimeAction,
     RealtimeControlAnswer, RealtimeDeclarationView, RealtimeMode, RealtimePress, RealtimeProblem,
@@ -811,7 +812,7 @@ fn realtime_s2_b_declaring_normal_drops_the_row_and_a_resume_or_step_is_not_decl
     );
     for action in [RealtimeAction::Resume, RealtimeAction::Step { run_ms: 100 }] {
         let refused = held.control(A, HOLD, action);
-        assert_refused(&refused, RealtimeCode::NotDeclared.as_str());
+        assert_refused(&refused, SharedCode::RealtimeNotDeclared.as_str());
         assert_eq!(value(&refused, "alias"), Some(json!(A)));
         assert_eq!(value(&refused, "hold_reason"), Some(json!(HOLD)));
     }
