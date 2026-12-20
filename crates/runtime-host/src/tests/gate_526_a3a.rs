@@ -746,6 +746,7 @@ fn b_waiting_for_the_device(at: u64) -> ScheduleExplanationTable {
                     detail: "device_group_waiting".to_owned(),
                 }],
                 next_wake_unix_ms: None,
+                cooldown_until_unix_ms: None,
             }],
             next_wake_unix_ms: None,
             preload_hint: None,

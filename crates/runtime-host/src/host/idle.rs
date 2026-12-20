@@ -187,7 +187,11 @@
 //!   on it, and on every other member of its device of several, a decision a gate without a time
 //!   holds and one whose wake is only such a step name no wake
 //!   (`schedule_explanation::IdleDraft::add`); the evaluator still reads it as `none`, never
-//!   asleep. A rest or an action whose payload ends
+//!   asleep. Since 0.12.181 (idle plan first slice, the coordinator's ruling of 12-20) that plan
+//!   is read as a sleeper's in full: a later position that names no time holds a candidate back
+//!   with no wake there too (#486 ASLEEP-3 and ASLEEP-4), a decision a cooldown defers wakes at the
+//!   cooldown's end, and `auto` without its startup package, which can only rest, is read so as
+//!   well. A rest or an action whose payload ends
 //!   without telling the planner its end (an error or a panic its worker contains) is told for it,
 //!   as not performed (`end_untold_idle_action`), so the instance is not left resting or acting.
 //! - **A handset** (Workflow #526 A2): a handset alone on its device rests under `return_home` as
@@ -1137,7 +1141,10 @@ impl HostShared {
     /// projection step (`schedule_explanation::IdleDraft::add`): at those times no task runs, and
     /// the application stays open, so the evaluation in which a task can be dispatched dispatches
     /// it. Nothing else reads it: the evaluator's sets are [`Self::idle_sleepers_for_policy`] and the
-    /// asleep instances, which name none of them for it. Read as a cycle starts, before the
+    /// asleep instances, which name none of them for it. Idle plan first slice (0.12.181, the
+    /// coordinator's ruling of 12-20): with them each whose idle action in effect is `auto` with no
+    /// startup package, which can only rest, and every member of its device; the plan's look ahead
+    /// (#486 ASLEEP-3 and ASLEEP-4) names all of them too. Read as a cycle starts, before the
     /// policy's lock; each lock is taken alone.
     pub(super) fn idle_resters_for_policy(&self) -> RuntimeHostResult<BTreeSet<String>> {
         let instances = lock(&self.registered_instances, IdleLocation::Check)?
@@ -1150,9 +1157,18 @@ impl HostShared {
             .collect::<Vec<_>>();
         let mut resting = BTreeSet::new();
         for instance_id in instances {
-            if let Some(config) = self.idle_settings(instance_id)?
-                && matches!(config.action, IdleAction::ReturnHome(_))
-            {
+            let Some(config) = self.idle_settings(instance_id)? else {
+                continue;
+            };
+            // Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): `auto` without
+            // its startup package can only rest (`IdleView::auto_cap`), so its plan is read as a
+            // rest's too; with one it is a sleeper (`Self::idle_sleepers_for_policy`).
+            let rests = match config.action {
+                IdleAction::ReturnHome(_) => true,
+                IdleAction::Auto(_) => !self.has_startup_package(instance_id)?,
+                IdleAction::None | IdleAction::CloseApp | IdleAction::StopEmulator => false,
+            };
+            if rests {
                 resting.extend(self.device_members(instance_id));
             }
         }
