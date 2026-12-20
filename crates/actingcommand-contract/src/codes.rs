@@ -223,6 +223,8 @@ crate::outcome_codes! {
         // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, read by the
         // ledger's run index.
         QueryRunsCompleted => "request_query_runs_completed": success / none,
+        // Realtime S2 (`runtime-client` 33): a takeover's realtime state.
+        RealtimeControlCompleted => "request_realtime_control_completed": success / none,
     }
 }
 
@@ -934,6 +936,9 @@ crate::outcome_codes! {
         // Workflow #468 S4b (`runtime-client` 32): a `QueryRuns` page whose window holds more rows
         // of the run index than the Runtime reads for one page, refused whole.
         QueryRunsWindowTooWide => "query_runs_window_too_wide": error / none,
+        // Realtime S2 (`runtime-client` 33): a `RealtimeControl` request or answer of the wrong
+        // shape.
+        InvalidRealtimeControl => "invalid_realtime_control": error / none,
         // Workflow #429 R-7a (register §1.233, since 0.12.35): the player hold's contract
         // checks (contracts/player-hold.md). `invalid_player_hold_origin` is retired in 0.12.58
         // with the source gate (Workflow #434 LAB-6S1b).
@@ -1440,6 +1445,9 @@ crate::outcome_locations! {
         ReadProjectedArtifactRange => "read_projected_artifact_range",
         ReadRuntimeMaterial => "read_runtime_material",
         ReadSuspensionConfig => "read_suspension_config",
+        /// Realtime S2 (`runtime-client` 33): a `RealtimeControl`, as the client's request and the
+        /// host's handling of it name it.
+        RealtimeControl => "realtime_control",
         RebindDiscoveredEndpoint => "rebind_discovered_endpoint",
         RecognizeArtifact => "recognize_artifact",
         RecordApprovalDecision => "record_approval_decision",

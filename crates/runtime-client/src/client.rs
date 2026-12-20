@@ -2220,6 +2220,49 @@ impl RuntimeClient {
         }
     }
 
+    /// A takeover's realtime state (`RealtimeControl`, Realtime S2, `runtime-client` 33): `action`
+    /// on the application `instance_alias` under the hold whose pause reason is `hold_reason`,
+    /// `holder_id` the holder of the request's own lease where an action presses. Answers the
+    /// application's mode and, for a realtime declaration, what it declares. A request the contract
+    /// refuses is not sent (`runtime_request_invalid`); an answer for another application is
+    /// unexpected, and one that its contract type's own check refuses is
+    /// `invalid_realtime_control`; the Runtime's refusals (`realtime_hold_missing`,
+    /// `realtime_declaration_absent`, `realtime_declaration_invalid`, `realtime_not_declared`,
+    /// `not_implemented`, ...) come with their code. Send it only to a Runtime whose manifest
+    /// declares `runtime-client` 33 or later: one that does not know the request drops the
+    /// connection, which this call reports as `runtime_operation_unsupported`.
+    pub fn realtime_control(
+        &self,
+        instance_alias: &str,
+        holder_id: HolderId,
+        hold_reason: SchedulingPauseReason,
+        action: actingcommand_contract::RealtimeAction,
+    ) -> RuntimeClientResult<actingcommand_contract::RealtimeControlAnswer> {
+        const OPERATION: Location = ContractLocation::RealtimeControl.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::RealtimeControl {
+                instance_alias: instance_alias.to_owned(),
+                holder_id,
+                hold_reason,
+                action,
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::RealtimeControlled { answer }
+                    if answer.instance_alias == instance_alias =>
+                {
+                    match answer.validate() {
+                        Ok(()) => Ok(*answer),
+                        Err(invalid) => Err(RuntimeClientError::fatal(invalid.code(), OPERATION)),
+                    }
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the
