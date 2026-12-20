@@ -7,7 +7,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
 | `agent_response_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.137. |
-| `client_channel_refused` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6, which was not built (contracts/lab-two-entries.md section… |
+| `client_channel_refused` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.180. |
 | `client_channel_unsupported` | warning | none | 0.12.0 | active | settled | written | The client classified BindChannel as dropped and reconnected to the same owner without a channel binding. |
 | `forward_projection_config_invalid` | error | none | 0.12.0 | active | settled | written | The client rejected the forward-projection configuration. |
 | `forward_projection_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct the forward-projection request. |

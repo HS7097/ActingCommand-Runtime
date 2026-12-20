@@ -1780,13 +1780,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): since Workflow #383 AO-7, before any release, the policy monitor sends its Runtime no event page request (the host's business notices wake it), so nothing emits this code. Was: the policy monitor's first event page request is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Retired in 0.12.180. Before 0.12.0, actingd used this code if the policy monitor could not construct its first event page request. Since 0.12.0 the monitor has used host notifications and no longer makes this request.",
+      "common_causes": "In builds from 0.1.0 through 0.11.6, this code required a local validation failure before submission. The monitor requested one event with no cursor.",
+      "handling": "No current request needs to be retried for this code. For a historical trace, inspect how the monitor built the first event page request."
     },
     "policy_driver_spawn_failed": {
       "category": "error",
@@ -1823,13 +1823,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): since Workflow #383 AO-7, before any release, the policy monitor subscribes to nothing (the host's business notices wake it), so nothing emits this code. Was: the policy monitor's subscription request is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Retired in 0.12.180. Before 0.12.0, actingd used this code if the policy monitor could not construct an event subscription request. Since 0.12.0 the monitor has used host notifications and no longer makes this request.",
+      "common_causes": "In builds from 0.1.0 through 0.11.6, this code required a local validation failure before subscription. The monitor used the default query, zero wait and the maximum allowed event count.",
+      "handling": "No current request needs to be retried for this code. For a historical trace, inspect how the monitor built the event subscription request."
     },
     "policy_driver_panicked": {
       "category": "error",
