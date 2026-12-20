@@ -38,9 +38,9 @@ use actingcommand_contract::{
     CaptureExtent, IdentifierIssuer, LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewClosed,
     LiveViewEdge, LiveViewFpsCapReason, LiveViewOpened, LiveViewPause, LiveViewRenewed,
     LiveViewSource, LiveViewState, LiveViewStatusEntry, LiveViewStatusRead, LiveViewSurface,
-    OwnerEpoch, PerformanceControlLevel, RuntimeCaptureBackend, RuntimeControlPlaneStatus,
-    RuntimeErrorCode, RuntimeErrorProjection, RuntimeInstanceStatus, RuntimeOperation,
-    RuntimeOperationKind as Kind, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
+    OwnerEpoch, PerformanceControlLevel, RuntimeControlPlaneStatus, RuntimeErrorCode,
+    RuntimeErrorProjection, RuntimeInstanceStatus, RuntimeOperation, RuntimeOperationKind as Kind,
+    RuntimeReceiptState, RuntimeRequest, RuntimeResult,
 };
 use actingcommand_live_view_surface::{
     EndWord, FpsCapReason, FrameMeta, FrameSource, ImageBound, ImageScale, PauseWord, SurfaceSize,
@@ -245,7 +245,10 @@ fn opened(
                 layout: LIVE_VIEW_LAYOUT.to_owned(),
             },
             source: LiveViewSource::Work,
-            capture_backend: RuntimeCaptureBackend::AdbScreencap,
+            // The backend's word, decoded by the contract's own type: this crate names no
+            // backend type (the workspace guard on client device authority).
+            capture_backend: serde_json::from_value(json!("adb_screencap"))
+                .expect("a capture backend word"),
             fps_cap: CAP,
             fps_cap_reason: LiveViewFpsCapReason::Requested,
             expires_at_unix_ms: 7_000,

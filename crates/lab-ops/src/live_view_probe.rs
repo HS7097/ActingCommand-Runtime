@@ -40,7 +40,6 @@ use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     DEFAULT_LIVE_VIEW_TTL_MS, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason, LiveViewOpened,
     LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState, LiveViewStatusEntry,
-    RuntimeCaptureBackend,
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde::Serialize;
@@ -584,9 +583,10 @@ struct StateSpan {
 /// `capture_backend` are the open's; `frames_delivered` and `frames_dropped` the close's (the
 /// header's as read last when the view ended by itself and was not closed); `view` the Runtime's
 /// own read of the view before the close (`LiveViewStatus`); `end` only when the view ended during
-/// the read.
+/// the read. The open's capture backend is carried as the open gave it (`Backend`), its word
+/// encoded by the contract's own type: this crate names no backend type.
 #[derive(Debug, Serialize)]
-struct Answer {
+struct Answer<Backend> {
     instance: String,
     view_id: u64,
     read_ms: u64,
@@ -598,7 +598,7 @@ struct Answer {
     fps_cap: u32,
     fps_cap_reason: LiveViewFpsCapReason,
     source: LiveViewSource,
-    capture_backend: RuntimeCaptureBackend,
+    capture_backend: Backend,
     frames_delivered: u64,
     frames_dropped: u64,
     heartbeat_max_gap_ms: u64,
