@@ -14,6 +14,7 @@
 //! to select the rows, which a statement that sorts every candidate row to return a few makes
 //! grow past the rows it returns. They are kept apart from [`LedgerReadCounts`], which counts
 //! rows: a read that returns the same rows reads the same counts, whatever SQLite's work for it.
+//! Workflow #468 S4c: it also counts those statements ([`LedgerReadCounter::statements`]).
 //! Dropping the counter stops counting. Counting changes nothing the medium reads or returns.
 //!
 //! The counters are per thread because an opening runs on the opening thread
@@ -82,6 +83,8 @@ struct Counting {
     seen: BTreeSet<(Table, i64, i64)>,
     /// #422 LN-8d: the SQLite virtual-machine steps of the medium's statements.
     vm_steps: u64,
+    /// Workflow #468 S4c: the medium's statements.
+    statements: u64,
 }
 
 thread_local! {
@@ -146,6 +149,17 @@ impl LedgerReadCounter {
                 .borrow()
                 .as_ref()
                 .map_or(0, |counting| counting.vm_steps)
+        })
+    }
+
+    /// Workflow #468 S4c: the statements the medium read rows with since the counter started, each
+    /// once it is done.
+    pub fn statements(&self) -> u64 {
+        COUNTING.with(|counting| {
+            counting
+                .borrow()
+                .as_ref()
+                .map_or(0, |counting| counting.statements)
         })
     }
 }
@@ -247,6 +261,7 @@ pub(crate) fn statement_steps(steps: i32) {
             counting.vm_steps = counting
                 .vm_steps
                 .saturating_add(u64::try_from(steps).unwrap_or(0));
+            counting.statements = counting.statements.saturating_add(1);
         }
     });
 }

@@ -180,6 +180,16 @@
 //!   task is or with none. It closes and stops nothing, so an instance under it is no sleeper of
 //!   the policy (`idle_sleepers_for_policy`, as `none`), relief and the ladder rung never stop its
 //!   emulator, and a start that cannot read what the action left restores nothing closed for it.
+//!   Since 0.12.180 (the coordinator's ruling of 12-20; production: a device whose members all
+//!   name it
+//!   never rested, its plan's next wake always a regenerating pool's next step, closer than the
+//!   threshold) the plan its rest is decided by is read as a sleeper's (`idle_resters_for_policy`):
+//!   on it, and on every other member of its device of several, a decision a gate without a time
+//!   holds and one whose wake is only such a step name no wake
+//!   (`schedule_explanation::IdleDraft::add`); the evaluator still reads it as `none`, never
+//!   asleep. A rest or an action whose payload ends
+//!   without telling the planner its end (an error or a panic its worker contains) is told for it,
+//!   as not performed (`end_untold_idle_action`), so the instance is not left resting or acting.
 //! - **A handset** (Workflow #526 A2): a handset alone on its device rests under `return_home` as
 //!   an emulator's instance does, "it may rest" standing for "its emulator running": it is bound,
 //!   no device-link or device-state hold holds it, its stored self-check passes, no fence holds it,
@@ -289,6 +299,30 @@ pub(super) struct PendingIdleAction {
     /// #503 MEM-R (register §1.561): the stop is relief's, with what it read and why it chose the
     /// instance; none for every action the idle check decides.
     relief: Option<super::emulator_relief::ReliefStop>,
+    /// Workflow #526 rest plan (0.12.180): set once the payload has told the idle planner its end
+    /// (`end_idle_action`); the instance's worker reads it when the payload ended otherwise
+    /// ([`IdleEndWatch`]).
+    end_told: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl PendingIdleAction {
+    /// Workflow #526 rest plan (0.12.180): what the instance's worker keeps of this payload before
+    /// it runs it, so that a payload that ended with an error or a panic before it told the idle
+    /// planner its end is told for it (`HostShared::end_untold_idle_action`).
+    pub(super) fn end_watch(&self) -> IdleEndWatch {
+        IdleEndWatch {
+            alias: self.instance_alias.clone(),
+            told: std::sync::Arc::clone(&self.end_told),
+        }
+    }
+}
+
+/// Workflow #526 rest plan (0.12.180): one idle action's or rest's payload as its worker watches it:
+/// the instance, and whether the payload told the idle planner its end.
+#[derive(Debug, Clone)]
+pub(super) struct IdleEndWatch {
+    alias: String,
+    told: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// #503 MEM-R (register §1.561): where an instance relief may stop stands in relief's order,
@@ -833,6 +867,7 @@ impl HostShared {
                         .mint_causation_id()
                         .map_err(|_| runtime_identifier_error())?,
                     relief: None,
+                    end_told: std::sync::Arc::default(),
                 })
             };
             let taken = match step {
@@ -1089,6 +1124,50 @@ impl HostShared {
             }
         }
         Ok(sleepers)
+    }
+
+    /// Workflow #526 rest plan (0.12.180, the coordinator's ruling of 12-20;
+    /// `contracts/runtime-config.md`,
+    /// "The `idle` section"): the instances whose idle plan a rest is decided by, by alias: of the
+    /// instances the idle check plans for, each whose idle action in effect is `return_home`, and,
+    /// for a member of a device group of several, every member of its device the registry holds
+    /// (the plans its rest reads together, `plan_aliases`; a member a pause holds is named too, its
+    /// plan read by nothing else). Their idle plan, as a sleeper's, takes no wake from a decision a
+    /// gate without a time holds nor from one whose wake is only a regenerating pool's next
+    /// projection step (`schedule_explanation::IdleDraft::add`): at those times no task runs, and
+    /// the application stays open, so the evaluation in which a task can be dispatched dispatches
+    /// it. Nothing else reads it: the evaluator's sets are [`Self::idle_sleepers_for_policy`] and the
+    /// asleep instances, which name none of them for it. Read as a cycle starts, before the
+    /// policy's lock; each lock is taken alone.
+    pub(super) fn idle_resters_for_policy(&self) -> RuntimeHostResult<BTreeSet<String>> {
+        let instances = lock(&self.registered_instances, IdleLocation::Check)?
+            .values()
+            .filter(|instance| {
+                instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.device_system_not_schedulable().is_none()
+            })
+            .map(RegisteredInstance::instance_id)
+            .collect::<Vec<_>>();
+        let mut resting = BTreeSet::new();
+        for instance_id in instances {
+            if let Some(config) = self.idle_settings(instance_id)?
+                && matches!(config.action, IdleAction::ReturnHome(_))
+            {
+                resting.extend(self.device_members(instance_id));
+            }
+        }
+        if resting.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let registry = lock(&self.registered_instances, IdleLocation::Check)?;
+        Ok(resting
+            .iter()
+            .filter_map(|member| {
+                registry
+                    .get(member)
+                    .map(|instance| instance.instance_alias.clone())
+            })
+            .collect())
     }
 
     /// #486 ASLEEP-1 (register §1.497; `contracts/scheduling/README.md`, "An asleep instance"):
@@ -1837,7 +1916,7 @@ impl HostShared {
             IdleAction::None | IdleAction::Auto(_) | IdleAction::ReturnHome(_)
         );
         if paused || queued || outdated || no_tier || self.fatal.is_shutdown_requested() {
-            let kept = self.end_idle_action(|planner| planner.abandoned(alias));
+            let kept = self.end_idle_action(pending, |planner| planner.abandoned(alias));
             let released = self.release_host_key(&key);
             return self
                 .contain_idle_ends(pending.instance_id, released, kept, None)
@@ -1881,11 +1960,11 @@ impl HostShared {
         // A clock that cannot be read still reports the end (with no hold) and is the end's
         // failure.
         let kept = match self.runtime_clock_sample() {
-            Ok(sample) => {
-                self.end_idle_action(|planner| planner.finished_at(alias, end, sample.unix_ms))
-            }
+            Ok(sample) => self.end_idle_action(pending, |planner| {
+                planner.finished_at(alias, end, sample.unix_ms)
+            }),
             Err(error) => self
-                .end_idle_action(|planner| planner.finished(alias, end))
+                .end_idle_action(pending, |planner| planner.finished(alias, end))
                 .and(Err(error)),
         };
         // #484 IDLE-W2 fix round 1, tests: the planner knows the action's end and its claim still
@@ -1969,7 +2048,7 @@ impl HostShared {
         let withheld = self.member_rest(pending.instance_id, &self.device_fronts()?)?
             == Some(MemberRest::Withheld);
         if paused || queued || outdated || withheld || self.fatal.is_shutdown_requested() {
-            let kept = self.end_idle_action(|planner| planner.abandoned(alias));
+            let kept = self.end_idle_action(pending, |planner| planner.abandoned(alias));
             let released = self.release_host_key(&key);
             return self
                 .contain_idle_ends(pending.instance_id, released, kept, None)
@@ -1980,7 +2059,7 @@ impl HostShared {
         // it (as a rest's end), nothing recorded and nothing sent to it.
         if self.handset_rest(pending.instance_id, alias, true)? == Some(HandsetRest::Unready) {
             let released = self.release_host_key(&key);
-            let kept = self.end_idle_action(|planner| planner.rest_forgone(alias));
+            let kept = self.end_idle_action(pending, |planner| planner.rest_forgone(alias));
             return self
                 .contain_idle_ends(pending.instance_id, released, kept, None)
                 .unwrap_or(Ok(()));
@@ -2043,7 +2122,7 @@ impl HostShared {
         // The run records its own failure (`runtime.failed`) and releases the key once.
         let ran = self.run_package_on_key(&package, &mut key, None);
         let released = self.release_host_key(&key);
-        let kept = self.end_idle_action(|planner| planner.finished(alias, IdleEnd::Done));
+        let kept = self.end_idle_action(pending, |planner| planner.finished(alias, IdleEnd::Done));
         let ended = self.contain_idle_ends(pending.instance_id, released, kept, Some(&links));
         match ran? {
             Err(_recorded) => ended.unwrap_or(Ok(())),
@@ -2080,7 +2159,7 @@ impl HostShared {
         let alias = pending.instance_alias.as_str();
         let released = self.release_host_key(key);
         let mut first = false;
-        let kept = self.end_idle_action(|planner| {
+        let kept = self.end_idle_action(pending, |planner| {
             if undeclared {
                 first = planner.note_rest_undeclared(alias);
             }
@@ -2150,11 +2229,37 @@ impl HostShared {
         Some(ended)
     }
 
-    /// IDLE-1P (#405): the planner learns how an action it asked for ended (`end`), and the
-    /// closed instances are kept again for the next start.
-    fn end_idle_action(&self, end: impl FnOnce(&mut IdlePlanner)) -> RuntimeHostResult<()> {
+    /// IDLE-1P (#405): the planner learns how the action `pending` asked for ended (`end`), and the
+    /// closed instances are kept again for the next start. Workflow #526 rest plan (0.12.180): from
+    /// then on its worker tells the planner nothing more of it ([`Self::end_untold_idle_action`]).
+    fn end_idle_action(
+        &self,
+        pending: &PendingIdleAction,
+        end: impl FnOnce(&mut IdlePlanner),
+    ) -> RuntimeHostResult<()> {
         let mut planner = lock(&self.idle, IdleLocation::Action)?;
         end(&mut planner);
+        pending
+            .end_told
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.keep_idle_state(&mut planner)
+    }
+
+    /// Workflow #526 rest plan (0.12.180; the work order's item 4): the end of an idle action or a
+    /// rest whose payload ended, with an error its worker contains or a panic, before it told the
+    /// planner its end (`watch`, read by the worker before the payload ran): told now as not
+    /// performed, as a failure before anything was sent is told. Its claim's key is the worker's
+    /// to release. Before, the instance stayed acting or resting, which no check leaves, until the
+    /// Runtime's next start, and nothing said so. A rest so ended counts as the idle stretch's rest
+    /// (work on the instance starts the next stretch, which may rest), an action leaves the instance
+    /// as it is until work holds it; then the closed instances are kept again. Nothing when the
+    /// payload told its end itself: what the planner holds of the instance may be a later step's.
+    pub(super) fn end_untold_idle_action(&self, watch: &IdleEndWatch) -> RuntimeHostResult<()> {
+        if watch.told.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut planner = lock(&self.idle, IdleLocation::Action)?;
+        planner.finished(&watch.alias, IdleEnd::NotPerformed);
         self.keep_idle_state(&mut planner)
     }
 
@@ -2395,6 +2500,7 @@ impl HostShared {
                 line_bytes,
                 cause,
             }),
+            end_told: std::sync::Arc::default(),
         };
         if let Err(error) = self.request_idle_action(pending) {
             // The claim was not queued: nothing was sent, and the instance is active again.
@@ -2892,6 +2998,24 @@ pub(crate) struct IdlePolicyInputsForTest {
     /// The instances whose idle action in effect can stop their emulator or close their
     /// application (`HostShared::idle_sleepers_for_policy`).
     pub(crate) sleepers: BTreeSet<String>,
+    /// Workflow #526 rest plan (0.12.180): the instances whose idle plan a rest is decided by, read
+    /// as a sleeper's by the plan alone (`HostShared::idle_resters_for_policy`).
+    pub(crate) resters: BTreeSet<String>,
+}
+
+/// Workflow #526 rest plan, tests: what the idle check reads of one instance beside its plans, as
+/// it reads it now.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IdleCheckStateForTest {
+    /// What the instance shows to the check (`HostShared::idle_view` over its emulator as the
+    /// registry holds it, a person's wait read as a pause; no automatic start held, every run
+    /// counted: the plans say those).
+    pub(crate) view: IdleView,
+    /// The planner's phase of the instance, in its debug form; none before its first check.
+    pub(crate) phase: Option<String>,
+    /// When a check last found the instance in use.
+    pub(crate) in_use_at_unix_ms: Option<u64>,
 }
 
 #[cfg(test)]
@@ -2983,6 +3107,7 @@ impl RuntimeHost {
             held_stopped: shared.idle_emulators_held_stopped()?,
             held_closed: shared.idle_applications_held_closed()?,
             sleepers: shared.idle_sleepers_for_policy()?,
+            resters: shared.idle_resters_for_policy()?,
         })
     }
 
@@ -3032,6 +3157,38 @@ impl RuntimeHost {
             .map_err(|failure| *failure.error)?
             .instance_id();
         shared.member_rest(instance_id, &shared.device_fronts()?)
+    }
+
+    /// Workflow #526 rest plan, tests: what the idle check reads of `alias` now beside its plans
+    /// ([`IdleCheckStateForTest`]). Nothing is queued, run or recorded.
+    pub(crate) fn idle_check_state_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<IdleCheckStateForTest> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let emulator_on = lock(&shared.registered_instances, IdleLocation::Check)?
+            .get(&instance_id)
+            .is_some_and(|instance| {
+                matches!(instance.emulator_state, EmulatorRunningState::On { .. })
+                    && !instance.endpoint_pending()
+            });
+        let view = shared.idle_view(instance_id, emulator_on, false, false)?;
+        let view = IdleView {
+            paused: view.paused || shared.person_wait_holds(instance_id)?,
+            ..view
+        };
+        let (phase, in_use_at_unix_ms) = lock(&shared.idle, IdleLocation::Check)?
+            .phase_for_test(alias)
+            .map_or((None, None), |(phase, at)| (Some(phase), at));
+        Ok(IdleCheckStateForTest {
+            view,
+            phase,
+            in_use_at_unix_ms,
+        })
     }
 
     /// Workflow #526 A3a, tests: what keeps `alias`, a member of a device group of several, from

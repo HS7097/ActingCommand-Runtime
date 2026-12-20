@@ -2263,6 +2263,11 @@ impl HostShared {
         // emulator (#486 ASLEEP-2, ruling 2: or close their application), whose idle plans take no
         // wake from a decision a gate without a time holds.
         let idle_sleepers = self.idle_sleepers_for_policy()?;
+        // Workflow #526 rest plan (0.12.180, the coordinator's ruling of 12-20): the instances
+        // whose idle
+        // plan a rest is decided by (`return_home`, and every member of such a member's device of
+        // several), which their plan alone reads as a sleeper's; the evaluator reads them as before.
+        let idle_resters = self.idle_resters_for_policy()?;
         // ROUT-L RL-1b (frozen model v1.0 §3.3): the scheduler workbench's check, at most once
         // per `standard_packs.check_interval_ms`, before this cycle reads its manifest and
         // catalog. Nothing in configured mode. ISO-PE: it reads the monotonic clock as the cycle
@@ -2666,6 +2671,7 @@ impl HostShared {
                     availability_withdrawals: &availability_withdrawals,
                     asleep: &asleep,
                     idle_sleepers: &idle_sleepers,
+                    idle_resters: &idle_resters,
                     entry_blocked: &entry_blocked,
                     failure_paced: &failure_paced,
                     maintenance_probe,

@@ -21147,11 +21147,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "From #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
-      "common_causes": "The installation was set up or upgraded without a Lab option; an actinglab.exe copied back by hand.",
-      "handling": "Tick a Lab option on the installer's Lab page, or pass acsetup --lab; the Runtime reads the options at its next start."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "lab_module_option_disabled": {
       "category": "error",
@@ -21168,11 +21169,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "From #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
-      "common_causes": "Only one of the two Lab options was ticked in the installer.",
-      "handling": "Tick the other option on the installer's Lab page, or pass acsetup --lab; it takes effect at the next start."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "upgrade_state_entered": {
       "category": "success",
@@ -21278,12 +21280,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "LoadPack succeeded (#389 U-3): the package, structurally admitted from its location, is in the Runtime's in-memory loaded-pack table, either restored from the start table or as a new or replacing binding. The change lasts until the Runtime restarts.",
-      "common_causes": "A Lab debugging session loaded a package.",
-      "handling": "Nothing to repair."
+      "description": "Reserved for a successful load into the Runtime's in-memory package registry. This build does not emit this code.",
+      "common_causes": "The planned LoadPack operation would admit a package or restore its configured entry.",
+      "handling": "The pack load row is reserved. The current host dispatcher returns not_implemented for LoadPack; check the effective configuration for available packages."
     },
     "pack_registry_unloaded": {
       "category": "success",
@@ -21294,12 +21296,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "UnloadPack completed (#389 U-3): the package left the in-memory loaded-pack table. Runs that used it were stopped through the same path as a run stop (scheduled runs, startup and ladder packages, prerequisite layers, and manual runs of the same package_id), its admitted but unstarted dispatches were withdrawn and its queued startup-package claims dropped. The result lists the stopped runs by request id and the withdrawn dispatches, and marks the runs still stopping when the wait ended. The change lasts until the Runtime restarts.",
-      "common_causes": "A Lab debugging session unloaded a package.",
-      "handling": "Nothing to repair. A restart loads the configuration's packages again."
+      "description": "Reserved for completion of an unload from the Runtime's in-memory package registry. This build does not emit this code.",
+      "common_causes": "The planned UnloadPack operation would remove the binding and account for runs and outstanding dispatches using it.",
+      "handling": "The pack unload row is reserved. The current host dispatcher returns not_implemented for UnloadPack. Verify run and binding state separately."
     },
     "pack_registry_entry_unknown": {
       "category": "error",
@@ -21315,12 +21317,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "LoadPack restoring a start-table entry, or UnloadPack, named a package that is neither in the effective loaded-pack table nor in the configuration; the table is unchanged.",
-      "common_causes": "A mistyped package id; a package that the configuration does not bind.",
-      "handling": "Use a package id that the configuration binds or that a LoadPack in this Runtime epoch loaded."
+      "description": "Reserved for a package absent from both the effective loaded-package table and the configuration. This build does not emit this code.",
+      "common_causes": "A restore or unload would name a package with no corresponding entry in either source.",
+      "handling": "Check the package identifier and actual configuration. The current host dispatcher returns not_implemented for LoadPack and UnloadPack."
     },
     "pack_registry_entry_invalid": {
       "category": "error",
@@ -21336,12 +21338,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "LoadPack replacing a start-table entry gave another run mode than the entry it replaces (scheduled_execution present on one side only, or another mode); the table is unchanged.",
-      "common_causes": "The replacing binding left out or changed scheduled_execution.",
-      "handling": "Give the replacing binding the entry's run mode. To change a run mode, change the configuration and restart the Runtime."
+      "description": "Reserved for rejection of a replacement binding that changes the configured run mode. This build does not emit this code.",
+      "common_causes": "The proposed LoadPack replacement would add or remove scheduled_execution or change its mode.",
+      "handling": "Compare the configured and proposed run modes. The current host dispatcher returns not_implemented for LoadPack."
     },
     "pack_registry_not_loaded": {
       "category": "info",
@@ -21358,12 +21360,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "One of the Runtime's own requesters met a package that is not loaded: a policy candidate is deferred (before SR-11's pack_schedule_closed), a startup package or a ladder rung that needs it is skipped, a fact reader's dispatch is deferred, or a queued startup-package claim is dropped by an unload.",
-      "common_causes": "The package was unloaded with UnloadPack in this Runtime epoch.",
-      "handling": "Load the package again with LoadPack, or restart the Runtime to return to the configuration's packages."
+      "description": "Reserved for a Runtime requester deferring or skipping work because its package is not loaded. This build does not emit this code.",
+      "common_causes": "The planned scheduler check precedes the package schedule gate. The design also covers skipped startup or recovery work.",
+      "handling": "Inspect the actual scheduling reason and configured binding. LoadPack and UnloadPack remain reserved and return not_implemented at host dispatch."
     },
     "pack_registry_dispatch_withdrawn": {
       "category": "info",
@@ -21380,12 +21382,12 @@
         "host_halted": "optional",
         "receipt_state": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An unload withdrew a dispatch of the package that was admitted but had not started; recorded in the evaluation record and the reason chain.",
-      "common_causes": "The package was unloaded while one of its dispatches waited to start.",
-      "handling": "Nothing to repair."
+      "description": "Reserved for withdrawal of an admitted dispatch that had not started when its package was unloaded. This build does not emit this code.",
+      "common_causes": "The planned unload would withdraw queued work before execution and record the reason.",
+      "handling": "Check the original dispatch and run evidence. UnloadPack returns not_implemented at host dispatch in this build."
     },
     "policy_rerun_owed": {
       "category": "info",
@@ -32425,17 +32427,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: upgrade state."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeState went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state."
     },
     "upgrade_state_status": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: upgrade state status."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeStateStatus went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state status."
     },
     "validate_catalog_failure": {
       "owner": "runtime-host",

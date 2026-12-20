@@ -85,8 +85,9 @@ crate::outcome_codes! {
         HolderMismatch => "holder_mismatch": error / none,
         #[serde(rename = "connection_mismatch")]
         ConnectionMismatch => "connection_mismatch": error / none,
-        #[serde(rename = "readonly_capability_invalid")]
-        ReadonlyCapabilityInvalid => "readonly_capability_invalid": error / none,
+        // `readonly_capability_invalid` is retired in 0.12.181 (Workflow #378, the coordinator's
+        // ruling of 12-20): the host issues the read-only capture capability itself (before
+        // 0.1.0), so no request brings one to refuse.
         #[serde(rename = "capture_failed")]
         CaptureFailed => "capture_failed": error / environment_fault,
         #[serde(rename = "recognition_failed")]
@@ -418,8 +419,9 @@ crate::outcome_codes! {
         OutcomeProjectionNotReady => "outcome_projection_not_ready": error / none,
         OwnerCompactionUnrecoverable => "owner_compaction_unrecoverable": error / none,
         OwnerSeekFailed => "owner_seek_failed": error / none,
-        PackageReadFailed => "package_read_failed": error / declaration_error,
-        PackageReferenceInvalid => "package_reference_invalid": error / declaration_error,
+        // `package_read_failed` and `package_reference_invalid` are retired in 0.12.181 (Workflow
+        // #378, the coordinator's ruling of 12-20): Workflow #336 PKG-S1 (packages read by path,
+        // before 0.12.0) took away their last emitters.
         PerformanceProcessCountOverflow => "performance_process_count_overflow": error / none,
         PerformanceSampleTimeInvalid => "performance_sample_time_invalid": error / none,
         PlanningResultEncodeFailed => "planning_result_encode_failed": error / none,
@@ -1044,9 +1046,10 @@ crate::outcome_codes! {
         InvalidMachinePath => "invalid_machine_path": error / none,
         InvalidInputExecutionPlan => "invalid_input_execution_plan": error / none,
         InvalidInputProvenance => "invalid_input_provenance": error / none,
-        InvalidDiagnosticDetailMessage => "invalid_diagnostic_detail_message": error / none,
-        UnsafeDiagnosticDetailMessage => "unsafe_diagnostic_detail_message": error / none,
-        InvalidDiagnosticDetailSensitivity => "invalid_diagnostic_detail_sensitivity": error / none,
+        // `invalid_diagnostic_detail_message`, `unsafe_diagnostic_detail_message` and
+        // `invalid_diagnostic_detail_sensitivity` are retired in 0.12.181 (Workflow #378, the
+        // coordinator's ruling of 12-20): A3 (ledger revision 3, before 0.12.0) took the message
+        // and its declared sensitivity off the diagnostic detail record.
         InvalidDiagnosticDetailToken => "invalid_diagnostic_detail_token": error / none,
         InvalidResourceDispositionScopes => "invalid_resource_disposition_scopes": error / none,
         ResourceCountOverflow => "resource_count_overflow": error / none,
@@ -1126,7 +1129,8 @@ crate::outcome_codes! {
         InvalidReleaseStageLifecycle => "invalid_release_stage_lifecycle": error / none,
         InvalidReleaseTransitionLifecycle => "invalid_release_transition_lifecycle": error / none,
         InvalidAgentSessionLifecycle => "invalid_agent_session_lifecycle": error / none,
-        InvalidPolicyText => "invalid_policy_text": error / none,
+        // `invalid_policy_text` is retired in 0.12.181 (Workflow #378, the coordinator's ruling of
+        // 12-20): A3 (ledger revision 3, before 0.12.0) took the detail text off a policy reason.
         InvalidCatalogHash => "invalid_catalog_hash": error / none,
         InvalidMonitorOutcome => "invalid_monitor_outcome": error / none,
         InvalidMonitorRecoveryCoordination => "invalid_monitor_recovery_coordination": error / none,
@@ -1389,7 +1393,8 @@ crate::outcome_locations! {
         ControlEmulatorInstance => "control_emulator_instance",
         ControlInstance => "control_instance",
         DebugPackage => "debug_package",
-        DeclareGovernanceIdentity => "declare_governance_identity",
+        // `declare_governance_identity` is retired in 0.12.180 (Workflow #378, the coordinator's
+        // ruling of 12-20): its request kind went in 0.12.63 (Workflow #434 LAB-6S4a).
         DiagnosticSignatures => "diagnostic_signatures",
         DiscoverInstances => "discover_instances",
         ExportEvidence => "export_evidence",
