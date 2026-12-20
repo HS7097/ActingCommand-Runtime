@@ -513,6 +513,17 @@ impl Expiring {
     /// passed with its self-check, and its routine gate open.
     #[track_caller]
     fn assert_lifted_and_reconnected(&self, alias: &str, deadline: u64, before: u64) {
+        // The lift takes the pause out of the table first and writes its record after it, both
+        // under the persist gate (`lift_expired_pause`), which a reader of the table does not
+        // take: a caller that saw the pause gone on another thread than the lift's (the sweep's,
+        // or the device worker's for a `released` hold) can read the ledger before that record is
+        // in it (T7 on CI: the lifted hold of D gone from the table, no record of its lift yet).
+        // So the record is waited for, as the reconnect below is.
+        wait_until(&format!("the record of the lift of {alias}"), || {
+            !self
+                .moments_after(alias, HostCode::SchedulingPauseExpired, before)
+                .is_empty()
+        });
         let moments = self.moments_after(alias, HostCode::SchedulingPauseExpired, before);
         let [(at, moment)] = moments.as_slice() else {
             panic!("one record of the lift of {alias}: {moments:?}");
