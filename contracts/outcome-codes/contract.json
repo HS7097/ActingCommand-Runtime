@@ -18891,7 +18891,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking admission for a contained observation, including the admission deadline and loading the observation bundle."
+      "description": "Admission of a contained page observation, including the deadline calculation and loading its package from a path or supplied material."
     },
     "apply_resource_targets": {
       "owner": "contract",
@@ -18899,7 +18899,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Applying the requested resource-target policy to its scope."
+      "description": "The ApplyResourceTargets request and the checks on publishing its target document for an instance."
     },
     "assess_predictive_maintenance": {
       "owner": "contract",
@@ -18907,7 +18907,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Assessing the selected maintenance trend and evidence for a prediction."
+      "description": "The AssessPredictiveMaintenance request and the assessment of maintenance evidence. A suggested recheck can trigger a drift_predicted planning signal. A UI-channel refusal can also name this operation."
     },
     "cancel_contained_task": {
       "owner": "contract",
@@ -18915,7 +18915,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting cancellation and reading the disposition of a contained task."
+      "description": "The CancelContainedTask request and the cancellation check used during timeout recovery. A UI-channel refusal can also name this operation."
     },
     "cancel_queued_lease": {
       "owner": "contract",
@@ -18923,7 +18923,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Cancelling a queued lease request before it becomes an active lease."
+      "description": "The CancelQueuedLease request for an existing queue entry, including refusal on the UI channel."
     },
     "capture_sequence": {
       "owner": "contract",
@@ -18931,7 +18931,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Capturing the requested ordered sequence of frames."
+      "description": "The CaptureSequence request, including sequence validation, response timing and frame collection."
     },
     "compile_proposal": {
       "owner": "contract",
@@ -18939,7 +18939,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Compiling a proposed change and its preview for evaluation."
+      "description": "Compiling a proposal and its preview, including preparation shared by promotion and strategic reports. The UI gate also names this operation when refusing CompileProposal."
     },
     "control_instance": {
       "owner": "contract",
@@ -18947,7 +18947,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Controlling the selected instance through the Runtime's instance control path."
+      "description": "The provider step that controls the emulator through its manager and checks the resulting process state."
     },
     "debug_package": {
       "owner": "contract",
@@ -18955,16 +18955,16 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Executing the package debugging request in the authorized Lab session."
+      "description": "The DebugPackage request, from client checks to host inspection and debug-run tracking. A UI-channel refusal uses this location before the host opens the package."
     },
     "declare_governance_identity": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): the request kind DeclareGovernanceIdentity went in 0.12.63 (Workflow #434 LAB-6S4a; BindChannel is the handshake), and nothing names this operation since. Was: an operation several owners name with one meaning (contract-owned, A2a D3): declare governance identity."
+      "description": "Retired in 0.12.180. The former DeclareGovernanceIdentity handshake. The request was removed in 0.12.63; BindChannel now performs the handshake."
     },
     "diagnostic_signatures": {
       "owner": "contract",
@@ -18972,7 +18972,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Accessing the ledger-backed diagnostic signature operations."
+      "description": "Ledger access and error reporting shared by diagnostic signature registration, retirement and matching."
     },
     "discover_instances": {
       "owner": "contract",
@@ -18988,7 +18988,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Preparing and exporting the selected execution evidence."
+      "description": "The ExportEvidence request, including client checks, preparation of run evidence and archive export. The UI gate can name it on refusal."
     },
     "import_segment_ledger": {
       "owner": "contract",
@@ -18996,7 +18996,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Importing recorded ledger segments into the selected ledger scope."
+      "description": "Checking or importing a frozen segment ledger into the state root's ledger database, including a dry run."
     },
     "observe_foreground_application": {
       "owner": "contract",
@@ -19004,7 +19004,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Observing which application is currently in the foreground on the selected instance."
+      "description": "The provider check for the foreground application, including foreground gates and observation of the current instance."
     },
     "observe_window_focus": {
       "owner": "contract",
@@ -19012,7 +19012,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.175",
-      "description": "Reading the window that has focus on each display of the instance."
+      "description": "The provider check for window focus on each display, including focus checks made by the foreground gate."
     },
     "observe_readonly": {
       "owner": "contract",
@@ -19020,7 +19020,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting a read-only observation without entering the input path."
+      "description": "Frame capture and validation shared by ObserveReadonly, capture sequences, Lab page observations and recovery probes. An unusable frame captured under a Lab operation's lease can carry this location too."
     },
     "open_capture_pipeline": {
       "owner": "contract",
@@ -19028,7 +19028,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Opening the capture pipeline before frames can be obtained."
+      "description": "Setting up the pipeline that records and persists captured frames, including configuration checks, event ID setup and spill-directory naming."
     },
     "open_runtime_state": {
       "owner": "contract",
@@ -19036,7 +19036,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Opening and checking the Runtime's persisted state."
+      "description": "Opening and checking Runtime state storage, including database setup, the integrity key, the release blob directory and directory synchronization."
     },
     "pause_scheduling": {
       "owner": "contract",
@@ -19044,7 +19044,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting a pause of scheduling in the selected scope."
+      "description": "The PauseScheduling request and the checks on the scope, expiry, drain and hand-back of a scheduling pause."
     },
     "poll_queued_lease": {
       "owner": "contract",
@@ -19052,7 +19052,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Polling the disposition of an existing queued lease request."
+      "description": "The PollQueuedLease request for the current or final disposition of a queue entry, including refusal on the UI channel."
     },
     "prepare_strategic_report": {
       "owner": "contract",
@@ -19060,7 +19060,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Preparing a strategic report from the selected report inputs and evidence."
+      "description": "The PrepareStrategicReport request and checks on its evidence, projection and proposal preview. The UI gate can name it on refusal."
     },
     "project_policy_forward": {
       "owner": "contract",
@@ -19068,7 +19068,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Projecting policy behavior over the requested forward horizon."
+      "description": "The ProjectPolicyForward request and preparation of the policy projection, including external fact overlays and UI-channel refusals."
     },
     "project_policy_input_identity": {
       "owner": "contract",
@@ -19076,7 +19076,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Determining the input identity used for the policy projection."
+      "description": "The ProjectPolicyInputIdentity request for the inputs behind a policy projection, including a refusal on the UI channel."
     },
     "promote_proposal": {
       "owner": "contract",
@@ -19084,7 +19084,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Promoting an eligible proposal into its next managed state."
+      "description": "The PromoteProposal request and checks on whether a proposal can be promoted. The UI gate also uses this location on refusal."
     },
     "publish_fact": {
       "owner": "contract",
@@ -19092,7 +19092,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Publishing a single fact with its source and timing information."
+      "description": "The PublishFact request and checks shared by fact writes, including batch publication, resource adjustments and internal maintenance records. The UI gate can refuse the request under this name."
     },
     "publish_facts": {
       "owner": "contract",
@@ -19100,7 +19100,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Publishing the set of facts supplied in one request."
+      "description": "The PublishFacts request and shared checks on fact sets, including capacity, resource targets, goal records and other internal updates. A UI refusal can name the request here."
     },
     "query_runtime_events": {
       "owner": "contract",
@@ -19108,7 +19108,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting events from the Runtime ledger for a bounded selection."
+      "description": "Querying Runtime events, including bounded page reads, iteration and the client's complete-query checks."
     },
     "query_runtime_runs": {
       "owner": "contract",
@@ -19124,7 +19124,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Placing a lease request in the admission queue."
+      "description": "The QueueLease request, including UI-channel refusal, and registration of queued contexts for clients, host claims and handoffs."
     },
     "read_instance_state": {
       "owner": "contract",
@@ -19132,7 +19132,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading the current state of the selected instance."
+      "description": "Reading the emulator's state through its provider, including the status check before self-check preparation."
     },
     "read_ledger_views": {
       "owner": "contract",
@@ -19140,7 +19140,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading the requested ledger views and their coverage."
+      "description": "Reading ledger views, checking the installed view definitions and reporting incomplete source coverage."
     },
     "read_projected_artifact_range": {
       "owner": "contract",
@@ -19148,7 +19148,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking byte ranges and the read budget when reading projected artifact material, including cached reads."
+      "description": "Validating a projected artifact byte range or enforcing the read budget on verified material, including full reads and cached ranges."
     },
     "read_runtime_material": {
       "owner": "contract",
@@ -19156,7 +19156,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading material associated with a Runtime record under the request's byte bounds."
+      "description": "The ReadMaterial request, including reference checks, cached or verified reads, reply assembly and failure recording."
     },
     "rebind_discovered_endpoint": {
       "owner": "contract",
@@ -19164,7 +19164,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Rebinding a previously discovered endpoint to the selected instance."
+      "description": "The provider step for rebinding a discovered emulator endpoint to its new port or returning it to pending after a stop."
     },
     "recognize_artifact": {
       "owner": "contract",
@@ -19172,7 +19172,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Running recognition against a saved artifact."
+      "description": "The RecognizeArtifact request, including receipt timing and recognition of stored material. The UI gate can refuse the request under this name."
     },
     "record_agent_response": {
       "owner": "contract",
@@ -19189,7 +19189,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Validating a proposed approval decision and its transition before recording it."
+      "description": "Checking an approval decision's validity, target and transition before recording it."
     },
     "record_capture_recognition": {
       "owner": "contract",
@@ -19197,7 +19197,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Recording the recognition evidence derived from a capture."
+      "description": "Recording recognition results against a captured frame in the evidence pipeline."
     },
     "record_client_action": {
       "owner": "contract",
@@ -19205,7 +19205,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking a client action, including any evidence read it reports, and submitting it for recording."
+      "description": "The RecordClientAction request, including validation of reported evidence reads and recording the client action."
     },
     "record_runtime_debug_event": {
       "owner": "contract",
@@ -19213,7 +19213,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Recording a Runtime debugging event for the authorized session."
+      "description": "The RecordDebugEvent request and checks on the event phase and debug-run context. The UI channel can refuse the request before the requested debug event is recorded. The refusal can itself be logged as command.rejected."
     },
     "recover_policy_execution": {
       "owner": "contract",
@@ -19221,7 +19221,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reconciling a previous policy execution against its recorded admission and terminal evidence."
+      "description": "Reconstructing a prior policy execution from recorded dispatch and completion evidence, including recovery action IDs."
     },
     "register_diagnostic_signature": {
       "owner": "contract",
@@ -19229,7 +19229,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Registering a diagnostic signature for subsequent matching."
+      "description": "The RegisterDiagnosticSignature request and validation of a signature for the ledger, including a refusal on the UI channel."
     },
     "release_lab_pin": {
       "owner": "contract",
@@ -19237,7 +19237,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Releasing a pin on material retained by the Lab."
+      "description": "The ReleaseLabPin request and ledger processing of a pin release, including a refusal on the UI channel."
     },
     "release_lease": {
       "owner": "contract",
@@ -19245,7 +19245,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting a lease release or checking the wait and completion of that release."
+      "description": "The ReleaseLease request, including its response wait, explicit release checks and UI-channel refusals."
     },
     "renew_lease": {
       "owner": "contract",
@@ -19253,7 +19253,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting renewal of an existing lease."
+      "description": "The RenewLease request and checks on an existing lease, including refusal on the UI channel."
     },
     "request_runtime_shutdown": {
       "owner": "contract",
@@ -19278,7 +19278,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Requesting that scheduling resume for the selected pause scope."
+      "description": "The ResumeScheduling request and checks when lifting a pause. Automatic expiry can also use this location while preserving a startup pause."
     },
     "retire_diagnostic_signature": {
       "owner": "contract",
@@ -19286,7 +19286,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Retiring an existing diagnostic signature from active matching."
+      "description": "The RetireDiagnosticSignature request and processing of a signature retirement, including refusal on the UI channel."
     },
     "run_contained_task": {
       "owner": "contract",
@@ -19294,7 +19294,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Preparing, dispatching or processing a contained task run, including rejection before execution."
+      "description": "The RunContainedTask request and shared run processing, including UI-channel refusal, resource declaration failures and task errors surfaced by Lab operations and prerequisite layers."
     },
     "sample_capacity": {
       "owner": "contract",
@@ -19302,7 +19302,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Sampling available capacity for the selected storage target."
+      "description": "Host and installer storage capacity checks, including locating storage roots, sampling space, checking thresholds and accessing the host capacity projection or summary."
     },
     "start_agent_session": {
       "owner": "contract",
@@ -19319,7 +19319,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Subscribing to Runtime event changes from a selected cursor."
+      "description": "The SubscribeEvents request to wait for Runtime events from a cursor, including its bounded long poll."
     },
     "write_state_document": {
       "owner": "contract",
@@ -19327,7 +19327,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Preparing and writing a persisted Runtime state document."
+      "description": "Preparing and persisting a Runtime state document, including catalog or release key checks and revision writes."
     },
     "compact_owner_file": {
       "owner": "contract",
@@ -19335,7 +19335,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Compacting the persisted owner history while its ownership checks hold."
+      "description": "Compacting the locked owner journal into a checkpoint and checking that it preserves the derived owner history."
     },
     "control_emulator_instance": {
       "owner": "contract",
@@ -19343,7 +19343,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Controlling the emulator instance through its start, stop or restart operation."
+      "description": "The ControlEmulatorInstance request to start, stop or restart an emulator, including checks before invoking the provider."
     },
     "install_transition": {
       "owner": "contract",
@@ -19359,7 +19359,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Recovering an interrupted compaction of the owner history."
+      "description": "Recovering an interrupted owner-journal compaction during owner startup or an offline owner unlock."
     },
     "resource_target_view": {
       "owner": "contract",
@@ -19367,7 +19367,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading the effective resource targets for the selected scope."
+      "description": "Reading effective resource targets for an instance, including target eligibility and current readings."
     },
     "read_suspension_config": {
       "owner": "contract",
@@ -19375,7 +19375,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading the configuration needed to describe suspended work."
+      "description": "Reading the policy configuration and procedure manifest needed for a suspension report, including composed schedules."
     },
     "instance_discovery_unsupported": {
       "owner": "contract",
@@ -19383,7 +19383,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reporting that an instance provider does not support discovery."
+      "description": "The provider's unsupported instance-discovery operation."
     },
     "application_foreground_unsupported": {
       "owner": "contract",
@@ -19391,7 +19391,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reporting that the provider does not support foreground application or window focus observation."
+      "description": "The provider's unsupported foreground application or window focus observation."
     },
     "resource_declaration_prepare": {
       "owner": "contract",
@@ -19399,7 +19399,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Preparing the resource declarations of a contained task for use."
+      "description": "The resource declaration preparation stage named in a contained-task rejection diagnostic."
     },
     "connection_preparation": {
       "owner": "contract",
@@ -19407,7 +19407,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Preparing the instance connection, including the recovery stage and the receipt wait calculation for self-check or instance resume."
+      "description": "Preparing a connection for an instance, including recovery classification and the receipt wait calculation for self-check or instance resume."
     },
     "acquire_player_hold": {
       "owner": "contract",
@@ -19415,7 +19415,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "Preparing, requesting or handling a handover of the selected instance to the player."
+      "description": "The AcquirePlayerHold request: preparing the handover, checking the receipt or reconciling the attempt, including a host refusal."
     },
     "release_player_hold": {
       "owner": "contract",
@@ -19423,7 +19423,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "Preparing, requesting or handling the release of a player hold on the selected instance."
+      "description": "The ReleasePlayerHold request: preparation, receipt checks or reconciliation of the release attempt, including a host refusal."
     }
   }
 }

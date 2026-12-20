@@ -7300,7 +7300,7 @@
       }
     },
     "host_placement_failure": {
-      "description": "The step that failed while placing an emulator host on the selected desktop.",
+      "description": "Why emulator host placement failed, including a host withdrawn after refusing commands.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/emulator_host.rs",
@@ -7343,7 +7343,7 @@
       }
     },
     "host_placement_hold": {
-      "description": "Why moving the emulator host must wait without changing its placement.",
+      "description": "Why a planned start, replacement or stop of the emulator host was withheld while the emulator launch could proceed.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/emulator_host.rs",
@@ -7403,7 +7403,7 @@
       }
     },
     "instance_pause_stage": {
-      "description": "The instance's progress from closing admission through draining work to releasing the device.",
+      "description": "The recorded progress of an instance pause through draining, waiting for device release and handing the device back.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime.rs",
@@ -7411,7 +7411,7 @@
       },
       "tokens": {
         "draining": {
-          "description": "Stage (a) and (b): the gate is closed and the instance's contained runs are drained."
+          "description": "The pause is draining in-flight runs; hand-back has not yet been established."
         },
         "paused": {
           "description": "Stage (c): no run of the instance is in flight, and the pause waits until nothing uses the device and hands it back."
@@ -7422,7 +7422,7 @@
       }
     },
     "pause_obstacle": {
-      "description": "The condition keeping an instance pause from advancing to the next required stage.",
+      "description": "What prevented a pause from reaching quietness or a confirmed hand-back, including obstacles reported after a hold was lifted.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime.rs",
@@ -7570,7 +7570,7 @@
       }
     },
     "ledger_source": {
-      "description": "The revisioned state source whose changes the ledger records.",
+      "description": "The revisioned source associated with a rejected ledger record, a store mismatch or a skipped revision.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/event/payload/observer.rs",
@@ -7608,7 +7608,7 @@
       }
     },
     "channel": {
-      "description": "The channel bound to the Runtime connection, including historical channels needed to read earlier records.",
+      "description": "The Runtime channel named by a binding, refusal, shutdown or hold record, including the forwarding channel where the field describes an intermediary.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/interface.rs",
@@ -7616,21 +7616,21 @@
       },
       "tokens": {
         "cli": {
-          "description": "The CLI channel: actingctl and what ran it until Workflow #434 LAB-7 (0.12.168); since then no program of this repository binds it."
+          "description": "The command-line channel named in the record. The current Lab front can use a Lab connection even when the client uses a command-line interface."
         },
         "mcp": {
-          "description": "The MCP channel: actingctl mcp-serve until Workflow #434 LAB-7 (0.12.168); since then no program of this repository binds it."
+          "description": "The MCP channel named in the record. The current Lab front can use a Lab connection even when the client uses a MCP interface."
         },
         "ui": {
-          "description": "The connection is bound to the console's channel."
+          "description": "The console channel named by the field, either a binding or a recorded intermediary."
         },
         "lab": {
-          "description": "The connection is bound to the Lab channel."
+          "description": "The Lab channel named in the connection or source record."
         }
       }
     },
     "lab_option": {
-      "description": "The optional Lab capability selected by the installation.",
+      "description": "The missing Lab option named by the registered command, module and tool refusal codes. This build emits none of those codes.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/interface.rs",
@@ -7638,15 +7638,15 @@
       },
       "tokens": {
         "authoring": {
-          "description": "The optional resource-authoring capability is selected."
+          "description": "Lab option one, authoring, is the missing option named by the refusal. Its scope includes offline package tools, proposals, strategic reports, page observation, recognition, package debugging and evidence export."
         },
         "debugging": {
-          "description": "The optional runtime-debugging capability is selected."
+          "description": "Lab option two, debugging, is the missing option named by the refusal. Its scope includes contained runs, device input, lease operations, recovery drills and debug event recording."
         }
       }
     },
     "event_source": {
-      "description": "The origin named in the request envelope's source field, as reported for an accepted shutdown.",
+      "description": "The source copied from the request envelope into the accepted-shutdown diagnostic.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/event.rs",
@@ -7654,16 +7654,16 @@
       },
       "tokens": {
         "runtime": {
-          "description": "The original envelope names the Runtime as the source."
+          "description": "The general event vocabulary identifies the Runtime as the source. This value is outside the current client request origin list."
         },
         "scheduler": {
-          "description": "The original envelope identifies the scheduler as its source."
+          "description": "The general event vocabulary identifies the scheduler as the source. This value is outside the current client request origin list."
         },
         "device": {
-          "description": "The event originated at a device boundary."
+          "description": "The general event vocabulary identifies a device as the source. This value is outside the current client request origin list."
         },
         "cli": {
-          "description": "The CLI's envelope: actingctl until Workflow #434 LAB-7; since then the Lab's MCP server, the installer's own client and the watchdog's probe, on the Lab channel with their word."
+          "description": "The request envelope uses the CLI source. The Lab MCP front also uses this value on a Lab connection."
         },
         "ui": {
           "description": "The original envelope names the console as its source."
@@ -7672,15 +7672,15 @@
           "description": "The original envelope names the Lab as its source."
         },
         "system": {
-          "description": "The event originated in the system context."
+          "description": "The general event vocabulary identifies the system as the source. This value is outside the current client request origin list."
         },
         "adapter": {
-          "description": "The request entered through an adapter."
+          "description": "The envelope names an adapter as the request source."
         }
       }
     },
     "event_actor": {
-      "description": "The actor named in the request envelope, as reported for an accepted shutdown.",
+      "description": "The actor copied from the request envelope into the accepted-shutdown diagnostic.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/event.rs",
@@ -7691,13 +7691,13 @@
           "description": "The recorded initiator is a person."
         },
         "runtime": {
-          "description": "The Runtime itself initiated the recorded action."
+          "description": "The general event vocabulary identifies the Runtime as the actor. This value is outside the current client request origin list."
         },
         "scheduler": {
-          "description": "The scheduler initiated the action."
+          "description": "The general event vocabulary identifies the scheduler as the actor. This value is outside the current client request origin list."
         },
         "cli": {
-          "description": "The CLI's envelope: actingctl until Workflow #434 LAB-7; since then the Lab's MCP server, the installer's own client and the watchdog's probe, on the Lab channel with their word."
+          "description": "The request envelope uses the CLI actor. The Lab MCP front also uses this value on a Lab connection."
         },
         "ui": {
           "description": "The recorded initiator is the console component."
@@ -7706,15 +7706,15 @@
           "description": "The recorded initiator is the Lab component."
         },
         "agent": {
-          "description": "An agent initiated the recorded request."
+          "description": "The request envelope names an agent as the actor. This identifies the recorded actor, not whether an agent operated another client."
         },
         "system": {
-          "description": "The recorded initiator is the system context."
+          "description": "The general event vocabulary identifies the system as the actor. This value is outside the current client request origin list."
         }
       }
     },
     "channel_via": {
-      "description": "The intermediary that forwarded a request over the Lab channel, when the binding records one.",
+      "description": "The intermediary reported for a shutdown request forwarded on a Lab connection.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/interface.rs",
@@ -7730,7 +7730,7 @@
       }
     },
     "pacing_stage": {
-      "description": "The measured pressure stage used by the instance pacing policy.",
+      "description": "The measured responsiveness band named by a stage change or scheduling wait. Actual throttling depends on the pacing mode and any learning limits.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/event/payload/pacing.rs",
@@ -7738,24 +7738,24 @@
       },
       "tokens": {
         "s0": {
-          "description": "The measured stage requires no pacing slowdown or pause."
+          "description": "Normal responsiveness. The measured stage alone does not establish the effective limits."
         },
         "s1": {
-          "description": "First signs: longer intervals and one more retry, never a pause."
+          "description": "The first elevated pressure band. The measured stage alone does not establish the effective limits."
         },
         "s2": {
-          "description": "Tight: longer intervals and more retries, never a pause."
+          "description": "The next higher pressure band. The measured stage alone does not establish the effective limits."
         },
         "s3": {
-          "description": "Short: dispatch shares fall and the instances with the smallest share pause first."
+          "description": "High pressure, where full pacing can reduce dispatch shares. The measured stage alone does not establish the effective limits."
         },
         "s4": {
-          "description": "Severe: every dispatch pauses and running policy runs are held."
+          "description": "The highest pressure band, where full pacing can pause dispatch. The measured stage alone does not establish the effective limits."
         }
       }
     },
     "blackout_source": {
-      "description": "The scope whose blackout entry applies to the affected work.",
+      "description": "The origin of the blackout entry being checked, approaching or in force.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/outcome/vocabulary.rs",
@@ -7769,7 +7769,7 @@
           "description": "The instance's own list instance.<instance id>.scheduling.blackout; it covers that instance only."
         },
         "catalog": {
-          "description": "A maintenance event of the active catalog's timeline whose scope matches the instance."
+          "description": "A maintenance event on the active catalog's timeline. Active and approaching blackouts are checked for an instance. On catalog refresh, an invalid event can be reported without naming an instance."
         }
       }
     },
@@ -9189,7 +9189,7 @@
       }
     },
     "config_value_problem": {
-      "description": "The rule that rejected a configuration value or a combination of settings.",
+      "description": "The configuration check that identified a problem with a setting, section or dependency. Some channel registry findings are advisory notes.",
       "review": "settled",
       "source": {
         "file": "crates/runtime-config/src/codes.rs",
@@ -9221,7 +9221,7 @@
           "description": "A code, a code prefix or a ladder class the catalog does not list."
         },
         "code_retired": {
-          "description": "A code the catalog lists as retired; its replaced_by names the successor."
+          "description": "The referenced outcome is registered as retired. A replacement may be named in its catalog entry."
         },
         "burst_invalid": {
           "description": "count and window_ms missing or zero on a stability_warnings item, or present on another."
@@ -9537,7 +9537,7 @@
       }
     },
     "pacing_mode": {
-      "description": "Which measured pacing decisions are permitted to affect execution.",
+      "description": "The pacing mode recorded with a measured stage change. It controls how much of the pacing policy takes effect.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/event/payload/pacing.rs",
@@ -9545,13 +9545,13 @@
       },
       "tokens": {
         "observe": {
-          "description": "Measure and record only; nothing takes effect."
+          "description": "Record pacing measurements without applying the measured slowdown or pause."
         },
         "pace": {
-          "description": "Lengthen intervals and deadlines, never pause."
+          "description": "Apply pacing adjustments such as longer waits and additional retries without pressure-based dispatch pauses."
         },
         "full": {
-          "description": "Pacing and proportional pauses, with the learning period."
+          "description": "Allow pacing and pressure-based dispatch restrictions, subject to the learning rules."
         }
       }
     },
@@ -10469,10 +10469,10 @@
       "review": "settled",
       "tokens": {
         "running": {
-          "description": "An attempt holds the operation's attempt lock."
+          "description": "In the retired A/B layout, an attempt holds the operation's attempt lock."
         },
         "handover": {
-          "description": "A background attempt is between the parent's release and the child's take of the lock."
+          "description": "In the retired A/B layout, the parent has released the attempt lock and the child has not yet taken it."
         }
       }
     },
@@ -10502,7 +10502,7 @@
           "description": "The operation returns a hold retained by the installer."
         },
         "config_replace": {
-          "description": "The Lab's rescue module's config replace and config restore: the configuration file swapped, the replaced one kept. (Workflow #434 LAB-3, since 0.12.48)"
+          "description": "The journal operation shared by config replace, config restore, instance add, instance device and instance remove. Check the recorded inputs to identify the command and the steps to see how far it got."
         },
         "pack_place": {
           "description": "The Lab's rescue module's place: one game's bundle placed into the standard-pack root. (Workflow #434 LAB-3, since 0.12.48)"
@@ -10516,90 +10516,90 @@
       }
     },
     "install_step_kind": {
-      "description": "A step of an installer operation by phase; the UI draws progress by this table only (design 3.4). (Workflow #429 R-15b, since 0.12.35)",
-      "review": "pending",
+      "description": "The work specified by one installer journal step. Read the enclosing operation separately, and check the step state to see whether the work finished.",
+      "review": "settled",
       "source": {
         "file": "crates/lab-rescue/src/install/journal.rs",
         "enum": "StepKind"
       },
       "tokens": {
         "extract": {
-          "description": "Phase 1."
+          "description": "Unpack the release into a temporary build directory."
         },
         "copy_build": {
-          "description": "Phase 1."
+          "description": "Copy a prepared build into the staging directory for a new installation."
         },
         "verify_tree": {
-          "description": "Phase 1."
+          "description": "Check the files of a staged or live build against the expected build contents."
         },
         "place_build": {
-          "description": "Phase 1."
+          "description": "Move a prepared build directory into the set of kept builds."
         },
         "pause": {
-          "description": "Phase 3."
+          "description": "Acquire the scheduling hold for the operation and record the work it defers."
         },
         "close": {
-          "description": "Phase 3."
+          "description": "Request an orderly Runtime shutdown for the operation."
         },
         "ledger_verify": {
-          "description": "Phase 3."
+          "description": "Run the target build’s ledger check against the installation configuration before switching files."
         },
         "stage_file": {
-          "description": "Phase 3."
+          "description": "Prepare a temporary copy of a file for installation."
         },
         "swap_file": {
-          "description": "Phase 3."
+          "description": "Put a staged file in place, saving the previous file if present."
         },
         "record_state": {
-          "description": "Phase 5."
+          "description": "Write the installation state for the operation."
         },
         "start": {
-          "description": "Phase 5."
+          "description": "Start the Runtime under installer control."
         },
         "post_check": {
-          "description": "Phase 5."
+          "description": "Check the result of the operation, for example after a Runtime start or after placing pack or vision files."
         },
         "release_hold": {
-          "description": "Phase 5."
+          "description": "Release the installer hold and hand back deferred work."
         },
         "reverse_files": {
-          "description": "Phase 6."
+          "description": "Undo the operation's file changes during automatic rollback."
         },
         "pack_item": {
-          "description": "One item of a single-location root's placement (the rescue module's place): a pack, a table or a root file placed, or a root file set aside. (Workflow #434 LAB-3, since 0.12.48)"
+          "description": "Place one pack, table or root file, or set aside one root file, in a single-location installation."
         },
         "write_config": {
-          "description": "The first configuration of the rescue module's new: the template filled into its part, checked by the new live build's check-config, then renamed into place. (Workflow #453 S4, since 0.12.60)"
+          "description": "Prepare the first configuration from a template, check it with the new build and put it in place."
         },
         "create_state_root": {
-          "description": "The state root's folder of the rescue module's new, created empty. (Workflow #453 S4, since 0.12.60)"
+          "description": "Create the empty state directory for a new installation."
         },
         "create_vision_root": {
-          "description": "The default vision root of the rescue module's new, the folder vision below the new root, created empty when the template names no vision root of its own. (Workflow #453 S4 fix round 1, since 0.12.60)"
+          "description": "Create the empty default vision directory for a new installation when the template specifies no vision root."
         },
         "vision_file": {
-          "description": "One file of the rescue module's vision place: copied from the folder given to its part and checked, a file in its place kept as .old-<ms>, the part renamed in and checked again. (Workflow #453 S9, since 0.12.60)"
+          "description": "Stage, check and install one vision file, preserving an existing file and checking the result."
         },
         "apply_change": {
-          "description": "A config_replace's apply of the swapped-in configuration file to the running Runtime without a restart (ApplyInstanceChange), then checked by one read of its status and one of its fact snapshot: the rescue module's instance add (a handset's included) and instance remove without a restart. (Workflow #513 B1-2, since 0.12.132)"
+          "description": "Ask the running Runtime to apply the swapped configuration for an instance addition or removal without restarting, then check status and the configuration fact snapshot."
         },
         "prune": {
-          "description": "Phase 5, the last step of an update that succeeded: the kept builds beyond the 10 listed last (the live build and its rollback targets kept) set aside as install\\builds\\<commit>.pruning-<ms>, taken off the listing and removed, with any folder an earlier update set aside; the renamed program files removed but those of the update, of every operation not before it, of the live build's operation and of the newest operation before it; the listing of kept builds aligned with their folders. (#503 INST-KEEP, since 0.12.133; fix round 1)"
+          "description": "Clean up surplus kept builds and old program files after a successful update, preserving protected builds and rollback targets."
         }
       }
     },
     "install_member": {
-      "description": "The installation selection component named by an older selection record. Retained for compatibility.",
+      "description": "A component of the former A/B installation selection. The key and its vocabulary are retained for older records. No current code carries this key.",
       "review": "settled",
       "tokens": {
         "runtime": {
-          "description": "The selected component is the Runtime distribution."
+          "description": "The Runtime component of a historical A/B installation selection."
         },
         "tools": {
-          "description": "The selected component is the tools distribution."
+          "description": "The tools component of a historical A/B installation selection."
         },
         "ui": {
-          "description": "The selected component is the UI distribution."
+          "description": "The UI component of a historical A/B installation selection."
         }
       }
     },
@@ -10680,7 +10680,7 @@
       }
     },
     "player_hold_phase": {
-      "description": "The current stage of handing a device to the player or returning it to the Runtime.",
+      "description": "The player hold phase identified by the field, including the phase at which a recorded operation failed.",
       "review": "settled",
       "tokens": {
         "requesting": {
@@ -10690,7 +10690,7 @@
           "description": "The instance's in-flight runs drain to a checkpoint."
         },
         "handing_back": {
-          "description": "The device is handed back and its session closed."
+          "description": "During acquisition, the Runtime hands the device back to the player and closes its session."
         },
         "held": {
           "description": "The Runtime touches the device not at all."
@@ -10701,17 +10701,17 @@
       }
     },
     "player_hold_next": {
-      "description": "What the Runtime did about reconnecting the instance when releasing a player hold.",
+      "description": "The post-release connection state or the pause that withheld a scheduled startup package.",
       "review": "settled",
       "tokens": {
         "reconnected": {
-          "description": "No pause held the instance: it was reconnected and self-checked."
+          "description": "The release records a reconnection and a self-check, with no pause keeping the instance held."
         },
         "instance_paused": {
-          "description": "The instance's own pause holds it: nothing was touched. First when both pauses are in effect (R-7a section 2.6)."
+          "description": "An instance pause prevented reconnection. It takes precedence if a global pause also applied."
         },
         "scheduling_paused": {
-          "description": "Only the global pause holds it: nothing was touched."
+          "description": "A global pause alone prevented reconnection."
         }
       }
     },
@@ -10752,29 +10752,29 @@
       }
     },
     "player_hold_operation_kind": {
-      "description": "The requested change to a player hold: acquire it or release it.",
+      "description": "Whether the request or other operation named by the field is an acquisition or release.",
       "review": "settled",
       "tokens": {
         "acquire": {
-          "description": "The recorded request asks the Runtime to hand control of the instance to the player."
+          "description": "The indicated operation requests handover of the instance to the player."
         },
         "release": {
-          "description": "The recorded request asks the Runtime to reclaim a previously held instance."
+          "description": "The indicated operation requests release of a player hold."
         }
       }
     },
     "player_hold_operation_state": {
-      "description": "The processing state of an accepted player hold operation.",
+      "description": "The state of another operation reported in operation_state_now or of the release identified by ended_by_state. It need not be the state of the attempt being reconciled.",
       "review": "settled",
       "tokens": {
         "running": {
-          "description": "The accepted operation has not reached a terminal result."
+          "description": "The referenced operation is still running."
         },
         "completed": {
-          "description": "The accepted operation finished as requested."
+          "description": "The referenced operation completed."
         },
         "failed": {
-          "description": "The operation was accepted and then ended in failure."
+          "description": "The referenced operation reached a failed state."
         }
       }
     },
@@ -10806,14 +10806,14 @@
       }
     },
     "player_hold_source_actor": {
-      "description": "The initiating actor recorded for a player hold, preserving the historical actor and source pairs.",
+      "description": "The actor recorded for the player hold source or the release that ended the hold.",
       "review": "settled",
       "tokens": {
         "user": {
           "description": "The envelope identifies a user acting through the console: User with Ui."
         },
         "cli": {
-          "description": "(Cli, Cli): actingctl, and MCP on the channel mcp, until Workflow #434 LAB-7 deleted both."
+          "description": "The CLI actor from the recorded Cli/Cli origin pair. The actor field alone does not identify the channel."
         },
         "lab": {
           "description": "The envelope identifies the Lab actor with the Lab source."
@@ -10986,7 +10986,7 @@
       }
     },
     "run_origin": {
-      "description": "Who initiated a run that a client cannot stop through the requested path.",
+      "description": "The origin of a run that the requested client operation cannot stop, including the historical policy refusal.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/outcome/vocabulary.rs",
@@ -11002,7 +11002,7 @@
       }
     },
     "state_problem": {
-      "description": "The specific state or transition inconsistency encountered during contained execution.",
+      "description": "Why a contained run could not proceed: a package route or field-list problem, a refused transition, an internal invariant or unusable retained state. Offline replay can also report this reason.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/outcome/vocabulary.rs",
@@ -11060,7 +11060,7 @@
       }
     },
     "device_group_problem": {
-      "description": "The device-group rule violated by the selected instance declarations.",
+      "description": "The device-group constraint violated by the configuration entries, including device identities resolved at discovery.",
       "review": "settled",
       "source": {
         "file": "apps/actingd/src/codes.rs",
@@ -11077,7 +11077,7 @@
           "description": "A member of a group of several is a fixture entry. config_key is fixture_backend."
         },
         "application_shared": {
-          "description": "Two members of a group of several have one application_id under one Android user (android_user_id, 0 when an entry names none); the members are told apart by package name and, on an Android handset, by its Android user (Workflow #515 T3). config_key is application_id."
+          "description": "Two members of a device group have the same application_id and Android user ID. An omitted user ID counts as 0. The reported key is application_id."
         },
         "startup_package_missing": {
           "description": "A member of a group of several declares no startup_package, the one way the Runtime reaches a member's home. config_key is startup_package."
@@ -11163,7 +11163,7 @@
       }
     },
     "variable_problem": {
-      "description": "Why a value for an application's package variable could not be used.",
+      "description": "The declaration, source or value problem behind a rejected, skipped or adjusted package variable. Some ordered values remain usable after unavailable keys are omitted.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/package_variables.rs",
@@ -11550,7 +11550,7 @@
       }
     },
     "report_part": {
-      "description": "The part of a diagnostic report whose collection or inclusion was affected.",
+      "description": "The missing or incomplete part of a problem report. The separate report_part_reason field explains the gap.",
       "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
@@ -11558,39 +11558,39 @@
       },
       "tokens": {
         "run_listing": {
-          "description": "The listing of an instance's failed and unfinished runs in the window (alias the instance)."
+          "description": "Missing or incomplete: the list of failed or unfinished runs for the instance in the report window."
         },
         "run_before": {
-          "description": "The listing of the run first recorded just before the newest failed or unfinished run on its instance (alias the instance)."
+          "description": "Missing or incomplete: the listing for the run preceding the newest failed or unfinished run on the instance."
         },
         "run_status": {
-          "description": "A run's status, as run show reads it (request_id the run; file its run.json)."
+          "description": "Missing or incomplete: the run status normally recorded in run.json."
         },
         "run_steps": {
-          "description": "A run's steps, as run evidence reads them (request_id the run; file its steps.json)."
+          "description": "Missing or incomplete: the run step evidence normally recorded in steps.json."
         },
         "run_geometry": {
-          "description": "A run's task.geometry_observed records (request_id the run; file its geometry.json)."
+          "description": "Missing or incomplete: the run geometry observations for geometry.json."
         },
         "run_scores": {
-          "description": "The failing step's task.recognition_completed records (request_id the run; file its scores.json)."
+          "description": "Missing or incomplete: the recognition evidence for the failing step in scores.json."
         },
         "run_excerpt": {
-          "description": "The failing step's records of the run's diagnostic stream (request_id the run; file its overlay-excerpt.jsonl); without them the scores come from the recognition record."
+          "description": "Missing or incomplete: the excerpt of the failing step from the diagnostic stream."
         },
         "frame": {
-          "description": "One frame of a run (request_id the run; file the frame's entry)."
+          "description": "Missing or incomplete: a frame of the identified run."
         },
         "errors_view": {
-          "description": "The errors view of an instance in the window (alias the instance; file its errors.jsonl)."
+          "description": "Missing or incomplete: the errors view for the instance and report window."
         },
         "versions": {
-          "description": "The installation's bundle sources in versions.json (file versions.json)."
+          "description": "Missing or incomplete: the installation bundle sources for versions.json."
         }
       }
     },
     "report_part_reason": {
-      "description": "Why the report could not include a particular part in full.",
+      "description": "Why the named report part is absent or incomplete.",
       "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
@@ -11624,7 +11624,7 @@
       }
     },
     "report_write_step": {
-      "description": "The archive creation or publication step that failed while writing a diagnostic report.",
+      "description": "The stage at which report archive preparation or publication failed.",
       "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
@@ -11649,7 +11649,7 @@
       }
     },
     "report_fit": {
-      "description": "Whether the prepared report fits the output byte limit after the relevant sizing step.",
+      "description": "Whether the report fits its byte limit after the sizing pass, as reported when material was trimmed or the report was still too large.",
       "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
@@ -11657,15 +11657,15 @@
       },
       "tokens": {
         "fits": {
-          "description": "The archive, as written, is within its bound."
+          "description": "The resulting archive fits its byte limit after trimming."
         },
         "still_over": {
-          "description": "Every part the bound may leave out was left out and the archive, as written, is still over its bound: the parts that are never left out are larger than it."
+          "description": "The archive still exceeds its byte limit after every removable part has been omitted."
         }
       }
     },
     "report_output_root": {
-      "description": "The protected root responsible for rejecting a diagnostic report destination.",
+      "description": "The protected root containing the resolved output path that report export refused.",
       "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
@@ -11673,15 +11673,15 @@
       },
       "tokens": {
         "install_root": {
-          "description": "The installation root (install_root)."
+          "description": "The output path was refused because it resolves inside the installation root."
         },
         "state_root": {
-          "description": "The Runtime's state root (state_root)."
+          "description": "The output path was refused because it resolves inside the Runtime state root."
         }
       }
     },
     "goal_problem": {
-      "description": "Why a goal edit could not be accepted under the fact-write gate.",
+      "description": "Why a goal edit or page request was refused, a declaration was unavailable, or stored goal records could not be applied.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/goals.rs",
