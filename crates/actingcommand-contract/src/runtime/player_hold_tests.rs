@@ -1940,6 +1940,71 @@ fn r7a_a_final_settlement_settles_again_on_a_later_status() {
     );
 }
 
+/// The coordinator's ruling of 12-20: a final `inconsistent` (A5) or `instance_not_listed` (P2)
+/// is settled again as a final `not_registered` is, by a later status of the same epoch that
+/// lists the instance and shows the attempt's own request; the table decides from the top.
+#[test]
+fn r7a_a_final_a5_or_p2_settles_again_on_a_later_status() {
+    let ids = table_ids();
+    let r = ids.r;
+    let acquire = attempt(&ids, Acquire, TimedOut);
+
+    // A5: the hold stands in an acquire's phase and no record is the attempt's own.
+    let a5 = decide(
+        &ids,
+        &acquire,
+        ids.e0,
+        scene(Some(acquiring(r, PlayerHoldPhase::Draining)), None),
+    );
+    assert_eq!(a5.rule, Rule::A5);
+    assert!(a5.is_final);
+    // A later status of the same epoch shows it held, or its own record failed: settled.
+    assert_eq!(
+        decide(&ids, &acquire, ids.e0, scene(Some(held(r)), None)).rule,
+        Rule::A4
+    );
+    assert_eq!(
+        decide(
+            &ids,
+            &acquire,
+            ids.e0,
+            scene(None, Some(record(Acquire, Failed, r, r)))
+        )
+        .rule,
+        Rule::A3
+    );
+    // One that still shows the acquire's phase with no own record is A5 again.
+    assert_eq!(
+        decide(
+            &ids,
+            &acquire,
+            ids.e0,
+            scene(Some(acquiring(r, PlayerHoldPhase::Draining)), None)
+        )
+        .rule,
+        Rule::A5
+    );
+
+    // P2: the status does not list the instance.
+    let status = scene_status(&ids, ids.e0, scene(Some(held(r)), None));
+    let PlayerHoldSettlement::Decided(p2) =
+        settle_player_hold(Some(&acquire), "node.c", Some(&status))
+    else {
+        panic!("P2");
+    };
+    assert_eq!(p2.rule, Rule::P2);
+    assert!(p2.is_final);
+    // A later status of the same epoch that lists it and shows the hold of this request: settled.
+    assert_eq!(
+        decide(&ids, &acquire, ids.e0, scene(Some(held(r)), None)).rule,
+        Rule::A4
+    );
+    // One of a new epoch that lists it without the hold leaves it `epoch_changed`, and dropped.
+    let a13 = decide(&ids, &acquire, ids.e1, scene(None, None));
+    assert_eq!(a13.rule, Rule::A13);
+    assert!(a13.is_final);
+}
+
 /// The stored attempt: every member public, round-trips, refuses an unknown member, all three
 /// triggers; settling with the one read back gives what the original gives.
 #[test]

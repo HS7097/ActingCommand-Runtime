@@ -448,11 +448,15 @@ Without an attempt the function describes the instance now. **Own** means `rec.r
 anything else, no record included, is not own. **Possibly late**: `timed_out` or `reopened`.
 **Revision-4 sign**: any instance of the status with `player_hold`, `player_hold_operation` or
 `control`. Settled and unsupported are final; of the unconfirmed only `in_progress`,
-`in_progress_other` and `status_unreadable` are not. A final A9, A10 or R6 may still be settled
-again: when a later status of the same epoch shows `rec.request_id = R` (an acquire also
-`hold.hold_id = R`), settle the same attempt again. An attempt can be dropped once settled or
-unsupported, or once settled in a new epoch. The order is fixed: the P rows, then by epoch, top
-to bottom, the first match deciding.
+`in_progress_other` and `status_unreadable` are not. `final` says the console need not read
+`Status` again on the attempt's account; it does not say the request will never take effect. A
+final unconfirmed row of the same epoch (P2, A5, A9, A10 or R6; the coordinator's ruling of 12-20
+named P2 and A5 with the other three) may still be settled again: when a later status of the same
+epoch lists the instance and shows `rec.request_id = R` (an acquire also `hold.hold_id = R`),
+settle the same attempt again, the table read from the top. An attempt can be dropped once
+settled or unsupported, or once settled in a new epoch; one a new epoch left `epoch_changed`
+(A13) is dropped too, as that epoch's process never receives the old epoch's frame. The order is
+fixed: the P rows, then by epoch, top to bottom, the first match deciding.
 
 | # | Condition | Returns | final |
 |---|---|---|---|
