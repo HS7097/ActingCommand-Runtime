@@ -9,6 +9,44 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.179
+
+预发布。`actingd-config` 抬到 60，`runtime-client` 抬到 32。四件：修一个会让守护进程整个停掉的毛病（计划内运行「任务成功、但超了运行时长预算」）；模拟器上一个应用的点按或取帧持续偏慢时，Runtime 现在会判出来、记下来；判慢期间不再拿这个信号给整机打分；客户端多了一个按运行查历史的请求，这一版还没有调用方。
+
+### 装之前要知道的
+
+- **`actingd-config` 现在是 [5, 60]。** 59 多十二个键：`performance.responsiveness.signals.touch_response.slow.*` 和 `…signals.capture_acquire.slow.*`，各六个（`enabled`、`ratio_milli`、`floor_us`、`quantile`、`sustain_ms`、`recover_ms`）。60 再各多一个 `slow.exempt_host_score`。都有缺省值，不写这些键的配置文件修订不变，可以直接装、直接退。
+- **退回 59 以前的版本之前**，先把配置里写了的 `slow.*` 键拿掉；旧版不认这些键。
+- **`runtime-client` 现在是 [18, 32]。** 32 多一个请求 `QueryRuns`；现有的请求和答复不变，旧客户端照常连。
+- 别的接口和 v0.12.178 一样。
+
+### 改动
+
+- **修复：计划内运行「任务成功、但超了运行时长预算」不再让 Runtime 停掉。** 这样的运行照旧被结算改记成 `policy_runtime_budget_exceeded`、这一对任务和应用照旧被暂停（`runtime_budget_exceeded`）。毛病出在改记以后：它的成功结局还留在调度的结局缓存里，下一轮策略周期发现「失败的运行留着结局」，以 `policy_outcome_failed_run_residual` 把整个 Runtime 判停，要等看门狗重启。现在结算成失败或停止的运行不给这一对留结局，运行着的时候和重启以后读到的一样；那条致命判定本身没有放宽。
+- **判慢（`actingd-config` 59）。** 只看模拟器上的应用，只看两个信号：一次点按的输入响应、一帧的取帧用时，各判各的，按它当时用的后端分开记基线。
+  - 一个窗口里的中位数不低于「基线 × `ratio_milli` / 1000」和 `floor_us` 里较大的那个，这个窗口算慢。主机自己的响应不明、偏慢或有压力下限时，窗口算不明，不判。
+  - 连着慢满 `sustain_ms`（缺省 10 分钟，中间没有正常窗口）记 `perf_signal_slow`；之后正常满 `recover_ms`（缺省 2 分钟）记 `perf_signal_recovered`；Runtime 确认重启过这台模拟器以后还慢满 `sustain_ms`，记 `perf_signal_slow_unresolved`，每一段只记一次。
+  - 三种都是这个应用名下的 `runtime.failed` 记录；状态读里，这个应用的警告会带上当前这一段最新的一条。
+  - 只观察：步调、恢复阶梯都不读它。
+- **判慢期间不给整机打分（`actingd-config` 60）。** 从记 `perf_signal_slow` 的那一拍到记 `perf_signal_recovered` 的那一拍，这个应用的这个信号不再计入整机响应分；它的另一个信号、它的识别用时、别的应用照常计分。判慢以前照常计分。开关是 `slow.exempt_host_score`（缺省 true），设 false 就和以前一样。没有新的码和记录。
+  - 为什么：一个应用自己的输入通道变慢（不是主机忙）时，以前会把整机的控制档一路推到最高，别的应用跟着受限。
+- **客户端可以按运行查历史（`runtime-client` 32）。** 新请求 `QueryRuns`，答 v0.12.178 账本库的那一页（带覆盖范围和续读位置）。它是普通的读请求，绑定监控台通道的连接不能发（`channel_request_refused`）。Lab 和界面这一版还没有用它。窗口太宽（索引行数过界）时整页以 `query_runs_window_too_wide` 拒绝，把窗口缩窄再查。
+
+### 已知的，这一版没改
+
+- 判慢只记录、不处置：不会自己重启模拟器或换后端。
+- 手机上的应用不判慢。
+- 被运行时长预算暂停的那一对，要等包的内容变了才会放开，和以前一样。
+
+### 接口
+
+`actingd-config` [5, 60]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 18]、`runtime-client` [18, 32]、`package` [3, 51]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。`actingd-config` 从 58 抬到 60，`runtime-client` 从 31 抬到 32，别的和 v0.12.178 一样。
+
+### 新的结果码
+
+- `perf_signal_slow`、`perf_signal_slow_unresolved`（warning）、`perf_signal_recovered`（info）：见上面「判慢」。
+- `query_runs_window_too_wide`（error）：「按运行查历史」的窗口里索引行数过界，整页拒绝；把窗口缩窄再查。
+
 ## v0.12.178
 
 预发布。`actingd-config` 抬到 58。两件：一台设备上有几个应用（设备组）时，空闲了也能回主页歇着；账本库多了一层按运行索引答「查运行」的读法，这一版还没有调用方。
