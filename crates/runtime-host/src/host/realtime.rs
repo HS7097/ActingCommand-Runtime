@@ -364,7 +364,10 @@ impl HostShared {
         alias: &str,
         hold_reason: &SchedulingPauseReason,
     ) -> Result<Hold, RequestFailure> {
-        let seen = seen_pause(&lock(&self.scheduling_pause, OPERATION)?, alias);
+        let seen = {
+            let pauses = lock(&self.scheduling_pause, OPERATION)?;
+            seen_pause(&pauses, alias)
+        };
         hold_of(&seen, hold_reason).ok_or_else(|| hold_missing(alias, hold_reason, &seen))
     }
 
