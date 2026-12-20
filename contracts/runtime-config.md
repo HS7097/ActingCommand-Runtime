@@ -1556,7 +1556,12 @@ decided by is read as a sleeper's: on it, and on every member of its device of s
 that rest reads, a decision a gate without a time holds and one whose wake is only a regenerating
 pool's next projection step contribute no wake (as below for an instance whose idle action can
 stop its emulator); nothing runs at those times, the application stays open, and the evaluation in
-which a task can be dispatched dispatches it. Memory
+which a task can be dispatched dispatches it. Since 0.12.181 (the coordinator's ruling of 12-20)
+that plan is read as a sleeper's in full: a later position that names no time holds a candidate
+back there too ("A later position that names no time" below), a decision a cooldown defers wakes
+it at the cooldown's end ("What wakes an idle instance" below), and an instance under `auto` with no
+startup package, which can only rest, and every member of its device of several, are read so as
+well. Memory
 relief and the ladder's emulator-restart hand-off never stop its emulator (as for `none`); when
 every emulator on is one relief may not stop, it says so once, `emulator_relief_unavailable`, as
 before. An instance idle after another action whose action becomes `return_home` is woken at once
@@ -1786,9 +1791,10 @@ keeps contributing that gate's release, and one whose trigger has not come its t
 #486 ASLEEP-2 (ruling 2): the same holds on an instance whose idle action in effect can close its
 application, `close_app` and `auto` at any tier, with its startup package in effect, whose closed
 application the trigger's time would start for nothing. Since 0.12.180 the same holds for the plan
-a `return_home` rest is decided by (the `idle` section above). On an instance whose idle action is
-`none` (and no member of a device of several whose member in front rests), or one it cannot take
-(no startup package), the plan is as before.
+a `return_home` rest is decided by (the `idle` section above), and since 0.12.181 for that of `auto`
+with no startup package, which can only rest. On an instance whose idle action is `none` (and no
+member of a device of several whose member in front rests), or one it cannot take (`close_app` or
+`stop_emulator` with no startup package), the plan is as before.
 
 A regenerating pool's next step wakes no such instance either (#486 ASLEEP-2, ruling 7; production
 v0.12.77 on 11-22: instances set to `stop_emulator`, and before them to `close_app`, never idled,
@@ -1806,7 +1812,15 @@ evaluator names no time at which a projection crosses a threshold). A wake a tim
 clock or timeline time of the trigger, a cooldown's end, a budget's release, an activity window's
 opening, a deadline, a reading's expiry. Since 0.12.180 such a step wakes nothing in the plan a
 `return_home` rest is decided by either (the `idle` section above). An instance whose idle action
-is `none`, and the plan the evaluation's own rows show, are as before.
+is `none`, and the plan the evaluation's own rows show, are as before. Since 0.12.181 (the
+coordinator's ruling of 12-20) a cooldown's end stays also where the evaluator's wake hides it: a
+decision a cooldown defers names, beside its own wake (the earlier of the cooldown's end and its
+trigger's next time, unchanged for the policy driver and the not-run explanation), the cooldown's
+end itself, never serialized, and on these instances and in the plan a rest is decided by that end
+is the decision's wake, whichever pool's step it equals. Before, a trigger on a pool held above its
+line took the pool's next step as that wake and the plan dropped it, so the instance was put to
+sleep and woken again minutes later at the cooldown's end; a short clock in a long cooldown kept it
+from its action.
 
 A consumer below its pool's trigger line wakes an asleep instance only when the pool reaches the
 line (#503 WAKE, since 0.12.101, [v012-register.md](v012-register.md) §1.549; the owner's direction
@@ -1940,7 +1954,9 @@ such a gate opens, the evaluation lets the candidate through: on an awake instan
 on an asleep one it is the task the instance is woken for (`instance_asleep_wake_due`). The
 decision, its reason and wake, and the not-run explanation are the evaluation's as before; an
 instance's entry block (position 4b) still counts its candidates due, as ASLEEP-1 settled; an
-instance whose idle action is `none`, or one it cannot take, plans as before.
+instance whose idle action is `none`, or one it cannot take, plans as before. Since 0.12.181 (the
+coordinator's ruling of 12-20) this and ASLEEP-4 below hold in the plan a rest is decided by too
+(the `idle` section above), for the idle plan alone: such a candidate keeps no rest from coming.
 
 So does the candidate before its time (#486 ASLEEP-4, since 0.12.82, the coordinator's rulings 1 to 3
 of 11-23; [v012-register.md](v012-register.md) §1.520). Production 0.12.81 on 11-23: an instance

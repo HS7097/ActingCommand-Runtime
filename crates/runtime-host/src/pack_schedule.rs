@@ -643,6 +643,7 @@ fn note(reason: DecisionReason) -> TaskDecision {
         detection_suggestions: Vec::new(),
         reasons: vec![reason],
         next_wake_unix_ms: None,
+        cooldown_until_unix_ms: None,
     }
 }
 

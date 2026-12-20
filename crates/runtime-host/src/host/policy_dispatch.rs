@@ -6974,6 +6974,7 @@ fn attach_unknown_priority_offset_task_reasons(
                     ),
                 }],
                 next_wake_unix_ms: None,
+                cooldown_until_unix_ms: None,
             });
     }
 }
