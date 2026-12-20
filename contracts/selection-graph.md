@@ -762,6 +762,18 @@ Runtime supplies no default. The numbers below are neutral examples, not values:
   rectangle's length (rounded up) from where the `advance` before it pressed (of the two sides of
   that press, the one keeping more pixels, the lower on a tie); its effect intent names that part
   as the sampling region of the press, and its `to` rectangle is as declared.
+- A drag's `pause_ms` (SEL-L3b; an `advance` or `reposition` of the kind `drag`, a seek's
+  `within_page`) is a whole number of milliseconds, held as written, or (`package` revision 52,
+  since 0.12.180, the coordinator's work order of 12-20) `{"min_ms": a, "max_ms": b}`: each drag
+  then holds one whole number drawn uniformly from a to b by its own action seed (the step's seed
+  mixed with the drag's index, apart from the draw of its points), so a replay draws it again, and
+  its effect intent's action and its input carry the number drawn (`pause_ms` of
+  `single_touch_drag_with_pause_and_brake_v1`); a = b is the number a. Admission refuses
+  (`contained_task_select_invalid`, `hold=invalid`, a seek's `within_page=hold_invalid`) a of 0, a
+  above b, and a drag whose `duration_ms`, b and its brake's `duration_ms` together pass the bound
+  of an input's duration, 60 000 ms, as it does a whole number past it. A scan's `max_ms` is the
+  author's: each move it makes takes its `duration_ms`, its pause (up to b) and its brake before the
+  settle starts.
 - `settle` paces the fresh frames after a move; `track` says where instances are tracked
   (`area`, `edge_margin_px`), how they are told apart (`signature`, compared within
   `signature_max_distance_milli`), how far positions may differ and still be one

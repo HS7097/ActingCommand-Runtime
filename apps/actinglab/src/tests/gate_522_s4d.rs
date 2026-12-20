@@ -8,8 +8,8 @@
 // (`UnknownField` at the member), so a pack that writes either takes the `package` revision 51,
 // which `standard-pack build`'s revision table (`apps/actinglab/src/resource_verify/revision.rs`)
 // counts for it, in a pack of either mode, whatever it holds; a pack without them keeps its
-// revision. This build declares [3, 51]. The zip entries are built in memory as the table reads
-// them; every name is made up.
+// revision. This build declares [3, 52] (a drag's pause written as a range raised it from
+// [3, 51]). The zip entries are built in memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};
@@ -93,7 +93,7 @@ fn point(anchor: Option<Value>) -> Value {
 // a pack of either mode, and so does an OCR target's `click_display_anchor`; the same task without
 // them stays at 3. A navigation edge's, a page operation's and a control point's click that writes
 // it needs 51 too, and the same rows without it need nothing. A box's own `display_anchor` beside a
-// target's region keeps row 49. This build's range, [3, 51], holds 51, and one that ends at 50, every
+// target's region keeps row 49. This build's range, [3, 52], holds 51, and one that ends at 50, every
 // earlier build's, does not.
 #[test]
 fn s4d_an_inputs_own_anchor_needs_revision_51_and_a_pack_without_it_keeps_its_revision() {
@@ -162,7 +162,7 @@ fn s4d_an_inputs_own_anchor_needs_revision_51_and_a_pack_without_it_keeps_its_re
     }
 
     let own = own_package_range();
-    assert_eq!(own, [3, 51]);
+    assert_eq!(own, [3, 52]);
     assert!(package_edge_holds(own, [51, 51]));
     assert!(!package_edge_holds([3, 50], [51, 51]));
 }

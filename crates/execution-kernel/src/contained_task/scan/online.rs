@@ -137,13 +137,13 @@ pub(super) fn drawn_input(drag: &ScanDrag, previous: Option<(i32, i32)>) -> Scan
             from,
             to,
             duration_ms,
-            pause_ms,
+            pause,
             brake,
         } => ScanInput::HeldDrag {
             from: far_part(from, previous),
             to,
             duration_ms,
-            pause_ms,
+            pause,
             brake,
         },
         ScanInput::Tap { .. } => drag.input,
@@ -632,14 +632,17 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
                 from,
                 to,
                 duration_ms,
-                pause_ms,
+                pause,
                 brake,
             } => {
                 from.validate(resolution)?;
                 to.validate(resolution)?;
+                // `package` revision 52 (the coordinator's work order of 12-20): the pause this
+                // drag holds, drawn from its own seed as its points are; the action, which its
+                // effect intent records and its input sends, carries the number drawn.
                 let (action, sampling) = sampled_drag_with_pause_and_brake(
                     (from, to, duration_ms),
-                    pause_ms,
+                    pause.drawn(draw.action_seed),
                     brake.map(|brake| (brake.displacement, brake.duration_ms)),
                     draw,
                 )?;
@@ -1051,7 +1054,7 @@ pub fn dry_run_scan_decide(
         &mut runtime,
         (operation_id, scan, policy_override),
         (&facts, now_unix_ms),
-        true,
+        (true, PointDraw::uniform(None)),
         |session, source| {
             let end = session.run(source)?;
             let summary = session.summary(Some(&end));
@@ -1185,7 +1188,30 @@ pub(in crate::contained_task) fn run_scan<R: ContainedTaskRuntime>(
         runtime,
         (operation_id, scan, None),
         (facts, now_unix_ms),
-        replay,
+        (replay, PointDraw::uniform(None)),
+        |session, source| {
+            let end = session.run(source)?;
+            Ok(session.summary(Some(&end)))
+        },
+    )
+}
+
+/// Tests only (`package` revision 52): [`run_scan`] online, its moves drawn with `draw`, as a run's
+/// select step draws them with its step's action seed.
+#[cfg(test)]
+pub(in crate::contained_task) fn run_scan_drawn<R: ContainedTaskRuntime>(
+    task: &PreparedContainedTask,
+    runtime: &mut R,
+    (operation_id, scan): (&str, &ScanDeclaration),
+    (facts, now_unix_ms): (&SelectionFactSnapshot, u64),
+    draw: PointDraw,
+) -> Result<ScanDryRun, ContainedTaskRunError<R::Error>> {
+    scan_session(
+        task,
+        runtime,
+        (operation_id, scan, None),
+        (facts, now_unix_ms),
+        (false, draw),
         |session, source| {
             let end = session.run(source)?;
             Ok(session.summary(Some(&end)))
@@ -1195,13 +1221,14 @@ pub(in crate::contained_task) fn run_scan<R: ContainedTaskRuntime>(
 
 /// Workflow #463 K-R3a: [`run_scan`]'s session over `runtime`, evaluating the step's sealed
 /// policy or `policy_override` (a dry run's checked draft), handed to `body` with its source once
-/// the dispatched frame is the step's page.
+/// the dispatched frame is the step's page; `replay` marks a saved frame sequence and `draw` draws
+/// the moves (the dry run and [`run_scan`] without an action seed).
 fn scan_session<R: ContainedTaskRuntime, T>(
     task: &PreparedContainedTask,
     runtime: &mut R,
     (operation_id, scan, policy_override): (&str, &ScanDeclaration, Option<&SelectionPolicy>),
     (facts, now_unix_ms): (&SelectionFactSnapshot, u64),
-    replay: bool,
+    (replay, draw): (bool, PointDraw),
     body: impl FnOnce(
         &mut ScanSession<'_>,
         &mut RuntimeScanSource<'_, R>,
@@ -1290,7 +1317,7 @@ fn scan_session<R: ContainedTaskRuntime, T>(
         scan,
         layout,
         &first,
-        (0, timing, deadline, PointDraw::uniform(None)),
+        (0, timing, deadline, draw),
         replay,
     )
     .marking_names(prepared.passes_over());
