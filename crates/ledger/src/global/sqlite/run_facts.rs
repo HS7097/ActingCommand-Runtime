@@ -71,7 +71,9 @@
 //!
 //! - **The reader** (S4a): `QueryRuns` (`super::query_runs`) reads the extent and the rows inside
 //!   it in its own read transaction, to choose the runs a page examines; each row it gives comes
-//!   from the run's own records, never from these rows.
+//!   from the run's own records, never from these rows. S4c: a page with a prefix on an extent
+//!   that starts at 1 may find its runs by the key index instead, from the rows whose key starts
+//!   with the prefix.
 //!
 //! No name starts with `ledger_view_`, and the table count stays at the four ledger tables, so an
 //! older build opens, writes and scrubs the database unchanged.
@@ -484,6 +486,57 @@ pub(super) const QUERY_STATEMENTS: [&str; 7] = [
     COUNT_UNPLACED_WINDOW_INTENTS,
 ];
 
+// Workflow #468 S4c (the coordinator's ruling of 12-20): the key route of a `QueryRuns` page with a
+// prefix (`super::query_runs`). The keys of one kind from a prefix on, one seek of the key index
+// each (ordered by key; the caller stops at the first that does not start with the prefix); the
+// rows of one key in a range of sequences, counted (cut at a bound) or read, by the same index; a
+// run's rows of every kind in a range (by the run's index); an instance's rows after a sequence, a
+// page at a time (by the instance's index); and the window's rows counted by the keys of
+// `COUNT_*` above, cut at a bound.
+const FIRST_KEY: &str = "SELECT key FROM ledger_run_facts INDEXED BY ledger_run_facts_key WHERE kind=?1 AND key>=?2 ORDER BY key LIMIT 1";
+const NEXT_KEY: &str = "SELECT key FROM ledger_run_facts INDEXED BY ledger_run_facts_key WHERE kind=?1 AND key>?2 ORDER BY key LIMIT 1";
+const COUNT_KEY_FACTS: &str = "SELECT count(*) FROM (SELECT 1 FROM ledger_run_facts INDEXED BY ledger_run_facts_key WHERE kind=?1 AND key=?2 AND sequence>=?3 AND sequence<=?4 LIMIT ?5)";
+const KEY_FACTS: &str = "SELECT sequence,run_id FROM ledger_run_facts INDEXED BY ledger_run_facts_key WHERE kind=?1 AND key=?2 AND sequence>=?3 AND sequence<=?4 ORDER BY sequence";
+const RUN_FACTS: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_run WHERE run_id=?1 AND sequence>=?2 AND sequence<=?3 ORDER BY sequence";
+const INSTANCE_FACTS_AFTER: &str = "SELECT sequence,run_id,instance_id,kind,timestamp_unix_ms FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id=?1 AND sequence>?2 AND sequence<=?3 ORDER BY sequence LIMIT ?4";
+const COUNT_WINDOW_FACTS_CUT: &str = "SELECT count(*) FROM (SELECT 1 FROM ledger_run_facts WHERE sequence>=?1 AND sequence<=?2 LIMIT ?3)";
+const COUNT_INSTANCE_WINDOW_FACTS_CUT: &str = "SELECT count(*) FROM (SELECT 1 FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id=?1 AND sequence>=?2 AND sequence<=?3 LIMIT ?4)";
+const COUNT_UNPLACED_WINDOW_INTENTS_CUT: &str = "SELECT count(*) FROM (SELECT 1 FROM ledger_run_facts INDEXED BY ledger_run_facts_instance WHERE instance_id IS NULL AND sequence>=?1 AND sequence<=?2 LIMIT ?3)";
+
+/// Tests (Workflow #468 S4c): every statement the key route adds on the run index, for the plan
+/// check.
+#[cfg(test)]
+pub(super) const KEYED_STATEMENTS: [&str; 9] = [
+    FIRST_KEY,
+    NEXT_KEY,
+    COUNT_KEY_FACTS,
+    KEY_FACTS,
+    RUN_FACTS,
+    INSTANCE_FACTS_AFTER,
+    COUNT_WINDOW_FACTS_CUT,
+    COUNT_INSTANCE_WINDOW_FACTS_CUT,
+    COUNT_UNPLACED_WINDOW_INTENTS_CUT,
+];
+
+/// Workflow #468 S4c: what a prefix of a `QueryRuns` request is matched against: a dispatch
+/// intent's policy task id (`task_prefix`) or a main admission's package label
+/// (`package_prefix`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyKind {
+    Dispatch,
+    Admitted,
+}
+
+impl KeyKind {
+    /// The kind of the rows it keys.
+    const fn kind(self) -> &'static str {
+        match self {
+            Self::Dispatch => DISPATCH,
+            Self::Admitted => ADMITTED,
+        }
+    }
+}
+
 /// Workflow #468 S4a: what a row of the index `QueryRuns` chooses its runs by is the row of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum IndexedKind {
@@ -581,9 +634,17 @@ pub(super) fn window_facts(
         }
         None => read_rows_bound(connection, WINDOW_FACTS, &range, None, &mut 0, false)?,
     };
-    let mut facts = rows
-        .into_iter()
-        .map(|row| match row.as_slice() {
+    let mut facts = indexed_facts(rows, "row=window")?;
+    facts.sort_by_key(|fact| fact.sequence);
+    Ok(facts)
+}
+
+/// The rows a statement selected as `WINDOW_FACTS` selects them (`sequence`, `run_id`,
+/// `instance_id`, `kind`, `timestamp_unix_ms`), in its order; one of another shape is
+/// `ledger_index_mismatch` naming `row`.
+fn indexed_facts(rows: Vec<SqlRow>, row: &str) -> GlobalLedgerResult<Vec<IndexedFact>> {
+    rows.into_iter()
+        .map(|stored| match stored.as_slice() {
             [
                 SqlValue::Integer(sequence),
                 SqlValue::Text(run_id),
@@ -601,15 +662,13 @@ pub(super) fn window_facts(
                     DISPATCH => IndexedKind::Dispatch,
                     ADMITTED => IndexedKind::Admitted,
                     COMPLETED | FAILED | CANCELLED => IndexedKind::Terminal,
-                    _ => return Err(unreadable_row("row=window")),
+                    _ => return Err(unreadable_row(row)),
                 },
                 timestamp_unix_ms: decode(*timestamp),
             }),
-            _ => Err(unreadable_row("row=window")),
+            _ => Err(unreadable_row(row)),
         })
-        .collect::<GlobalLedgerResult<Vec<_>>>()?;
-    facts.sort_by_key(|fact| fact.sequence);
-    Ok(facts)
+        .collect()
 }
 
 /// Workflow #468 S4b: how many rows [`window_facts`] reads for the same range and instance,
@@ -682,6 +741,201 @@ pub(super) fn run_keys(
             _ => Err(unreadable_row("row=run")),
         })
         .collect()
+}
+
+/// A count of at most `cut` as a statement's `LIMIT`.
+fn limit(cut: u64) -> SqlValue {
+    SqlValue::Integer(i64::try_from(cut).unwrap_or(i64::MAX))
+}
+
+/// The key of `kind` the key index holds first at or after `prefix` (`FIRST_KEY`), or first after
+/// `key` (`NEXT_KEY`), whatever its rows' sequences; `None` past the last.
+fn key_from(
+    connection: &Connection,
+    sql: &str,
+    kind: KeyKind,
+    from: &str,
+) -> GlobalLedgerResult<Option<String>> {
+    let rows = read_rows_bound(
+        connection,
+        sql,
+        &[
+            SqlValue::Text(kind.kind().to_owned()),
+            SqlValue::Text(from.to_owned()),
+        ],
+        None,
+        &mut 0,
+        false,
+    )?;
+    match rows.as_slice() {
+        [] => Ok(None),
+        [row] => match row.as_slice() {
+            [SqlValue::Text(key)] => Ok(Some(key.clone())),
+            _ => Err(unreadable_row("row=key")),
+        },
+        _ => Err(unreadable_row("row=key")),
+    }
+}
+
+/// Workflow #468 S4c: how many rows of `kind` with `low <= sequence <= high` have a key that
+/// starts with `prefix`, byte for byte, counted up to `limit + 1` (a count past `limit` reads as
+/// `limit + 1`), and those keys, ascending, every one of them when the count is at most `limit`.
+/// The keys are walked in the key index from the prefix on, one seek each, and the walk ends at
+/// the first key that does not start with the prefix (every key that does lies between the
+/// prefix and it); each key's rows are counted by the same index with the sequence range.
+pub(super) fn count_keyed(
+    connection: &Connection,
+    kind: KeyKind,
+    prefix: &str,
+    (low, high): (u64, u64),
+    limit_rows: u64,
+) -> GlobalLedgerResult<(u64, Vec<String>)> {
+    let cut = limit_rows.saturating_add(1);
+    let mut keys = Vec::new();
+    let mut rows = 0_u64;
+    let mut next = key_from(connection, FIRST_KEY, kind, prefix)?;
+    while let Some(key) = next {
+        if !key.starts_with(prefix) {
+            break;
+        }
+        let counted = count_rows(
+            connection,
+            COUNT_KEY_FACTS,
+            &[
+                SqlValue::Text(kind.kind().to_owned()),
+                SqlValue::Text(key.clone()),
+                integer(low),
+                integer(high),
+                limit(cut - rows),
+            ],
+        )?;
+        rows = rows.saturating_add(counted).min(cut);
+        if rows >= cut {
+            return Ok((cut, keys));
+        }
+        next = key_from(connection, NEXT_KEY, kind, &key)?;
+        keys.push(key);
+    }
+    Ok((rows, keys))
+}
+
+/// Workflow #468 S4c: the runs (their canonical texts) the rows of `kind` keyed by one of `keys`
+/// name with `low <= sequence <= high`, each once, read by the key index.
+pub(super) fn keyed_runs(
+    connection: &Connection,
+    kind: KeyKind,
+    keys: &[String],
+    (low, high): (u64, u64),
+) -> GlobalLedgerResult<BTreeSet<String>> {
+    let mut runs = BTreeSet::new();
+    for key in keys {
+        let rows = read_rows_bound(
+            connection,
+            KEY_FACTS,
+            &[
+                SqlValue::Text(kind.kind().to_owned()),
+                SqlValue::Text(key.clone()),
+                integer(low),
+                integer(high),
+            ],
+            None,
+            &mut 0,
+            false,
+        )?;
+        for row in rows {
+            match row.as_slice() {
+                [SqlValue::Integer(_), SqlValue::Text(run)] => {
+                    runs.insert(run.clone());
+                }
+                _ => return Err(unreadable_row("row=key")),
+            }
+        }
+    }
+    Ok(runs)
+}
+
+/// Workflow #468 S4c: the rows of every kind of `run` (its canonical text) with `low <= sequence <=
+/// high`, ascending, read by the run's index.
+pub(super) fn facts_of_run(
+    connection: &Connection,
+    run: &str,
+    (low, high): (u64, u64),
+) -> GlobalLedgerResult<Vec<IndexedFact>> {
+    let rows = read_rows_bound(
+        connection,
+        RUN_FACTS,
+        &[SqlValue::Text(run.to_owned()), integer(low), integer(high)],
+        None,
+        &mut 0,
+        false,
+    )?;
+    indexed_facts(rows, "row=run")
+}
+
+/// Workflow #468 S4c: at most `rows` rows of `instance` (its canonical text) with `after <
+/// sequence <= through`, ascending, read by the instance's index.
+pub(super) fn instance_facts_after(
+    connection: &Connection,
+    instance: &str,
+    (after, through): (u64, u64),
+    rows: usize,
+) -> GlobalLedgerResult<Vec<IndexedFact>> {
+    let stored = read_rows_bound(
+        connection,
+        INSTANCE_FACTS_AFTER,
+        &[
+            SqlValue::Text(instance.to_owned()),
+            integer(after),
+            integer(through),
+            limit(u64::try_from(rows).unwrap_or(u64::MAX)),
+        ],
+        None,
+        &mut 0,
+        false,
+    )?;
+    indexed_facts(stored, "row=instance")
+}
+
+/// Workflow #468 S4c: the rows [`count_window_facts`] counts, by the same keys, counted up to
+/// `limit + 1` (a count past `limit` reads as `limit + 1`), so that the count walks at most that
+/// many entries of the index.
+pub(super) fn count_window_facts_cut(
+    connection: &Connection,
+    instance: Option<&str>,
+    (low, high): (u64, u64),
+    limit_rows: u64,
+) -> GlobalLedgerResult<u64> {
+    let cut = limit_rows.saturating_add(1);
+    match instance {
+        Some(instance) => {
+            let placed = count_rows(
+                connection,
+                COUNT_INSTANCE_WINDOW_FACTS_CUT,
+                &[
+                    SqlValue::Text(instance.to_owned()),
+                    integer(low),
+                    integer(high),
+                    limit(cut),
+                ],
+            )?
+            .min(cut);
+            if placed >= cut {
+                return Ok(cut);
+            }
+            let unplaced = count_rows(
+                connection,
+                COUNT_UNPLACED_WINDOW_INTENTS_CUT,
+                &[integer(low), integer(high), limit(cut - placed)],
+            )?;
+            Ok(placed.saturating_add(unplaced).min(cut))
+        }
+        None => Ok(count_rows(
+            connection,
+            COUNT_WINDOW_FACTS_CUT,
+            &[integer(low), integer(high), limit(cut)],
+        )?
+        .min(cut)),
+    }
 }
 
 /// The writer open's step (§11.9), after the views and indexes exist and before any record is
