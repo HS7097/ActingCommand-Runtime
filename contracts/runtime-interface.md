@@ -1963,6 +1963,12 @@ family's rows that had none (`ac_record_candidates`, `ac_record_amend`, `ac_reco
 - `--tier` is accepted and ignored: the server starts as usual and reports
   `mcp_tier_retired` once on stderr and in the `tools/list` warnings. A later release
   removes the argument.
+- The three bullets above (how MCP knows the options, the option tools' check, `--tier`) are
+  U-3's plan for `actingctl mcp-serve`, which was not built
+  ([lab-two-entries.md](lab-two-entries.md) section 11): the Lab's MCP server has no option gate
+  and refuses `--tier` (`actingctl_usage_invalid`). Their codes `lab_tool_option_disabled` and
+  `mcp_tier_retired`, never emitted, are retired in 0.12.180 (Workflow #378, the coordinator's
+  ruling of 12-20).
 - U-6 stops MCP's identity card, its per-write `client.action` record and the record
   after a Lab tool; G14's `mcp` and `via` replace them. MCP writes are `(Cli, Cli)`.
   Workflow #434 LAB-6S4a (0.12.63) (the coordinator's ruling N8 on board #434) stops the first two: a write
@@ -2342,13 +2348,16 @@ them.
 | `pack_registry_not_loaded` | info | runtime-host (`pack_registry_`) | a Runtime requester met an unloaded package: deferred or skipped | `package_id`; optional `instance_id` | U-3 |
 | `pack_registry_dispatch_withdrawn` | info | runtime-host (`pack_registry_`) | an unload withdrew an admitted, unstarted dispatch | `package_id`; optional `request_id`, `instance_id` | U-3 |
 | `client_channel_unsupported` | warning | runtime-client (`client_channel_`) | an old actingd dropped the connection on BindChannel; the client goes on unbound | `operation` | U-2 |
-| `client_channel_refused` | error | runtime-client (`client_channel_`) | the client library's Lab-only session check: the channel is not `lab` | `operation`, `channel` | U-6 |
-| `lab_tool_option_disabled` | error | actingctl (`lab_tool_`) | an MCP option tool whose option is not installed | `operation`, `lab_option`, `mcp_blocker` (= `installer_lab_option`) | U-3 |
-| `mcp_tier_retired` | warning | actingctl (`mcp_tier_`) | mcp-serve got the retired `--tier`; it starts as usual | `operation` | U-3 |
+| `client_channel_refused` | error | runtime-client (`client_channel_`) | the client library's Lab-only session check: the channel is not `lab` | `operation`, `channel` | U-6, not built: retired in 0.12.180, never emitted |
+| `lab_tool_option_disabled` | error | actingctl (`lab_tool_`) | an MCP option tool whose option is not installed | `operation`, `lab_option`, `mcp_blocker` (= `installer_lab_option`) | U-3, not built: retired in 0.12.180, never emitted |
+| `mcp_tier_retired` | warning | actingctl (`mcp_tier_`) | mcp-serve got the retired `--tier`; it starts as usual | `operation` | U-3, not built: retired in 0.12.180, never emitted |
 | `lab_command_option_disabled` | error | actinglab (`lab_command_`) | an actinglab offline package tool without option one | `operation`, `lab_option` | U-3 |
 
 - Workflow #434 LAB-6S4a (0.12.63) retires the five `upgrade_state_` codes, never emitted (U-4
   was not built).
+- Workflow #378 (0.12.180, the coordinator's ruling of 12-20) retires `client_channel_refused`,
+  `lab_tool_option_disabled` and `mcp_tier_retired`, never emitted (U-3 and U-6 were not built;
+  [lab-two-entries.md](lab-two-entries.md) section 11).
 - `pack_registry_loaded` carries `package_id` only (M-PKG). Its result is
   `PackLoaded{key, named_by_catalog?}` (U-1).
 - U-0 registers the keys `channel` and `lab_option` and their vocabularies of the
@@ -2390,7 +2399,7 @@ hold yet are registered as retired then):
 | `invalid_agent_dispatcher_origin` | retired by LAB-6S1b (0.12.58) | none, as above |
 | `governance_authority_required` | retired with `RecordApprovalDecision` by LAB-6S4a (`retired_in` 0.12.63) | none |
 | `install_identity_required` | retired with `InstallTransition` by LAB-6S4a (`retired_in` 0.12.63; U-4 planned it) | none |
-| `runtime_debug_origin_invalid`, `runtime_authoring_origin_invalid` | U-6 | `client_channel_refused` |
+| `runtime_debug_origin_invalid`, `runtime_authoring_origin_invalid` | kept: U-6, which was to retire them, was not built; they are still the client's own check of a Lab session's envelope | none (U-6 planned `client_channel_refused`, retired in 0.12.180, never emitted) |
 | `tier_not_enabled` | retired by Workflow #434 LAB-7 (`retired_in` 0.12.168; U-3 planned it) with the first MCP server and its tiers | none: the Lab's MCP server has no tiers (U-3 planned `lab_tool_option_disabled`) |
 | `invalid_governance_identity_card` and the identity card's refusals | U-6 | none |
 
@@ -2403,7 +2412,10 @@ rule), `c4_client_source_unsupported` (C4). Since Workflow #434 LAB-6S1b
 key `required_tier` and the vocabulary `mcp_tier` (whose source is that enum), removes
 the `mcp_blocker` token `server_tier` and adds the token `installer_lab_option`. If a
 released snapshot holds them by then, they stay unused and lose their source, as #378's
-rules decide.
+rules decide. U-3 was not built ([lab-two-entries.md](lab-two-entries.md) section 11): Workflow
+#434 LAB-7 (0.12.168) deleted the `Tier` enum with `actingctl mcp-serve`, the key and the
+vocabulary stay without a source, and the token `installer_lab_option`, which only
+`lab_tool_option_disabled` was to carry, was never added (that code is retired in 0.12.180).
 
 ## Hand-off to #383 AO-0
 

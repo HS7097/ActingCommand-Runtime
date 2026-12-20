@@ -222,10 +222,11 @@ actingcommand_contract::outcome_codes! {
         TestObservationRecorderLockPoisoned => "test_observation_recorder_lock_poisoned": error / none,
         TestObservationSequenceOverflow => "test_observation_sequence_overflow": error / none,
         TestObservationElapsedOverflow => "test_observation_elapsed_overflow": error / none,
-        // ---- #389 U-0 registrations (pending): `client_channel_unsupported` is emitted from U-2,
-        // `client_channel_refused` from U-6 (contracts/runtime-interface.md, "Outcome codes").
+        // ---- #389 U-0 registrations (pending): `client_channel_unsupported` is emitted from U-2
+        // (contracts/runtime-interface.md, "Outcome codes"). `client_channel_refused`, planned for
+        // U-6, which was not built, is retired in 0.12.180 (Workflow #378, the coordinator's ruling
+        // of 12-20): nothing emits it.
         ClientChannelUnsupported => "client_channel_unsupported": warning / none,
-        ClientChannelRefused => "client_channel_refused": error / none,
         // ---- end of #389 U-0 registrations
     }
 }

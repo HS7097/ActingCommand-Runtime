@@ -75,7 +75,7 @@ column means. 211 codes.
 | `lab_process_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab could not run, or answered without a usable envelope. |
 | `lab_process_timeout` | error | none | 0.12.0 | active | pending | TBD | actinglab was still running at the end of the call budget. |
 | `lab_tool_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab answered an error envelope; exit_code is its exit code, its code is the first caused_by link and, when the error has details, a foreign_other_error… |
-| `lab_tool_option_disabled` | error | none | 0.12.0 | active | pending | written | mcp-serve was called for a Lab option tool whose option is not installed: a tool that tools/list did not list, or one whose option was switched off after the… |
+| `lab_tool_option_disabled` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's option gate in actingctl mcp-serve, which was not built… |
 | `lab_tool_unavailable` | error | none | 0.12.0 | active | pending | TBD | The install's actinglab cannot be found. |
 | `log_create_failed` | error | none | 0.12.0 | active | pending | TBD | The watchdog's start could not create the Runtime log. |
 | `material_export_failed` | error | none | 0.12.0 | active | pending | TBD | The MCP server could not write an export file. |
@@ -101,7 +101,7 @@ column means. 211 codes.
 | `mcp_request_id_in_use` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: a tools/call request with this id is still in flight. |
 | `mcp_request_invalid` | error | none | 0.12.0 | active | pending | TBD | JSON-RPC -32600: an MCP message is not a JSON-RPC 2.0 request or notification. |
 | `mcp_server_start_failed` | error | none | 0.12.0 | active | pending | TBD | mcp-serve could not start one of its threads (thread); the OS error is the caused_by link. |
-| `mcp_tier_retired` | warning | none | 0.12.0 | active | pending | written | mcp-serve was started with the retired --tier argument. |
+| `mcp_tier_retired` | warning | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's mcp-serve, which was not built… |
 | `mcp_tool_panicked` | error | none | 0.12.0 | active | pending | TBD | An MCP tool call panicked; the server goes on. |
 | `mcp_workers_unavailable` | error | none | 0.12.0 | active | pending | TBD | The MCP server has no worker thread for the call. |
 | `monitor_policy_cleared` | success | none | 0.12.0 | active | pending | TBD | actinglab monitor clear: the Runtime cleared the instance's monitor policy. |

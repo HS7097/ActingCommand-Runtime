@@ -112,11 +112,9 @@ actingcommand_contract::outcome_codes! {
         ExitedDuringStartup => "exited_during_startup": error / none,
         StartTimeout => "start_timeout": error / none,
         ProcessProbeFailed => "process_probe_failed": error / none,
-        // ---- #389 U-0 registrations (pending), emitted from U-3
-        // (contracts/runtime-interface.md, "Outcome codes").
-        LabToolOptionDisabled => "lab_tool_option_disabled": error / none,
-        McpTierRetired => "mcp_tier_retired": warning / none,
-        // ---- end of #389 U-0 registrations
+        // #389 U-0's `lab_tool_option_disabled` and `mcp_tier_retired`, planned for U-3's
+        // `actingctl mcp-serve`, which was not built, are retired in 0.12.180 (Workflow #378, the
+        // coordinator's ruling of 12-20): nothing emits them.
         // Workflow #389 MCP-10: `actingctl start` and `actingctl restart`.
         StartRuntimeAlreadyRunning => "start_runtime_already_running": error / none,
         StartWaitIdleExpired => "start_wait_idle_expired": error / none,
@@ -564,7 +562,9 @@ actingcommand_contract::outcome_locations! {
         ConfigRestore => "install_config_restore",
         InstanceAdd => "install_instance_add",
         InstanceRemove => "install_instance_remove",
-        PackPlan => "install_pack_plan",
+        // `install_pack_plan` is retired in 0.12.180 (Workflow #378, the coordinator's ruling of
+        // 12-20): `install pack plan` was not built; the rescue module's `place --plan` answers
+        // `install_pack_place`.
         PackPlace => "install_pack_place",
         PackRemovePlan => "install_pack_remove_plan",
         PackRemoveApply => "install_pack_remove_apply",
