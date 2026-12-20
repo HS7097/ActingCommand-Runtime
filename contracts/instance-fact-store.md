@@ -521,7 +521,9 @@ run-duration samples. It leaves out two more:
    and every other key evaluate as before.
 
 A ledger that holds no record under `inventory.list.` and no record list over 256 rows projects
-byte for byte as before.
+byte for byte as before. Since 0.12.180 (Workflow #522 BOOK-B1) the projection also leaves out every
+`session.book` record ("Resource book facts"), so its facts and their `fact_snapshot_id` are the same
+with a book and without it.
 
 ## Policy input authority
 
@@ -1101,6 +1103,7 @@ bound (`crates/runtime-host/src/fact_store.rs`), contract constants, not setting
 | feature locks | `session.feature.<feature_key>` | *F_i*: the distinct feature keys the bound packages declare | SR-5a, SR-5b |
 | instance performance baseline | `health.perf_baseline.<signal>.<backend>` | 2 (two signals × backends in use, usually one) | P-m |
 | run-duration samples | `health.run_duration` | 1 (one record of at most 256 package rows; "Run duration facts" below) | SCH-M ED-2 |
+| resource book | `session.book` | ≤ 1 (one record of at most 256 key rows; "Resource book facts" below; no writer before the booking slice) | #522 BOOK-B1 |
 | application update | `health.application.update_required` | 1 ("Application update facts" below; seeded at the start) | UPD-1 (0.12.30) |
 | person required | `health.application.person_required` | ≤ 1 ("Person required facts" below; not seeded) | #479 PERSON (0.12.116) |
 | maintenance | `health.application.maintenance` | 1 ("Maintenance facts" below; seeded at the start) | MAINT-HOLD (0.12.153) |
@@ -1110,10 +1113,10 @@ bound (`crates/runtime-host/src/fact_store.rs`), contract constants, not setting
 | list readings | `inventory.list.<name>` | *L_i*: the distinct list keys of the packages bound to the instance, a list reading's or a field list's, one each whatever its rows ("List reading facts" above) | #428 S168-4, #450 FL-1 |
 | a client's own keys | any key a client publishes under the instance | *C_i* | — |
 
-The fixed rows of an instance bound to a device come to 18 at most (3 + 1 + 1 + 1 + 1 + 2 + 1 + 1 +
-1 + 1 + 1 + 4; Workflow #455 RR2 added the goal records' 1, #479 PERSON the person required's 1 and
-MAINT-HOLD the maintenance count's 1); *O_i* + *R_i* + *F_i* + *L_i* + *C_i* may take the other
-206.
+The fixed rows of an instance bound to a device come to 19 at most (3 + 1 + 1 + 1 + 1 + 2 + 1 + 1 +
+1 + 1 + 1 + 1 + 4; Workflow #455 RR2 added the goal records' 1, #479 PERSON the person required's 1,
+MAINT-HOLD the maintenance count's 1 and Workflow #522 BOOK-B1 the resource book's 1);
+*O_i* + *R_i* + *F_i* + *L_i* + *C_i* may take the other 205.
 
 **A server's or a game's facts** (server *s* or game *g*, each against 16):
 
@@ -1462,6 +1465,42 @@ E ([scheduling/README.md](scheduling/README.md), "Settlement Feedback And Eligib
   `combined_policy_snapshot_id`; a sample that changes a pair's E refuses an intent evaluated
   before it as `policy_facts_stale`. With no sample, with the switch off, or with the package's id
   not read yet, the members are absent and the input is today's, byte for byte.
+
+## Resource book facts (Workflow #522 BOOK-B1, since 0.12.180)
+
+The owner's plan for v1.0.0 books what a run that succeeded gained and spent, so that fewer readings
+are needed; the coordinator's rulings of 12-20 set the shape. This slice adds the record alone: no
+path writes it outside the tests yet, so no instance holds one and every evaluation is as before.
+
+| Key | Value | Scope |
+| --- | --- | --- |
+| `session.book` | `record_list`: first `{ "row": "header", "schema_version": "actingcommand.resource-book.v1", "instance": <alias> }`, then one row per booked key, in key order: `{ "row": "key", "fact_key", "state", "base_event", "base_value", "base_observed_at", "gains", "losses", "value", "runs", "first_run", "last_run", "as_of", "end_reason", "end_by" }` | `instance` only |
+
+- **Rows.** `fact_key` a reading key (`resource.` or `inventory.`, never under `inventory.list.`),
+  whose own record the book never writes; `state` `in_force`, `ended` or `held`; `base_event` the
+  `fact.published` event of the real reading the row rests on, `base_value` and `base_observed_at`
+  (a timestamp) what it read and when; `gains` and `losses` the sums booked since, apart; `value`
+  `base_value + gains - losses`; `runs` the runs that booked, `first_run` and `last_run` there
+  exactly when it is 1 or more; `as_of` (a timestamp) when the value was last set; `end_reason`
+  (`run_unbooked`, `underflow`, `max_runs`, `drift`, `takeover`, `outside_input`, `restart`) and
+  the optional `end_by` exactly on an `ended` or `held` row. Integers are 0 or more; at most 256
+  key rows, the format's bound. No declared amount or bound on runs is stored.
+- **Version.** A reader takes exactly the members of the header's version; a later version that
+  adds members reads a version 1 row as one without them. A record a reader cannot read whole is
+  no book, no row of it taken: the next write replaces it whole and records the Warning
+  `resource_book_record_unreadable` (`alias`, `resource_book_problem`, and `member`, `fact_key`,
+  `schema_version` where they apply; never an amount), and the host goes on.
+- **Write.** Only the Runtime's own write (`write_resource_book`): in one hold of the fact write
+  gate it reads the record, changes rows and publishes the whole book in one `fact.published`
+  (origin and actor `runtime`, `source_detector` `runtime.resource-book`, `source_snapshot_id`
+  `resource_book:<write>:<subject>`, confidence 1000, no expiry, no `invalidate_on`), observed at
+  max(the Runtime clock, the previous record's observation + 1) and judged at that observation.
+  Any other publication of the key, a client's `PublishFact` / `PublishFacts` or another path of
+  the Runtime, is refused before the gate as the non-fatal request error
+  `resource_book_key_reserved` (`fact_key`), nothing appended.
+- **Load and projection.** An ordinary tagged record, which the start loads with every other one.
+  It is never a fact of an evaluation or of a forward projection ("Left out of the projection"),
+  and the instance fact read shows it as it is.
 
 ## Application update facts (UPD-1, since 0.12.30)
 

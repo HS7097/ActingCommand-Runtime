@@ -1073,6 +1073,30 @@ tests = [
 ]
 incident = ["#503 FACT-P"]
 
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): the version 1 record of a resource book is a header row {row header, schema_version actingcommand.resource-book.v1, instance}, then one row per key in key order, every member named and typed as the contract writes it; it reads back as the same book, from the value, from its stored content and after the ledger's JSON, and is a valid fact of session.book; every state and end reason word reads back as itself, and a write's snapshot id is resource_book:<write>:<subject>
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::fact::gate_522_book_b1::book_b1_c1_a_book_round_trips_through_its_record_list",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a record the version 1 reader cannot read whole is unreadable as a whole and names why (resource_book_problem with member, fact_key, schema_version): a member missing, a member of another type, another version, two rows of one key, an unknown member, no header, another instance's header, inconsistent members, an unknown state, a row that is no key row, a value that is no record list
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::fact::gate_522_book_b1::book_b1_c2_a_record_it_cannot_read_whole_is_unreadable_and_names_why",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a row the format does not hold is never written and the book stays as it was (a key that is no reading key, an inconsistent value, an end on a row in force, a run on a row of no run, a negative sum); a book holds 256 keys, a 257th is refused, a held key is replaced in place, and a record of 257 key rows is unreadable
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::fact::gate_522_book_b1::book_b1_c3_a_row_the_format_does_not_hold_is_not_written",
+]
+incident = ["#522 BOOK-B1"]
+
 # Workflow #482 T (0.12.110; brief rd-1123/brief-onestep-t.md; contracts/runtime-interface.md, "The prerequisite paths of a contained run"; contracts/component-interfaces.md, the runtime-client row 17): ContainedTaskRequest's member prerequisite_paths ([{package_id, package_path}]). A request without paths, and the same request given none, encode byte for byte as revision 16's request with no prerequisite_paths member, alone and in the run's envelope; a request with two paths round-trips them in order, alone and in the run's envelope, and validates; a path that is blank, holds a NUL or is longer than a contained task's path is invalid_contained_task_path, through the constructor and a decoded request's validate alike; an entry with another member does not decode
 [[gate]]
 coverage = "Y"
