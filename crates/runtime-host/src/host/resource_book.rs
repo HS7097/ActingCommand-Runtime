@@ -36,7 +36,13 @@
 //! is prepared on this host ([`BookUse`]), no run notes anything for a book, no run's end, input or
 //! pause reads or takes anything for one, and no record of a run differs. Once books are in use, a
 //! run of a package that books nothing on an instance that holds no book reads whether it holds one
-//! and nothing more.
+//! and nothing more; an input or a pause reads the instance's book and stops there unless it holds
+//! a row in force (the coordinator's rulings of 12-20, the second fix round's ruling 16).
+//!
+//! A stored book the format cannot read is told once (the second fix round's ruling 14): the first
+//! path that meets it (a run's end, a stop, the Runtime's write) replaces it whole by the book it
+//! writes, an empty one when it writes nothing else, and records one Warning
+//! `resource_book_record_unreadable`.
 //!
 //! Nothing that goes wrong in a book's write changes a run's terminal or stops the host (rulings 5
 //! and 8): every failure of the book's own path (a refusal of the store, a lock, the clock, a row
@@ -47,6 +53,7 @@
 //! after the run's terminal is committed. No record or log line names an amount.
 
 use super::facts::FactPublicationPurpose;
+use super::instance_activity::OutsideMove;
 use super::*;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
@@ -54,8 +61,8 @@ use crate::resource_booking::{
 };
 use actingcommand_contract::{
     RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY, ResourceBook, ResourceBookDefect,
-    ResourceBookEndReason, ResourceBookProblem, ResourceBookWrite, ResourceBookingDeclaration,
-    resource_book_snapshot_id,
+    ResourceBookEndReason, ResourceBookProblem, ResourceBookState, ResourceBookWrite,
+    ResourceBookingDeclaration, resource_book_snapshot_id,
 };
 
 /// The record's `schema_version`; the book's own version is in its header row.
@@ -144,17 +151,6 @@ impl RunBookCell {
     /// nothing and their rows stop.
     pub(super) fn note_uncounted(&self, why: Outcome) {
         let _ = self.uncounted.set(why);
-    }
-
-    /// Workflow #522 BOOK-B2, test only: notes a package of the instance `alias` that books and
-    /// adjusts nothing, as its preparation notes one while books are in use.
-    #[cfg(test)]
-    pub(super) fn note_unbooked_package_for_test(&self, alias: &str) {
-        let _ = self.package.set(BookPackage {
-            alias: alias.to_owned(),
-            bookings: Vec::new(),
-            adjusts: BTreeSet::new(),
-        });
     }
 
     /// What the run noted, taken once by its terminal; `None` when it noted no package. `at_entry`
@@ -284,6 +280,7 @@ impl HostShared {
                 alias,
                 ResourceBookLocation::Write,
                 &BTreeSet::new(),
+                (write, subject),
                 |_| true,
                 |book, _, _| {
                     edit(book);
@@ -322,13 +319,18 @@ impl HostShared {
     /// clock sampled once and `edit` applied at it; and, when the edit names a write, the whole
     /// book published from its snapshot, observed at max(that instant, the previous record's
     /// observation + 1). An edit that cannot change anything reads no key, samples no clock and
-    /// writes nothing. What it met is answered for [`Self::record_book_notes`]: a refusal of the
+    /// writes nothing. The coordinator's rulings of 12-20, the second fix round's ruling 14: a
+    /// stored record the format cannot read is replaced whatever `may_change` answers, by the book
+    /// the edit leaves (an empty one when it changes nothing), published from `replace` (its
+    /// write's word and subject) when the edit names no write, so the next path reads a book and
+    /// tells nothing. What it met is answered for [`Self::record_book_notes`]: a refusal of the
     /// store short of fatal is noted; any other failure is returned for the caller to note.
     pub(super) fn edit_resource_book_under_gate(
         &self,
         alias: &str,
         operation: ResourceBookLocation,
         keys: &BTreeSet<String>,
+        replace: (ResourceBookWrite, &str),
         may_change: impl FnOnce(&ResourceBook) -> bool,
         edit: impl FnOnce(&mut ResourceBook, &BookRead, u64) -> Option<BookEdit>,
     ) -> RuntimeHostResult<BookNotes> {
@@ -351,7 +353,9 @@ impl HostShared {
                     })
                 }
             };
-            if !may_change(&book) {
+            // The second fix round's ruling 14: an unreadable record is replaced by the first path
+            // that meets it.
+            if notes.unreadable.is_none() && !may_change(&book) {
                 return Ok(notes);
             }
             let bases = keys
@@ -384,13 +388,18 @@ impl HostShared {
             unreadable: notes.unreadable.is_some(),
         };
         let now_unix_ms = self.clock.sample()?.unix_ms;
-        let Some(edited) = edit(&mut book, &read, now_unix_ms) else {
-            return Ok(notes);
-        };
-        notes.underflows = edited.underflows;
-        notes.unwritten = edited.unwritten;
-        let Some(write) = edited.write else {
-            return Ok(notes);
+        let (write, subject) = match edit(&mut book, &read, now_unix_ms) {
+            Some(edited) => {
+                notes.underflows = edited.underflows;
+                notes.unwritten = edited.unwritten;
+                match edited.write {
+                    Some(write) => (write, edited.subject),
+                    None if read.unreadable => (replace.0, replace.1.to_owned()),
+                    None => return Ok(notes),
+                }
+            }
+            None if read.unreadable => (replace.0, replace.1.to_owned()),
+            None => return Ok(notes),
         };
         let observed_at_unix_ms = previous.map_or(now_unix_ms, |(_, observed_at_unix_ms)| {
             now_unix_ms.max(observed_at_unix_ms.saturating_add(1))
@@ -398,7 +407,7 @@ impl HostShared {
         let record = resource_book_record(
             alias,
             book.value(alias),
-            resource_book_snapshot_id(write, &edited.subject),
+            resource_book_snapshot_id(write, &subject),
             observed_at_unix_ms,
         )?;
         match self.publish_facts_under_gate(
@@ -431,13 +440,18 @@ impl HostShared {
             return;
         }
         if !bookings.is_empty() && self.book_use.since().is_none() {
-            // A clock that cannot be read brings books into use from the end of time: no reading
-            // opens a row until the next start.
-            let now_unix_ms = self
-                .clock
-                .sample()
-                .map_or(u64::MAX, |sample| sample.unix_ms);
-            self.book_use.begin(now_unix_ms);
+            // The coordinator's rulings of 12-20, the second fix round's ruling 15: a clock that
+            // cannot be read is told (`resource_book_unwritten` caused by it) and books stay out of
+            // use, so this run books nothing; the next preparation of a package that books tries
+            // again.
+            match self.clock.sample() {
+                Ok(sample) => self.book_use.begin(sample.unix_ms),
+                Err(error) => self.record_book_notes(BookNotes::failed(
+                    alias,
+                    ResourceBookLocation::BookRun,
+                    error,
+                )),
+            }
         }
         let _ = cell.package.set(BookPackage {
             alias: alias.to_owned(),
@@ -581,6 +595,10 @@ impl HostShared {
             &notes.alias,
             ResourceBookLocation::BookRun,
             &keys,
+            (
+                ResourceBookWrite::Stopped(ResourceBookEndReason::RunUnbooked),
+                booking.run.as_str(),
+            ),
             |book| books_anything || !book.is_empty(),
             |book, read, now_unix_ms| {
                 book_run(book, &booking, &read.bases, now_unix_ms, read.unreadable).map(|write| {
@@ -603,7 +621,9 @@ impl HostShared {
     /// Workflow #522 BOOK-B2 (rulings 7 and 8): stops the instance `alias`'s book outside a run,
     /// in its own hold of the fact write gate: each row in force ends with `reason` (by `by`, a
     /// request's identifier's text). The write's subject is `subject`, which names it alone.
-    /// Nothing to stop writes nothing. Nothing fails here: what went wrong is told once.
+    /// Nothing to stop writes nothing, and (the coordinator's rulings of 12-20, the second fix
+    /// round's ruling 16) a book that holds no row in force reads no key. Nothing fails here: what
+    /// went wrong is told once.
     pub(super) fn stop_resource_book(
         &self,
         alias: &str,
@@ -617,7 +637,11 @@ impl HostShared {
                 alias,
                 ResourceBookLocation::Stop,
                 &BTreeSet::new(),
-                |book| !book.is_empty(),
+                (ResourceBookWrite::Stopped(reason), subject),
+                |book| {
+                    book.rows()
+                        .any(|(_, row)| row.state == ResourceBookState::InForce)
+                },
                 |book, _, _| {
                     let (changed, unwritten) = stop_book(book, reason, by);
                     (changed || !unwritten.is_empty()).then(|| BookEdit {
@@ -681,7 +705,7 @@ impl HostShared {
         let Some(alias) = alias else {
             return;
         };
-        self.note_instance_moved(&alias, instance_id, None);
+        self.note_instance_moved(&alias, instance_id, OutsideMove::Input);
         match book_identifier_text(&request_id) {
             Some(request) => self.stop_resource_book(
                 &alias,
@@ -699,8 +723,9 @@ impl HostShared {
 
     /// Workflow #522 BOOK-B2: a client's pause of the instance `alias` (a takeover), until
     /// `expires_at_unix_ms` when it has a deadline, from the request `request_id`: while books are
-    /// in use, the instance moved until the pause ends (its deadline at the latest; a resume says
-    /// when) and its book stops (`takeover`). Nothing fails here.
+    /// in use, the instance moved until the pause ends (its deadline at the latest; a resume before
+    /// it ends it then, the coordinator's rulings of 12-20, the second fix round's ruling 13) and
+    /// its book stops (`takeover`). Nothing fails here.
     pub(super) fn book_takeover(
         &self,
         alias: &str,
@@ -710,7 +735,12 @@ impl HostShared {
         if self.book_use.since().is_none() {
             return;
         }
-        self.note_alias_moved(alias, expires_at_unix_ms);
+        self.note_alias_moved(
+            alias,
+            OutsideMove::TakenOver {
+                until_unix_ms: expires_at_unix_ms,
+            },
+        );
         match book_identifier_text(&request_id) {
             Some(request) => self.stop_resource_book(
                 alias,
@@ -727,17 +757,18 @@ impl HostShared {
     }
 
     /// Workflow #522 BOOK-B2: a takeover of the instance `alias` ended (a client's resume of it):
-    /// while books are in use, no reading before now opens a row. Nothing fails here.
+    /// while books are in use, no reading before now opens a row, and (the second fix round's
+    /// ruling 13) the takeover's deadline no longer counts. Nothing fails here.
     pub(super) fn book_takeover_ended(&self, alias: &str) {
         if self.book_use.since().is_none() {
             return;
         }
-        self.note_alias_moved(alias, None);
+        self.note_alias_moved(alias, OutsideMove::Resumed);
     }
 
     /// [`Self::note_instance_moved`] of the instance registered as `alias`; one no longer
     /// registered has nothing to open.
-    fn note_alias_moved(&self, alias: &str, until_unix_ms: Option<u64>) {
+    fn note_alias_moved(&self, alias: &str, how: OutsideMove) {
         let instance_id = match lock(&self.registered_instances, ResourceBookLocation::Stop) {
             Ok(instances) => instances
                 .iter()
@@ -749,19 +780,15 @@ impl HostShared {
             }
         };
         if let Some(instance_id) = instance_id {
-            self.note_instance_moved(alias, instance_id, until_unix_ms);
+            self.note_instance_moved(alias, instance_id, how);
         }
     }
 
-    /// Notes on the activity table that the instance `instance_id` moved now, or until
-    /// `until_unix_ms` when that is later. A clock that cannot be read notes the end of time: no
-    /// reading opens a row on the instance until the next start.
-    fn note_instance_moved(
-        &self,
-        alias: &str,
-        instance_id: InstanceId,
-        until_unix_ms: Option<u64>,
-    ) {
+    /// Notes on the activity table that the instance `instance_id` moved now, as `how` says (a
+    /// takeover's deadline kept apart until a resume ends it, the second fix round's ruling 13). A
+    /// clock that cannot be read notes the end of time: no reading opens a row on the instance until
+    /// the next start.
+    fn note_instance_moved(&self, alias: &str, instance_id: InstanceId, how: OutsideMove) {
         let now_unix_ms = match self.clock.sample() {
             Ok(sample) => sample.unix_ms,
             Err(error) => {
@@ -769,10 +796,9 @@ impl HostShared {
                 u64::MAX
             }
         };
-        let moved_at_unix_ms = until_unix_ms.map_or(now_unix_ms, |until| until.max(now_unix_ms));
         if let Err(error) = self
             .instance_activities
-            .note_moved(instance_id, moved_at_unix_ms)
+            .note_moved(instance_id, now_unix_ms, how)
         {
             self.record_book_notes(BookNotes::failed(alias, ResourceBookLocation::Stop, error));
         }

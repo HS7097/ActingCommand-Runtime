@@ -4232,7 +4232,7 @@
           "description": "The bound package's step plan holds an external step, which lends the instance to an external runner; a fact refresh's reading run is one the Runtime starts for its own ends, and such a run lends the instance to none (Workflow #501 S3 fix round 2, contracts/linear-steps.md \"External steps\", since 0.12.165)."
         },
         "bookings": {
-          "description": "The bound package declares resource_bookings; a reading run only navigates and reads, and books nothing (Workflow #522 BOOK-B2, contracts/resource-readings.md \"Bookings\", since 0.12.181)."
+          "description": "The bound package declares resource_bookings; a reading run only navigates and reads, and books nothing (Workflow #522 BOOK-B2, contracts/resource-readings.md \"Bookings\", since 0.12.182)."
         }
       }
     },

@@ -2775,7 +2775,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 2 and 6): a row opens only on a real reading that has not expired, observed after everything else that moved on the instance, while no takeover holds it and no row rests on it; an adjustment's write, a client's publication, an expired reading, a reading something moved after and a takeover open nothing and write nothing; the run's own reading opens a row whatever moved before the run, but not when something moved after the run began
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 2 and 6): a row opens only on a real reading that has not expired, observed after everything else that moved on the instance, while no takeover holds it and no row rests on it; an adjustment's write, a client's publication, an expired reading, a reading something moved after and a takeover open nothing and write nothing; the run's own reading opens a row whatever moved before the run, but not when something moved after the run began; the second fix round's ruling 11: that reading of a key the run books then gets an ended row (run_unbooked, end_by the run) on it, and a later run that books the key opens nothing on it, while a recognition maintenance package's own reading writes nothing
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2831,7 +2831,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5 and 9): only booked, never used: two hosts on manual Runtime clocks take the same steps and run the same package with its bookings and without; the run's records (type, severity, origin, links and payload of each), its receipt and the instance's facts but session.book read alike to the last member (identifiers and digests named by where they first appear, instants and *_ms members masked), and the records the run adds to the ledger are the same but the one record of the book; once more with the package's adjustment, on a host whose book holds a row in force on the adjusted key: the key is written alike on both hosts and on the one with the book the change is booked on the row too, which then rests on the write, its base the reading
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5, 9 and 17): only booked, never used: two hosts on manual Runtime clocks take the same steps and run the same package with its bookings and without; the run's records (type, severity, origin, links and payload of each), its receipt (its terminal named by its place among the run's records, not its ledger sequence; every other sequence compared) and the instance's facts but session.book read alike to the last member (identifiers and digests named by where they first appear, instants and *_ms members masked), and the records the run adds to the ledger are the same but the one record of the book; once more as the first review's item 1: one package that books nothing adjusts a key, on a host whose instance holds a row in force on that key another package opened and on one whose instance holds no book (both ledgers as long before the run): records, receipt and facts alike, the key written back alike (the reading + 20), and the row on the first host stopped (run_unbooked) with its sums kept
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2855,7 +2855,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5 and 8): a run whose book the format cannot take whole (a row past the bound of 256 keys) ends as it would without a book: its receipt completed and its terminal a success on done with no outcome; the book keeps what it held, and one Warning resource_book_unwritten names each key it could not take; nothing is latched
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5, 8 and 17): a run whose book cannot be written ends as it would without a book: its receipt completed and its terminal a success on done with no outcome, nothing latched; a book the format cannot take whole (a row past the bound of 256 keys) keeps what it held and one Warning resource_book_unwritten names each key it could not take; with the instance's own facts at their bound the store refuses the instance's first book (fact_store_capacity_exceeded, not fatal): no book is stored and one Warning resource_book_unwritten is caused by that refusal
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2863,7 +2863,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 7): a Lab operation's do of coordinates on the instance is an input no run sent: the row in force of its book ends (outside_input, end_by the operation's request)
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 17): a Lab operation's do of coordinates on the instance, on a manual Runtime clock, is an input no run sent: the row in force of its book ends (outside_input, end_by the operation's request)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2871,11 +2871,35 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 12), the host's end of a scheduled run: with the active catalog's task producing the instance's pool read from the key, a run of it whose package books nothing ends the key's row in force (run_unbooked, end_by the run), the catalog read at the run's end; the next such run, no row in force, writes nothing; no warning
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 12 and 17), through the host's own path of a scheduled contained task on a manual Runtime clock: with the active catalog's task producing the instance's pool read from the key, a run of it evaluated, admitted and run as the scheduler runs it, its package booking nothing, ends the key's row in force on its reading (run_unbooked, end_by the run, its sums kept), the catalog read at the run's end; no warning
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e8_a_catalog_task_s_key_stops_its_row",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, the second fix round's ruling 12): a run the host starts itself books nothing and stops nothing: with a row in force, the instance's startup package (booking nothing) runs on its key and completes, the row as it was and no record of the book written; a client's direct run of the same package stops the row (run_unbooked)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e9_a_startup_package_keeps_the_rows_a_direct_run_stops_them",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, the second fix round's ruling 12): the idle check's rest (idle.action auto, a gap of the return-home tier) runs the return-home package its game declares, a run the host starts itself, on a manual Runtime clock; with a row in force on the instance's book, the rest ends and the row is as it was, no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e10_an_idle_return_home_keeps_the_rows",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 17), through the host on manual Runtime clocks: the instance's startup package that books is refused before any input (contained_task_resource_reading_run_kind_unsupported); the game root's return-home package taken by a page-graph run that starts away from its entry, and a page-graph run's declared prerequisite package, each mapping its last page, are refused when they book (contained_task_prerequisite_incompatible, no input, the run no success) and run as the layer when they do not (the run completes, two inputs)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e11_a_startup_return_home_or_prerequisite_package_that_books_is_refused",
 ]
 incident = ["#522 BOOK-B2"]
 

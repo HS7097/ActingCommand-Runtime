@@ -143,7 +143,8 @@ struct ActivityEntry {
 
 /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 2): what moved on one
 /// instance since this start: the latest instant (the begin of an activity, an input no run sent,
-/// a takeover until it ends) and how many moves.
+/// a takeover's begin, a resume) and how many moves; a takeover's deadline is kept apart
+/// ([`HeldUntil`]), so a resume before it ends the takeover (the second fix round's ruling 13).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Moves {
     at_unix_ms: u64,
@@ -167,12 +168,34 @@ pub(super) struct Quiet {
     pub(super) during_unix_ms: u64,
 }
 
-/// The activities of every instance, each instance's in the order they began, and what moved on
-/// each instance since this start.
+/// Workflow #522 BOOK-B2 (ruling 2): what moved an instance outside any activity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OutsideMove {
+    /// An input no run sent.
+    Input,
+    /// A takeover began: held until `until_unix_ms` when it has a deadline, else until a resume.
+    TakenOver { until_unix_ms: Option<u64> },
+    /// A resume ended the takeover (the coordinator's rulings of 12-20, the second fix round's
+    /// ruling 13: from this instant, even before its deadline).
+    Resumed,
+}
+
+/// Workflow #522 BOOK-B2 (the second fix round's ruling 13): the deadline of an instance's last
+/// takeover that no resume ended, and the count of its moves once the takeover was noted (which
+/// tells a takeover noted before an activity began from one noted after).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HeldUntil {
+    until_unix_ms: u64,
+    count: u64,
+}
+
+/// The activities of every instance, each instance's in the order they began, what moved on each
+/// instance since this start, and the deadline of each instance's takeover no resume ended.
 #[derive(Default)]
 struct ActivityTable {
     entries: BTreeMap<InstanceId, Vec<ActivityEntry>>,
     moves: BTreeMap<InstanceId, Moves>,
+    held_until: BTreeMap<InstanceId, HeldUntil>,
 }
 
 /// The activities of every instance, each instance's in the order they began.
@@ -217,21 +240,53 @@ impl InstanceActivities {
     }
 
     /// Workflow #522 BOOK-B2 (ruling 2): notes that the instance `instance_id` moved at
-    /// `at_unix_ms` outside any activity (an input no run sent, a takeover until it ends).
+    /// `at_unix_ms` outside any activity, as `how` says. A takeover with a deadline holds the
+    /// instance until that deadline; the coordinator's rulings of 12-20, the second fix round's
+    /// ruling 13: a resume ends it at the resume, even before its deadline, and a takeover without
+    /// one ends at its resume.
     pub(super) fn note_moved(
         &self,
         instance_id: InstanceId,
         at_unix_ms: u64,
+        how: OutsideMove,
     ) -> RuntimeHostResult<()> {
         let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
-        let moves = table.moves.get(&instance_id).copied().unwrap_or_default();
-        table.moves.insert(instance_id, moves.moved(at_unix_ms));
+        let moves = table
+            .moves
+            .get(&instance_id)
+            .copied()
+            .unwrap_or_default()
+            .moved(at_unix_ms);
+        table.moves.insert(instance_id, moves);
+        match how {
+            OutsideMove::Input => {}
+            OutsideMove::TakenOver {
+                until_unix_ms: Some(until_unix_ms),
+            } => {
+                table.held_until.insert(
+                    instance_id,
+                    HeldUntil {
+                        until_unix_ms: until_unix_ms.max(at_unix_ms),
+                        count: moves.count,
+                    },
+                );
+            }
+            OutsideMove::TakenOver {
+                until_unix_ms: None,
+            }
+            | OutsideMove::Resumed => {
+                table.held_until.remove(&instance_id);
+            }
+        }
         Ok(())
     }
 
     /// Workflow #522 BOOK-B2 (ruling 2): what moved on the instance `instance_id` around its
     /// activity of the request `request_id` that shows now: the latest instant before it began,
     /// and the latest after (0 when nothing else moved since); `None` when no such activity shows.
+    /// The second fix round's ruling 13: the deadline of a takeover no resume ended counts as a
+    /// move at that deadline, before the activity when the takeover was noted before it began,
+    /// else after.
     pub(super) fn quiet_of(
         &self,
         instance_id: InstanceId,
@@ -249,10 +304,18 @@ impl InstanceActivities {
         let now = table.moves.get(&instance_id).copied().unwrap_or_default();
         // Its own begin is one move: anything past it moved while it went on.
         let others = now.count > entry.moved_before.count.saturating_add(1);
-        Ok(Some(Quiet {
+        let mut quiet = Quiet {
             before_unix_ms: entry.moved_before.at_unix_ms,
             during_unix_ms: if others { now.at_unix_ms } else { 0 },
-        }))
+        };
+        if let Some(held) = table.held_until.get(&instance_id) {
+            if held.count <= entry.moved_before.count {
+                quiet.before_unix_ms = quiet.before_unix_ms.max(held.until_unix_ms);
+            } else {
+                quiet.during_unix_ms = quiet.during_unix_ms.max(held.until_unix_ms);
+            }
+        }
+        Ok(Some(quiet))
     }
 
     /// The activity each instance shows now, by instance; an instance doing none of them has no

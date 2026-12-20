@@ -9,15 +9,21 @@
 //   rests on the record the key held before the run; a run that failed at its entry changes
 //   nothing; `max_runs`; an out-of-range step either side; an adjustment written back and booked
 //   on the row in force (rulings 1 and 5); a row opens only on a real reading nothing moved after
-//   (rulings 2 and 6); a key its catalog task changes and a run of no catalog task (rulings 3 and
+//   (rulings 2 and 6), and a run's own reading it may have spent after is blocked (the second fix
+//   round's ruling 11); a key its catalog task changes and a run of no catalog task (rulings 3 and
 //   12); an event outside a run.
 // - End to end, on a manual Runtime clock: a direct run books and a second one goes on; only
 //   booked, never used: two hosts run the same package with its bookings and without, and the
-//   run's records, its receipt and the instance's facts read alike to the last member, with an
-//   adjusting package too, whose write is the same and is booked beside; a restart ends the rows
-//   of every book the store holds; a client's pause, its `Input`, a Lab operation's input and a
-//   resume; a row the book's format cannot take leaves the run's terminal as it was; a scheduled
-//   run's end stops the row of a key its catalog task produces.
+//   run's records, its receipt (the terminal's ledger sequence read as its place among the run's
+//   records) and the instance's facts read alike to the last member; once more with a package
+//   that books nothing and adjusts a key another package's row is in force on, against a host
+//   that holds no book (the second fix round's ruling 17); a restart ends the rows of every book
+//   the store holds; a client's pause, its `Input`, a Lab operation's input and a resume; a row
+//   the book's format cannot take and a book the store refuses leave the run's terminal as it
+//   was; a scheduled run's end, through the host's own path, stops the row of a key its catalog
+//   task produces; the host's own runs (a startup package, an idle return home) keep the rows a
+//   direct run stops (the second fix round's ruling 12); a startup, return-home or prerequisite
+//   package that books is refused.
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock:
 // the Runtime clock is a manual one; the fake device's own frames carry its capture instants.
@@ -280,7 +286,9 @@ fn book_b2_p1_a_success_on_a_listed_outcome_books_a_run() {
 // The coordinator's rulings of 12-20, rulings 2 and 6: a row opens only on a real reading that has
 // not expired and was observed after everything else that moved on the instance, while no
 // takeover holds it, and on which no row rests yet; otherwise the run books nothing and nothing is
-// written. The run's own reading opens one whatever moved before the run.
+// written. The run's own reading opens one whatever moved before the run. The second fix round's
+// ruling 11: a run's own reading it did not book on, of a key it books, gets an ended row that
+// keeps it from opening one for a later run; a recognition maintenance package's reading does not.
 #[test]
 fn book_b2_p7_a_row_opens_only_on_a_quiet_real_reading() {
     let reading = base("event-a", 100, START_MS + 10);
@@ -379,17 +387,36 @@ fn book_b2_p7_a_row_opens_only_on_a_quiet_real_reading() {
             NOW_MS
         ))
     );
-    // Anything that moved after the run began keeps its own reading from opening a row too.
+    // Anything that moved after the run began keeps its own reading from opening a row too. The
+    // coordinator's rulings of 12-20, the second fix round's ruling 11: the run books the key and
+    // may have spent it after its reading, so an ended row on the reading (its last record of the
+    // key) is written, and a later run that books the key opens nothing on that reading.
     own.own_quiet_since_unix_ms = NOW_MS - 20;
+    let own_reading = [(KEY_A, base("event-own", 64, NOW_MS - 20))];
     let mut book = ResourceBook::default();
+    let written = plan(&mut book, &own, &own_reading).expect("the reading is blocked");
     assert_eq!(
-        plan(
-            &mut book,
-            &own,
-            &[(KEY_A, base("event-own", 64, NOW_MS - 20))]
-        ),
-        None
+        written.write,
+        Some(ResourceBookWrite::Stopped(
+            ResourceBookEndReason::RunUnbooked
+        ))
     );
+    let blocked = stopped(
+        &in_force("event-own", 64, NOW_MS - 20, 0, 0, 0, ("", ""), NOW_MS),
+        ResourceBookState::Ended,
+        ResourceBookEndReason::RunUnbooked,
+        Some("run-3"),
+    );
+    assert_eq!(book.row(KEY_A), Some(&blocked));
+    assert_eq!(plan(&mut book, &booking(), &own_reading), None);
+    assert_eq!(book.row(KEY_A), Some(&blocked));
+    // A recognition maintenance package's own reading (it books, adjusts and changes nothing of the
+    // key) is not blocked: its reading opens rows as before.
+    let mut reader = own.clone();
+    reader.bookings = Vec::new();
+    let mut book = ResourceBook::default();
+    assert_eq!(plan(&mut book, &reader, &own_reading), None);
+    assert!(book.is_empty());
 }
 
 // Every end of the design's table that books nothing ends the row that rests on the record the key
@@ -869,6 +896,18 @@ const PACKAGE_ID: &str = "neutral.booking.task";
 // first pixel shows ("+20") to `resource.neutral_c`, which, with `bookings` too, it also books a
 // gain of 1 of per run. Every package has one id.
 fn booking_package(bookings: bool, adjusts: bool) -> Vec<u8> {
+    package_of(bookings, adjusts, true)
+}
+
+// The same tap with neither bookings nor adjustments and, without `mapped`, no
+// `scheduling_outcome` either: a package the host may run as its own (a startup package maps no
+// outcome of a schedule).
+fn unmapped_package() -> Vec<u8> {
+    package_of(false, false, false)
+}
+
+// [`booking_package`], its `scheduling_outcome` left out unless `mapped`.
+fn package_of(bookings: bool, adjusts: bool, mapped: bool) -> Vec<u8> {
     let mut task = json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -895,6 +934,9 @@ fn booking_package(bookings: bool, adjusts: bool) -> Vec<u8> {
             "retryable": false
         }]
     });
+    if !mapped && let Some(members) = task.as_object_mut() {
+        members.remove("scheduling_outcome");
+    }
     if bookings {
         task["resource_bookings"] = json!([
             {"id": "spent", "fact_key": KEY_A, "direction": "consume", "amount": 30,
@@ -1086,6 +1128,12 @@ struct RunBench {
 
 impl RunBench {
     fn new() -> Self {
+        Self::configured(|_, config| config)
+    }
+
+    // A bench whose host's configuration `configure` changes before it starts, given the bench's
+    // root (the instance's startup package, say).
+    fn configured(configure: impl FnOnce(&Path, RuntimeHostConfig) -> RuntimeHostConfig) -> Self {
         let root = TempDir::new().expect("tempdir");
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let state = Arc::new(FakeState::default());
@@ -1098,7 +1146,7 @@ impl RunBench {
             .transition_capture_after_inputs
             .store(1, Ordering::Release);
         let host = RuntimeHost::start(
-            config(&root).with_runtime_clock(clock.clone()),
+            configure(root.path(), config(&root).with_runtime_clock(clock.clone())),
             Arc::new(
                 FakeProvider::one(BOOK_ALIAS, instance_id(), Arc::clone(&state))
                     .with_vision_provider(Arc::new(TerminalGain)),
@@ -1158,7 +1206,10 @@ impl RunBench {
 }
 
 // A real reading of `key` of the run instance holding `value`, observed at `at` and valid for an
-// hour, as a recognition maintenance package's run publishes it.
+// hour, as a recognition maintenance package's run publishes it. Each reading names its own source
+// snapshot (the key and the instant): the store refuses one snapshot that names two records
+// (`fact_source_snapshot_identity_conflict`, fatal), so a key read again at another instant is
+// another snapshot, as another run's frame is.
 fn real_reading(key: &str, value: i64, at: u64) -> FactRecord {
     FactRecord {
         scope: FactScope::Instance {
@@ -1182,7 +1233,7 @@ fn real_reading(key: &str, value: i64, at: u64) -> FactRecord {
             key.replace('.', "_")
         ),
         source_snapshot_id: format!(
-            "run:run_fixture/frame:frm_fixture/{}",
+            "run:run_fixture/frame:frm_fixture/{}_at_{at}",
             key.replace('.', "_")
         ),
         schema_version: "fact.v1".to_owned(),
@@ -1321,7 +1372,10 @@ fn name_of(token: &str, names: &mut BTreeMap<String, String>) -> String {
 }
 
 // What a run left to compare: its records (each one's type, severity, origin, links and payload),
-// its receipt, and the instance's facts but the book, each read alike by `normalized`.
+// its receipt, and the instance's facts but the book, each read alike by `normalized`. The
+// coordinator's rulings of 12-20, ruling 17: the receipt's terminal names its record by its place
+// among the run's records instead of its ledger sequence (a book written before the terminal moves
+// that sequence on, and only that); every other sequence is compared as it is.
 fn run_content(
     bench: &RunBench,
     receipt: &RuntimeReceipt,
@@ -1329,31 +1383,45 @@ fn run_content(
 ) -> Value {
     let mut names = BTreeMap::new();
     let mut client = TestClient::connect(&bench.host);
-    let records = projected_events(
+    let events = projected_events(
         &mut client,
         EventQuery {
             correlation_id: Some(correlation_id),
             ..EventQuery::default()
         },
-    )
-    .iter()
-    .map(|event| {
-        json!({
-            "event_type": event.event_type,
-            "severity": event.severity,
-            "origin": event.origin,
-            "links": event.links,
-            "payload": event.payload,
+    );
+    let mut receipt = serde_json::to_value(receipt).expect("receipt JSON");
+    if let Some(terminal) = receipt.get_mut("terminal").and_then(Value::as_object_mut) {
+        let event_id = terminal.get("event_id").cloned();
+        let place = events
+            .iter()
+            .position(|event| serde_json::to_value(&event.event_id).ok() == event_id)
+            .expect("the terminal among the run's records");
+        assert!(
+            terminal.remove("sequence").is_some(),
+            "the terminal's sequence"
+        );
+        terminal.insert("place_in_run".to_owned(), json!(place));
+    }
+    let records = events
+        .iter()
+        .map(|event| {
+            json!({
+                "event_type": event.event_type,
+                "severity": event.severity,
+                "origin": event.origin,
+                "links": event.links,
+                "payload": event.payload,
+            })
         })
-    })
-    .collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     let facts = facts_of(&bench.host)
         .into_iter()
         .filter(|record| record.key != RESOURCE_BOOK_FACT_KEY)
         .collect::<Vec<_>>();
     let content = json!({
         "records": records,
-        "receipt": serde_json::to_value(receipt).expect("receipt JSON"),
+        "receipt": receipt,
         "facts": serde_json::to_value(&facts).expect("facts JSON"),
     });
     // Each host has a root of its own: a path under it reads as one under `<root>`.
@@ -1518,20 +1586,25 @@ fn book_b2_e1_a_run_that_succeeded_books_its_changes() {
     bench.host.close().expect("close the host");
 }
 
-// Only booked, never used (the coordinator's rulings of 12-20, rulings 5 and 9): two hosts take the
-// same steps and run the same package, one with its bookings and one without. The run's records
-// (type, severity, origin, links and payload of each), its receipt and the instance's facts but the
-// book read alike to the last member; the ledgers differ only by the book's records. Once more with
-// the package's adjustment of `resource.neutral_c` on the host whose book holds a row in force on
-// that key: the adjustment writes the key alike on both hosts (the reading + 20), and on the one
-// with the book its change is booked on the row, which then rests on the write.
+// Only booked, never used (the coordinator's rulings of 12-20, rulings 5, 9 and 17): two hosts take
+// the same steps and run the same package, one with its bookings and one without. The run's records
+// (type, severity, origin, links and payload of each), its receipt (its terminal by its place among
+// the run's records) and the instance's facts but the book read alike to the last member; the
+// ledgers differ only by the book's records. Once more as the first review's item 1 put it: a
+// package that books nothing adjusts `resource.neutral_c` on two hosts, one whose instance holds a
+// row in force on that key that another package opened, one whose instance holds no book at all
+// (its one book record is another instance's, so both ledgers are as long before the run). The run
+// reads, writes and records alike on both (the key written back as the reading + 20); on the one
+// with the row, the run of no catalog task stops it (ruling 10), its sums as they were.
 #[test]
 fn book_b2_e2_only_booked_never_used() {
+    const OTHER_ALIAS: &str = "neutral.other";
     for adjusts in [false, true] {
         let plain = RunBench::new();
         let booking = RunBench::new();
         let mut rested_on = None;
-        for (bench, bookings) in [(&plain, false), (&booking, true)] {
+        let mut earlier_row = None;
+        for (bench, with_book) in [(&plain, false), (&booking, true)] {
             // Books in use on both hosts from before the readings, as after a start that found
             // one: the plain host's run reads that its instance holds none.
             bench
@@ -1539,42 +1612,50 @@ fn book_b2_e2_only_booked_never_used() {
                 .begin_book_use_for_test(bench.at(POLICY_NOW_UNIX_MS + 30_000))
                 .expect("books in use");
             let at = bench.at(POLICY_NOW_UNIX_MS + 60_000);
+            let mut event_c = None;
             for (key, value) in [(KEY_A, 100), (KEY_B, 7), (KEY_C, 40)] {
                 let event = bench
                     .host
                     .publish_fact(real_reading(key, value, at))
                     .expect("publish a reading");
-                if bookings && key == KEY_C {
-                    rested_on = Some(event_text(&event));
+                if key == KEY_C {
+                    event_c = Some(event_text(&event));
                 }
             }
-            if bookings && adjusts {
-                // A row in force on the reading of `resource.neutral_c`, from an earlier run.
+            if adjusts {
+                // A row in force on the reading of `resource.neutral_c` that another package
+                // opened: on the run's instance where it has the row, on another one where the
+                // run's instance holds no book.
+                let event_c = event_c.expect("the reading of c");
+                let row = in_force(
+                    &event_c,
+                    40,
+                    at,
+                    0,
+                    0,
+                    1,
+                    ("run-earlier", "run-earlier"),
+                    at,
+                );
                 bench
                     .host
                     .write_resource_book_rows_for_test(
-                        BOOK_ALIAS,
+                        if with_book { BOOK_ALIAS } else { OTHER_ALIAS },
                         "run-earlier",
-                        vec![(
-                            KEY_C.to_owned(),
-                            in_force(
-                                rested_on.as_deref().expect("the reading of c"),
-                                40,
-                                at,
-                                0,
-                                0,
-                                1,
-                                ("run-earlier", "run-earlier"),
-                                at,
-                            ),
-                        )],
+                        vec![(KEY_C.to_owned(), row.clone())],
                     )
                     .expect("the earlier run's book");
+                if with_book {
+                    rested_on = Some(event_c);
+                    earlier_row = Some(row);
+                }
             }
             bench.at(at + 1_000);
         }
+        // The first pass: the same package with its bookings and without. The second: one package
+        // that books nothing and adjusts, on both hosts.
         let plain_package = plain.package("task.zip", &booking_package(false, adjusts));
-        let booking_package_path = booking.package("task.zip", &booking_package(true, adjusts));
+        let booking_package_path = booking.package("task.zip", &booking_package(!adjusts, adjusts));
         let before_plain = ledger_kinds(&plain.host);
         let before_booking = ledger_kinds(&booking.host);
         let (plain_receipt, plain_run) = plain.run(&plain_package);
@@ -1612,10 +1693,6 @@ fn book_b2_e2_only_booked_never_used() {
             "adjusts {adjusts}: one record of the book"
         );
         let book = booking.book();
-        assert_eq!(
-            book.row(KEY_A).map(|row| (row.losses, row.runs)),
-            Some((30, 1))
-        );
         if adjusts {
             let written = booking.record_of(KEY_C).expect("the write of c");
             assert_eq!(
@@ -1629,18 +1706,42 @@ fn book_b2_e2_only_booked_never_used() {
                 plain.record_of(KEY_C).map(|record| record.content),
                 Some(written.content)
             );
-            let row_c = book.row(KEY_C).expect("the row of c");
-            assert_eq!(row_c.state, ResourceBookState::InForce);
-            assert_eq!(
-                (row_c.gains, row_c.value, row_c.runs),
-                (21, 61, 2),
-                "the write's 20 and the run's 1 booked"
+            assert!(
+                plain
+                    .host
+                    .resource_book_for_test(BOOK_ALIAS)
+                    .expect("the plain instance's book")
+                    .is_none(),
+                "the plain host's instance holds no book"
             );
-            assert_eq!(row_c.base_value, 40, "the base stays the reading");
-            assert_ne!(
-                Some(row_c.base_event.as_str()),
-                rested_on.as_deref(),
-                "the row rests on the write"
+            let row_c = book.row(KEY_C).expect("the row of c");
+            let earlier = earlier_row.as_ref().expect("the earlier row");
+            assert_eq!(row_c.state, ResourceBookState::Ended);
+            assert_eq!(
+                row_c.end.as_ref().map(|end| end.reason),
+                Some(ResourceBookEndReason::RunUnbooked),
+                "a run of no catalog task stops the row of a key it does not book"
+            );
+            assert_eq!(
+                (
+                    row_c.base_event.as_str(),
+                    row_c.gains,
+                    row_c.value,
+                    row_c.runs
+                ),
+                (
+                    rested_on.as_deref().expect("the reading of c"),
+                    earlier.gains,
+                    earlier.value,
+                    earlier.runs
+                ),
+                "nothing of the run is booked"
+            );
+            assert!(book.row(KEY_A).is_none());
+        } else {
+            assert_eq!(
+                book.row(KEY_A).map(|row| (row.losses, row.runs)),
+                Some((30, 1))
             );
         }
         for bench in [&plain, &booking] {
@@ -1894,10 +1995,69 @@ fn event_text_of(identifier: &impl serde::Serialize) -> String {
         .expect("an identifier's text")
 }
 
-// The coordinator's rulings of 12-20, rulings 5 and 8: a run whose book the format cannot take
-// whole (a row past the bound of 256 keys) ends as it would without a book: its receipt and its
-// terminal are a success on `done`; the book keeps what it held but what the run stopped, and one
-// Warning `resource_book_unwritten` names the key it could not take; nothing is latched.
+// The terminal of the run of `correlation_id`: its result, the outcome key its disposition
+// selected, and whether it carries no outcome.
+fn terminal_of(
+    bench: &RunBench,
+    correlation_id: actingcommand_contract::CorrelationId,
+) -> (TaskOutcome, Option<String>, bool) {
+    let mut client = TestClient::connect(&bench.host);
+    projected_events(
+        &mut client,
+        EventQuery {
+            correlation_id: Some(correlation_id),
+            ..EventQuery::default()
+        },
+    )
+    .iter()
+    .filter_map(projected_task_semantic_fact)
+    .find_map(|fact| match fact {
+        TaskSemanticFact::TerminalCommitted {
+            task_result,
+            scheduling_disposition,
+            outcome,
+            ..
+        } => Some((
+            *task_result,
+            scheduling_disposition
+                .as_ref()
+                .map(|disposition| disposition.outcome_key().to_owned()),
+            outcome.is_none(),
+        )),
+        _ => None,
+    })
+    .expect("the run's terminal")
+}
+
+// A made-up fact of the run instance, observed at `at`, that fills its own facts.
+fn filler(index: usize, at: u64) -> FactRecord {
+    FactRecord {
+        scope: FactScope::Instance {
+            instance_id: BOOK_ALIAS.to_owned(),
+        },
+        key: format!("session.example.fill_{index:03}"),
+        content: FactContent::Inline {
+            value: ContractFactValue::Integer(1),
+        },
+        observed_at_unix_ms: at,
+        expires_at_unix_ms: None,
+        ttl_policy: None,
+        confidence_milli: 1_000,
+        source_detector: "detector.fixture".to_owned(),
+        source_snapshot_id: format!("snapshot:book-fill-{index:03}"),
+        schema_version: "fact.v1".to_owned(),
+        resource_bundle_hash: "a".repeat(64),
+        invalidate_on: Vec::new(),
+    }
+}
+
+// The coordinator's rulings of 12-20, rulings 5, 8 and 17: a run whose book cannot be written ends
+// as it would without a book: its receipt completed and its terminal a success on `done` with no
+// outcome; nothing is latched. A book the format cannot take whole (a row past the bound of 256
+// keys) keeps what it held, and one Warning `resource_book_unwritten` names each key it could not
+// take. The store refusing the book: the instance's own facts at their bound, the instance's first
+// book (a new key) is refused `fact_store_capacity_exceeded`, not fatal; no book is stored and one
+// Warning `resource_book_unwritten` is caused by that refusal.
 #[test]
 fn book_b2_e6_a_book_it_cannot_write_leaves_the_terminal_as_it_was() {
     let bench = RunBench::new();
@@ -1937,34 +2097,8 @@ fn book_b2_e6_a_book_it_cannot_write_leaves_the_terminal_as_it_was() {
         RuntimeReceiptState::Completed,
         "{receipt:?}"
     );
-    let mut client = TestClient::connect(&bench.host);
-    let terminal = projected_events(
-        &mut client,
-        EventQuery {
-            correlation_id: Some(correlation_id),
-            ..EventQuery::default()
-        },
-    )
-    .iter()
-    .filter_map(projected_task_semantic_fact)
-    .find_map(|fact| match fact {
-        TaskSemanticFact::TerminalCommitted {
-            task_result,
-            scheduling_disposition,
-            outcome,
-            ..
-        } => Some((
-            *task_result,
-            scheduling_disposition
-                .as_ref()
-                .map(|disposition| disposition.outcome_key().to_owned()),
-            outcome.is_none(),
-        )),
-        _ => None,
-    })
-    .expect("the run's terminal");
     assert_eq!(
-        terminal,
+        terminal_of(&bench, correlation_id),
         (TaskOutcome::Success, Some("done".to_owned()), true)
     );
     assert_eq!(bench.book(), before, "the book keeps what it held");
@@ -1975,13 +2109,80 @@ fn book_b2_e6_a_book_it_cannot_write_leaves_the_terminal_as_it_was() {
     keys.sort_by_key(|key| key.as_ref().map(ToString::to_string));
     assert_eq!(keys, vec![Some(json!(KEY_B)), Some(json!(KEY_A))]);
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
-    drop(client);
+    bench.host.close().expect("close the host");
+
+    // The store refuses the book: books in use; a run of the package without its bookings first, so
+    // that whatever a run writes of the instance besides the book is there; the readings the run
+    // would open its rows on; then the instance's own facts filled until the store refuses one
+    // more key.
+    let bench = RunBench::new();
+    let package = bench.package("booking.zip", &booking_package(true, false));
+    let plain = bench.package("plain.zip", &booking_package(false, false));
+    bench
+        .host
+        .begin_book_use_for_test(bench.at(POLICY_NOW_UNIX_MS + 30_000))
+        .expect("books in use");
+    bench.at(POLICY_NOW_UNIX_MS + 40_000);
+    let (receipt, _) = bench.run(&plain);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    let read_at = bench.at(POLICY_NOW_UNIX_MS + 60_000);
+    for (key, value) in [(KEY_A, 100), (KEY_B, 7)] {
+        bench
+            .host
+            .publish_fact(real_reading(key, value, read_at))
+            .expect("publish a reading");
+    }
+    let refusal = (0..=crate::fact_store::MAX_INSTANCE_FACTS)
+        .find_map(|index| bench.host.publish_fact(filler(index, read_at)).err())
+        .expect("the instance's bound refuses a key");
+    assert_eq!(
+        refusal.code(),
+        "fact_store_capacity_exceeded",
+        "{refusal:?}"
+    );
+    assert!(!refusal.is_fatal(), "{refusal:?}");
+    bench.at(read_at + 1_000);
+    let (receipt, correlation_id) = bench.run(&package);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert_eq!(
+        terminal_of(&bench, correlation_id),
+        (TaskOutcome::Success, Some("done".to_owned()), true)
+    );
+    assert_eq!(
+        bench
+            .host
+            .resource_book_for_test(BOOK_ALIAS)
+            .expect("the stored book"),
+        None,
+        "the store took no book"
+    );
+    let warnings = warnings_of(&bench.host, "resource_book_unwritten");
+    let [warning] = warnings.as_slice() else {
+        panic!("one warning, {warnings:?}");
+    };
+    assert!(
+        warning
+            .causes()
+            .iter()
+            .any(|link| link.outcome().code().as_str() == "fact_store_capacity_exceeded"),
+        "{warning:?}"
+    );
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }
 
-// The coordinator's rulings of 12-20, ruling 7: a Lab operation's input on the instance (a `do` of
-// coordinates) is an input no run sent: through the path every such input takes, it ends the row
-// in force of the instance's book (`outside_input`, by the operation's request).
+// The coordinator's rulings of 12-20, rulings 7 and 17: a Lab operation's input on the instance (a
+// `do` of coordinates) is an input no run sent: through the path every such input takes, it ends
+// the row in force of the instance's book (`outside_input`, by the operation's request). The host
+// runs on a manual Runtime clock.
 #[test]
 fn book_b2_e7_a_lab_input_stops_the_book() {
     const LAB_ALIAS: &str = "node.a";
@@ -1992,7 +2193,15 @@ fn book_b2_e7_a_lab_input_stops_the_book() {
             vec![(0, [255, 0, 0]), (1, [0, 0, 0])]
         },
     ));
-    let host = host_with_state(&root, LAB_ALIAS, Arc::clone(&state));
+    let host = RuntimeHost::start(
+        config(&root).with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0))),
+        Arc::new(FakeProvider::one(
+            LAB_ALIAS,
+            instance_id(),
+            Arc::clone(&state),
+        )),
+    )
+    .expect("runtime host");
     let live = in_force("event-a", 100, 1, 0, 30, 1, ("run-1", "run-1"), 1);
     write_rows(&host, LAB_ALIAS, "run-1", &[(KEY_A, live.clone())]);
     let entries = [
@@ -2077,15 +2286,124 @@ fn book_b2_e7_a_lab_input_stops_the_book() {
     host.close().expect("close the host");
 }
 
-// The coordinator's rulings of 12-20, ruling 12, through the host's end of a scheduled run: the
+const SCHEDULED_GAME: &str = "fixture-game-a";
+const SCHEDULED_SERVER: &str = "fixture-server-a";
+
+// A `linear_steps` package of the policy instance's game: one unguarded tap `leave` from `home`
+// (red) to `done` (white). It declares no booking.
+fn scheduled_package() -> Vec<u8> {
+    let space = json!({"width": 2, "height": 1});
+    let control = json!({
+        "schema_version": "Lab-1y.control.v2",
+        "package_id": "neutral.booking.scheduled",
+        "execution_mode": "linear_steps",
+        "game": SCHEDULED_GAME,
+        "server": SCHEDULED_SERVER,
+        "resolution": space,
+        "entry_task_id": "task",
+        "capture_interval_ms": 1,
+        "step_timeout_ms": 2_000,
+        "timeout_ms": 20_000,
+        "max_steps": 1
+    });
+    let task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": SCHEDULED_GAME,
+        "server_scope": [SCHEDULED_SERVER],
+        "coordinate_space": space,
+        "entry_page": "home",
+        "target_page": "done",
+        "max_steps": 1,
+        "operations": [{"id": "leave", "from": "home", "to": "done",
+                        "click": {"kind": "point", "x": 1, "y": 0},
+                        "unguarded_trusted_coordinate": true,
+                        "expect_after": {"page_id": "done", "timeout_ms": 1_000}}]
+    });
+    let color = |id: &str, expected: [u8; 3]| {
+        json!({"type": "color", "id": id,
+               "region": {"x": 0, "y": 0, "width": 1, "height": 1}, "expected": expected})
+    };
+    let pack = json!({
+        "schema_version": "0.7",
+        "game": SCHEDULED_GAME,
+        "server": SCHEDULED_SERVER,
+        "coordinate_space": space,
+        "defaults": {"color_max_distance": 0.0},
+        "targets": [color("page/home", [255, 0, 0]), color("page/done", [255, 255, 255])]
+    });
+    let page = |id: &str| {
+        json!({"id": format!("{SCHEDULED_GAME}/{id}"), "required": [format!("page/{id}")],
+               "optional": [], "forbidden": []})
+    };
+    let pages = json!({"schema_version": "0.3", "pages": [page("home"), page("done")]});
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, value) in [
+        ("control.json".to_owned(), control),
+        (
+            "resources/manifest.json".to_owned(),
+            json!({"schema_version": "0.3", "entry_task_id": "task"}),
+        ),
+        ("resources/operations/task/task.json".to_owned(), task),
+        (
+            format!("resources/recognition/{SCHEDULED_GAME}.{SCHEDULED_SERVER}.pack.json"),
+            pack,
+        ),
+        (
+            format!("resources/recognition/{SCHEDULED_GAME}.{SCHEDULED_SERVER}.pages.json"),
+            pages,
+        ),
+    ] {
+        zip.start_file(name, options).expect("package entry");
+        zip.write_all(&serde_json::to_vec(&value).expect("package JSON"))
+            .expect("package content");
+    }
+    zip.finish().expect("finish package").into_inner()
+}
+
+// The coordinator's rulings of 12-20, rulings 12 and 17, through the host's own path of a scheduled
+// contained task (`run_scheduled_contained_task`, its terminal's end as every scheduled run's): the
 // active catalog's task `fixture.observe` produces the instance's pool read from
-// `resource.neutral_a`; a run of it whose package books nothing ends the row in force on the key's
-// record (`run_unbooked`), the catalog read at the run's end; a run of the same task on an
-// instance whose book holds no row of the key writes nothing.
+// `resource.neutral_a`. Evaluated, admitted and run as the scheduler runs it on a manual Runtime
+// clock, a run of it whose package books nothing ends the row in force on the key's reading
+// (`run_unbooked`, by the run), its sums kept, the catalog read at the run's end; no warning.
 #[test]
 fn book_b2_e8_a_catalog_task_s_key_stops_its_row() {
-    let bench = Bench::new();
-    let host = bench.start();
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("scheduled.zip");
+    fs::write(&package, scheduled_package()).expect("write the package");
+    let state = Arc::new(FakeState::default());
+    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+        |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
+            vec![(
+                0,
+                if inputs == 0 {
+                    [255, 0, 0]
+                } else {
+                    [255, 255, 255]
+                },
+            )]
+        },
+    ));
+    let manifest = ProcedureManifest::new([ProcedureBinding::new(
+        "procedure.observe",
+        "operation.observe",
+        vec!["after_observation".to_owned()],
+    )
+    .expect("procedure binding")
+    .with_package_path(package.to_string_lossy())])
+    .expect("procedure manifest");
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+            .with_procedure_manifest(manifest),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                .fixture_simulation(),
+        ),
+    )
+    .expect("runtime host");
     let mut sources = policy_sources(1);
     let mut pools: Value = serde_json::from_slice(&sources.pools.bytes).expect("pools JSON");
     pools["pools"][0]["observation"] = json!({"kind": "fact", "fact_key": KEY_A});
@@ -2094,19 +2412,18 @@ fn book_b2_e8_a_catalog_task_s_key_stops_its_row() {
     sources.pools.bytes = serde_json::to_vec_pretty(&pools).expect("pools bytes");
     host.activate_policy_catalog(&sources)
         .expect("the fixture catalog");
-    let at = bench.at(POLICY_NOW_UNIX_MS + 60_000);
     let event_a = host
-        .publish_fact(policy_reading(KEY_A, 100, at))
+        .publish_fact(policy_reading(KEY_A, 100, POLICY_NOW_UNIX_MS))
         .expect("the reading of a");
     let live = in_force(
         &event_text(&event_a),
         100,
-        at,
+        POLICY_NOW_UNIX_MS,
         0,
         30,
         1,
         ("run-1", "run-1"),
-        at,
+        POLICY_NOW_UNIX_MS,
     );
     write_rows(
         &host,
@@ -2114,47 +2431,371 @@ fn book_b2_e8_a_catalog_task_s_key_stops_its_row() {
         "run-1",
         &[(KEY_A, live.clone())],
     );
-    let ids = IdentifierIssuer::new().expect("identifier issuer");
-    let request = *ids.mint_request_id().expect("request id").transport();
-    host.book_scheduled_run_end_for_test(
-        request,
-        bench.instance,
-        POLICY_INSTANCE_ALIAS,
-        "fixture.observe",
-        Some("observed"),
-    )
-    .expect("the run's end");
+
+    // The evaluation reads the pool from the key's reading, as the store holds it.
+    let mut facts = policy_facts();
+    facts.facts.push(ObservedFact {
+        scope: ScopeSelector::Instance {
+            instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+        },
+        fact_key: KEY_A.to_owned(),
+        value: FactValue::Integer(100),
+        observed_at_unix_ms: POLICY_NOW_UNIX_MS,
+        expires_at_unix_ms: Some(POLICY_NOW_UNIX_MS + HOUR_MS),
+        confidence_milli: 1_000,
+    });
+    let evaluation = host
+        .evaluate_policy_cycle_with_test_inputs(
+            &facts,
+            &policy_resources(),
+            EvaluationTime {
+                unix_ms: POLICY_NOW_UNIX_MS,
+                monotonic_ms: POLICY_NOW_UNIX_MS,
+            },
+            7,
+            PolicyTrigger::FactsChanged,
+        )
+        .expect("evaluate the policy")
+        .evaluation
+        .expect("a full evaluation");
+    let intent = evaluation
+        .dispatch_intents
+        .iter()
+        .find(|intent| intent.task_id == "fixture.observe")
+        .unwrap_or_else(|| panic!("a dispatch of the catalog task: {evaluation:#?}"))
+        .clone();
+    let chain = evaluation
+        .reason_chains
+        .iter()
+        .find(|chain| chain.id == intent.reason_chain_id)
+        .expect("the intent's reason chain")
+        .clone();
+    host.capacity_sampler_for_test().expect("capacity owner")()
+        .expect("capacity sample at the admission time");
+    record_policy_approval(&host, &intent);
+    let request = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
+        .expect("contained task request");
+    let PolicyDispatchAdmission::Granted { context } = host
+        .admit_scheduled_policy_dispatch(&intent, &chain, &policy_context(&host, &intent), &request)
+        .expect("policy admission")
+    else {
+        panic!("expected one policy run context")
+    };
+    let receipt = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect("the scheduled run");
+    host.complete_scheduled_policy_run(&context, &receipt)
+        .expect("the run settles");
+
+    let row = stored_book(&host, POLICY_INSTANCE_ALIAS)
+        .row(KEY_A)
+        .cloned()
+        .expect("the row of a");
+    let by = row
+        .end
+        .as_ref()
+        .and_then(|end| end.by.clone())
+        .expect("the run that ended the row");
+    assert!(by.starts_with("run_"), "{by}");
     assert_eq!(
-        stored_book(&host, POLICY_INSTANCE_ALIAS).row(KEY_A),
-        Some(&stopped(
+        row,
+        stopped(
             &live,
             ResourceBookState::Ended,
             ResourceBookEndReason::RunUnbooked,
-            Some("run-scheduled")
-        ))
-    );
-    let books = ledger_kinds(&host)
-        .iter()
-        .filter(|(_, of_book)| *of_book)
-        .count();
-    let request = *ids.mint_request_id().expect("request id").transport();
-    host.book_scheduled_run_end_for_test(
-        request,
-        bench.instance,
-        POLICY_INSTANCE_ALIAS,
-        "fixture.observe",
-        Some("observed"),
-    )
-    .expect("the next run's end");
-    assert_eq!(
-        ledger_kinds(&host)
-            .iter()
-            .filter(|(_, of_book)| *of_book)
-            .count(),
-        books,
-        "no row in force: nothing written"
+            Some(by.as_str())
+        ),
+        "{receipt:?}"
     );
     assert!(warnings_of(&host, "resource_book_unwritten").is_empty());
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
+}
+
+// ---- The host's own runs (the coordinator's rulings of 12-20, rulings 12 and 17). ----
+
+// A bench whose instance's startup package is `startup` (written in its root).
+fn startup_bench(startup: Vec<u8>) -> RunBench {
+    RunBench::configured(move |root, config| {
+        let path = root.join("startup.zip");
+        fs::write(&path, startup).expect("write the startup package");
+        config.with_startup_packages(BTreeMap::from([(
+            BOOK_ALIAS.to_owned(),
+            ContainedTaskRequest::new(path.display().to_string()).expect("startup package"),
+        )]))
+    })
+}
+
+// The bench's startup package run on a key the test holds, as a granted startup claim runs it, the
+// device turning to its terminal page at the next input: the run's failure code when it failed.
+fn run_startup(bench: &RunBench) -> Result<(), &'static str> {
+    let inputs = bench.state.input_count.load(Ordering::Acquire);
+    bench
+        .state
+        .transition_capture_after_inputs
+        .store(inputs + 1, Ordering::Release);
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let acquire = runtime_request(
+        &ids,
+        RuntimeOperation::acquire_lease(BOOK_ALIAS, ids.mint_holder_id().expect("holder")),
+    );
+    let connection = ConnectionId::new(522).expect("connection");
+    let granted = bench
+        .host
+        .process_request_for_test(&acquire, connection)
+        .expect("the key's receipt");
+    let Some(RuntimeResult::LeaseGranted { token }) = granted.result() else {
+        panic!("the key: {granted:?}");
+    };
+    let token = token.clone();
+    bench
+        .host
+        .run_startup_package_on_key_for_test(BOOK_ALIAS, acquire, token, connection)
+        .expect("no Runtime failure")
+}
+
+// A row in force on the run instance's book, of no reading of the store.
+fn live_row(at: u64) -> ResourceBookRow {
+    in_force("event-a", 100, at, 0, 30, 1, ("run-1", "run-1"), at)
+}
+
+// The second fix round's ruling 12: a run the host starts itself books nothing and stops nothing.
+// With a row in force, the instance's startup package (a package that books nothing) runs on its
+// key and completes, and the row is as it was: nothing of the book is written. A direct run of the
+// same package submitted by a client stops the row (`run_unbooked`, ruling 3).
+#[test]
+fn book_b2_e9_a_startup_package_keeps_the_rows_a_direct_run_stops_them() {
+    let bench = startup_bench(unmapped_package());
+    let at = bench.at(POLICY_NOW_UNIX_MS + 60_000);
+    let live = live_row(at);
+    write_rows(&bench.host, BOOK_ALIAS, "run-1", &[(KEY_A, live.clone())]);
+    let books = ledger_kinds(&bench.host)
+        .iter()
+        .filter(|(_, of_book)| *of_book)
+        .count();
+    bench.at(at + 1_000);
+    assert_eq!(run_startup(&bench), Ok(()), "the startup package completes");
+    assert_eq!(bench.book().row(KEY_A), Some(&live), "the row is as it was");
+    assert_eq!(
+        ledger_kinds(&bench.host)
+            .iter()
+            .filter(|(_, of_book)| *of_book)
+            .count(),
+        books,
+        "the host's own run writes nothing of the book"
+    );
+    assert!(warnings_of(&bench.host, "resource_book_unwritten").is_empty());
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+
+    let bench = RunBench::new();
+    let package = bench.package("plain.zip", &unmapped_package());
+    let at = bench.at(POLICY_NOW_UNIX_MS + 60_000);
+    write_rows(&bench.host, BOOK_ALIAS, "run-1", &[(KEY_A, live_row(at))]);
+    bench.at(at + 1_000);
+    let (receipt, _) = bench.run(&package);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    let row = bench.book().row(KEY_A).cloned().expect("the row of a");
+    assert_eq!(row.state, ResourceBookState::Ended);
+    assert_eq!(
+        row.end.as_ref().map(|end| end.reason),
+        Some(ResourceBookEndReason::RunUnbooked),
+        "a client's direct run stops the row"
+    );
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// The second fix round's ruling 12: the idle check's rest (`idle.action` `auto`, a gap of the
+// return-home tier) runs the return-home package the instance's game declares, a run the host
+// starts itself, on a manual Runtime clock (`gate_idle2_auto_host`'s host): with a row in force on
+// the instance's book, the rest runs the package and ends, and the row is as it was.
+#[test]
+fn book_b2_e10_an_idle_return_home_keeps_the_rows() {
+    use super::gate_369_s6c::head;
+    use super::gate_373_nav3a::{AWAY, MENU, RETURN_HOME, screens};
+    use super::gate_idle1p::{NOW_UNIX_MS, X_ALIAS, x_state};
+    use super::gate_idle2_auto_host::{
+        REST_GAP_MS, admitted, packs, start_auto, x_identity, x_plan_in,
+    };
+    const GATE_WAIT: Duration = Duration::from_secs(60);
+    let root = TempDir::new().expect("tempdir");
+    let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
+    let x = instance_id();
+    let state = x_state();
+    screens(&state, vec![AWAY, MENU]);
+    let host = start_auto(
+        &root,
+        &clock,
+        x,
+        &state,
+        Some(packs(root.path(), true)),
+        false,
+    );
+    let live = live_row(NOW_UNIX_MS);
+    write_rows(&host, X_ALIAS, "run-1", &[(KEY_A, live.clone())]);
+    let before = head(&host);
+    host.check_idle_instances_with_identities_for_test(
+        &x_plan_in(NOW_UNIX_MS, REST_GAP_MS),
+        &x_identity(),
+    )
+    .expect("the idle check");
+    assert_eq!(
+        host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "the rest ended"
+    );
+    assert!(
+        admitted(&host, before, RETURN_HOME),
+        "the rest ran the return-home package"
+    );
+    assert_eq!(
+        stored_book(&host, X_ALIAS).row(KEY_A),
+        Some(&live),
+        "the row is as it was"
+    );
+    assert!(warnings_of(&host, "resource_book_unwritten").is_empty());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+// The task file of the package in `directory` maps its page `page` (no designated operation, which
+// a layer is allowed and has ignored) and, with `bookings`, books one unit of `resource.neutral_a`
+// a run on that outcome.
+fn map_layer(directory: &Path, page: &str, bookings: bool) {
+    let path = directory.join("resources/operations/task/task.json");
+    let mut task: Value =
+        serde_json::from_slice(&fs::read(&path).expect("read the task")).expect("task JSON");
+    task["scheduling_outcome"] = json!({"mappings": [
+        {"outcome_key": "layer_done", "effect": "no_designated_effect", "terminal_pages": [page]}
+    ]});
+    if bookings {
+        task["resource_bookings"] = json!([
+            {"id": "spent", "fact_key": KEY_A, "direction": "consume", "amount": 1,
+             "per": "run", "on_outcomes": ["layer_done"], "max_runs": 1}
+        ]);
+    }
+    fs::write(&path, serde_json::to_vec_pretty(&task).expect("task JSON")).expect("write the task");
+}
+
+// A host of the NAV-3a fixtures (`gate_373_nav3a`: the first pixel is the screen) over the
+// standard-pack root `root`, on a manual Runtime clock.
+fn layer_host(temp: &TempDir, state: &Arc<FakeState>, root: PathBuf) -> RuntimeHost {
+    state.physical_task_geometry.store(true, Ordering::Release);
+    RuntimeHost::start(
+        config(temp)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+            .with_standard_packs_root(Some(root)),
+        Arc::new(FakeProvider::one(
+            BOOK_ALIAS,
+            instance_id(),
+            Arc::clone(state),
+        )),
+    )
+    .expect("runtime host")
+}
+
+// A direct run of the package at `package` on the run instance: its receipt.
+fn run_directly(host: &RuntimeHost, package: &Path) -> RuntimeReceipt {
+    let mut client = TestClient::connect(host);
+    client.set_receipt_read_timeout();
+    let request = client.request(RuntimeOperation::run_contained_task(
+        BOOK_ALIAS,
+        client.ids.mint_holder_id().expect("holder"),
+        ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
+    ));
+    client.send(&request)
+}
+
+// Whether `receipt` is a run that completed with a success.
+fn succeeded(receipt: &RuntimeReceipt) -> bool {
+    receipt.state() == RuntimeReceiptState::Completed
+        && matches!(
+            receipt.result(),
+            Some(RuntimeResult::ContainedTaskCompleted {
+                task_result: TaskOutcome::Success,
+                ..
+            })
+        )
+}
+
+// Rulings 7 and 17, through the host: a package that books is refused where the host would run it
+// as its own run or as a layer, never run with its bookings left unbooked. The instance's startup
+// package that books is refused before any input (`contained_task_resource_reading_run_kind_
+// unsupported`). The game root's return-home package, taken by a page-graph run that starts away
+// from its entry, and a page-graph run's declared prerequisite package: each maps its last page and,
+// with bookings, is refused before any input (`contained_task_prerequisite_incompatible`); the same
+// package without bookings runs as the layer and the run completes.
+#[test]
+fn book_b2_e11_a_startup_return_home_or_prerequisite_package_that_books_is_refused() {
+    use super::gate_373_nav3a::{
+        AWAY, DONE, LEAD, LEAD_STEPS, MAIN, MENU, OPEN, Pack, RETURN_HOME, StandardRoot, route,
+        screens,
+    };
+    const INCOMPATIBLE: &str = "contained_task_prerequisite_incompatible";
+
+    let bench = startup_bench(booking_package(true, false));
+    bench.at(POLICY_NOW_UNIX_MS + 60_000);
+    assert_eq!(
+        run_startup(&bench),
+        Err("contained_task_resource_reading_run_kind_unsupported"),
+        "a startup package that books"
+    );
+    assert_eq!(bench.state.input_count.load(Ordering::Acquire), 0);
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+
+    for (layer, bookings) in [
+        ("return home", true),
+        ("return home", false),
+        ("prerequisite", true),
+        ("prerequisite", false),
+    ] {
+        let temp = TempDir::new().expect("tempdir");
+        let state = Arc::new(FakeState::default());
+        screens(&state, vec![AWAY, MENU, DONE]);
+        let mut root = StandardRoot::new(temp.path());
+        let package = temp.path().join("main");
+        if layer == "return home" {
+            let recovery = root.list(RETURN_HOME);
+            route(RETURN_HOME, "away", "menu", LEAD_STEPS, None).write(&recovery);
+            map_layer(&recovery, "menu", bookings);
+            root.return_home(RETURN_HOME);
+            Pack {
+                package_id: MAIN,
+                mode: "navigable_route",
+                prerequisite: None,
+                entry: json!(["menu"]),
+                target: "done",
+                operations: OPEN,
+            }
+            .write(&package);
+        } else {
+            let lead = root.list(LEAD);
+            route(LEAD, "away", "menu", LEAD_STEPS, None).write(&lead);
+            map_layer(&lead, "menu", bookings);
+            route(MAIN, "menu", "done", OPEN, Some(LEAD)).write(&package);
+        }
+        root.write_bundle();
+        let host = layer_host(&temp, &state, root.root.clone());
+        let receipt = run_directly(&host, &package);
+        let inputs = state.input_count.load(Ordering::Acquire);
+        if bookings {
+            assert!(!succeeded(&receipt), "{layer}: {receipt:?}");
+            assert!(
+                format!("{:?}", receipt.outcome()).contains(INCOMPATIBLE),
+                "{layer}: {receipt:?}"
+            );
+            assert_eq!(inputs, 0, "{layer}: no input");
+        } else {
+            assert!(succeeded(&receipt), "{layer}: {receipt:?}");
+            assert_eq!(inputs, 2, "{layer}: the layer's and the run's");
+        }
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close the host");
+    }
 }

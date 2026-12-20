@@ -33,6 +33,15 @@
 //!   the key held before the run (`run_unbooked`); a run of no catalog task ends every row in force
 //!   of a key it does not book (ruling 3). A run that failed at its entry (it checked its entry and
 //!   its main package never started) changes nothing.
+//! - **Blocked** (the coordinator's rulings of 12-20, the second fix round's ruling 11). A key the
+//!   run did not book whose trail starts on the run's own reading, when the run may have changed
+//!   the key after that reading (it books the key, its catalog task changes it, it adjusts it, or
+//!   it is a run of no catalog task), gets an ended row (`run_unbooked`) on the run's last record
+//!   of the key, so no other run opens a row on that reading. A recognition maintenance package's
+//!   reading is none of these and opens rows as before.
+//!
+//! A run the host starts itself (a startup package, a return home, a ladder's rung) never comes
+//! here (the second fix round's ruling 12): it books nothing and stops nothing.
 //!
 //! The declared numbers (an amount, `max_runs`) are never stored: a row holds what was booked.
 
@@ -254,7 +263,8 @@ pub(crate) struct RunBooking {
     /// Ruling 12: the keys of the instance's pools its dispatch's catalog task consumes or
     /// produces (a scheduled run on an instance that holds a book).
     pub(crate) catalog: BTreeSet<String>,
-    /// Ruling 3: the run is no dispatch of a catalog task (a client's, the Lab's, the host's own),
+    /// Ruling 3: the run is no dispatch of a catalog task (a client's or the Lab's run submitted
+    /// from outside; the second fix round's ruling 12: never the host's own, which books nothing),
     /// so it may have changed any key.
     pub(crate) any_key: bool,
     /// Rulings 2 and 6: a reading the run did not take opens a row only when observed after this
@@ -606,6 +616,34 @@ fn book_key(
                 ..row
             }));
         }
+    }
+    // The second fix round's ruling 11: not booked, the key's trail starts on the run's own
+    // reading, still the key's last record, and the run may have changed the key after it: an
+    // ended row on the run's last record of the key keeps any other run from opening a row on that
+    // reading.
+    if current
+        && let Some(KeyTrail {
+            root:
+                TrailRoot::Reading {
+                    value: Some(value),
+                    observed_at_unix_ms,
+                },
+            last_event,
+            ..
+        }) = trail
+        && (run.any_key
+            || !declared.is_empty()
+            || run.adjusts.contains(fact_key)
+            || run.catalog.contains(fact_key))
+    {
+        return Some(KeyOutcome::Stopped(
+            ended(
+                &opened(last_event, *value, *observed_at_unix_ms, now_unix_ms),
+                ResourceBookEndReason::RunUnbooked,
+                by,
+            ),
+            ResourceBookEndReason::RunUnbooked,
+        ));
     }
     // Not booked: the row in force on the record the key held before the run ends; a run of no
     // catalog task ends every row in force of a key it does not book (ruling 3).

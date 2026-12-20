@@ -1331,9 +1331,15 @@ impl ContainedRunControl {
 
     /// Workflow #522 BOOK-B2: what the run noted for its end's book, taken once by its terminal;
     /// `None` when it noted no package. A run that checked its entry and whose main package never
-    /// started failed at its entry (RR3d's reading, [`RunEntry`]); a run the policy did not
-    /// dispatch is of no catalog task (ruling 3).
+    /// started failed at its entry (RR3d's reading, [`RunEntry`]); a run submitted from outside
+    /// that the policy did not dispatch is of no catalog task (ruling 3). The coordinator's rulings
+    /// of 12-20, the second fix round's ruling 12: a run the host starts itself (a startup package,
+    /// a return home, a ladder's rung) is `None`, as a layer of a scheduled run is: it books
+    /// nothing and stops nothing.
     pub(super) fn take_run_book(&self) -> Option<super::resource_book::RunBookNotes> {
+        if self.is_host_package() {
+            return None;
+        }
         let entry = self.run_entry();
         self.run_book
             .take(entry.checked && !entry.started, !self.policy_dispatch())
@@ -16217,54 +16223,6 @@ impl HostShared {
         request_id: RequestId,
     ) -> RuntimeHostResult<()> {
         lock(&self.contained_runs, HostLocation::ReadActiveContainedRuns)?.remove(&request_id);
-        Ok(())
-    }
-}
-
-/// Workflow #522 BOOK-B2, test only (the coordinator's rulings of 12-20, ruling 12): the end of a
-/// scheduled run as its terminal books it, without the run itself.
-#[cfg(test)]
-impl RuntimeHost {
-    /// The end of a run of the request `request_id`, a dispatch of the catalog task `task_id` on
-    /// the instance `instance_id` (`alias`), of a package that books and adjusts nothing, its
-    /// terminal a success on `succeeded_on` (none: no success): registered as a running run whose
-    /// control noted what a scheduled run's preparation notes while books are in use, then its
-    /// book read before the gate, booked under it and its warnings recorded, as
-    /// `HostShared::append_contained_task_terminal` does; the run is then forgotten.
-    pub(crate) fn book_scheduled_run_end_for_test(
-        &self,
-        request_id: RequestId,
-        instance_id: InstanceId,
-        alias: &str,
-        task_id: &str,
-        succeeded_on: Option<&str>,
-    ) -> RuntimeHostResult<()> {
-        let shared = self.shared_ref(HostLocation::AppendContainedTaskTerminal)?;
-        let control = Arc::new(ContainedRunControl::new(request_id, instance_id, false));
-        control.note_policy_dispatch();
-        control.run_book().note_unbooked_package_for_test(alias);
-        control.run_book().note_catalog_task(task_id);
-        lock(
-            &shared.contained_runs,
-            HostLocation::ReadActiveContainedRuns,
-        )?
-        .insert(request_id, Arc::clone(&control));
-        let notes = shared.run_book_before_gate(request_id, instance_id, BTreeMap::new());
-        let booked = {
-            let _gate = lock(
-                &shared.fact_write_gate,
-                HostLocation::AppendContainedTaskTerminal,
-            )?;
-            shared.book_run_under_gate(notes, &"run-scheduled", succeeded_on)
-        };
-        if let Some(notes) = booked {
-            shared.record_book_notes(notes);
-        }
-        lock(
-            &shared.contained_runs,
-            HostLocation::ReadActiveContainedRuns,
-        )?
-        .remove(&request_id);
         Ok(())
     }
 }
