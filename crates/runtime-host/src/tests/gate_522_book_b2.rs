@@ -42,14 +42,16 @@ use actingcommand_contract::{
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use serde_json::{Value, json};
 
-const START_MS: u64 = 1_000_000;
-const NOW_MS: u64 = 2_000_000;
+// Workflow #522 BOOK-B3: the gate of reconciliation (`gate_522_book_b3`) takes these fixtures as
+// they are.
+pub(super) const START_MS: u64 = 1_000_000;
+pub(super) const NOW_MS: u64 = 2_000_000;
 const HOUR_MS: u64 = 3_600_000;
-const KEY_A: &str = "resource.neutral_a";
-const KEY_B: &str = "inventory.neutral_b";
-const KEY_C: &str = "resource.neutral_c";
+pub(super) const KEY_A: &str = "resource.neutral_a";
+pub(super) const KEY_B: &str = "inventory.neutral_b";
+pub(super) const KEY_C: &str = "resource.neutral_c";
 
-fn spent(max_runs: u32) -> ResourceBookingDeclaration {
+pub(super) fn spent(max_runs: u32) -> ResourceBookingDeclaration {
     serde_json::from_value(json!({
         "id": "spent", "fact_key": KEY_A, "direction": "consume", "amount": 30,
         "per": {"operation_id": "confirm"}, "on_outcomes": ["done", "empty"],
@@ -67,7 +69,7 @@ fn claimed() -> ResourceBookingDeclaration {
 }
 
 // A real reading of `value`, observed at `observed_at_unix_ms`, valid for an hour.
-fn base(event: &str, value: i64, observed_at_unix_ms: u64) -> BookBase {
+pub(super) fn base(event: &str, value: i64, observed_at_unix_ms: u64) -> BookBase {
     BookBase {
         event: event.to_owned(),
         value: Some(value),
@@ -96,7 +98,7 @@ fn change(at_unix_ms: u64, direction: ResourceAdjustmentDirection, amount: u64) 
 // A run `run` that ended on `outcome_key` (none: not a success), confirming `confirm` at each of
 // `confirmed_at`, with `bookings`; a dispatch of a catalog task that changes nothing else, on an
 // instance where nothing moved since the start.
-fn run(
+pub(super) fn run(
     run: &str,
     outcome_key: Option<&str>,
     bookings: Vec<ResourceBookingDeclaration>,
@@ -119,7 +121,7 @@ fn run(
 // A row in force on `base_event` (`base_value`) after `runs` runs booked `gains` and `losses`, the
 // first `first` and the latest `last`, the latest at `as_of`.
 #[allow(clippy::too_many_arguments)]
-fn in_force(
+pub(super) fn in_force(
     base_event: &str,
     base_value: i64,
     base_observed_at_unix_ms: u64,
@@ -145,7 +147,7 @@ fn in_force(
     }
 }
 
-fn stopped(
+pub(super) fn stopped(
     row: &ResourceBookRow,
     state: ResourceBookState,
     reason: ResourceBookEndReason,
@@ -161,7 +163,7 @@ fn stopped(
     }
 }
 
-fn book_of(rows: &[(&str, ResourceBookRow)]) -> ResourceBook {
+pub(super) fn book_of(rows: &[(&str, ResourceBookRow)]) -> ResourceBook {
     let mut book = ResourceBook::default();
     for (fact_key, row) in rows {
         book.set_row(fact_key, row.clone())
@@ -171,7 +173,7 @@ fn book_of(rows: &[(&str, ResourceBookRow)]) -> ResourceBook {
 }
 
 // Plans `run` on `book` with `bases`, at `NOW_MS`.
-fn plan(
+pub(super) fn plan(
     book: &mut ResourceBook,
     run: &RunBooking,
     bases: &[(&str, BookBase)],
@@ -1262,14 +1264,14 @@ fn real_reading(key: &str, value: i64, at: u64) -> FactRecord {
     }
 }
 
-fn event_text(event: &EventId) -> String {
+pub(super) fn event_text(event: &EventId) -> String {
     serde_json::to_value(event)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .expect("an event's text")
 }
 
-fn stored_book(host: &RuntimeHost, alias: &str) -> ResourceBook {
+pub(super) fn stored_book(host: &RuntimeHost, alias: &str) -> ResourceBook {
     match host.resource_book_for_test(alias).expect("the stored book") {
         Some(Ok(book)) => book,
         other => panic!("a book the format reads, got {other:?}"),
@@ -1306,7 +1308,7 @@ fn ledger_kinds(host: &RuntimeHost) -> Vec<(EventType, bool)> {
 }
 
 // The outcomes of the ledger's `runtime.failed` records whose code is `code`.
-fn warnings_of(host: &RuntimeHost, code: &str) -> Vec<Outcome> {
+pub(super) fn warnings_of(host: &RuntimeHost, code: &str) -> Vec<Outcome> {
     host.query_persisted_events_for_test(EventQuery {
         event_type: Some(EventType::RuntimeFailed),
         ..EventQuery::default()
@@ -1849,7 +1851,7 @@ impl Bench {
 }
 
 // A real reading of `key` of the policy instance holding `value`, observed at `at`.
-fn policy_reading(key: &str, value: i64, at: u64) -> FactRecord {
+pub(super) fn policy_reading(key: &str, value: i64, at: u64) -> FactRecord {
     FactRecord {
         scope: FactScope::Instance {
             instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
@@ -1858,7 +1860,12 @@ fn policy_reading(key: &str, value: i64, at: u64) -> FactRecord {
     }
 }
 
-fn write_rows(host: &RuntimeHost, alias: &str, subject: &str, rows: &[(&str, ResourceBookRow)]) {
+pub(super) fn write_rows(
+    host: &RuntimeHost,
+    alias: &str,
+    subject: &str,
+    rows: &[(&str, ResourceBookRow)],
+) {
     host.write_resource_book_rows_for_test(
         alias,
         subject,
@@ -2345,8 +2352,8 @@ fn book_b2_e7_a_lab_input_stops_the_book() {
     host.close().expect("close the host");
 }
 
-const SCHEDULED_GAME: &str = "fixture-game-a";
-const SCHEDULED_SERVER: &str = "fixture-server-a";
+pub(super) const SCHEDULED_GAME: &str = "fixture-game-a";
+pub(super) const SCHEDULED_SERVER: &str = "fixture-server-a";
 
 // A `linear_steps` package of the policy instance's game: one unguarded tap `leave` from `home`
 // (red) to `done` (white). It declares no booking.
@@ -2357,7 +2364,7 @@ fn scheduled_package() -> Vec<u8> {
 // The package of [`scheduled_package`] as `package_id`. With `reads`, a reading mark of
 // `resource.neutral_a` on `home` (its first pixel read by OCR: "0" on red); with `books`, a booking
 // of a gain of 5 of that key per run on `done`; with either, the mapping `done` of `done`.
-fn policy_package(package_id: &str, reads: bool, books: bool) -> Vec<u8> {
+pub(super) fn policy_package(package_id: &str, reads: bool, books: bool) -> Vec<u8> {
     let space = json!({"width": 2, "height": 1});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -2460,7 +2467,7 @@ fn policy_package(package_id: &str, reads: bool, books: bool) -> Vec<u8> {
 
 // The fixture catalog whose task `fixture.observe` produces the policy instance's pool read from
 // `resource.neutral_a` (a `ledger_fact` pool).
-fn key_a_catalog() -> CatalogSources {
+pub(super) fn key_a_catalog() -> CatalogSources {
     let mut sources = policy_sources(1);
     let mut pools: Value = serde_json::from_slice(&sources.pools.bytes).expect("pools JSON");
     pools["pools"][0]["observation"] = json!({"kind": "fact", "fact_key": KEY_A});
@@ -2823,7 +2830,7 @@ fn run_directly(host: &RuntimeHost, alias: &str, package: &Path) -> RuntimeRecei
 }
 
 // Whether `receipt` is a run that completed with a success.
-fn succeeded(receipt: &RuntimeReceipt) -> bool {
+pub(super) fn succeeded(receipt: &RuntimeReceipt) -> bool {
     receipt.state() == RuntimeReceiptState::Completed
         && matches!(
             receipt.result(),
