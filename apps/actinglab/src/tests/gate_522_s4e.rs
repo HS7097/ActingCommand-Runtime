@@ -104,9 +104,10 @@ fn rows(anchor: Option<Value>) -> Value {
 }
 
 /// A layout of either kind whose `display_anchor` is a word or `null` needs 55, in a pack of either
-/// mode; the same layouts without it stay at 3. A colour probe's own anchor keeps row 49 and a
-/// click's row 51, beside a layout that writes none. This build's range, [3, 55], holds 55, and one
-/// that ends at 54, every earlier build's, does not.
+/// mode; the same layouts without it stay below the anchors' rows (49, 51 and 55), at what their
+/// other members need (a `repeated_anchor` layout's own are past 3). A colour probe's own anchor
+/// keeps row 49 and a click's row 51, beside a layout that writes none. This build's range,
+/// [3, 55], holds 55, and one that ends at 54, every earlier build's, does not.
 #[test]
 fn s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revision() {
     type LayoutOf = fn(Option<Value>) -> Value;
@@ -123,13 +124,13 @@ fn s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revisi
                     "{mode} {kind}: {word}"
                 );
             }
-            assert_eq!(
-                revision_of(&[
-                    control(mode),
-                    task(json!({"candidate_layouts": [layout(None)]}))
-                ]),
-                3,
-                "{mode} {kind}: a layout without the member"
+            let plain = revision_of(&[
+                control(mode),
+                task(json!({"candidate_layouts": [layout(None)]})),
+            ]);
+            assert!(
+                plain < 49,
+                "{mode} {kind}: a layout without the member, {plain}"
             );
         }
     }
