@@ -25,8 +25,9 @@
 // patch whose colour names the stage, which a scripted OCR provider reads) at y 10 and 22.
 
 use super::scan::{
-    ScanDeclaration, ScanDrag, ScanDragMotion, ScanDryRun, ScanEnd, ScanInput, ScanReadInstance,
-    ScanReading, ScanSelectEnd, ScanSelection, ScanSession, ScanSource, replay_scan,
+    ScanDeclaration, ScanDrag, ScanDragMotion, ScanDryRun, ScanEnd, ScanInput, ScanPause,
+    ScanReadInstance, ScanReading, ScanSelectEnd, ScanSelection, ScanSession, ScanSource,
+    replay_scan,
 };
 use super::tests::scripted::{ScriptedFrame, ScriptedRuntime};
 use super::*;
@@ -1638,7 +1639,7 @@ fn within_input(toward_start: bool) -> ScanInput {
         from,
         to,
         duration_ms: 400,
-        pause_ms: 200,
+        pause: ScanPause::fixed(200),
         brake: None,
     }
 }

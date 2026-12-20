@@ -20,7 +20,7 @@
 use super::online::{drag_seed, drawn_input, far_part, far_run, forward_press_of};
 use super::{
     ScanBrake, ScanDeclaration, ScanDrag, ScanDragMotion, ScanDryRun, ScanEnd, ScanInput,
-    ScanReadInstance, ScanReading, ScanSession, ScanSource,
+    ScanPause, ScanReadInstance, ScanReading, ScanSession, ScanSource,
 };
 use crate::contained_task::{
     ClickRect, ContainedTaskError, ContainedTaskRunError, PointDraw, TouchSampling,
@@ -335,7 +335,7 @@ fn seeded(draw: PointDraw, index: u32) -> PointDraw {
 }
 
 // `input` drawn with `draw` as the runtime's source draws a scan's drag: a swipe, or the drag with
-// its pause and brake.
+// its pause (drawn from the draw's seed, `package` revision 52) and brake.
 fn drawn_of(input: ScanInput, draw: PointDraw) -> (InputAction, Option<InputSamplingEvidence>) {
     let drawn = match input {
         ScanInput::Drag {
@@ -347,11 +347,11 @@ fn drawn_of(input: ScanInput, draw: PointDraw) -> (InputAction, Option<InputSamp
             from,
             to,
             duration_ms,
-            pause_ms,
+            pause,
             brake,
         } => sampled_drag_with_pause_and_brake(
             (from, to, duration_ms),
-            pause_ms,
+            pause.drawn(draw.action_seed),
             brake.map(|brake| (brake.displacement, brake.duration_ms)),
             draw,
         ),
@@ -658,14 +658,14 @@ fn reboxed(input: ScanInput, from: ClickRect, to: ClickRect) -> ScanInput {
         },
         ScanInput::HeldDrag {
             duration_ms,
-            pause_ms,
+            pause,
             brake,
             ..
         } => ScanInput::HeldDrag {
             from,
             to,
             duration_ms,
-            pause_ms,
+            pause,
             brake,
         },
         ScanInput::Tap { .. } => panic!("the scans of this gate advance by a drag"),
@@ -893,7 +893,7 @@ fn redrag_far_t4_a_held_drag_after_an_absorbed_one_presses_away_from_it_and_keep
         from,
         to,
         duration_ms: 500,
-        pause_ms: 150,
+        pause: ScanPause::fixed(150),
         brake: Some(ScanBrake {
             displacement: (20, 0),
             duration_ms: 200,
