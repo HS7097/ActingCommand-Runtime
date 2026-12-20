@@ -2727,6 +2727,46 @@ tests = [
 ]
 incident = ["#386 ED-2"]
 
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): the Runtime's write of an instance's session.book reads the record (none at first), changes the rows it is given and publishes the whole book in one record (detector runtime.resource-book, snapshot resource_book:booked:<run>, confidence 1000, no expiry, no invalidate_on, observed at the Runtime clock, the format's value); a second write in the same millisecond changes one row, keeps the other and is observed one millisecond later
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t1_the_runtime_writes_the_whole_book_and_changes_one_row",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a stored session.book with a member missing, a member of another type, another version or two rows of one key reads as no book; the next write takes no row of it, replaces it whole and records one resource_book_record_unreadable warning (alias, resource_book_problem, member, fact_key, schema_version as the problem names them); the host is not latched and the evaluation's facts are still projected
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t2_an_unreadable_record_is_no_book_and_the_next_write_replaces_it",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): an agent's PublishFact of session.book, a PublishFacts holding it beside another key and the Runtime's ordinary publication path are refused resource_book_key_reserved with the key, non-fatal, nothing appended; another session. key publishes
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t3_only_the_runtime_writes_the_key",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): the scheduler's projection leaves session.book out: the evaluation's facts, instances, task states, outcomes and fact_snapshot_id are the same with the book and without it; an ordinary session. fact published next is in the projection and moves its identity
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t4_the_projection_is_the_same_with_the_book_and_without_it",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a restart loads session.book back from the ledger as it was written, rows in force, held and ended alike, and the start writes no record of the key
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t5_a_restart_loads_the_book_back_unchanged",
+]
+incident = ["#522 BOOK-B1"]
+
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
 coverage = "Y"
@@ -6806,6 +6846,20 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_526_rest::rest_r3_a_rest_whose_payload_is_lost_leaves_the_member_to_rest_in_its_next_stretch",
 ]
 incident = ["#526 rest plan"]
+
+# gate_idle_cool_plan, gate_486_asleep idle_cool_r1/r2, gate_526_rest s1b/s1c/s1d: idle plan first slice (since 0.12.181; the coordinator's ruling of 12-20; contracts/runtime-config.md, "What wakes an idle instance" and "The idle section"; contracts/scheduling/README.md, "An asleep instance"), the host's half, no clock read. The plan on the explanation table: on a sleeper or a rester a decision its cooldown defers wakes at the cooldown's end, its own wake a pool's step (ruling 7) or a short clock's occurrence, and an end on a pool's step stays; one that carries no end reads as before (p1); on any other instance the plan is the decision's own wake's, the same with the end or without (p2). Real replays on the close_app instance of gate_486_asleep, a judged task triggered while the fixture's regenerating pool is above its line, its own wake the pool's next step: a twenty-minute cooldown keeps the application open, its end the plan's wake, and the task runs at it (idle_cool_r1); a two-hour cooldown closes it once, its wake the cooldown's end less the lead, nothing wakes it across the pool's steps, one wake at that time (planned_time_reached) and the task runs at the end (idle_cool_r2). gate_526_rest's group under return_home: round tasks on a 1 ms local clock in a four-hour cooldown no longer keep the group from resting, the member in front rests once, its next due time the earliest cooldown's end (s1b); M2's clock task, due, its package suspended by the admission after start, eligible and deferred with no wake, is held back with no time for the plan and the member in front rests once (s1c); members alone on their devices under auto with no startup package are the resters and no sleepers, each says once that auto lacks its startup package and then rests once, M1 with its round task's cooldown's end as its next due time though its pool task names the pool's next step (s1d)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_idle_cool_plan::cool_p1_a_sleeper_or_rester_wakes_at_the_cooldowns_end",
+    "actingcommand-runtime-host::lib::tests::gate_idle_cool_plan::cool_p2_another_instance_plans_from_the_decisions_own_wake_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_486_asleep::idle_cool_r1_a_cooldown_ending_within_the_minimum_gap_keeps_the_application_open",
+    "actingcommand-runtime-host::lib::tests::gate_486_asleep::idle_cool_r2_a_long_cooldown_closes_the_application_until_its_end_and_the_task_runs",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest::rest_s1b_a_short_clock_in_a_long_cooldown_keeps_the_group_from_resting_no_more",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest::rest_s1c_a_task_its_suspended_package_holds_keeps_the_group_from_resting_no_more",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest::rest_s1d_auto_without_a_startup_package_rests_as_a_rest_is_decided",
+]
+incident = ["idle plan first slice"]
 
 # gate_signal_slow_s2: since 0.12.179 (actingd-config 60; contracts/performance-control.md, "Responsiveness input"), a signal the slow judgment holds slow on an emulator instance scores no host responsiveness for the controller until it recovers, on a fake clock (the monitor and the controller driven as the host's performance tick drives them, a tick every 2 s; quick ticks first, then the emulator instance A's taps slow beside B's quick taps, A's quick frames and a calm host probe). Before the judgment A's taps score and raise the controller to ShutdownRequested as before; from the judgment's own tick they score nothing, the controller comes down to Normal level by level and A's slow taps raise nothing more, also through a confirmed emulator start and its perf_signal_slow_unresolved; the spans stay in A's context and the summary's maximum (t1). After perf_signal_recovered A's taps score again: slow ones raise the controller at once (t2). With A's taps judged, A's frames (only the taps were judged), A's recognition and B's taps still score with their own values and raise it (t3). The host's own probe slow too: nothing is judged and A's taps raise and hold ShutdownRequested as before (t4). slow.exempt_host_score false: the judgment is made and the controller reads the same scores and makes the same transitions, tick by tick, as with no judgment of the taps at all (t5). A handset's slow taps, which never score, judge and raise nothing with the switch on or off (t6). The runtime-config half: tc_1 of perf_tests checks the two exempt_host_score keys and their defaults
 [[gate]]

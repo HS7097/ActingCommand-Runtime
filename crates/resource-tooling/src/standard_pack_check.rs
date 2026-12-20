@@ -66,6 +66,10 @@
 //! `standard_pack_rule_stop_uncertain`. STOP-LINT: then each end on which a run did nothing of a
 //! rule's package that the rule, bounded by nothing of its own, does not stop on is one
 //! `standard_pack_rule_end_not_stopped` warning (`rule_ends_not_stopped`); nothing is refused.
+//! TIME-LINT and PROFILE-LINT: then each clock of a rule's trigger that fixes a time no reset event
+//! of the file gives is one `standard_pack_rule_clock_fixed` warning, and each server of the rules
+//! without an activity profile one `standard_pack_activity_profile_missing`
+//! (`schedule_time_warnings`); nothing is refused.
 //!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
@@ -170,7 +174,8 @@ use actingcommand_execution_kernel::{
 use actingcommand_policy::{
     CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUncertainStop,
     StandardPackUndeclaredOutcome, standard_pack_ends_not_stopped, standard_pack_fact_probes,
-    standard_pack_maximum_not_opted_in, standard_pack_uncertain_stops,
+    standard_pack_fixed_clocks, standard_pack_maximum_not_opted_in,
+    standard_pack_servers_without_profile, standard_pack_uncertain_stops,
     standard_pack_undeclared_outcomes, standard_pack_unread_held_predicate,
 };
 use serde_json::json;
@@ -625,6 +630,15 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             schedule,
             &schedule_path,
             &|directory: &str| root.join(directory),
+        )?);
+        // TIME-LINT: and each clock of a rule's trigger, held or not, that fixes a time no reset
+        // of the file gives; PROFILE-LINT: and each server of its rules without an activity
+        // profile. Warnings only.
+        warnings.extend(schedule_time_warnings(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
         )?);
     }
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
@@ -1574,6 +1588,46 @@ pub(crate) fn rule_ends_not_stopped(
                 .outcome_key(end.outcome_key.as_str())
         })
         .collect())
+}
+
+/// TIME-LINT and PROFILE-LINT (contracts/standard-pack-schedule.md, "A time a rule's trigger
+/// fixes", "A server without an activity profile"): the warnings of `schedule` (the bytes of
+/// `schedule.json` at `path`, already composed by `report_schedule`) against the game root `root`,
+/// by the policy crate's two functions: one `standard_pack_rule_clock_fixed` per clock of a rule's
+/// trigger, held or not, that fixes a time no reset event of the file gives
+/// (`standard_pack_fixed_clocks`; `json_pointer` the clock's `schedule`, `task_id` the rule), then
+/// one `standard_pack_activity_profile_missing` per server of the registry some rules belong to for
+/// which the file declares no activity profile (`standard_pack_servers_without_profile`;
+/// `json_pointer` `/activity`, `server`, `count` its rules), each with `game` and `path`. Warnings:
+/// nothing is refused, and neither names a package.
+pub(crate) fn schedule_time_warnings(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+) -> LabResult<Vec<Outcome>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    let clocks = standard_pack_fixed_clocks(&schedule)
+        .into_iter()
+        .map(|clock| {
+            Outcome::new(SharedCode::StandardPackRuleClockFixed)
+                .game(game)
+                .path(path)
+                .json_pointer(clock.pointer)
+                .task_id(clock.task_id)
+        });
+    let servers = standard_pack_servers_without_profile(&schedule, &root.registry)
+        .into_iter()
+        .map(|missing| {
+            Outcome::new(SharedCode::StandardPackActivityProfileMissing)
+                .game(game)
+                .path(path)
+                .json_pointer(missing.file_pointer())
+                .server(missing.server)
+                .count(missing.rules)
+        });
+    Ok(clocks.chain(servers).collect())
 }
 
 /// #503 SPC-1: `standard_pack_rule_outcome_undeclared` of `undeclared`, a member of the

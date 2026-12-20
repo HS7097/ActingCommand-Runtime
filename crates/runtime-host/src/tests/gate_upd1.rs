@@ -754,6 +754,7 @@ fn idle_decision(
             })
             .collect(),
         next_wake_unix_ms: None,
+        cooldown_until_unix_ms: None,
     }
 }
 

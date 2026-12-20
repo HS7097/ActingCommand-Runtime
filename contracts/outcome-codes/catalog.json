@@ -774,6 +774,10 @@
       "type": "vocab:reading_problem",
       "description": "Why a reading mark gave no reading on a frame handed to recognition."
     },
+    "resource_book_problem": {
+      "type": "vocab:resource_book_problem",
+      "description": "Why a stored resource book record (session.book) cannot be read whole by the version 1 format (Workflow #522 BOOK-B1)."
+    },
     "frame_indices": {
       "type": "list<integer>",
       "description": "The frames of a contained task's fields report (their frame_index) that a field list's miss names: the unresolved frames, every frame that holds a repeated key, the first frame (start not seen) or the last frame (end not seen), in ascending order; at most 64 kept, frame_indices_total past that (Workflow #450 FL-1b, contracts/resource-readings.md \"Lists from fields\")."
@@ -4271,6 +4275,47 @@
         },
         "list_end_unseen": {
           "description": "Workflow #450 FL-1b (since 0.12.59): a successful run collected frames of a field list and none met its end (the end page was not reached, not collected past max_frames, or its targets did not hold); count is the frames collected and frame_indices the last frame. The list writes nothing and the key's earlier record stays."
+        }
+      }
+    },
+    "resource_book_problem": {
+      "description": "Why a stored resource book record (session.book) cannot be read whole by the version 1 format, or a row cannot be written into a book (Workflow #522 BOOK-B1, contracts/instance-fact-store.md \"Resource book facts\"). A record of any of them is read as no book: no row of it is taken.",
+      "tokens": {
+        "not_record_list": {
+          "description": "The record holds no inline record_list: another value, or an artifact."
+        },
+        "header_missing": {
+          "description": "The record holds no row, or its first row is no header row (row header)."
+        },
+        "version_unknown": {
+          "description": "The header names a schema_version other than actingcommand.resource-book.v1 (schema_version names it): a later or an unknown version, whatever members it holds."
+        },
+        "instance_mismatch": {
+          "description": "The header's instance is not the instance whose record it is (member instance)."
+        },
+        "row_unknown": {
+          "description": "A row after the header is no key row (row key): a second header, or another word."
+        },
+        "member_missing": {
+          "description": "A row lacks a member its kind holds (member names it; fact_key names the row's key when it could be read)."
+        },
+        "member_unknown": {
+          "description": "A row holds a member that no version 1 row of its kind has (member names it)."
+        },
+        "member_type_wrong": {
+          "description": "A member holds another type of value than its own: a text, an integer or a timestamp in place of another (member names it)."
+        },
+        "member_value_invalid": {
+          "description": "A member holds a value of its type outside its range (member names it): an unknown state or end_reason word, a negative integer, an empty or overlong text, or a fact_key that is no reading key (resource. or inventory., never under inventory.list.)."
+        },
+        "row_inconsistent": {
+          "description": "A row's members contradict each other (member names the first that does): value is not base_value + gains - losses; first_run or last_run on a row of no run, or missing on a row of runs; end_reason on a row in force, or missing on an ended or held row; end_by without end_reason."
+        },
+        "key_duplicate": {
+          "description": "Two rows name one fact_key (fact_key names it)."
+        },
+        "keys_exceeded": {
+          "description": "More key rows than the format's bound of 256 (fact_key names the first past it)."
         }
       }
     },

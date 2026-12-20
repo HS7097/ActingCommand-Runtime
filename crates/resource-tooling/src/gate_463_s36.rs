@@ -19,11 +19,13 @@
 //   the readiness fails S7 of each declaring pack `check_refused` caused by its own declaration
 //   and of every other pack `root_refused`, `blocking_package_id` the first declaring pack and
 //   caused by its declaration, and answers no `warnings`, on no row;
-// - `s36_a_root_without_warnings_answers_as_before`: a root the check warns nothing of answers no
-//   `warnings` member on any pack's row, each row with the members it had before;
+// - `s36_a_root_without_warnings_answers_as_before`: a root the check warns nothing of that names a
+//   pack (since 0.12.181 it warns of the rule's hourly clock and of the file without a profile,
+//   TIME-LINT and PROFILE-LINT, neither naming a pack) answers no `warnings` member on any pack's
+//   row, each row with the members it had before;
 // - `s36_a_warning_that_names_no_pack_is_on_no_row` (fix round 2): the composer's hint of a rule
 //   that declares no value, by its `task_id` and without a `package_id` or a `path`, stays in the
-//   answer's `warnings`, the check's own, and is on no pack's row.
+//   answer's `warnings`, the check's own, and is on no pack's row (beside the two warnings above).
 // Made-up packs only; no device, no Runtime, no clock read, no sleep.
 
 use crate::codes::{ReadinessItem, ReadinessProblem, ResourceToolingCode};
@@ -455,7 +457,13 @@ fn s36_a_root_without_warnings_answers_as_before() {
 
     let readiness = judge(&root);
 
-    assert!(readiness.warnings.is_empty(), "{:?}", readiness.warnings);
+    // TIME-LINT and PROFILE-LINT (0.12.181): the rule's hourly clock and the file without a
+    // profile are warned of, and neither warning names a pack.
+    assert!(
+        readiness.warnings.iter().all(time_lint),
+        "{:?}",
+        readiness.warnings
+    );
     assert_eq!(
         members(&readiness, CLAIM),
         names(&["package_id", "server", "readiness", "items"])
@@ -483,8 +491,15 @@ fn s36_a_warning_that_names_no_pack_is_on_no_row() {
     let checked = check_standard_pack_root(StandardPackCheckRequest { root: root.clone() })
         .unwrap_or_else(|error| panic!("the root is checked: {}: {}", error.code, error.message));
     assert_eq!(readiness.warnings, checked.warnings);
-    assert_eq!(readiness.warnings.len(), 1, "{:?}", readiness.warnings);
-    let hint = &readiness.warnings[0];
+    // TIME-LINT and PROFILE-LINT (0.12.181): beside the warnings of the rule's hourly clock and of
+    // the file without a profile, which name no pack either.
+    let hints = readiness
+        .warnings
+        .iter()
+        .filter(|warning| !time_lint(warning))
+        .collect::<Vec<_>>();
+    assert_eq!(hints.len(), 1, "{:?}", readiness.warnings);
+    let hint = hints[0];
     assert!(
         hint.is(SharedCode::StandardPackBenefitUndeclared),
         "{hint:?}"
@@ -497,6 +512,14 @@ fn s36_a_warning_that_names_no_pack_is_on_no_row() {
         assert!(row.warnings.is_empty(), "{row:?}");
         assert!(!members(&readiness, &row.package_id).contains("warnings"));
     }
+}
+
+/// TIME-LINT and PROFILE-LINT (0.12.181): whether `warning` is one of the two warnings of the time a
+/// rule's trigger fixes and of a server without an activity profile, which the fixture's file (an
+/// hourly rule, no profile) gives.
+fn time_lint(warning: &Outcome) -> bool {
+    warning.is(SharedCode::StandardPackRuleClockFixed)
+        || warning.is(SharedCode::StandardPackActivityProfileMissing)
 }
 
 /// `list` as a set of owned names.

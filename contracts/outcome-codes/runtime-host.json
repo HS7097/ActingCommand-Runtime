@@ -24978,6 +24978,52 @@
       "common_causes": "More than 256 task packages ran on one instance; or the instance fact store is full (fact_store_capacity_exceeded as the cause).",
       "handling": "None for the bound: the oldest package gets its samples again from its next runs. For a refusal, read the cause; a full store is booked in the capacity ledger of contracts/instance-fact-store.md."
     },
+    "resource_book_key_reserved": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "fact_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which only the Runtime's own write of the book publishes. A client's PublishFact or PublishFacts (a package's, the Lab's, any request's), and any other publication path of the Runtime, is refused before the fact write gate and nothing is appended; a publication of another session. key is taken as before. Not fatal.",
+      "common_causes": "A script or an agent that copies or restores an instance's facts, its resource book included; a client that writes the book to correct what it holds.",
+      "handling": "Leave the key out: only the Runtime writes the book. A book rests on the real readings of its keys and is never edited: to change what it holds for a key, publish a reading of that key (its resource. or inventory. key) instead."
+    },
+    "resource_book_record_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "resource_book_problem": "required",
+        "member": "optional",
+        "fact_key": "optional",
+        "schema_version": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation write_resource_book; alias the instance) met a stored session.book record that the version 1 format cannot read whole. resource_book_problem says why; member names the row member at fault, fact_key the row's key and schema_version the version the record declares, where the problem names them and the text fits the value. No row of the record is taken: the write starts from no book, replaces the record whole with what it writes, and the host goes on. One runtime.failed record with system links per record met, and the same line in the daemon's log; neither names an amount.",
+      "common_causes": "A record written by another Runtime version (a later format version, or rows of a shape this version does not read), a restored or edited ledger, or a defect of the Runtime's own write of the book.",
+      "handling": "None for the instance: the write replaced the record whole, and the rows it held are not restored. If it recurs on one Runtime version, keep the warning and the record's fact.published event and report them as a defect of the Runtime."
+    },
     "contained_task_application_update_required": {
       "category": "warning",
       "ladder_class": "planned_stop",
@@ -33794,6 +33840,14 @@
       "status": "active",
       "since": "0.12.15",
       "description": "A Runtime host operation (SCH-M ED-2): the expected duration E of each evaluated (task, instance) pair projected from its instance's health.run_duration record into the evaluation's task states."
+    },
+    "write_resource_book": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "A Runtime host operation (Workflow #522 BOOK-B1): an instance's resource book session.book read, changed and published whole in one fact.published, in one hold of the fact write gate (HostShared::write_resource_book); a stored record it cannot read is replaced whole."
     },
     "hand_off_scheduled_policy_run": {
       "owner": "runtime-host",

@@ -226,6 +226,11 @@ mod gate_482_k1c;
 #[cfg(test)]
 mod gate_end_not_stopped;
 
+// TIME-LINT and PROFILE-LINT: standard-pack check and package bundle --schedule warn of a clock of
+// a rule's trigger that fixes a time no reset gives, and of a server without an activity profile.
+#[cfg(test)]
+mod gate_time_lint;
+
 // Workflow #479 APP-SYS: package bundle and standard-pack check hold a server's
 // `system_application_ids` to the one check of the member.
 #[cfg(test)]
