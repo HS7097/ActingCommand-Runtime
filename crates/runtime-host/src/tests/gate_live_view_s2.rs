@@ -25,6 +25,8 @@
 //   refused `live_view_unknown`.
 // - s2_g10: another application's session on the same device takes a frame: it reaches the view.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock.
+// The helpers marked `pub(super)` serve the S3 gate too (`gate_live_view_s3`), so both gates open,
+// read and compare views and ledgers the same way.
 
 use super::*;
 use actingcommand_contract::{
@@ -38,20 +40,20 @@ use actingcommand_live_view_surface::{
 };
 use serde_json::{Value, json};
 
-const ALIAS: &str = "node.a";
+pub(super) const ALIAS: &str = "node.a";
 /// Another application on the same device (s2_g10).
 const OTHER: &str = "node.b";
 const GROUP: &str = "device.one";
 /// The envelope time of every request, the manual clock's start.
 const SENT_AT: u64 = POLICY_NOW_UNIX_MS;
 /// The frame the fake device's task geometry gives.
-const FRAME: (u32, u32) = (16, 9);
+pub(super) const FRAME: (u32, u32) = (16, 9);
 /// How many reads of the surface a test tries while the writer is in the slot it reads.
 const READ_TRIES: usize = 1_000;
 
 /// A fake device whose capture backend the configuration names (`adb_screencap`), whose frames
 /// are the task geometry's 16 × 9 and whose capture after an input shows the next page.
-fn configured_state() -> Arc<FakeState> {
+pub(super) fn configured_state() -> Arc<FakeState> {
     let state = Arc::new(FakeState::default());
     *state.backends.lock().expect("fake backends") =
         Some(("adb_shell_input".to_owned(), "adb_screencap".to_owned()));
@@ -64,7 +66,7 @@ fn configured_state() -> Arc<FakeState> {
 
 /// The application's stuck recovery off, so that a fence waits for a person and no ladder lifts
 /// it meanwhile.
-fn recovery_off(aliases: &[&str]) -> BTreeMap<String, InstanceStuckRecovery> {
+pub(super) fn recovery_off(aliases: &[&str]) -> BTreeMap<String, InstanceStuckRecovery> {
     aliases
         .iter()
         .map(|alias| {
@@ -80,7 +82,7 @@ fn recovery_off(aliases: &[&str]) -> BTreeMap<String, InstanceStuckRecovery> {
 }
 
 /// A host of `ALIAS` alone on its device, on `clock`.
-fn lone_host(
+pub(super) fn lone_host(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
     state: Arc<FakeState>,
@@ -94,16 +96,16 @@ fn lone_host(
     .expect("runtime host")
 }
 
-fn manual_clock() -> Arc<ManualRuntimeClock> {
+pub(super) fn manual_clock() -> Arc<ManualRuntimeClock> {
     Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0))
 }
 
-fn connection(number: u64) -> ConnectionId {
+pub(super) fn connection(number: u64) -> ConnectionId {
     ConnectionId::new(number).expect("connection")
 }
 
 /// `operation` as a client's request, with its envelope.
-fn request_of(ids: &IdentifierIssuer, operation: RuntimeOperation) -> RuntimeRequest {
+pub(super) fn request_of(ids: &IdentifierIssuer, operation: RuntimeOperation) -> RuntimeRequest {
     RuntimeRequest::new(
         ids.mint_request_id().expect("request id"),
         ids.mint_correlation_id().expect("correlation id"),
@@ -117,7 +119,7 @@ fn request_of(ids: &IdentifierIssuer, operation: RuntimeOperation) -> RuntimeReq
 }
 
 /// `operation` as the request of `connection`, with a client's envelope.
-fn send(
+pub(super) fn send(
     host: &RuntimeHost,
     ids: &IdentifierIssuer,
     connection: ConnectionId,
@@ -129,7 +131,12 @@ fn send(
 
 /// A read-only observation of `instance_alias` by `connection`: its session takes a frame of the
 /// device.
-fn observe(host: &RuntimeHost, ids: &IdentifierIssuer, connection: ConnectionId, alias: &str) {
+pub(super) fn observe(
+    host: &RuntimeHost,
+    ids: &IdentifierIssuer,
+    connection: ConnectionId,
+    alias: &str,
+) {
     let observed = send(
         host,
         ids,
@@ -146,7 +153,7 @@ fn observe(host: &RuntimeHost, ids: &IdentifierIssuer, connection: ConnectionId,
 }
 
 /// A view of `instance_alias`'s device of `request`, opened by `connection`.
-fn open_of(
+pub(super) fn open_of(
     host: &RuntimeHost,
     ids: &IdentifierIssuer,
     connection: ConnectionId,
@@ -179,7 +186,7 @@ fn open_of(
 
 /// The request of a scaled view of `ALIAS`'s device whose lease is the longest the contract
 /// allows.
-fn longest_lease() -> LiveViewRequest {
+pub(super) fn longest_lease() -> LiveViewRequest {
     LiveViewRequest {
         ttl_ms: MAX_LIVE_VIEW_TTL_MS,
         ..LiveViewRequest::default()
@@ -192,7 +199,7 @@ fn open(host: &RuntimeHost, ids: &IdentifierIssuer, connection: ConnectionId) ->
 }
 
 /// The view `view_id` as `LiveViewStatus` answers it.
-fn status_of(
+pub(super) fn status_of(
     host: &RuntimeHost,
     ids: &IdentifierIssuer,
     connection: ConnectionId,
@@ -217,13 +224,13 @@ fn status_of(
 }
 
 /// The console's reader of `opened`'s surface.
-fn reader_of(opened: &LiveViewOpened) -> SurfaceReader {
+pub(super) fn reader_of(opened: &LiveViewOpened) -> SurfaceReader {
     SurfaceReader::open(&SurfaceName::parse(&opened.surface.name).expect("a surface's name"))
         .expect("the console maps the surface")
 }
 
 /// The latest frame of `reader`, read again while the writer is in its slot.
-fn latest_frame(reader: &SurfaceReader) -> LiveFrame {
+pub(super) fn latest_frame(reader: &SurfaceReader) -> LiveFrame {
     for _ in 0..READ_TRIES {
         match reader.read_latest().expect("a frame of layout v1") {
             FrameRead::Frame(frame) => return *frame,
@@ -235,7 +242,7 @@ fn latest_frame(reader: &SurfaceReader) -> LiveFrame {
 }
 
 /// The header of `reader`, read again while the writer changes its status.
-fn header_of(reader: &SurfaceReader) -> HeaderSnapshot {
+pub(super) fn header_of(reader: &SurfaceReader) -> HeaderSnapshot {
     for _ in 0..READ_TRIES {
         if let HeaderRead::Read(header) = reader.read_header().expect("a header of layout v1") {
             return header;
@@ -245,7 +252,7 @@ fn header_of(reader: &SurfaceReader) -> HeaderSnapshot {
 }
 
 /// The neutral task run directly on `ALIAS` by `connection`, its package under `root`.
-fn run_task(
+pub(super) fn run_task(
     host: &RuntimeHost,
     ids: &IdentifierIssuer,
     root: &TempDir,
@@ -269,7 +276,7 @@ fn run_task(
 }
 
 /// The refusal of `receipt`: Denied with `code`.
-fn assert_refused(receipt: &RuntimeReceipt, code: &str) {
+pub(super) fn assert_refused(receipt: &RuntimeReceipt, code: &str) {
     assert_eq!(
         (receipt.state(), receipt.outcome().code().as_str()),
         (RuntimeReceiptState::Denied, code),
@@ -504,21 +511,22 @@ fn json_shard(text: String) -> String {
 
 /// What one host did, the view open or not: every record of its whole ledger, whole and
 /// normalised, but the frame cleaner's retention records, which it writes on its own time; the
-/// run's answer; the frames the device took and its inputs.
-struct RunTrace {
+/// run's answer; the frames the device took and its inputs; where the view's frames came from as
+/// it opened, when one was open.
+pub(super) struct RunTrace {
     records: Vec<Value>,
     answer: RuntimeReceiptState,
     captures: usize,
     inputs: Vec<InputAction>,
+    pub(super) opened_source: Option<LiveViewSource>,
 }
 
-/// The neutral task run once on a fresh host after an observation, with a view open around it
-/// (opened before the run; renewed, read and closed after it) or without. With the view, no record
-/// names any of its four requests.
-fn traced_run(with_view: bool) -> RunTrace {
+/// The neutral task run once on a fresh host of the fake device `state` after an observation,
+/// with a view open around it (opened before the run; renewed, read and closed after it) or
+/// without. With the view, no record names any of its four requests.
+pub(super) fn traced_run_on(state: Arc<FakeState>, with_view: bool) -> RunTrace {
     let root = TempDir::new().expect("tempdir");
     let clock = manual_clock();
-    let state = configured_state();
     let host = lone_host(&root, &clock, Arc::clone(&state));
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let console = connection(4_202);
@@ -539,10 +547,10 @@ fn traced_run(with_view: bool) -> RunTrace {
         let Some(RuntimeResult::LiveViewOpened { opened }) = receipt.result() else {
             panic!("an opened view: {receipt:?}");
         };
-        opened.view_id
+        (opened.view_id, opened.source)
     });
     let (_, receipt) = run_task(&host, &ids, &root, console, "traced");
-    if let Some(view_id) = opened {
+    if let Some((view_id, _)) = opened {
         for operation in [
             RuntimeOperation::RenewLiveView { view_id },
             RuntimeOperation::LiveViewStatus {
@@ -560,10 +568,7 @@ fn traced_run(with_view: bool) -> RunTrace {
                 "{answered:?}"
             );
             if let Some(RuntimeResult::LiveViewClosed { closed }) = answered.result() {
-                assert!(
-                    closed.frames_delivered >= 1,
-                    "the tap gave the view a frame"
-                );
+                assert!(closed.frames_delivered >= 1, "the view was given a frame");
             }
             view_requests.push(request);
         }
@@ -612,13 +617,21 @@ fn traced_run(with_view: bool) -> RunTrace {
         answer: receipt.state(),
         captures: state.capture_count.load(Ordering::Acquire),
         inputs: state.input_actions.lock().expect("fake inputs").clone(),
+        opened_source: opened.map(|(_, source)| source),
     }
 }
 
 #[test]
 fn s2_g2_the_same_run_records_the_same_with_a_view_open_or_without() {
-    let without = traced_run(false);
-    let with = traced_run(true);
+    let without = traced_run_on(configured_state(), false);
+    let with = traced_run_on(configured_state(), true);
+    assert_eq!(with.opened_source, Some(LiveViewSource::Work));
+    assert_same_run(&with, &without);
+}
+
+/// `with` (a view open) and `without` (none) recorded the same, record by record, whole and
+/// normalised; answered the run the same; and the device took the same frames and inputs.
+pub(super) fn assert_same_run(with: &RunTrace, without: &RunTrace) {
     let differing = (0..with.records.len().max(without.records.len()))
         .filter(|index| with.records.get(*index) != without.records.get(*index))
         .map(|index| {

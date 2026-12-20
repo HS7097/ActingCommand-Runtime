@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::ExecutionKernelCode;
+use crate::frame_tap::StreamHandOver;
 use crate::{
     ExecutionBackendProvider, ExecutionKernelError, ExecutionKernelResult, FrameTapPoint,
     ResolvedExecutionInstance,
@@ -200,6 +201,18 @@ enum SessionBackends {
 impl SessionBackends {
     fn take(&mut self) -> Self {
         std::mem::replace(self, Self::Pending)
+    }
+
+    /// The capture backend open now, if any.
+    fn capture(&self) -> Option<&dyn CaptureBackend> {
+        match self {
+            Self::Independent {
+                capture: Some(capture),
+                ..
+            } => Some(capture.as_ref()),
+            Self::Nemu(pair) => Some(pair.capture.as_ref()),
+            Self::Pending | Self::CloseFailed(_) | Self::Independent { capture: None, .. } => None,
+        }
     }
 
     fn prepare(
@@ -1166,6 +1179,9 @@ fn run_session(
     tap: &FrameTapPoint,
 ) -> ExecutionKernelResult<()> {
     let mut input_frames = InputFrames::default();
+    // The console's live view, S3: the stream this worker handed its tap point, withdrawn when the
+    // worker ends, whichever way it ends (its drop).
+    let mut stream_hand_over = StreamHandOver::new(tap);
     while let Ok(command) = receiver.recv() {
         match command {
             SessionCommand::Input {
@@ -1264,8 +1280,13 @@ fn run_session(
                 // view's writer made, never into memory allocated here. The frame, the answer and
                 // every record stay as they are whatever the tap does; the time a copy takes is
                 // inside the capture's own span, never inside `capture_acquire_us`.
+                // S3 (the coordinator's rulings of 12-20 on S3, item 1): here alone, the worker
+                // looks at its capture backend's live stream and hands the point another one when
+                // it changed. A backend that keeps no stream costs one call answering none and one
+                // comparison: no lock, no allocation.
                 if let Ok(frame) = &result {
                     tap.offer(frame);
+                    stream_hand_over.look(backends.capture().and_then(CaptureBackend::live_stream));
                 }
                 match result {
                     Ok(frame) => response.send(Ok(frame)).map_err(|_| {
