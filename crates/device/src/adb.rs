@@ -1709,7 +1709,6 @@ fn run_raw_with_boundary(
         Ok(status) => (Some(status), None),
         Err(error) => (None, Some(error)),
     };
-    let close_deadline = Instant::now() + Duration::from_millis(500);
     let mut child_confirmed = status.is_some();
     if !child_confirmed {
         match stop_child(&mut child, Duration::from_millis(500), name) {
@@ -1726,6 +1725,10 @@ fn run_raw_with_boundary(
             }
         }
     }
+    // The readers end once the child's pipes close, which its exit or the stop above brings.
+    // Their wait starts here, after the stop: a stop that used its whole wait would otherwise
+    // leave them none, and readers of a child already gone would be reported as still reading.
+    let close_deadline = Instant::now() + Duration::from_millis(500);
     let stdout = join_pipe_reader(&mut stdout_thread, "stdout", close_deadline, program);
     let stderr = join_pipe_reader(&mut stderr_thread, "stderr", close_deadline, program);
     let readers_confirmed = stdout_thread.is_none() && stderr_thread.is_none();
@@ -2002,6 +2005,19 @@ pub fn stop_child(
             }
         }
         thread::sleep(Duration::from_millis(25));
+    }
+    // The wait is over by a clock this thread may have slept past (a poll's sleep on a loaded
+    // host runs long): the child is asked once more, so one that exited meanwhile is not
+    // reported as still running, its close unconfirmed.
+    if let Ok(Some(_)) = child.try_wait() {
+        return if errors.is_empty() {
+            Ok(DeviceResourceCloseOutcome::confirmed(1))
+        } else {
+            Err(aggregate_child_close_errors(
+                errors,
+                DeviceResourceQuiescence::Confirmed,
+            ))
+        };
     }
     errors.push(
         DeviceError::fatal(format!("{backend} child did not exit within {timeout:?}"))
