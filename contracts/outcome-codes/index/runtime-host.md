@@ -1070,8 +1070,8 @@ hand. The [summary](README.md) says what each column means. 1274 codes.
 | `release_transition_effect_unresolved` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
 | `request_terminal_event_duplicated` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports request terminal event duplicated. |
 | `request_terminal_event_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports request terminal event missing. |
-| `resource_book_key_reserved` | error | none | 0.12.180 | active | pending | written | Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which… |
-| `resource_book_record_unreadable` | warning | none | 0.12.180 | active | pending | written | Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation… |
+| `resource_book_key_reserved` | error | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which… |
+| `resource_book_record_unreadable` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation… |
 | `resource_close_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource close instance missing. |
 | `resource_target_view_instance_unconfigured` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view instance unconfigured. |
 | `resource_target_view_internal` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view internal. |
