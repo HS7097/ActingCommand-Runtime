@@ -224,6 +224,8 @@ outcome_keys! {
     reading_problem: vocab(reading_problem),
     // Workflow #522 BOOK-B1: why a stored resource book cannot be read whole.
     resource_book_problem: vocab(resource_book_problem),
+    // Workflow #522 BOOK-B2: how many runs a resource book's row of a key had booked.
+    booked_runs: integer,
     // Workflow #450 FL-1b: the fields report's frames a field list's miss names.
     frame_indices: list(integer),
     // Workflow #384 D2-S3: why a confirmed resource adjustment wrote nothing.

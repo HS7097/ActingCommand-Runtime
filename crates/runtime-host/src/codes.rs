@@ -4064,6 +4064,19 @@ actingcommand_contract::outcome_codes! {
         /// `resource_book_problem`, and `member`, `fact_key`, `schema_version` where the problem
         /// names them; never an amount.
         RecordUnreadable => "resource_book_record_unreadable": warning / none,
+        /// Warning (Fail Loud; Workflow #522 BOOK-B2; the coordinator's rulings of 12-20, rulings 5
+        /// and 8). An instance's book could not take what a run's end, a stop outside a run or the
+        /// start should have written: its path failed (`caused_by` the failure: the store's
+        /// refusal short of fatal, a lock, the clock, a confirmation of the run that could not be
+        /// counted), or a row past the format's bound of keys (`resource_book_problem`
+        /// `keys_exceeded`, `fact_key`). What could be written is; the run's terminal and the host
+        /// go on. Keys `alias`, `operation`.
+        Unwritten => "resource_book_unwritten": warning / none,
+        /// Warning (Workflow #522 BOOK-B2; ruling 4). Booking a run's changes of a key would have
+        /// taken its booked value out of range at one of its steps (below 0, or past the largest
+        /// integer): nothing of the run is booked and the key's row ends (`underflow`, the word for
+        /// either side). Keys `alias`, `fact_key`, `booked_runs`; never an amount.
+        Underflow => "resource_book_underflow": warning / none,
     }
 }
 
@@ -4073,6 +4086,12 @@ actingcommand_contract::outcome_locations! {
         /// One instance's book read, changed and published whole in one hold of the fact write
         /// gate (`HostShared::write_resource_book`).
         Write => "write_resource_book",
+        /// Workflow #522 BOOK-B2: a run's end booked on its instance's book, in the hold of the
+        /// gate its terminal is committed in (`HostShared::book_run_under_gate`).
+        BookRun => "write_run_resource_book",
+        /// Workflow #522 BOOK-B2: an instance's book stopped outside a run: at the start, by a
+        /// takeover or by an input no run sent (`HostShared::stop_resource_book`).
+        Stop => "stop_resource_book",
     }
 }
 // ---- Workflow #522 BOOK-B1: end ----

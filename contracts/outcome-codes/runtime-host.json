@@ -25051,6 +25051,52 @@
       "common_causes": "A record written by another Runtime version (a later format version, or rows of a shape this version does not read), a restored or edited ledger, or a defect of the Runtime's own write of the book.",
       "handling": "None for the instance: the write replaced the record whole, and the rows it held are not restored. If it recurs on one Runtime version, keep the warning and the record's fact.published event and report them as a defect of the Runtime."
     },
+    "resource_book_unwritten": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "fact_key": "optional",
+        "resource_book_problem": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Workflow #522 BOOK-B2 (Fail Loud; the coordinator's rulings of 12-20, rulings 5 and 8; contracts/resource-readings.md, Bookings): an instance's resource book session.book (alias the instance) could not take what a run's end (operation write_run_resource_book), a stop outside a run (stop_resource_book: the start, a takeover, an input no run sent) or the Runtime's write itself (write_resource_book) should have written. caused_by names the failure of the book's path: the fact store's refusal of the book's publication short of fatal (the first book of an instance at its scope's bound of facts among them), a lock or the clock it needed (the clock when a package that books is first prepared too: books then stay out of use and the next such preparation tries again, the second fix round's ruling 15), or a confirmation of the run that could not be counted (its frame did not match: the run's own bookings book nothing); or a row of one key went past the format's bound of 256 keys (resource_book_problem keys_exceeded, fact_key the key). The book keeps what it held where it could not write (a row whose stop was not written stays in force in the store, and a reader that uses the book takes this warning as that row's end); the run's terminal, its readings, its records and the host go on, and a run that spent is never rewritten as failed. One runtime.failed record with system links and the same line in the daemon's log; neither names an amount.",
+      "common_causes": "The instance's fact store full (fact_store_capacity_exceeded as the cause) when its first book is written; an instance whose packages book more than 256 keys; a defect of the Runtime's own state (a lock, the clock) or of a run's own account of its confirmations.",
+      "handling": "Read the cause. A full store is booked in the capacity ledger of contracts/instance-fact-store.md: make room and the next write takes the book. The keys a write could not take are read again by their readings, as without a book. A cause that is a lock, the clock or a confirmation that could not be counted is a defect of the Runtime: keep the warning and report it."
+    },
+    "resource_book_underflow": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "fact_key": "required",
+        "booked_runs": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 4; contracts/resource-readings.md, Bookings): booking a run's changes of fact_key on the instance's resource book (alias) would have taken the booked value out of range at one of its steps, in the order the changes were confirmed: below 0, or past the largest integer a fact holds (operation write_run_resource_book). Nothing of the run is booked and the key's row ends (end_reason underflow, the word for either side), so the key is read again; booked_runs is how many runs the row had booked on its base. One runtime.failed record with system links and the same line in the daemon's log; neither names an amount.",
+      "common_causes": "A package's resource_bookings declares a larger amount or more counts than the game spends; the base reading the row rests on was misread; another system spent the key between the reading and the run.",
+      "handling": "Compare the package's declared amounts with what the screen shows for one confirmation, and the base reading with the screen. Fix the declaration; the next reading of the key opens a new row."
+    },
     "contained_task_application_update_required": {
       "category": "warning",
       "ladder_class": "planned_stop",
@@ -33929,6 +33975,22 @@
       "status": "active",
       "since": "0.12.181",
       "description": "A Runtime host operation (Workflow #522 BOOK-B1): an instance's resource book session.book read, changed and published whole in one fact.published, in one hold of the fact write gate (HostShared::write_resource_book); a stored record it cannot read is replaced whole."
+    },
+    "write_run_resource_book": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "A Runtime host operation (Workflow #522 BOOK-B2): a run's end booked on its instance's resource book session.book by its package's resource_bookings, in the hold of the fact write gate its terminal is committed in and before it (HostShared::book_run_under_gate)."
+    },
+    "stop_resource_book": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "A Runtime host operation (Workflow #522 BOOK-B2): an instance's resource book session.book stopped outside a run, in its own hold of the fact write gate: the start ends the rows in force of every book the store holds (restart), a client's pause of the instance (takeover) and every input no run sent on it (outside_input: a client's Input, a Lab operation's) end its rows in force (HostShared::stop_resource_book)."
     },
     "hand_off_scheduled_policy_run": {
       "owner": "runtime-host",

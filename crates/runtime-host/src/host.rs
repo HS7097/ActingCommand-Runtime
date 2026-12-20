@@ -2677,6 +2677,7 @@ impl RuntimeHost {
                 standard_pack_schedule::FactRefreshHooksForTest::default(),
             ),
             instance_facts_loaded_at_unix_ms,
+            book_use: resource_book::BookUse::default(),
             start_facts: Mutex::new(start_report_read::StartFacts::new(
                 started_at_unix_ms,
                 &timing,
@@ -3130,6 +3131,11 @@ impl RuntimeHost {
             // MAINT-HOLD: `health.application.maintenance` 0 for each configured instance without
             // a record; a count a run left is kept.
             shared.seed_maintenance_facts()?;
+            // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 11): every
+            // row in force of each resource book the store holds ends (`restart`), its instance's
+            // device attached or not; a failure of a book's write is a warning and never stops the
+            // start.
+            shared.end_resource_books_on_start()?;
             // #479 PERSON fix round 1: the instances that wait for a person, as the store holds
             // their fact, before any gate reads them (nothing is seeded: a restart keeps the wait).
             shared.load_person_waits()?;
@@ -8646,6 +8652,8 @@ struct HostShared {
     // Workflow #384 D2-S4: L (D2 model §3.1), when this start finished loading the instance
     // facts.
     instance_facts_loaded_at_unix_ms: u64,
+    // Workflow #522 BOOK-B2: since when resource books are in use on this host (memory only).
+    book_use: resource_book::BookUse,
     // Workflow #421 INST-2 (#421 deploy design §4): what this start noted about itself and the
     // dispatches admitted since, answered by `StartReport` (memory only).
     start_facts: Mutex<start_report_read::StartFacts>,

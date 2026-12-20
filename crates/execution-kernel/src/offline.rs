@@ -436,6 +436,7 @@ fn simulate(
             pending_real_execution: post_admission_ocr_declared
                 || task.has_resource_readings()
                 || task.has_resource_adjustments()
+                || task.has_resource_bookings()
                 || task.has_list_readings(),
         },
         recognition: runtime.recognition,

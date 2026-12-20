@@ -44,7 +44,7 @@ use serde_json::{Value, json};
 const GATE_WAIT: Duration = Duration::from_secs(60);
 const MINUTE_MS: u64 = 60_000;
 /// The rest's tier: 20 min, between `idle.return_home_min_gap_ms` and `idle.min_gap_ms`.
-const REST_GAP_MS: u64 = 20 * MINUTE_MS;
+pub(super) const REST_GAP_MS: u64 = 20 * MINUTE_MS;
 
 fn instance_text(instance: InstanceId) -> String {
     match serde_json::to_value(instance).expect("instance id encodes") {
@@ -80,7 +80,7 @@ fn auto_manifest(x: InstanceId) -> RuntimeConfigManifest {
 
 /// A start of the Runtime on `root` with X alone under `auto`, on `clock`, with the standard-pack
 /// root `packs` when given; X's stuck recovery on only when `stuck_recovery`.
-fn start_auto(
+pub(super) fn start_auto(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
     x: InstanceId,
@@ -120,7 +120,7 @@ fn start_auto(
 }
 
 /// X's plan evaluated at `at`: no task due, the next one `gap` away.
-fn x_plan_in(at: u64, gap: u64) -> BTreeMap<String, IdlePlan> {
+pub(super) fn x_plan_in(at: u64, gap: u64) -> BTreeMap<String, IdlePlan> {
     BTreeMap::from([(
         X_ALIAS.to_owned(),
         IdlePlan {

@@ -3110,6 +3110,16 @@ tests = [
 ]
 incident = ["#450 FL-1"]
 
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20; contracts/resource-readings.md, "Bookings"): the declaration gate admits a task's resource_bookings and refuses each row of the declaration table at its pointer (the member in a task of schema 0.8 the gate otherwise takes whole UnconsumedField; an unknown, missing or mistyped member; an amount of another form, an object's member unknown; a per of another word, member or type; max_runs past 32 bits; no entry, no scheduling_outcome; each entry's rule InvalidValue at the member; a key counted twice alike; a booking on an adjusting operation); admission refuses the same packages by the same rule (contained_task_resource_reading_invalid, <id>:<member> or <id>:<rule>, or the task's member) and admits what the gate admits; a run tells ResourceBookingConfirmed once for each confirmation of an operation a booking counts, on the frame its step finished on, after its StepFinished and before Finalizing, with no adjustment confirmed and nothing read, and nothing for a booking of the run; a recognition package that books is no reader (reader_problem bookings), and a package that books runs as no startup package and (the coordinator's rulings of 12-20, ruling 7) as no layer, no prerequisite, return-home or entry recovery package (resource_bookings)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-pack-containment::lib::source::declarations::tests::book_b2_gate_refuses_each_row_of_the_declaration_table",
+    "actingcommand-execution-kernel::lib::contained_task::gate_384_d2s3::gate_522_book_b2::book_b2_k1_admission_refuses_what_the_gate_refuses",
+    "actingcommand-execution-kernel::lib::contained_task::gate_384_d2s3::gate_522_book_b2::book_b2_k2_a_run_tells_each_confirmation_of_a_counted_operation",
+]
+incident = ["#522 BOOK-B2"]
+
 # Workflow #453 S8 (0.12.60; register §1.355; brief rd-1114/brief-453-s7s8-vision-manifest.md; contracts/package-reference.md, the answer of actinglab standard-pack check): standard-pack check of an installed game root answers models, the union of the models its packs' recognition packs name in their OCR and NN targets, each {model_ref, model_sha256, packages}, read from the packages its cross-check admitted: three source packs, two naming one model in an OCR target each and one of them a second model, the third none, give the two models, the second's reference first by its bytes, the shared one once with both packages in package_id order; a root whose one pack has no recognition target answers models [], the member present; on the existing CFL-2 fixture (bundle.json only) the answer's bytes before models, its last member, are status, root, game, root_files, pack_count and warnings in that order, the fixture's one warning, and models names its one model with its one pack. A task source declares no NN target, so a prepared package whose recognition pack has two OCR targets of one model and an NN target of another lists both models, each once, the NN model's reference first, in the package and in the descriptor the cross-check reads
 [[gate]]
 coverage = "Y"

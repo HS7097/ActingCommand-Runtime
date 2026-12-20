@@ -777,6 +777,8 @@ fn d2s3_t16_t40_the_plan_writes_skips_or_drops_as_the_model_says() {
             adjustment_id: "used".to_owned(),
             fact_key: "resource.k1".to_owned(),
             value: Some(80),
+            direction: ResourceAdjustmentDirection::Consume,
+            amount: 20,
             confidence_milli: 800,
             observed_at_unix_ms: CONFIRMED_AT_MS,
             expires_at_unix_ms: Some(100_000),

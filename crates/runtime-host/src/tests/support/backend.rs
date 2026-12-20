@@ -28,6 +28,10 @@ pub(super) struct FakeState {
     // REC-CONTENT (the coordinator's ruling of 12-10, test 4): the safe insets the capture geometry
     // of `physical_task_geometry` reports, none when not set.
     physical_task_safe_insets: std::sync::Mutex<Option<actingcommand_contract::CaptureInsets>>,
+    // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 19): while set, each frame
+    // is stamped at this manual Runtime clock's instant instead of the wall clock, so a reading a
+    // run publishes and the Runtime clock it is judged at tell one time.
+    capture_clock: std::sync::Mutex<Option<Arc<ManualRuntimeClock>>>,
     adb_recovery: std::sync::Mutex<Option<actingcommand_device::AdbTargetRecovery>>,
     input_selection: std::sync::Mutex<Option<actingcommand_device::InputSelectionContext>>,
     capture_selection: std::sync::Mutex<Option<actingcommand_device::CaptureSelectionContext>>,
@@ -715,6 +719,16 @@ impl CaptureBackend for FakeCapture {
                 }
             },
         )?;
+        let capture_clock = self
+            .state
+            .capture_clock
+            .lock()
+            .expect("capture clock")
+            .clone();
+        if let Some(clock) = capture_clock {
+            frame.captured_at = std::time::UNIX_EPOCH
+                + Duration::from_millis(clock.sample().expect("the capture clock").unix_ms);
+        }
         if physical_task_geometry {
             frame.geometry = self.observe_geometry(std::time::Instant::now())?;
             if let actingcommand_contract::CaptureGeometryObservation::Observed(geometry) =

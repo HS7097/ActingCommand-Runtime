@@ -134,7 +134,42 @@ impl HostShared {
     /// success and its selection ([`InputAnswer`]). Since 0.12.181 (the coordinator's ruling of
     /// 12-19) a contained run takes it, so that a step it does not confirm names the span of its
     /// last committed input; every record of the input is as [`Self::input`] writes it.
+    ///
+    /// Every input of the host passes here: a run's (its control in `context`), a client's
+    /// `Input`, a Lab operation's, a reset. Workflow #522 BOOK-B2 (the coordinator's rulings of
+    /// 12-20, ruling 7): an input no run sent that was not denied before its device moved the
+    /// instance outside any run: its resource book stops (`outside_input`,
+    /// `HostShared::book_outside_input`). Nothing of the book changes the input's answer.
     pub(super) fn input_answer(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        action: &InputAction,
+        connection_id: ConnectionId,
+        execution_provenance: ExecutionBackendProvenance,
+        context: RuntimeInputContext,
+    ) -> Result<InputAnswer, RequestFailure> {
+        let outside_run = context.input_control.is_none();
+        let answered = self.send_input(
+            request,
+            token,
+            action,
+            connection_id,
+            execution_provenance,
+            context,
+        );
+        if outside_run
+            && !answered
+                .as_ref()
+                .is_err_and(|failure| failure.state == RuntimeReceiptState::Denied)
+        {
+            self.book_outside_input(token.instance_id(), request.request_id());
+        }
+        answered
+    }
+
+    /// [`Self::input_answer`] before the book of an input no run sent.
+    fn send_input(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,

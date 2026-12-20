@@ -2759,13 +2759,157 @@ tests = [
 ]
 incident = ["#522 BOOK-B1"]
 
-# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a restart loads session.book back from the ledger as it was written, rows in force, held and ended alike, and the start writes no record of the key
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a restart loads session.book back from the ledger as it was written, its held and ended rows alike, and the start writes no record of the key (Workflow #522 BOOK-B2: a row in force is ended by the start, the BOOK-B2 gate book_b2_e3)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t5_a_restart_loads_the_book_back_unchanged",
 ]
 incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20; contracts/resource-readings.md, "Bookings"), the plan of a run's end: a success on an outcome every booking of the key lists books a run on a new row on the key's real reading nothing moved after (each confirmation a loss of 30, the run a gain of 5 at its end), a run with no confirmation still counts one, a later success goes on on the row in force; a run that failed at its entry changes nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_p1_a_success_on_a_listed_outcome_books_a_run",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 2 and 6): a row opens only on a real reading that has not expired, observed after everything else that moved on the instance, while no takeover holds it and no row rests on it; an adjustment's write, a client's publication, an expired reading, a reading something moved after and a takeover open nothing and write nothing; the run's own reading opens a row whatever moved before the run, but not when something moved after the run began; the second fix round's ruling 11: that reading of a key the run books then gets an ended row (run_unbooked, end_by the run) on it, and a later run that books the key opens nothing on it, while a recognition maintenance package's own reading writes nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_p7_a_row_opens_only_on_a_quiet_real_reading",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (contracts/resource-readings.md, "Bookings"): each end of the design's table that books nothing (a failure, a cancellation, an end by a condition, a reading the store refused, a success on an outcome a booking does not list, a confirmation that could not be counted) ends the row that rests on the record the key held before the run (ended, run_unbooked, end_by the run); a key no book holds and no run books is left alone, and so is a row whose record a newer reading replaced
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_p2_every_end_that_books_nothing_ends_the_row",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 4): a run past the fewest max_runs of the key's bookings books nothing and ends the row (max_runs); changes that would take the booked value out of range at one of their steps, in confirmation order, below 0 or past the largest integer, book nothing of the run and end the row (underflow, the word for either side), the warning naming the key and the runs booked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_p3_max_runs_and_an_underflow_end_the_row",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 1 and 5): an adjustment writes its key as before and, when the key's row in force rests on the record it adjusted, its change is booked on the row in its order as a run of the key, whether the run books the key or not, the row then resting on the write with its base the reading; a failed run whose write was published ends the row; the run's own reading followed by its own write opens a row on the reading that rests on the write; a run that books nothing of a key it read opens nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_p4_an_adjustment_in_force_and_the_run_s_own_reading",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 3 and 12): a key the run's catalog task consumes or produces, with no booking of it, ends the row that rests on the record before the run, an adjustment of it too, and leaves every other key; a run of no catalog task ends every row in force of a key its package does not book, whatever record it rests on, and books the key it does
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_p5_a_key_changed_with_no_booking_stops_its_row",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 11): a start, a takeover and an input no run sent end every row in force with their reason (no end_by for a start, the request otherwise) and leave the held and ended rows; a second stop changes nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_p6_a_start_a_takeover_and_an_input_stop_the_book",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (contracts/resource-readings.md, "Bookings"), end to end on a manual Runtime clock: the first run of a package that books opens nothing on a reading from before books came into use, a reading another run began after opens nothing either; a direct run that succeeded on done books on new rows on the readings nothing moved after (their fact.published events), a loss of 30 for its confirmation and a gain of 5 for the run, as_of the Runtime clock, first_run and last_run the run, the book's snapshot resource_book:booked:<run>; the readings stay as they were; a second run goes on on the same rows (runs 2), one record of the book per run that booked, no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e1_a_run_that_succeeded_books_its_changes",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5, 9 and 17): only booked, never used: two hosts on manual Runtime clocks take the same steps and run the same package with its bookings and without; the run's records (type, severity, origin, links and payload of each), its receipt (its terminal named by its place among the run's records, not its ledger sequence; every other sequence compared) and the instance's facts but session.book read alike to the last member (identifiers and digests named by where they first appear, instants and *_ms members masked), and the records the run adds to the ledger are the same but the one record of the book; once more as the first review's item 1: one package that books nothing adjusts a key, on a host whose instance holds a row in force on that key another package opened and on one whose instance holds no book (both ledgers as long before the run): records, receipt and facts alike, the key written back alike (the reading + 20), and the row on the first host stopped (run_unbooked) with its sums kept
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e2_only_booked_never_used",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 11): a restart ends every row in force (restart, no end_by, its sums and times kept) of every book the store holds, the book of an instance no device registers at the start too, in one record of the start each, leaves the held row, brings books into use and records no warning, the host not latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e3_a_restart_ends_the_rows_in_force",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 8): a client's PauseScheduling of the instance takes it over: the row in force ends (takeover, end_by the pause's request) and the ended row stays; a resume completes; a client's Input request that reached the device ends the row in force (outside_input, end_by the input's request) through the path every input no run sent takes; no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e4_a_takeover_and_an_input_stop_the_book",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5, 8 and 17): a run whose book cannot be written ends as it would without a book: its receipt completed and its terminal a success on done with no outcome, nothing latched; a book the format cannot take whole (a row past the bound of 256 keys) keeps what it held and one Warning resource_book_unwritten names each key it could not take; with the instance's own facts at their bound the store refuses the instance's first book (fact_store_capacity_exceeded, not fatal): no book is stored and one Warning resource_book_unwritten is caused by that refusal
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e6_a_book_it_cannot_write_leaves_the_terminal_as_it_was",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 17): a Lab operation's do of coordinates on the instance, on a manual Runtime clock, is an input no run sent: the row in force of its book ends (outside_input, end_by the operation's request)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e7_a_lab_input_stops_the_book",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 12 and 17), through the host's own path of a scheduled contained task on a manual Runtime clock: with the active catalog's task producing the instance's pool read from the key, a run of it evaluated, admitted and run as the scheduler runs it, its package booking nothing, ends the key's row in force on its reading (run_unbooked, end_by the run, its sums kept), the catalog read at the run's end; no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e8_a_catalog_task_s_key_stops_its_row",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, the second fix round's ruling 12): a run the host starts itself books nothing and stops nothing: with a row in force, the instance's startup package (booking nothing) runs on its key and completes, the row as it was and no record of the book written; a client's direct run of the same package stops the row (run_unbooked)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e9_a_startup_package_keeps_the_rows_a_direct_run_stops_them",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, the second fix round's ruling 12): the idle check's rest (idle.action auto, a gap of the return-home tier) runs the return-home package its game declares, a run the host starts itself, on a manual Runtime clock; with a row in force on the instance's book, the rest ends and the row is as it was, no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e10_an_idle_return_home_keeps_the_rows",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 17), through the host on manual Runtime clocks: the instance's startup package that books is refused before any input (contained_task_resource_reading_run_kind_unsupported); the game root's return-home package taken by a page-graph run that starts away from its entry, and a page-graph run's declared prerequisite package, each mapping its last page, are refused when they book (contained_task_prerequisite_incompatible, no input, the run no success) and run as the layer when they do not (the run completes, two inputs)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e11_a_startup_return_home_or_prerequisite_package_that_books_is_refused",
+]
+incident = ["#522 BOOK-B2"]
+
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 19), on a manual Runtime clock whose instants the fake device stamps its frames with: books in use, the policy instance holds no book; a run of the catalog's task (its pool read from the key), evaluated, admitted and run as the scheduler runs it, reads the key itself (its reading mark, published at its end) and taps on, booking nothing: no book is made; a direct run of a package that books the key then opens no row on that reading and writes no book; after a new real reading of the key the same package opens a row on it (base 100, a gain of 5, one run); no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e12_an_unbooked_run_s_own_reading_opens_no_row_where_no_book_is",
+]
+incident = ["#522 BOOK-B2"]
 
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
