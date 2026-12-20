@@ -186,7 +186,7 @@ column means. 950 codes.
 | `invalid_adb_recovery_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid adb recovery phase. |
 | `invalid_adb_target_recovery` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid adb target recovery. |
 | `invalid_agent_capability_contract` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent capability contract. |
-| `invalid_agent_dispatcher_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
+| `invalid_agent_dispatcher_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_agent_ledger_projection` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent ledger projection. |
 | `invalid_agent_response` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid agent response. |
 | `invalid_agent_session` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid agent session. |
@@ -269,7 +269,7 @@ column means. 950 codes.
 | `invalid_diagnostic_detail_stage` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail stage. |
 | `invalid_diagnostic_detail_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail token. |
 | `invalid_diagnostic_signature` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic signature. |
-| `invalid_emulator_control_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
+| `invalid_emulator_control_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_event_query_bounds` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid event query bounds. |
 | `invalid_event_query_event_type_filter` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid event query event type filter. |
 | `invalid_event_query_fact_key_filter` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid event query fact key filter, a key that is neither an instance fact key nor a runtime fact key. |
@@ -444,7 +444,7 @@ column means. 950 codes.
 | `invalid_request_timestamp` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid request timestamp. |
 | `invalid_resource_authoring_event` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource authoring event. |
 | `invalid_resource_authoring_fingerprint` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring fingerprint. |
-| `invalid_resource_authoring_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
+| `invalid_resource_authoring_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_resource_authoring_path` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring path. |
 | `invalid_resource_authoring_paths` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring paths. |
 | `invalid_resource_authoring_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid resource authoring token. |
@@ -460,7 +460,7 @@ column means. 950 codes.
 | `invalid_resource_targets_rejection` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid resource targets rejection. |
 | `invalid_runtime_artifact_eviction_observation` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime artifact eviction observation. |
 | `invalid_runtime_debug_event` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime debug event. |
-| `invalid_runtime_debug_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
+| `invalid_runtime_debug_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_runtime_event_batch` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event batch. |
 | `invalid_runtime_event_query_cursor` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event query cursor. |
 | `invalid_runtime_event_query_page` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid runtime event query page. |
@@ -503,19 +503,19 @@ column means. 950 codes.
 | `invalid_scheduling_pause_expiry` | error | none | 0.12.169 | active | pending | written | The Runtime denied an instance pause whose deadline (expires_at_unix_ms) lies less than a minute or more than a day ahead of the Runtime's clock when the… |
 | `invalid_scheduling_pause_expiry_mode` | error | none | 0.12.169 | active | pending | written | Runtime contract validation refused a person's scheduling pause (pause_mode stand) that carries a deadline (expires_at_unix_ms): only a tool's hold… |
 | `invalid_scheduling_pause_expiry_scope` | error | none | 0.12.169 | active | pending | written | Runtime contract validation refused a global scheduling pause that carries a deadline (expires_at_unix_ms): only an instance pause may end by itself… |
-| `invalid_scheduling_pause_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
+| `invalid_scheduling_pause_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_scheduling_pause_reason` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause reason. |
 | `invalid_scheduling_pause_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause receipt. |
 | `invalid_scheduling_pause_state` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling pause state. |
 | `invalid_scheduling_resume_selfcheck` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid scheduling resume selfcheck. |
 | `invalid_segmented_swipe_contract` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid segmented swipe contract. |
 | `invalid_sha256` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid sha256. |
-| `invalid_shutdown_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
+| `invalid_shutdown_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_shutdown_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid shutdown receipt. |
 | `invalid_shutdown_target` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid shutdown target. |
 | `invalid_signature_definition` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature definition. |
 | `invalid_signature_match_request` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature match request. |
-| `invalid_signature_origin` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
+| `invalid_signature_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_signature_receipt` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature receipt. |
 | `invalid_signature_registration` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: invalid signature registration. |
 | `invalid_start_report` | error | none | 0.12.19 | active | pending | written | Runtime contract validation refused a value: a StartReport answer of the wrong shape (an open whose sum is not the sum of its eight phases, a start time of 0 or… |
@@ -595,7 +595,7 @@ column means. 950 codes.
 | `navigation_destructive_overlap` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): navigation destructive overlap. |
 | `navigation_page_drift` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): navigation page drift. |
 | `navigation_target_not_visible` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): navigation target not visible. |
-| `nemu_app_index_requires_paired_input` | error | none | 0.12.0 | retired | pending | TBD | Retired (#402 HS-3). |
+| `nemu_app_index_requires_paired_input` | error | none | 0.12.0 | retired | settled | written | Retired (#402 HS-3). |
 | `nemu_input_frame_required` | error | none | 0.12.0 | active | pending | written | A code several owners emit with one meaning (contract-owned, A2a D3): nemu input frame required. |
 | `not_implemented` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): not implemented. |
 | `observation_fact_encode_failed` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: observation fact encode failed. |
@@ -628,7 +628,7 @@ column means. 950 codes.
 | `page_recognition_conflict` | error | none | 0.12.4 | active | pending | written | A frame matches two or more pages of the package's page set, so the Lab decides no page for it and refuses the command instead of taking the first match (#411… |
 | `paired_backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | written | Opening an instance's paired capture and input session failed and its temporary resources were released. |
 | `panic_caught` | warning | none | 0.12.0 | active | pending | written | A panic boundary caught a panic; raw_text keeps the panic payload. |
-| `panic_unrecovered` | fatal | none | 0.12.0 | active | pending | written | The watchdog's restart budget ran out and every start in its window ended in runtime_restart_required (Workflow #378 A6a, model sections 2.4 and 7.5): neither… |
+| `panic_unrecovered` | fatal | none | 0.12.0 | active | settled | written | The watchdog exhausted its restart budget and every start in the observed window had a runtime_restart_required terminal outcome. |
 | `performance_control_evidence_missing` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: performance control evidence missing. |
 | `performance_process_count_overflow` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): performance process count overflow. |
 | `performance_sample_time_invalid` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): performance sample time invalid. |
@@ -651,7 +651,7 @@ column means. 950 codes.
 | `policy_reason_chain_missing` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy reason chain missing. |
 | `policy_recovery_query_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy recovery query mismatch. |
 | `policy_rejected` | error | none | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: policy rejected. |
-| `policy_runtime_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: policy runtime budget exceeded. |
+| `policy_runtime_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Policy settlement replaced the run result with a budget failure because the runtime used for comparison exceeded the admitted limit. |
 | `policy_settlement_interrupted` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): policy settlement interrupted. |
 | `ppocr_diagnostic_json_bound_overflow` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: PPOCR node or report JSON bound overflow. |
 | `ppocr_diagnostic_model_repeated` | error | none | 0.12.0 | active | pending | TBD | A PPOCR node-placement diagnostic report was refused: PPOCR invocation repeated a model diagnostic. |
@@ -698,7 +698,7 @@ column means. 950 codes.
 | `proposal_patch_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: proposal patch budget exceeded. |
 | `protocol_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): protocol invalid. |
 | `provider_startup_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The diagnostic code of a ledger diagnostic record: provider startup failed. |
-| `query_runs_window_too_wide` | error | none | 0.12.179 | active | pending | written | A QueryRuns page was refused whole (Workflow #468 S4b, runtime-client 32): the run index holds more rows from the window's first record (or the index's start,… |
+| `query_runs_window_too_wide` | error | none | 0.12.179 | active | settled | written | The Runtime refused the entire QueryRuns page because its indexed search window exceeded the row limit. |
 | `queue_connection_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue connection mismatch. |
 | `queue_expired` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue expired. |
 | `queue_full` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue full. |
@@ -763,7 +763,7 @@ column means. 950 codes.
 | `request_publish_fact_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PublishFact request: the Runtime did what the request asked. |
 | `request_publish_facts_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a PublishFacts request: the Runtime did what the request asked. |
 | `request_query_events_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a QueryEvents request: the Runtime did what the request asked. |
-| `request_query_runs_completed` | success | none | 0.12.179 | active | pending | written | A completed receipt of a QueryRuns request (Workflow #468 S4b, runtime-client 32): one page of the window's runs newest first, read by the ledger's reader pool… |
+| `request_query_runs_completed` | success | none | 0.12.179 | active | settled | written | The Runtime returned a QueryRuns page for the requested window. |
 | `request_queued` | info | none | 0.12.0 | active | pending | written | The receipt of a lease request that waits in the instance queue (QueueLease, PollQueuedLease); its result carries the queue status. |
 | `request_read_material_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a ReadMaterial request: the Runtime did what the request asked. |
 | `request_recognize_artifact_completed` | success | none | 0.12.0 | active | pending | written | A completed receipt of a RecognizeArtifact request: the Runtime did what the request asked. |
@@ -912,7 +912,7 @@ column means. 950 codes.
 | `standard_pack_rule_end_not_stopped` | warning | declaration_error | 0.12.168 | active | pending | written | The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer its feedback_stop), held or not, is bounded by nothing of its own,… |
 | `standard_pack_rule_maximum_not_opted_in` | warning | declaration_error | 0.12.108 | active | pending | written | The result: the rule task_id of a standard-pack game root's schedule.json (path; json_pointer the rule), held or not, can never run under the scheduler: it does… |
 | `standard_pack_rule_outcome_undeclared` | error | declaration_error | 0.12.106 | active | pending | written | A member of a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id, and that rule's package… |
-| `standard_pack_rule_stop_uncertain` | error | declaration_error | 0.12.112 | active | pending | written | The result: a rule's feedback_stop in a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id,… |
+| `standard_pack_rule_stop_uncertain` | error | declaration_error | 0.12.112 | active | settled | written | The result: a rule's feedback_stop in a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id,… |
 | `standard_pack_table_invalid` | error | declaration_error | 0.12.12 | active | pending | TBD | A table file of a standard-pack game root's tables directory (actingcommand.table.v1) breaks its shape or a limit, or is the root's 65th table or later by file… |
 | `standard_pack_table_unreadable` | error | declaration_error | 0.12.12 | active | pending | TBD | A table file of a standard-pack game root's tables directory, or that directory itself, could not be read; the OS error is the cause (Workflow #357 DB-1, M-357a… |
 | `standard_pack_ui_retired` | warning | declaration_error | 0.12.68 | active | pending | written | A standard-pack game root still holds ui.json (path), which no program reads any more: pack-catalog.json replaced it, its display part holding what ui.json held… |

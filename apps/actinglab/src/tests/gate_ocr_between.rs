@@ -6,10 +6,10 @@
 // by every Runtime before it at its declaration gate (`InvalidValue` at
 // `/ocr_targets/<i>/region/mode`), so such a pack takes the `package` revision 48, which
 // `standard-pack build`'s revision table (`apps/actinglab/src/resource_verify/revision.rs`)
-// counts for it, in a pack of either mode, and for nothing else; this build declares [3, 51]
+// counts for it, in a pack of either mode, and for nothing else; this build declares [3, 52]
 // (Workflow #522 S4b raised it from [3, 48], Workflow #463 SELECT-STAY to [3, 50], Workflow #522
-// S4d to [3, 51]). The zip entries are built in memory as the table reads them; every name is made
-// up.
+// S4d to [3, 51], a drag's pause written as a range to [3, 52]). The zip entries are built in
+// memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};
@@ -72,7 +72,7 @@ fn revision_of(entries: &[Entry]) -> u64 {
 }
 
 // A region between two templates needs 48, in a pack of either mode; a region beside one anchor
-// and a fixed one stay at 3. This build's range, [3, 51], holds it, and one that ends at 47, every
+// and a fixed one stay at 3. This build's range, [3, 52], holds it, and one that ends at 47, every
 // earlier build's, does not.
 #[test]
 fn between_a_region_between_two_templates_needs_revision_48_and_nothing_else_does() {
@@ -98,7 +98,7 @@ fn between_a_region_between_two_templates_needs_revision_48_and_nothing_else_doe
         );
     }
     let own = own_package_range();
-    assert_eq!(own, [3, 51]);
+    assert_eq!(own, [3, 52]);
     assert!(package_edge_holds(own, [48, 48]));
     assert!(!package_edge_holds([3, 47], [48, 48]));
 }
