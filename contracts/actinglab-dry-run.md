@@ -127,6 +127,9 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `swipe` | preview | `dry_run` | input preview |
 | `long-tap` | preview | `dry_run` | input preview |
 | `look` | refused | `dry_run_unsupported` | its own flags and their values first; alternative `frame` (#517 LOOK-2: a look releases its frames' Lab pins and writes its image) |
+| `realtime pause` | refused | `dry_run_unsupported` | its own flags first; no read-only alternative (Realtime S5: the Runtime may press the battle's pause) |
+| `realtime resume` | refused | `dry_run_unsupported` | its own flags first; no read-only alternative (Realtime S5: the Runtime presses the battle's resume) |
+| `realtime step` | refused | `dry_run_unsupported` | `--ms` and its value first; no read-only alternative (Realtime S5: the Runtime resumes the battle and pauses it again) |
 | `key` | preview | `dry_run` | input preview; named keys are normalized (`back` is `4`) |
 | `text` | preview | `dry_run` | input preview |
 | `capture` | mixed | | `--out <path>` (any form other than diagnose): refused, `dry_run_unsupported`, flag parsing only, alternative `capture diagnose`; `diagnose` / `--diagnose`: no_effect |
