@@ -458,6 +458,9 @@ runtime_operation_kinds! {
     // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of one instance's device
     // now.
     ForegroundView,
+    // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, read by the ledger's
+    // run index.
+    QueryRuns,
 }
 
 impl RuntimeOperationKind {
@@ -501,7 +504,10 @@ impl RuntimeOperationKind {
             | Self::PoolView
             // Workflow #515 FOCUS-READ: what is in front of an instance's device now, a general
             // read that records nothing; not on the UI list.
-            | Self::ForegroundView => GENERAL_QUERY,
+            | Self::ForegroundView
+            // Workflow #468 S4b: one page of a window's runs, a general read that records nothing,
+            // as `QueryEvents`; not on the UI list.
+            | Self::QueryRuns => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery.
             Self::ObserveReadonly | Self::CaptureSequence | Self::DiscoverInstances => {
                 GENERAL_RECORDED_READ
@@ -768,6 +774,8 @@ impl RuntimeOperationKind {
             Self::PoolView => Some(ReceiptCode::PoolViewCompleted.code()),
             // Workflow #515 FOCUS-READ (`runtime-client` 31).
             Self::ForegroundView => Some(ReceiptCode::ForegroundViewCompleted.code()),
+            // Workflow #468 S4b (`runtime-client` 32).
+            Self::QueryRuns => Some(ReceiptCode::QueryRunsCompleted.code()),
         }
     }
 }
@@ -867,6 +875,7 @@ impl RuntimeOperation {
             Self::DisplayRuleView { .. } => Kind::DisplayRuleView,
             Self::PoolView { .. } => Kind::PoolView,
             Self::ForegroundView { .. } => Kind::ForegroundView,
+            Self::QueryRuns { .. } => Kind::QueryRuns,
         }
     }
 
@@ -1037,6 +1046,9 @@ mod tests {
             // Workflow #515 FOCUS-READ (`runtime-client` 31): what is in front of an instance's
             // device now, a general read that records nothing.
             K::ForegroundView => (General, Some(Read), false),
+            // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, a general read
+            // that records nothing.
+            K::QueryRuns => (General, Some(Read), false),
         }
     }
 

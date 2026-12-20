@@ -710,6 +710,10 @@ pub struct RuntimeHostConfig {
     /// EMU-BIND fix 1 (0.12.28), test only: a Start's ADB baseline wait in place of its 30 s.
     #[cfg(test)]
     adb_baseline_wait_for_test: Option<Duration>,
+    /// Workflow #468 S4b, test only: the bound of a `QueryRuns` page's window in place of the
+    /// contract's `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS`.
+    #[cfg(test)]
+    query_runs_window_rows_for_test: Option<u64>,
     /// #480 PG-1, test only: how long after its start an instance pause's drain and grace
     /// deadlines both come, in place of the request's drain timeout and the grace after it.
     #[cfg(test)]
@@ -846,6 +850,8 @@ impl RuntimeHostConfig {
             commit_sample_for_test: None,
             #[cfg(test)]
             adb_baseline_wait_for_test: None,
+            #[cfg(test)]
+            query_runs_window_rows_for_test: None,
             #[cfg(test)]
             scheduling_pause_deadlines_for_test: None,
             #[cfg(test)]
@@ -1046,6 +1052,15 @@ impl RuntimeHostConfig {
     #[cfg(test)]
     pub(crate) fn with_adb_baseline_wait_for_test(mut self, wait: Duration) -> Self {
         self.adb_baseline_wait_for_test = Some(wait);
+        self
+    }
+
+    /// Workflow #468 S4b, test only: a `QueryRuns` page's window holds at most `rows` rows of the
+    /// run index instead of the contract's `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS`, so a test reaches
+    /// `query_runs_window_too_wide` on a few runs.
+    #[cfg(test)]
+    pub(crate) fn with_query_runs_window_rows_for_test(mut self, rows: u64) -> Self {
+        self.query_runs_window_rows_for_test = Some(rows);
         self
     }
 
@@ -2473,6 +2488,8 @@ impl RuntimeHost {
             commit_sample_for_test: config.commit_sample_for_test.clone(),
             #[cfg(test)]
             adb_baseline_wait_for_test: config.adb_baseline_wait_for_test,
+            #[cfg(test)]
+            query_runs_window_rows_for_test: config.query_runs_window_rows_for_test,
             #[cfg(test)]
             scheduling_pause_deadlines_for_test: config.scheduling_pause_deadlines_for_test,
             #[cfg(test)]
@@ -8196,6 +8213,10 @@ struct HostShared {
     /// [`RuntimeHostConfig::with_adb_baseline_wait_for_test`].
     #[cfg(test)]
     adb_baseline_wait_for_test: Option<Duration>,
+    /// Workflow #468 S4b, test only: see
+    /// [`RuntimeHostConfig::with_query_runs_window_rows_for_test`].
+    #[cfg(test)]
+    query_runs_window_rows_for_test: Option<u64>,
     /// #480 PG-1, test only: see [`RuntimeHostConfig::with_scheduling_pause_deadlines_for_test`].
     #[cfg(test)]
     scheduling_pause_deadlines_for_test: Option<Duration>,

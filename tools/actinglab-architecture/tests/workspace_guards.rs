@@ -2253,6 +2253,10 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // a general read that takes no origin gate here; the channel decides at the door (the UI list
     // does not hold it).
     "ForegroundView",
+    // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, a general read that
+    // takes no origin gate here, as QueryEvents; the channel decides at the door (the UI list does
+    // not hold it).
+    "QueryRuns",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

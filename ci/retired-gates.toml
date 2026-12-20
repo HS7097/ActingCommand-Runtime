@@ -4070,6 +4070,22 @@ ruling = "Workflow #515 FOCUS-READ (the coordinator's work order of 12-17; contr
 reason = "Renamed: the name gave the range [18, 30] and the row of revision 30, while the test asserts the declaration [18, 31] and the rows of revision 25 (its floor 18) and 31 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_31_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 31], the row of revision 25 says min is 18 and the row of revision 31 declares [18, 31]."
 
+# Workflow #468 S4b: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client
+# [18, 32]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_31"
+ruling = "Workflow #468 S4b (the coordinator's work order of 12-19, item 4; contracts/component-interfaces.md, the runtime-client row of revision 32: the request kind QueryRuns with its result RunsQueried, declared [18, 32])"
+reason = "Renamed: the name gave the range [18, 31] the build declared at FOCUS-READ, while the test asserts [18, 32] since Workflow #468 S4b (runtime-client max 32), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_32, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 32]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_31_and_its_rows_say_so"
+ruling = "Workflow #468 S4b (the coordinator's work order of 12-19, item 4; contracts/component-interfaces.md, the runtime-client row of revision 32: the request kind QueryRuns with its result RunsQueried, declared [18, 32])"
+reason = "Renamed: the name gave the range [18, 31] and the row of revision 31, while the test asserts the declaration [18, 32] and the rows of revision 25 (its floor 18) and 32 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_32_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 32], the row of revision 25 says min is 18 and the row of revision 32 declares [18, 32]."
+
 # Workflow #515 NAMED-TAP: host.toml, the row of #503 FACT-R (ledger [3, 18]).
 [[retired]]
 fragment = "host"

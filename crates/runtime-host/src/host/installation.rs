@@ -373,6 +373,8 @@ impl HostShared {
                 | RuntimeOperation::Health
                 | RuntimeOperation::RuntimeFactSnapshot { .. }
                 | RuntimeOperation::QueryEvents { .. }
+                // Workflow #468 S4b: a page of a window's runs, a ledger read as QueryEvents.
+                | RuntimeOperation::QueryRuns { .. }
                 | RuntimeOperation::ReadMaterial { .. }
                 // Workflow #389 section 3.6: accepted while the start prepares.
                 | RuntimeOperation::BindChannel { .. }
