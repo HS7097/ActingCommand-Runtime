@@ -3,10 +3,15 @@
 //! #517 LOOK (`contracts/lab-two-entries.md` §9.3, "A look"; `apps/actinglab-mcp/MANUAL.md`): the
 //! image of a look, attached to the call's result beside its line.
 //!
-//! - **Which calls** ([`asked`]): `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true, and
+//! - **Which calls** ([`shown`]): `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true, and
 //!   (#517 LOOK-2) every call of `ac_look`, the look without a press. Each goes to a `serve`
 //!   child, which writes the image, a JPEG, into the `look` folder of the Lab frame directory and
-//!   answers its path in the line's `look.path`.
+//!   answers its path in the line's `look.path`. Realtime S5 (the coordinator's rulings of 12-20
+//!   on S5, item 7): the image is attached whenever the line names one, whether the call asked for
+//!   a look or not: a success line's `look.path` (a press under a realtime takeover answers its
+//!   look unasked, `ac_key` among them), and a failure line's `details.look.path` (a press whose
+//!   pause fell short, where the image matters most); of the presses, `ac_look` and
+//!   `ac_realtime_pause`, `ac_realtime_resume` and `ac_realtime_step`.
 //! - **The image** ([`image_of`]): that file, read once the child answered. Fix round 1 (G5):
 //!   only a file the child's look wrote is read: its path absolute and, normalized (every link
 //!   followed), directly in that folder as this server names it ([`Attach`]), its name the look's
@@ -39,12 +44,23 @@ pub(crate) const IMAGE_MAX_BYTES_RANGE: (u64, u64) = (16 * 1024, 16 * 1024 * 102
 /// The variable this server sets on its `serve` children: the image's bound (actinglab's
 /// `look::IMAGE_MAX_BYTES_VARIABLE`).
 pub(crate) const IMAGE_MAX_BYTES_VARIABLE: &str = "ACTINGLAB_LOOK_IMAGE_MAX_BYTES";
-/// The rows whose call may ask for a look, and the members it reads: the presses, whose call asks
-/// with `look` true, and (#517 LOOK-2) the row `look`, whose every call is one.
-const LOOK_ROWS: [&str; 4] = ["tap", "swipe", "long-tap", "look"];
-const LOOK_ROW: &str = "look";
+/// The rows whose line may name a look's image, and the members it reads: the presses, (#517
+/// LOOK-2) the row `look`, and (Realtime S5) `key` and the three realtime rows, whose lines under a
+/// realtime takeover carry a look unasked.
+const LOOK_ROWS: [&str; 8] = [
+    "tap",
+    "swipe",
+    "long-tap",
+    "look",
+    "key",
+    "realtime pause",
+    "realtime resume",
+    "realtime step",
+];
 const LOOK: &str = "look";
 const PATH: &str = "path";
+/// The member of a failure line that holds its details (Realtime S5: a press's look among them).
+const DETAILS: &str = "details";
 /// The member a refused path is named by in the warning's `argument`.
 const LOOK_PATH: &str = "look.path";
 /// The image block's media type.
@@ -90,22 +106,32 @@ impl Attach {
     }
 }
 
-/// Whether a call of the row `row` with `params` asks for a look: a press's with `look` true, and
-/// (#517 LOOK-2) every call of the row `look`.
-pub(crate) fn asked(row: &str, params: &Map<String, Value>) -> bool {
-    LOOK_ROWS.contains(&row) && (row == LOOK_ROW || params.get(LOOK) == Some(&Value::Bool(true)))
+/// Realtime S5 (the coordinator's rulings of 12-20 on S5, item 7): the look a child's line of a
+/// call of the row `row` names, the line a failure's when `failed` (its exit code not 0): a
+/// success line's `look`, a failure line's `details.look`; `None` for a row whose line never names
+/// one, and for a line that names none.
+pub(crate) fn shown<'l>(
+    row: &str,
+    line: &'l Map<String, Value>,
+    failed: bool,
+) -> Option<&'l Value> {
+    if !LOOK_ROWS.contains(&row) {
+        return None;
+    }
+    if failed {
+        line.get(DETAILS)?.get(LOOK)
+    } else {
+        line.get(LOOK)
+    }
 }
 
-/// The image of the child's line `line` of a call that asked for a look: the file its `look.path`
-/// names, read whole, when it is a file of the look (see the module) that takes at most
-/// `attach.max_bytes`; else the warning `mcp_look_image_not_attached` and no image, the file not
-/// read. `None` for a line that names no image (a refusal, a press that was not sent, a look that
-/// could not be taken and says so in `look.failure`).
-pub(crate) fn image_of(
-    line: &Map<String, Value>,
-    attach: &Attach,
-) -> Option<Result<LookImage, Value>> {
-    let path = line.get(LOOK)?.get(PATH)?.as_str()?;
+/// The image of a look `look` a child's line names ([`shown`]): the file its `path` names, read
+/// whole, when it is a file of the look (see the module) that takes at most `attach.max_bytes`;
+/// else the warning `mcp_look_image_not_attached` and no image, the file not read. `None` for a
+/// look that names no image (a press that was not sent, a look that could not be taken and says so
+/// in `look.failure`).
+pub(crate) fn image_of(look: &Value, attach: &Attach) -> Option<Result<LookImage, Value>> {
+    let path = look.get(PATH)?.as_str()?;
     let not_attached = || {
         Outcome::new(McpCode::LookImageNotAttached)
             .path(path)

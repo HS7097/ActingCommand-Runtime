@@ -1,0 +1,854 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Realtime S5 (since 0.12.182; the owner's direction that a takeover is normal or realtime and
+//! that a realtime one pauses the game after every press; the coordinator's rulings of 12-20 on
+//! S5; `contracts/lab-two-entries.md` §9.3, "Taking an application over"): what the Lab does under
+//! a takeover declared realtime (Realtime S4, `lab_ops::takeover`), the Runtime judging, pressing
+//! the pause and confirming it (Realtime S3).
+//!
+//! - **After a press** (`tap`, `swipe`, `long-tap` without `--record`, and `key`): the one status
+//!   read a plain press makes first ([`Seen::of_status`]) shows whether its application's pause is
+//!   a takeover's. Once the press answered, and only then, one `RealtimeControl` asks under that
+//!   takeover id what follows the press ([`judged_after`]): a normal takeover is answered at once
+//!   and the press's answer is byte for byte as before; a realtime one is judged and the answer
+//!   gains `realtime` and a `look` ([`answer_after_press`]). No takeover, a press that was not
+//!   sent and a press for which no status read was made (a key other than back) send nothing more.
+//!   A status read that failed adds the warning `lab_realtime_status_unread`; a refusal after which
+//!   one status read shows the takeover's hold gone adds the refusal as a warning. A judgement that
+//!   fell short, and one that got no answer, fail the row (exit 1), the press's answer in
+//!   `details.press`: it was sent, never send it again.
+//! - **The timings of a look taken until still** (`--after-ms`, `--interval-ms`, `--still-ms`,
+//!   `--still-max-ms`, a press's with `--look`) conflict with a realtime takeover: only a press
+//!   that gives one, under a takeover, reads its application's realtime fact once more before
+//!   anything is sent ([`refuse_settle_timings`]), and a realtime one is refused `conflicting`.
+//! - **The rows** `realtime pause`, `realtime resume` and `realtime step --ms <n>` ([`run_realtime`]):
+//!   the takeover id is the application's pause's, from one status read; each sends one
+//!   `RealtimeControl` (`after_press`, `resume`, `step`) and answers `{instance, realtime, look}`,
+//!   failing as a press fails. A Runtime too old is refused before anything is read or sent
+//!   (`takeover::realtime_served`).
+//! - **The look** ([`LookPorts`]): made from the last frame the judgement read (`look::frame_look`:
+//!   the look's image, file and pruning) where the battle is paused, taken until still from there on
+//!   where the judgement found no battle (`look::settled_look`). Its image goes beside the line
+//!   (the MCP server attaches it), never into it, the ledger or an export.
+//! - **Not here**: `resume_first` (pressing a battle that takes no press while paused after
+//!   resuming it) waits for the owner; its place is before the press, beside
+//!   [`refuse_settle_timings`]. A hand-back resumes nothing.
+
+use crate::flag_args::reads::{FlagReads, ReadPart};
+use crate::look::{self, LookPins, LookRequest};
+use crate::runtime_capture_backend::RuntimeCaptureEndpoint;
+use crate::{
+    CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions, read_user_config,
+    resolve_instance_id, runtime_state_root,
+};
+use actingcommand_artifact_store::read_projected_verified;
+use actingcommand_contract::outcome::{Detail, Outcome};
+use actingcommand_contract::{
+    FactScalar, FactValue, MAX_REALTIME_STEP_MS, REALTIME_HOLDS_FACT_KEY, ReadonlyObservation,
+    RealtimeAction, RealtimeControlAnswer, RealtimeMode, RealtimeVerdict,
+    RuntimeControlPlaneStatus, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
+    RuntimeReceiptState,
+};
+use actingcommand_lab_ops::cli_line;
+use actingcommand_lab_ops::codes::ActingctlCode;
+use actingcommand_lab_ops::runtime_facts;
+use actingcommand_lab_ops::scheduling;
+use actingcommand_lab_ops::takeover::{self, Refusal, TakeoverId};
+use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, RuntimeClientErrorClass};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// The three rows, by their words.
+const PAUSE_ROW: &str = "realtime pause";
+const RESUME_ROW: &str = "realtime resume";
+const STEP_ROW: &str = "realtime step";
+/// `realtime step`'s one flag: how long the battle runs, in milliseconds.
+const MS: &str = "--ms";
+const MS_ARGUMENT: &str = "ms";
+
+/// The read list of `realtime pause`: no flag of its own (its instance is actinglab's global
+/// `--instance`), no positional.
+pub(crate) const REALTIME_PAUSE_READS: FlagReads = FlagReads {
+    row: PAUSE_ROW,
+    parts: &[],
+    positionals: &[],
+};
+
+/// The read list of `realtime resume`, as `realtime pause`'s.
+pub(crate) const REALTIME_RESUME_READS: FlagReads = FlagReads {
+    row: RESUME_ROW,
+    parts: &[],
+    positionals: &[],
+};
+
+/// The read list of `realtime step`: `--ms`, no positional.
+pub(crate) const REALTIME_STEP_READS: FlagReads = FlagReads {
+    row: STEP_ROW,
+    parts: &[&ReadPart {
+        options: &[MS],
+        switches: &[],
+        refused: &[],
+    }],
+    positionals: &[],
+};
+
+/// The members of an answer, or of a failure's details, this module writes.
+const REALTIME: &str = "realtime";
+const LOOK: &str = "look";
+const PRESS: &str = "press";
+const PRESS_SENT: &str = "press_sent";
+const REQUEST_SENT: &str = "request_sent";
+const RESULT_UNKNOWN: &str = "result_unknown";
+const OUTCOME: &str = "outcome";
+const WARNINGS: &str = "warnings";
+const INSTANCE: &str = "instance";
+const MODE: &str = "mode";
+
+/// The flags of a press's look that time a screen taken until still, each with its argument's
+/// name: they conflict with a realtime takeover (the coordinator's rulings of 12-20 on S5, item 4).
+const SETTLE_TIMINGS: [(&str, &str); 4] = [
+    ("--after-ms", "after_ms"),
+    ("--interval-ms", "interval_ms"),
+    ("--still-ms", "still_ms"),
+    ("--still-max-ms", "still_max_ms"),
+];
+
+/// The members of a row of `host.realtime_holds` this module reads
+/// (`contracts/runtime-fact-store.md`).
+const ROW_ALIAS: &str = "instance_alias";
+const ROW_HOLD_REASON: &str = "hold_reason";
+const ROW_HOLD_DUE: &str = "hold_due_unix_ms";
+const ROW_MODE: &str = "mode";
+
+/// Where a plain press, or a realtime row, goes: its instance and the Runtime's state root,
+/// resolved before anything is read or sent.
+#[derive(Debug, Clone)]
+pub(crate) struct PressPlace {
+    pub(crate) instance: String,
+    pub(crate) state_root: PathBuf,
+}
+
+/// What the one status read before a plain press showed of its application.
+#[derive(Debug)]
+pub(crate) enum Seen {
+    /// No status read was made for the press: its input is sent on no frame on any instance (a
+    /// key other than back), so nothing says whether it is taken over.
+    NotRead,
+    /// The status read failed (its failure): whether the application is under a realtime
+    /// takeover is not known.
+    Unread(Outcome),
+    /// The application's pause is no takeover's, or it has none (or the status lists no such
+    /// application).
+    Free,
+    /// The application's pause is a takeover's ([`TakeoverId::of_pause`]).
+    TakenOver(TakeoverId),
+}
+
+impl Seen {
+    /// What `status` shows of the application `instance`.
+    pub(crate) fn of_status(status: &RuntimeControlPlaneStatus, instance: &str) -> Self {
+        status
+            .instances()
+            .iter()
+            .find(|row| row.instance_alias() == instance)
+            .and_then(RuntimeInstanceStatus::pause)
+            .and_then(TakeoverId::of_pause)
+            .map_or(Self::Free, Self::TakenOver)
+    }
+}
+
+/// A `RealtimeControl` the Runtime did not answer with its answer: the failure as one outcome,
+/// whether it may have been sent with its effect unknown (`uncertain`: a receipt that did not come
+/// in time, `runtime_receipt_timeout`), its text, and (a press's) whether one status read after a
+/// refusal showed the takeover's hold gone.
+#[derive(Debug)]
+pub(crate) struct Unanswered {
+    pub(crate) outcome: Outcome,
+    pub(crate) uncertain: bool,
+    pub(crate) text: String,
+    pub(crate) hold_gone: bool,
+}
+
+impl Unanswered {
+    fn of(error: &RuntimeClientError) -> Self {
+        Self {
+            outcome: error.outcome(),
+            uncertain: error.disposition() == RuntimeClientErrorClass::Uncertain,
+            text: error.to_string(),
+            hold_gone: false,
+        }
+    }
+}
+
+/// What one `RealtimeControl` answered ([`ask`]).
+#[derive(Debug)]
+enum Asked {
+    /// A completed receipt: the Runtime's answer.
+    Answered(Box<RealtimeControlAnswer>),
+    /// A failed receipt that carries the Runtime's answer (a judgement that fell short,
+    /// `realtime_not_pressed`, `realtime_unconfirmed`): the answer and the receipt's outcome.
+    FellShort(Box<RealtimeControlAnswer>, Outcome),
+    /// No answer of the Runtime's.
+    Unanswered(Box<Unanswered>),
+}
+
+/// What follows a plain press ([`judged_after`]).
+#[derive(Debug)]
+pub(crate) enum Judged {
+    /// The press is answered as before (no takeover, a normal one, no judgement to ask); with
+    /// this warning beside its answer when one is given (its status unread, its hold gone).
+    AsBefore(Option<Value>),
+    /// A realtime takeover's judgement: the Runtime's answer, and the outcome of its failed
+    /// receipt when it fell short.
+    Realtime {
+        answer: Box<RealtimeControlAnswer>,
+        fell_short: Option<Outcome>,
+    },
+    /// The judgement asked got no answer of the Runtime's.
+    Unanswered(Box<Unanswered>),
+}
+
+/// What a plain press asked of its look: `--look`'s request when given (`tap`, `swipe` and
+/// `long-tap`; `key` takes none), and the pins of the frames the press was sent on.
+pub(crate) struct PressLook {
+    pub(crate) asked: Option<LookRequest>,
+    pub(crate) pins: LookPins,
+}
+
+/// Where the looks of a press or a realtime row come from: the look taken until still through the
+/// Runtime's captures, the PNG of a frame a judgement read, and the look folder. The Runtime's
+/// ([`RuntimeLookPorts`]), or a test's.
+pub(crate) trait LookPorts {
+    /// The look taken until still as `request` says, `pins` the pins of the call's frames so far
+    /// (`look::settled_look`).
+    fn settled(&mut self, request: &LookRequest, pins: LookPins) -> Value;
+    /// The PNG of `frame`, read back from the Runtime's store and verified.
+    fn frame_png(&mut self, frame: &ReadonlyObservation) -> CliOutcome<Vec<u8>>;
+    /// The look folder (`look::look_directory`).
+    fn directory(&self) -> CliOutcome<PathBuf>;
+}
+
+/// The Runtime's [`LookPorts`] for the application of a [`PressPlace`].
+pub(crate) struct RuntimeLookPorts {
+    endpoint: RuntimeCaptureEndpoint,
+    state_root: PathBuf,
+}
+
+impl RuntimeLookPorts {
+    pub(crate) fn new(place: &PressPlace) -> Self {
+        Self {
+            endpoint: RuntimeCaptureEndpoint::new(place.instance.clone(), place.state_root.clone()),
+            state_root: place.state_root.clone(),
+        }
+    }
+}
+
+impl LookPorts for RuntimeLookPorts {
+    fn settled(&mut self, request: &LookRequest, pins: LookPins) -> Value {
+        look::look_on(&self.endpoint, request, pins)
+    }
+
+    fn frame_png(&mut self, frame: &ReadonlyObservation) -> CliOutcome<Vec<u8>> {
+        read_projected_verified(&self.state_root, frame.artifact()).map_err(|error| {
+            CliError::device(format!(
+                "the frame the judgement read could not be read back: {error}"
+            ))
+        })
+    }
+
+    fn directory(&self) -> CliOutcome<PathBuf> {
+        look::look_directory()
+    }
+}
+
+/// The argument of the first of the four timings of a look taken until still that `flags` give
+/// (a press's with `--look`); `None` when it gives none.
+pub(crate) fn settle_timing(flags: &FlagArgs) -> Option<&'static str> {
+    SETTLE_TIMINGS
+        .iter()
+        .find(|(flag, _)| flags.optional(flag).is_some())
+        .map(|(_, argument)| *argument)
+}
+
+/// The coordinator's rulings of 12-20 on S5, item 4: a press that gives a timing of a look taken
+/// until still (`given`, its argument) on an application its status read showed taken over
+/// (`seen`) reads that application's realtime fact once (`host.realtime_holds`, on a connection of
+/// its own, by prefix where the install root's manifest allows it) before anything is sent, and is
+/// refused when the fact holds the takeover declared realtime: `validation_failed` with
+/// `details{argument, reason: "conflicting"}`. Every other press reads nothing more. A read that
+/// fails refuses the press with its failure, nothing sent: whether the takeover is realtime is not
+/// known.
+pub(crate) fn refuse_settle_timings(
+    place: &PressPlace,
+    seen: &Seen,
+    given: Option<&'static str>,
+) -> CliOutcome<()> {
+    let (Some(argument), Seen::TakenOver(id)) = (given, seen) else {
+        return Ok(());
+    };
+    let unread = |error: RuntimeClientError| {
+        runtime_error(
+            &error,
+            "the application's realtime fact could not be read, so whether its takeover is \
+             realtime (which takes no timing of a look taken until still) is not known; nothing \
+             was sent",
+        )
+    };
+    let client =
+        RuntimeClient::connect(crate::lab_client_config(&place.state_root)).map_err(unread)?;
+    let reading = runtime_facts::located_reading(crate::cli_module::place::program_root());
+    let read = runtime_facts::read_as(
+        &client,
+        std::slice::from_ref(&REALTIME_HOLDS_FACT_KEY),
+        &reading,
+    )
+    .map_err(unread)?;
+    if !declared_realtime(&read.snapshot, &place.instance, id) {
+        return Ok(());
+    }
+    Err(CliError::usage(format!(
+        "--{} is not given to a press under a realtime takeover: the Runtime pauses the battle \
+         after the press and its screen is answered as the look, which is never taken until \
+         still; nothing was sent",
+        argument.replace('_', "-")
+    ))
+    .with_details(json!({"argument": argument, "reason": "conflicting"})))
+}
+
+/// Whether `snapshot` holds a row of `host.realtime_holds` declaring the application `instance`
+/// realtime under the takeover `id` (its reason and its deadline both).
+fn declared_realtime(snapshot: &RuntimeFactSnapshot, instance: &str, id: &TakeoverId) -> bool {
+    snapshot
+        .records
+        .iter()
+        .filter(|record| {
+            record.key == REALTIME_HOLDS_FACT_KEY && record.scope == RuntimeFactScope::Runtime
+        })
+        .any(|record| match &record.value {
+            FactValue::RecordList(rows) => rows.iter().any(|row| {
+                row_text(row, ROW_ALIAS) == Some(instance)
+                    && row_text(row, ROW_HOLD_REASON) == Some(id.hold_reason().as_str())
+                    && matches!(
+                        row.get(ROW_HOLD_DUE),
+                        Some(FactScalar::TimestampMs(due)) if *due == id.deadline()
+                    )
+                    && row_text(row, ROW_MODE) == Some(RealtimeMode::Realtime.as_str())
+            }),
+            _ => false,
+        })
+}
+
+/// The text of the member `member` of a fact's row, when it is one.
+fn row_text<'r>(row: &'r BTreeMap<String, FactScalar>, member: &str) -> Option<&'r str> {
+    match row.get(member) {
+        Some(FactScalar::String(value)) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+/// The coordinator's rulings of 12-20 on S5, items 2, 3 and 9: what follows the plain press
+/// `pressed` on `place`, whose status read showed `seen`. Nothing for a press that failed (its
+/// failure is its answer, as before), for an application the read showed no takeover on, and for a
+/// press no status read was made for. The warning `lab_realtime_status_unread` (caused by the
+/// read's failure) when the read failed. Under a takeover, one `RealtimeControl` asking what follows
+/// the press (`after_press`) under its takeover id, on a connection of its own, its receipt waited
+/// for as the contract's `realtime_control_receipt_wait` says ([`ask`]): a normal takeover is
+/// answered at once and changes nothing; a realtime one is the judgement; a refusal after which one
+/// status read shows the takeover's hold gone (it ended, was handed back or was displaced between
+/// the two reads) is the press as before with the refusal as its warning.
+pub(crate) fn judged_after(pressed: &CliOutcome<Value>, place: &PressPlace, seen: &Seen) -> Judged {
+    if pressed.is_err() {
+        return Judged::AsBefore(None);
+    }
+    let id = match seen {
+        Seen::NotRead | Seen::Free => return Judged::AsBefore(None),
+        Seen::Unread(cause) => {
+            return Judged::AsBefore(Some(cli_line::warning(
+                &Outcome::new(ActingctlCode::LabRealtimeStatusUnread)
+                    .alias(place.instance.as_str())
+                    .caused_by(cause.clone()),
+            )));
+        }
+        Seen::TakenOver(id) => id,
+    };
+    let client = match RuntimeClient::connect(crate::lab_client_config(&place.state_root)) {
+        Ok(client) => client,
+        Err(error) => return Judged::Unanswered(Box::new(Unanswered::of(&error))),
+    };
+    match ask(
+        &client,
+        &place.instance,
+        id,
+        RealtimeAction::AfterPress,
+        true,
+    ) {
+        Asked::Answered(answer) if answer.mode == RealtimeMode::Normal => Judged::AsBefore(None),
+        Asked::Answered(answer) => Judged::Realtime {
+            answer,
+            fell_short: None,
+        },
+        Asked::FellShort(answer, outcome) => Judged::Realtime {
+            answer,
+            fell_short: Some(outcome),
+        },
+        Asked::Unanswered(unanswered) if unanswered.hold_gone => {
+            Judged::AsBefore(Some(cli_line::warning(&unanswered.outcome)))
+        }
+        Asked::Unanswered(unanswered) => Judged::Unanswered(unanswered),
+    }
+}
+
+/// One `RealtimeControl` of `action` on the application `instance` under the takeover `id`, through
+/// `client`, under a lease holder issued for it. A failed receipt is read as the takeover reads it
+/// (`takeover::answered_on_failure`); with `check_hold`, a refusal (a denied receipt) is followed
+/// by one status read on the same connection, which says whether the application still shows the
+/// takeover's pause.
+fn ask(
+    client: &RuntimeClient,
+    instance: &str,
+    id: &TakeoverId,
+    action: RealtimeAction,
+    check_hold: bool,
+) -> Asked {
+    let holder = match takeover::issued_holder() {
+        Ok(holder) => holder,
+        Err(refusal) => {
+            return Asked::Unanswered(Box::new(Unanswered {
+                text: refusal.text.unwrap_or_default(),
+                outcome: refusal.outcome,
+                uncertain: false,
+                hold_gone: false,
+            }));
+        }
+    };
+    match client.realtime_control(instance, holder, id.hold_reason().clone(), action) {
+        Ok(answer) => Asked::Answered(Box::new(answer)),
+        Err(error) => match takeover::answered_on_failure(&error, instance) {
+            Some(answer) => Asked::FellShort(Box::new(answer.clone()), error.outcome()),
+            None => {
+                let denied = error
+                    .received_receipt()
+                    .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
+                let hold_gone = check_hold && denied && hold_gone(client, instance, id);
+                Asked::Unanswered(Box::new(Unanswered {
+                    hold_gone,
+                    ..Unanswered::of(&error)
+                }))
+            }
+        },
+    }
+}
+
+/// Whether one status read through `client` shows the application `instance` without the takeover
+/// `id`'s pause; `false` when the read fails (the hold may stand).
+fn hold_gone(client: &RuntimeClient, instance: &str, id: &TakeoverId) -> bool {
+    match scheduling::instance_pause_shown(client, instance) {
+        Ok(Some(pause)) => !id.holds(&pause),
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
+/// The coordinator's rulings of 12-20 on S5, items 2, 3, 7 and 9: the answer of a plain press
+/// `pressed`, `look` what it asked of its look, after `judged` ([`judged_after`]).
+/// - **As before**: the press's answer, and with `--look` the look taken until still
+///   (`look::after_press`), byte for byte as without a takeover; a warning given is the answer's
+///   `warnings`, after its members.
+/// - **Realtime**: the answer gains `realtime` (the judgement, as `takeover` answers it) and `look`:
+///   made from the judgement's last frame where it found or made the battle paused, taken until
+///   still from there on where it found no battle ([`realtime_look`]). A judgement that fell short
+///   fails the row with the receipt's outcome, `details{press, press_sent, realtime, look,
+///   outcome}`.
+/// - **Unanswered**: the row fails with that outcome, `details{press, press_sent, outcome}` and
+///   `result_unknown` true where the judgement may have been sent; the press is never sent again.
+pub(crate) fn answer_after_press(
+    pressed: CliOutcome<Value>,
+    look: PressLook,
+    judged: Judged,
+    ports: &mut impl LookPorts,
+) -> CliOutcome<Value> {
+    let PressLook { asked, pins } = look;
+    // A press that was not sent asks no judgement (`judged_after`): its failure as before.
+    let press = match pressed {
+        Ok(press) => press,
+        Err(error) => return as_before(Err(error), asked, pins, ports),
+    };
+    match judged {
+        Judged::AsBefore(warning) => {
+            as_before(Ok(press), asked, pins, ports).map(|answer| warned(answer, warning))
+        }
+        Judged::Realtime { answer, fell_short } => {
+            let realtime = takeover::realtime_view(&answer);
+            let look = realtime_look(&answer, asked.as_ref(), pins, ports);
+            match fell_short {
+                None => Ok(with_realtime(press, realtime, look)),
+                Some(outcome) => {
+                    let mut details = Map::new();
+                    details.insert(PRESS.to_owned(), press);
+                    details.insert(PRESS_SENT.to_owned(), Value::Bool(true));
+                    let details = with_realtime(Value::Object(details), realtime, look);
+                    Err(fell_short_error(
+                        &outcome,
+                        details,
+                        "the press was sent (never send it again) and the realtime takeover's \
+                         judgement after it fell short: the game may still run; look at the \
+                         answer's image, then pause it with realtime pause or press again as the \
+                         screen asks",
+                    ))
+                }
+            }
+        }
+        Judged::Unanswered(unanswered) => {
+            let mut details = Map::new();
+            details.insert(PRESS.to_owned(), press);
+            details.insert(PRESS_SENT.to_owned(), Value::Bool(true));
+            if unanswered.uncertain {
+                details.insert(RESULT_UNKNOWN.to_owned(), Value::Bool(true));
+            }
+            if !pins.is_empty() {
+                details.insert(LOOK.to_owned(), pins.alone());
+            }
+            let message = if unanswered.uncertain {
+                format!(
+                    "the press was sent (never send it again); the judgement after it was sent \
+                     too and its result is not known ({}): the game may be paused or running; \
+                     look at the screen first",
+                    unanswered.text
+                )
+            } else {
+                format!(
+                    "the press was sent (never send it again); the judgement after it failed \
+                     ({}): the game may still run; look at the screen, then pause it with \
+                     realtime pause",
+                    unanswered.text
+                )
+            };
+            Err(unanswered_error(&unanswered.outcome, details, &message))
+        }
+    }
+}
+
+/// The press's answer as before: as it is, or with `--look` (`asked`) the look taken until still
+/// after it (`look::after_press`, `pins` the pins of the frames it was sent on).
+fn as_before(
+    pressed: CliOutcome<Value>,
+    asked: Option<LookRequest>,
+    pins: LookPins,
+    ports: &mut impl LookPorts,
+) -> CliOutcome<Value> {
+    match asked {
+        None => pressed,
+        Some(request) => look::after_press(pressed, pins, |pins| ports.settled(&request, pins)),
+    }
+}
+
+/// `answer` with `warning`, when one is given, as its member `warnings` after its own.
+fn warned(mut answer: Value, warning: Option<Value>) -> Value {
+    if let (Some(warning), Value::Object(members)) = (warning, &mut answer) {
+        members.insert(WARNINGS.to_owned(), Value::Array(vec![warning]));
+    }
+    answer
+}
+
+/// `holder` (an answer or a failure's details) with `realtime` and `look` after its members, each
+/// when there is one.
+fn with_realtime(mut holder: Value, realtime: Option<Value>, look: Option<Value>) -> Value {
+    if let Value::Object(members) = &mut holder {
+        if let Some(realtime) = realtime {
+            members.insert(REALTIME.to_owned(), realtime);
+        }
+        if let Some(look) = look {
+            members.insert(LOOK.to_owned(), look);
+        }
+    }
+    holder
+}
+
+/// The look of a realtime judgement (`answer`'s judgement, or a step's resume where it has none):
+/// where it found no battle (`not_in_battle`), the look taken until still from there on, with no
+/// wait before its first capture (`LookRequest::after_judgement`); else made from the last frame it
+/// read (`look::frame_look`), its image's edge and bound `asked`'s (a press's `--look`) or the
+/// defaults. `pins` are the pins of the press's own frames. A look that could not be made is its
+/// failure (`look::failure`); `None` for an answer without a judgement.
+fn realtime_look(
+    answer: &RealtimeControlAnswer,
+    asked: Option<&LookRequest>,
+    pins: LookPins,
+    ports: &mut impl LookPorts,
+) -> Option<Value> {
+    let judgement = answer.judgement.as_deref().or(answer.resumed.as_deref())?;
+    if judgement.verdict == Some(RealtimeVerdict::NotInBattle) {
+        return Some(match LookRequest::after_judgement(asked) {
+            Ok(request) => ports.settled(&request, pins),
+            Err(error) => look::failure(&error, &pins),
+        });
+    }
+    let request = match asked {
+        Some(asked) => Ok(*asked),
+        None => LookRequest::after_judgement(None),
+    };
+    let made = match (request, judgement.frames.last()) {
+        (Err(error), _) => Err(error),
+        (Ok(_), None) => Err(CliError::device(
+            "the judgement listed no frame to make the look from",
+        )),
+        (Ok(request), Some(last)) => match ports.frame_png(&last.frame.observation) {
+            Err(error) => Err(error),
+            Ok(png) => look::frame_look(
+                &png,
+                &request,
+                (judgement.waited_ms, judgement.captures),
+                &pins,
+                || ports.directory(),
+            ),
+        },
+    };
+    Some(made.unwrap_or_else(|error| look::failure(&error, &pins)))
+}
+
+/// The failure of a row whose realtime judgement fell short: the receipt's outcome (its code the
+/// line's, its values in `details.outcome`), `details` beside it.
+fn fell_short_error(outcome: &Outcome, details: Value, message: &str) -> CliError {
+    let mut details = details;
+    if let Value::Object(members) = &mut details {
+        members.insert(
+            OUTCOME.to_owned(),
+            cli_line::outcome_value(outcome, Detail::Full),
+        );
+    }
+    CliError::new(
+        ErrorKind::DeviceInstance,
+        outcome.code().as_str(),
+        message,
+        &[],
+    )
+    .with_details(details)
+}
+
+/// The failure of a row whose `RealtimeControl` got no answer of the Runtime's: its outcome (its
+/// code the line's, its values in `details.outcome`), `details` beside it.
+fn unanswered_error(outcome: &Outcome, mut details: Map<String, Value>, message: &str) -> CliError {
+    details.insert(
+        OUTCOME.to_owned(),
+        cli_line::outcome_value(outcome, Detail::Full),
+    );
+    CliError::new(
+        ErrorKind::RuntimeUnavailable,
+        outcome.code().as_str(),
+        message,
+        &[],
+    )
+    .with_details(Value::Object(details))
+}
+
+/// A Runtime failure that sent or changed nothing of a row: its outcome (its code the line's, its
+/// values in `details.outcome`), `text` and the failure as its message.
+fn runtime_error(error: &RuntimeClientError, text: &str) -> CliError {
+    outcome_error(
+        &error.outcome(),
+        ErrorKind::RuntimeUnavailable,
+        &format!("{text}: {error}"),
+    )
+}
+
+/// A refusal of the takeover module's (a Runtime too old, a holder not issued), as a row's failure.
+fn refusal_error(refusal: &Refusal) -> CliError {
+    outcome_error(
+        &refusal.outcome,
+        ErrorKind::SafetyBlocked,
+        refusal
+            .text
+            .as_deref()
+            .unwrap_or("refused before anything was sent"),
+    )
+}
+
+/// `outcome` as a row's failure of `class`: its code the line's, its values in `details.outcome`.
+fn outcome_error(outcome: &Outcome, class: ErrorKind, message: &str) -> CliError {
+    let mut details = Map::new();
+    details.insert(
+        OUTCOME.to_owned(),
+        cli_line::outcome_value(outcome, Detail::Full),
+    );
+    CliError::new(class, outcome.code().as_str(), message, &[]).with_details(Value::Object(details))
+}
+
+/// `realtime pause|resume|step` (the coordinator's rulings of 12-20 on S5, item 6; actinglab's own
+/// commands of the rows of those words, the debugging module's, entry `lab` only). Each parses its
+/// command line by its read list first, then refuses a dry run (`dry_run_unsupported`: it presses)
+/// and a Runtime too old (`takeover::realtime_served`, the install root's manifest declaring
+/// `runtime-client` 35 or later), before anything is read or sent; then [`row_answer`].
+pub(crate) fn run_realtime(
+    subcommand: &str,
+    global: &GlobalOptions,
+    args: &[String],
+) -> CliOutcome<Value> {
+    match subcommand {
+        "pause" => run_row(global, args, &REALTIME_PAUSE_READS, |_| {
+            Ok(RealtimeAction::AfterPress)
+        }),
+        "resume" => run_row(global, args, &REALTIME_RESUME_READS, |_| {
+            Ok(RealtimeAction::Resume)
+        }),
+        "step" => run_row(global, args, &REALTIME_STEP_READS, step_action),
+        other => Err(CliError::usage(format!(
+            "unknown actinglab command: realtime {other}"
+        ))),
+    }
+}
+
+/// One realtime row: its command line parsed by `reads`, its action from it (`action`), then the
+/// refusals before anything is read or sent, then [`row_answer`] through the Runtime's looks.
+fn run_row(
+    global: &GlobalOptions,
+    args: &[String],
+    reads: &'static FlagReads,
+    action: impl FnOnce(&FlagArgs) -> CliOutcome<RealtimeAction>,
+) -> CliOutcome<Value> {
+    let flags = FlagArgs::parse_reading(args, reads)?;
+    let action = action(&flags)?;
+    crate::dry_run_gate::refuse(global, reads.row, None, Value::Null)?;
+    let root = crate::cli_module::place::program_root().ok();
+    takeover::realtime_served(root.as_deref()).map_err(|refusal| refusal_error(&refusal))?;
+    let config = read_user_config()?;
+    let place = PressPlace {
+        instance: resolve_instance_id(global, &config)?,
+        state_root: runtime_state_root()?,
+    };
+    let mut ports = RuntimeLookPorts::new(&place);
+    row_answer(&place, action, &mut ports)
+}
+
+/// `realtime step`'s action: `--ms`, a whole number of milliseconds from 1 to
+/// `MAX_REALTIME_STEP_MS` (10000, the contract's constant), else `validation_failed` with
+/// `details{argument: "ms", reason}`: `required`, `wrong_type` or `range` (with `value`, `min`,
+/// `max`).
+fn step_action(flags: &FlagArgs) -> CliOutcome<RealtimeAction> {
+    let Some(value) = flags.optional(MS) else {
+        return Err(CliError::usage(format!(
+            "{STEP_ROW} takes {MS} <milliseconds>, 1 to {MAX_REALTIME_STEP_MS}"
+        ))
+        .with_details(json!({"argument": MS_ARGUMENT, "reason": "required"})));
+    };
+    let run_ms = value.parse::<u64>().map_err(|_| {
+        CliError::usage(format!(
+            "{MS} takes a whole number of milliseconds, got {value}"
+        ))
+        .with_details(json!({
+            "argument": MS_ARGUMENT,
+            "reason": crate::commands::device_commands::NOT_A_WHOLE_NUMBER,
+            "value": value
+        }))
+    })?;
+    if !(1..=MAX_REALTIME_STEP_MS).contains(&run_ms) {
+        return Err(CliError::usage(format!(
+            "{MS} (MCP ms) must be in 1..={MAX_REALTIME_STEP_MS}, got {run_ms}"
+        ))
+        .with_details(json!({
+            "argument": MS_ARGUMENT,
+            "reason": "range",
+            "value": run_ms,
+            "min": 1,
+            "max": MAX_REALTIME_STEP_MS
+        })));
+    }
+    Ok(RealtimeAction::Step { run_ms })
+}
+
+/// A realtime row on `place` (the coordinator's rulings of 12-20 on S5, items 2, 6, 7 and 9): one
+/// status read on one connection, whose application's pause gives the takeover id (none:
+/// `lab_realtime_takeover_missing`, nothing sent), then on the same connection one `RealtimeControl`
+/// of `action` under it ([`ask`]). Its answer: `{instance, realtime, look}` (the look as a press's,
+/// [`realtime_look`]), or `{instance, mode}` when the takeover is normal (`realtime pause` under a
+/// normal takeover, which the Runtime answers without judging). A judgement that fell short fails
+/// the row with the receipt's outcome, `details{instance, realtime, look, outcome}`; any other
+/// failure of the request fails it with its outcome as it is (the Runtime's refusal, such as
+/// `realtime_hold_missing` or `realtime_not_declared`, untouched), `details{instance, outcome}`, and
+/// `request_sent` and `result_unknown` true where it may have been sent with its effect unknown:
+/// never send it again before looking.
+pub(crate) fn row_answer(
+    place: &PressPlace,
+    action: RealtimeAction,
+    ports: &mut impl LookPorts,
+) -> CliOutcome<Value> {
+    let unreached = |error: RuntimeClientError| {
+        runtime_error(
+            &error,
+            "the application's status could not be read; nothing was sent",
+        )
+    };
+    let client =
+        RuntimeClient::connect(crate::lab_client_config(&place.state_root)).map_err(unreached)?;
+    let status = client.status().map_err(unreached)?;
+    let Some(row) = status
+        .instances()
+        .iter()
+        .find(|row| row.instance_alias() == place.instance)
+    else {
+        return Err(CliError::instance(format!(
+            "the runtime status lists no instance {}; nothing was sent",
+            place.instance
+        )));
+    };
+    let Some(id) = row.pause().and_then(TakeoverId::of_pause) else {
+        let mut missing =
+            Outcome::new(ActingctlCode::LabRealtimeTakeoverMissing).alias(place.instance.as_str());
+        if let Some(pause) = row.pause() {
+            missing = missing.pause_reason(pause.pause_reason.as_str());
+        }
+        return Err(outcome_error(
+            &missing,
+            ErrorKind::SafetyBlocked,
+            "the application's status shows no takeover's hold, whose takeover id the row sends \
+             under; take it over in realtime mode first; nothing was sent",
+        ));
+    };
+    let mut details = Map::new();
+    details.insert(INSTANCE.to_owned(), json!(place.instance));
+    match ask(&client, &place.instance, &id, action, false) {
+        Asked::Answered(answer) if answer.mode == RealtimeMode::Normal => {
+            details.insert(MODE.to_owned(), json!(answer.mode));
+            Ok(Value::Object(details))
+        }
+        Asked::Answered(answer) => {
+            let realtime = takeover::realtime_view(&answer);
+            let look = realtime_look(&answer, None, LookPins::default(), ports);
+            Ok(with_realtime(Value::Object(details), realtime, look))
+        }
+        Asked::FellShort(answer, outcome) => {
+            let realtime = takeover::realtime_view(&answer);
+            let look = realtime_look(&answer, None, LookPins::default(), ports);
+            Err(fell_short_error(
+                &outcome,
+                with_realtime(Value::Object(details), realtime, look),
+                "the realtime takeover's judgement fell short: the game's state is as the \
+                 answer's image shows, not as asked; never send the row again before looking",
+            ))
+        }
+        Asked::Unanswered(unanswered) => Err(row_unanswered(&place.instance, &unanswered)),
+    }
+}
+
+/// The failure of a realtime row whose `RealtimeControl` got no answer of the Runtime's
+/// (`unanswered`): its outcome as it is (the Runtime's refusal untouched), `details{instance,
+/// outcome}`, and `request_sent` and `result_unknown` true where it may have been sent with its
+/// effect unknown (`runtime_receipt_timeout`): never send it again before looking.
+pub(crate) fn row_unanswered(instance: &str, unanswered: &Unanswered) -> CliError {
+    let mut details = Map::new();
+    details.insert(INSTANCE.to_owned(), json!(instance));
+    if unanswered.uncertain {
+        details.insert(REQUEST_SENT.to_owned(), Value::Bool(true));
+        details.insert(RESULT_UNKNOWN.to_owned(), Value::Bool(true));
+    }
+    let message = if unanswered.uncertain {
+        format!(
+            "the request was sent and its result is not known ({}): the game may be paused or \
+             running; look at the screen before sending it again",
+            unanswered.text
+        )
+    } else {
+        format!("the Runtime did not judge it: {}", unanswered.text)
+    };
+    unanswered_error(&unanswered.outcome, details, &message)
+}

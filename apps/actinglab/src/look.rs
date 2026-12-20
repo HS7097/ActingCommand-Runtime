@@ -56,6 +56,12 @@
 //!   rows, cell, frames: [{at_ms, change_milli}]}`. A first capture that fails fails the call as a
 //!   look's does; a later one ends the sheet with the frames taken (`unfinished`, `stopped_by`).
 //!   Only the sheet's JPEG is written, into the look folder; nothing enters the ledger.
+//! - **Under a realtime takeover** (Realtime S5, `crate::realtime`): a battle's screen is never
+//!   still, so where the Runtime's judgement paused it the look is made from the last frame the
+//!   judgement read ([`frame_look`]: the same image, file and pruning, `still` null, the
+//!   judgement's `waited_ms` and `captures`); where it found no battle the look is taken until still
+//!   from there on ([`settled_look`], no wait before the first capture,
+//!   [`LookRequest::after_judgement`]).
 
 use crate::commands::device_commands::{NOT_A_WHOLE_NUMBER, after_capture_ms, parse_after_ms};
 use crate::flag_args::reads::{FlagReads, ReadPart};
@@ -66,7 +72,7 @@ use crate::{
 };
 use actingcommand_lab::{
     AfterCapture, AttachFrameRequest, CapturedFrame, DIGITS, LabResult, LookTaken,
-    RecordFramePorts, UserConfig, look_after, look_warnings,
+    RecordFramePorts, look_after, look_warnings,
 };
 use actingcommand_recognition::Scene;
 use actingcommand_recognition::color_digest::{
@@ -239,6 +245,32 @@ impl LookRequest {
             still_max_ms: still_max_ms.unwrap_or(STILL_MAX_MS),
         };
         Self::checked(after, edge)
+    }
+
+    /// Realtime S5 (the coordinator's rulings of 12-20 on S5, item 2): the look after a realtime
+    /// takeover's judgement found its application out of battle, taken until still from there on:
+    /// `asked` (a press's `--look`, whose timings a realtime takeover refuses before the press) with
+    /// no wait before its first capture, or without it the press's defaults with none either; its
+    /// image's edge and bound as `asked` gives them, else 960 and [`IMAGE_MAX_BYTES_VARIABLE`].
+    pub(crate) fn after_judgement(asked: Option<&Self>) -> CliOutcome<Self> {
+        match asked {
+            Some(asked) => Ok(Self {
+                after: AfterCapture {
+                    after_ms: 0,
+                    ..asked.after
+                },
+                ..*asked
+            }),
+            None => Self::checked(
+                AfterCapture {
+                    after_ms: 0,
+                    interval_ms: Some(INTERVAL_MS),
+                    still_ms: Some(STILL_MS),
+                    still_max_ms: STILL_MAX_MS,
+                },
+                None,
+            ),
+        }
     }
 
     /// `after` checked as the recording checks its own, and the edge `edge` (default 960) in 320
@@ -444,7 +476,7 @@ impl LookPins {
     }
 
     /// Whether no frame of the call was pinned.
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.released == 0 && self.kept.is_empty()
     }
 
@@ -462,8 +494,8 @@ impl LookPins {
     }
 
     /// The look of a call whose look has no block: `{frames_released, warnings}`, `pins_kept`
-    /// with a pin kept.
-    fn alone(&self) -> Value {
+    /// with a pin kept. Realtime S5: also a press's whose judgement after it got no answer.
+    pub(crate) fn alone(&self) -> Value {
         let mut look = json!({"warnings": self.warning().into_iter().collect::<Vec<_>>()});
         self.onto(&mut look);
         look
@@ -523,33 +555,90 @@ fn with_pins(mut error: CliError, pins: &LookPins) -> CliError {
     error.with_details(Value::Object(details))
 }
 
-/// The look after a press on the instance `global` and `config` name, the press's own frames'
-/// pins `pins` beside its captures': its block, or ([`failure`]) its failure when it could not be
-/// taken (the press stands).
-pub(crate) fn look_after_press(
-    global: &GlobalOptions,
-    config: &UserConfig,
+/// The look after a press on the instance of `endpoint` through the Runtime's captures
+/// ([`RuntimeLook`]), the press's own frames' pins `pins` beside its captures': its block, or
+/// ([`failure`]) its failure when it could not be taken (the press stands; [`settled_look`]).
+/// Realtime S5: the press's instance and state root are resolved before the press
+/// (`realtime::PressPlace`), so this takes their endpoint; also the look of a realtime row whose
+/// judgement found its application out of battle.
+pub(crate) fn look_on(
+    endpoint: &RuntimeCaptureEndpoint,
     request: &LookRequest,
     pins: LookPins,
 ) -> Value {
-    let endpoint = (|| -> CliOutcome<RuntimeCaptureEndpoint> {
-        Ok(RuntimeCaptureEndpoint::new(
-            resolve_instance_id(global, config)?,
-            runtime_state_root()?,
-        ))
-    })();
-    let endpoint = match endpoint {
-        Ok(endpoint) => endpoint,
-        Err(error) => return failure(&error, &pins),
-    };
-    let mut source = RuntimeLook::new(&endpoint);
-    let mut frames = LookFrames {
-        source: &mut source,
-        pins,
-    };
+    let mut source = RuntimeLook::new(endpoint);
+    settled_look(&mut source, request, pins, look_directory)
+}
+
+/// The look after a press through `source`, its screen taken until still as `request` says
+/// (`actingcommand_lab::look_after`), `pins` the pins of the call's frames so far, its image
+/// written into the folder `directory` names: its block ([`block`]), or ([`failure`]) its failure
+/// when it could not be taken (the press stands). Realtime S5: the one path of a press's look,
+/// whatever follows the press.
+pub(crate) fn settled_look<S: LookSource>(
+    source: &mut S,
+    request: &LookRequest,
+    pins: LookPins,
+    directory: impl FnOnce() -> CliOutcome<PathBuf>,
+) -> Value {
+    let mut frames = LookFrames { source, pins };
     let taken = look_after(&mut frames, &request.after)
-        .and_then(|taken| block(&taken, &frames.pins, request, look_directory));
+        .and_then(|taken| block(&taken, &frames.pins, request, directory));
     taken.unwrap_or_else(|error| failure(&error, &frames.pins))
+}
+
+/// Realtime S5 (the coordinator's rulings of 12-20 on S5, items 2 and 7; design 7.2): the look made
+/// from one frame a realtime takeover's judgement read, its PNG `png`, in place of a look taken
+/// until still (a battle's screen never is): the image made as a look's ([`image_of`], long edge
+/// `request.edge`, bound `request.max_bytes`) and written into the folder `directory` names
+/// ([`store_image`]: written, then the folder pruned). Its block is a look's but the timings of a
+/// screen taken until still: `{path, bytes, width, height, device_width, device_height, scale,
+/// halved, still: null, waited_ms, captures, frames_released, warnings}`, `waited_ms` and
+/// `captures` the judgement's (`judged`), `pins` those of the press's own frames (its
+/// `frames_released`, and `pins_kept` with one kept); `prune_error` as a look's. A frame that
+/// cannot be read or an image that cannot be written is the error, which the caller answers as a
+/// look's failure ([`failure`]). Nothing of it enters the ledger.
+pub(crate) fn frame_look(
+    png: &[u8],
+    request: &LookRequest,
+    judged: (u64, u64),
+    pins: &LookPins,
+    directory: impl FnOnce() -> CliOutcome<PathBuf>,
+) -> CliOutcome<Value> {
+    let scene = Scene::from_png(png)
+        .map_err(|error| CliError::device(format!("failed to read the look's frame: {error}")))?;
+    let image = image_of(&scene, request.edge, request.max_bytes)
+        .map_err(|error| CliError::device(format!("failed to encode the look's image: {error}")))?;
+    let (path, not_pruned) = store_image(&image.jpeg, directory)?;
+    let mut warnings = pins
+        .warning()
+        .map(str::to_owned)
+        .into_iter()
+        .collect::<Vec<_>>();
+    if not_pruned.is_some() {
+        warnings.push(NOT_PRUNED.to_owned());
+    }
+    let (waited_ms, captures) = judged;
+    let mut look = json!({
+        "path": path.display().to_string(),
+        "bytes": image.jpeg.len(),
+        "width": image.width,
+        "height": image.height,
+        "device_width": scene.width(),
+        "device_height": scene.height(),
+        "scale": f64::from(scene.width().max(scene.height()))
+            / f64::from(image.width.max(image.height)),
+        "halved": image.halved,
+        "still": Value::Null,
+        "waited_ms": waited_ms,
+        "captures": captures,
+        "warnings": warnings,
+    });
+    pins.onto(&mut look);
+    if let Some(not_pruned) = not_pruned {
+        look["prune_error"] = not_pruned;
+    }
+    Ok(look)
 }
 
 /// #517 LOOK-2 (the row `look`): `look`, the look of the instance `--instance` names now, nothing
@@ -1209,8 +1298,8 @@ impl Area {
 }
 
 /// The look's folder: `look` in the Lab frame directory, `%LOCALAPPDATA%\ActingCommand\actinglab\
-/// frames\look`.
-fn look_directory() -> CliOutcome<PathBuf> {
+/// frames\look`. Realtime S5: also the folder of a look made from a judged frame.
+pub(crate) fn look_directory() -> CliOutcome<PathBuf> {
     Ok(app_state_root()?.join(FRAME_DIRECTORY).join(LOOK_DIRECTORY))
 }
 

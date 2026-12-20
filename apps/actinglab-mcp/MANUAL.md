@@ -334,6 +334,16 @@ naming this file.
   what it saw and pressed. A judgement that fell short still leaves the takeover realtime, with
   `warnings` holding `realtime_not_pressed` or `realtime_unconfirmed`: the game may still run, so
   look before you think long. Neither the hand-back nor the deadline resumes the game.
+- Under a realtime takeover every press answers the screen after the pause (Realtime S5):
+  `ac_tap`, `ac_swipe`, `ac_long_tap` and `ac_key` (the back key) are followed by the Runtime's
+  judgement, which pauses a running battle, and answer `realtime` and `look`, made from the paused
+  frame, its image attached; `look` true is not needed, and `after_ms`, `interval_ms`, `still_ms`
+  and `still_max_ms` are refused there (`conflicting`). A press whose pause fell short fails with
+  the Runtime's code, `details.press` (it was sent: never send it again), `details.realtime` and
+  `details.look`, whose image is attached too. `ac_realtime_pause` pauses now, `ac_realtime_resume`
+  resumes, and `ac_realtime_step` (`ms`, 1 to 10000) lets the battle run that long and pauses it
+  again; each answers `realtime` and `look` the same way. Under a normal takeover, and without one,
+  every press answers as before.
 
 ## 7 What is listed and what is refused
 

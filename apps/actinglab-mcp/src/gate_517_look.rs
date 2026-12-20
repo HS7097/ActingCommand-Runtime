@@ -9,8 +9,8 @@
 //! - `look_517_one_image_block_beside_the_line_and_never_in_it` (test 4 of the ruling): a child's
 //!   success line of `tap` with `look` whose `look.path` names a file within the bound: the result
 //!   has exactly one image block, `image/jpeg`, its data the file's bytes in base64, after the text;
-//!   neither the text nor `structuredContent` holds that base64 or any 76 characters of it; a call
-//!   without `look` attaches nothing.
+//!   neither the text nor `structuredContent` holds that base64 or any 76 characters of it;
+//!   (Realtime S5, adapted) a call without `look` whose line names the image attaches it too.
 //! - `look_517_an_exported_answer_holds_no_image_bytes` (test 4): the same line made larger than
 //!   the 24 KiB budget is written whole to the export directory and answered `{req_id, export,
 //!   overflowed: true, look, warnings, outcome}`; the file written holds neither the image's bytes
@@ -30,9 +30,9 @@
 //!   with `argument` `look.path` and its `argument_problem`, the path kept.
 //! - `look_517_the_image_bound_is_a_start_option`: `--look-image-max-bytes` defaults to 204800,
 //!   takes 16384 to 16777216 (`out_of_range` outside, `wrong_type` for text), is refused twice and
-//!   beside `--list-tools` (`conflicting`), and reaches the children's options; the calls that
-//!   ask for a look are `ac_tap`, `ac_swipe` and `ac_long_tap` with `look` true (fix round 1, G3:
-//!   not `ac_frame`).
+//!   beside `--list-tools` (`conflicting`), and reaches the children's options; (Realtime S5,
+//!   adapted) the look whose image is attached is the one a line of a press, `key` or `look` names,
+//!   a success's `look` or a failure's `details.look` (fix round 1, G3: never `ac_frame`'s).
 //! - `look2_517_ac_look_attaches_its_image_as_a_press_does` (#517 LOOK-2, test 5 of its ruling): a
 //!   child's success line of `look` (`{instance, look}`), its call without any `look` member: one
 //!   image block after the text, the file's bytes in base64, neither in the text nor in
@@ -251,9 +251,11 @@ fn look_517_one_image_block_beside_the_line_and_never_in_it() {
     assert_eq!(line["look"]["path"], path.display().to_string());
     assert!(line.get("warnings").is_none(), "no warning: {line}");
 
-    // A call without look attaches nothing, whatever its line says.
+    // Realtime S5, adapted (the coordinator's rulings of 12-20 on S5, item 7): a line that names
+    // its look's image has it attached whether the call asked for a look or not (a press under a
+    // realtime takeover answers its look unasked).
     let (result, _) = answered(tap_line(&path, &[]), &params(false), &exports, &look_image);
-    assert!(image_blocks(&result).is_empty(), "{result}");
+    assert_eq!(image_blocks(&result).len(), 1, "{result}");
 }
 
 #[test]
@@ -481,21 +483,36 @@ fn look_517_the_image_bound_is_a_start_option() {
         );
     }
 
-    let asked = |row: &str, look: Option<bool>| {
-        let mut params = Map::new();
-        if let Some(look) = look {
-            params.insert("look".to_owned(), json!(look));
+    // Realtime S5, adapted (the coordinator's rulings of 12-20 on S5, item 7): the look whose image
+    // is attached is the one the line names, a success's `look` or a failure's `details.look`,
+    // on the rows whose lines carry one; never on another row's line.
+    let named = |failed: bool| {
+        let look = json!({"path": "look-0000000000001-0123456789abcdef.jpg"});
+        let mut line = Map::new();
+        if failed {
+            line.insert("details".to_owned(), json!({"look": look}));
+        } else {
+            line.insert("look".to_owned(), look);
         }
-        look::asked(row, &params)
+        line
     };
-    for row in ["tap", "swipe", "long-tap"] {
-        assert!(asked(row, Some(true)), "{row} with look");
-        assert!(!asked(row, Some(false)), "{row} with look false");
-        assert!(!asked(row, None), "{row} without look");
+    for row in ["tap", "swipe", "long-tap", "key", "look"] {
+        assert!(look::shown(row, &named(false), false).is_some(), "{row}");
+        assert!(
+            look::shown(row, &named(true), true).is_some(),
+            "{row} failed"
+        );
+        assert!(
+            look::shown(row, &named(false), true).is_none(),
+            "{row}: a failure's look is in its details"
+        );
     }
-    assert!(!asked("do", Some(true)), "do takes no look");
+    assert!(look::shown("do", &named(false), false).is_none(), "do");
     // Fix round 1 (G3): nor does frame.
-    assert!(!asked("frame", Some(true)), "frame takes no look");
+    assert!(
+        look::shown("frame", &named(false), false).is_none(),
+        "frame"
+    );
     let image = LookImage {
         jpeg: vec![1, 2, 3],
     };
@@ -727,9 +744,12 @@ fn look2_517_ac_look_is_one_tool_and_ac_frame_is_unchanged() {
             "{name}: {schema}"
         );
     }
+    // Realtime S5, adapted: the image is the one the line names, as on every row that takes one.
+    let mut looked = Map::new();
+    looked.insert("look".to_owned(), json!({"path": "look.jpg"}));
     assert!(
-        look::asked("look", &Map::new()),
-        "every call of ac_look is a look"
+        look::shown("look", &looked, false).is_some(),
+        "every line of ac_look names its look"
     );
 
     // `frame` and `ac_frame` as they were.
@@ -763,7 +783,7 @@ fn look2_517_ac_look_is_one_tool_and_ac_frame_is_unchanged() {
         "{frame_tool}"
     );
     assert!(
-        !look::asked("frame", &Map::new()),
-        "no call of ac_frame is a look"
+        look::shown("frame", &looked, false).is_none(),
+        "no line of ac_frame names a look"
     );
 }
