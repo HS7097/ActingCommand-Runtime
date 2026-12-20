@@ -11,7 +11,8 @@
 // - a success on an end no stop names: not dispatched again in the window, the decision
 //   `trigger_false`, waking at the window's end (t2); the next window dispatches it again (t3);
 // - a failed or cancelled run leaves it due (t4);
-// - under a `not` it is refused, `predicate_uncomputable` at the predicate (t5);
+// - under a `not` it is refused, `predicate_uncomputable` at the predicate (t5), and so it is in a
+//   `feedback_stop`, at its root and through `any` and `all`, V1 and V2 alike (t10);
 // - in an `all` beside a state condition both must hold (t6);
 // - in an `any` after a reading that is true, a success does not keep it from the next window:
 //   the no-progress guard holds it only while the reading alone makes it due (t7);
@@ -148,6 +149,49 @@ fn opw_t5_under_not_it_is_refused() {
             "/tasks/0/trigger/predicates/1/predicate/predicates/0".to_owned()
         )]
     );
+}
+
+// t10 (the coordinator's answer of 12-20): in a `feedback_stop` the predicate is refused,
+// `predicate_uncomputable` at the predicate, the only refusal, at the stop's root and through an
+// `any` and an `all`, in a V2 and a V1 catalog alike; one under a `not` there is refused once, by
+// the `not`.
+#[test]
+fn opw_t10_in_a_feedback_stop_it_is_refused() {
+    let own_end = || {
+        json!({
+            "kind": "outcome",
+            "task_id": FIRST,
+            "outcome_key": STOPPED_ON,
+            "comparison": "eq",
+            "value": {"type": "boolean", "value": true}
+        })
+    };
+    for version in [SCHEDULING_SCHEMA_VERSION_V2, SCHEDULING_SCHEMA_VERSION] {
+        for (stop, pointer) in [
+            (once(), "/tasks/0/feedback_stop"),
+            (
+                any(vec![own_end(), once()]),
+                "/tasks/0/feedback_stop/predicates/1",
+            ),
+            (
+                all(vec![once(), own_end()]),
+                "/tasks/0/feedback_stop/predicates/0",
+            ),
+            (
+                any(vec![own_end(), not(once())]),
+                "/tasks/0/feedback_stop/predicates/1/predicate",
+            ),
+        ] {
+            assert_eq!(
+                stop_refusals(version, stop.clone()),
+                [(
+                    CatalogDiagnosticCode::PredicateUncomputable,
+                    pointer.to_owned()
+                )],
+                "{version}: {stop}"
+            );
+        }
+    }
 }
 
 // t6: in an `all` beside a count of at least 1, both must hold: never run with the count 0 it is
@@ -537,14 +581,30 @@ fn catalog_with(version: &str, trigger: Value) -> CompiledCatalog {
 // What the compiler refuses of a V2 catalog whose task's trigger is `trigger`: each diagnostic's
 // code and pointer.
 fn refusals(trigger: Value) -> Vec<(CatalogDiagnosticCode, String)> {
+    refusals_of(
+        SCHEDULING_SCHEMA_VERSION_V2,
+        task(FIRST, trigger, 4, json!([])),
+    )
+}
+
+// What the compiler refuses of a catalog of `version` whose task, due by the predicate, stops by
+// `feedback_stop`: each diagnostic's code and pointer.
+fn stop_refusals(version: &str, feedback_stop: Value) -> Vec<(CatalogDiagnosticCode, String)> {
+    let mut entry = task(FIRST, once(), 4, json!([]));
+    entry["feedback_stop"] = feedback_stop;
+    refusals_of(version, entry)
+}
+
+// What the compiler refuses of a catalog of `version` whose one task is `entry`: each
+// diagnostic's code and pointer.
+fn refusals_of(version: &str, entry: Value) -> Vec<(CatalogDiagnosticCode, String)> {
     let header = json!({
         "catalog_id": "fixture.once-per-window",
         "catalog_version": 1,
         "approval_refs": ["approval:fixture-once-per-window"]
     });
     let document = |member: &str, entries: Value| {
-        let mut document =
-            json!({"schema_version": SCHEDULING_SCHEMA_VERSION_V2, "catalog": header});
+        let mut document = json!({"schema_version": version, "catalog": header});
         document[member] = entries;
         document
     };
@@ -579,16 +639,13 @@ fn refusals(trigger: Value) -> Vec<(CatalogDiagnosticCode, String)> {
         "goals": []
     });
     compile_catalog(&CatalogSources {
-        tasks: source(
-            "tasks",
-            &document("tasks", json!([task(FIRST, trigger, 4, json!([]))])),
-        ),
+        tasks: source("tasks", &document("tasks", json!([entry]))),
         pools: source("pools", &document("pools", json!([]))),
         activity: source("activity", &document("profiles", json!([profile]))),
         timeline: source("timeline", &document("events", json!([]))),
         selection: None,
     })
-    .expect_err("the trigger is refused")
+    .expect_err("the predicate is refused")
     .diagnostics()
     .iter()
     .map(|diagnostic| (diagnostic.code, diagnostic.json_path.clone()))

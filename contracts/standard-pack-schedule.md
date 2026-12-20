@@ -286,7 +286,8 @@ subsystems that do not name it (an older Runtime) the composer refuses the file 
 `schedule_requires_missing` at that entry, before its compiler would meet the kind it does not
 know, and the workbench keeps the game's last good rules. The installer's plan of Workflow #429
 RB-1 covers it with no change. `standard-pack adopt` adds it to `requires` when the rule it writes
-holds the predicate.
+holds the predicate. A `feedback_stop` that holds one is refused by the compiler whatever
+`requires` names ("A task done once a day that the screen does not show" below).
 
 SCHED-C1f (register §1.303; SCHED-C1f1, since 0.12.54). A rule whose `consumes` entry writes its `amount` as a
 fact ("A run's consumption read from a fact" below) requires `consumption_fact`, alike: the composer
@@ -544,7 +545,11 @@ The day is the activity profile's window, so the file writes that window as the 
 the reset's minute to the minute before it ("A server without an activity profile" below), and
 names `trigger_once_per_window` in `requires` ("`requires`" above; `standard-pack adopt` adds
 it). Nothing else bounds the rule: no `daily_limit` and no stop is needed for it (a derived stop
-does no harm). Under a `not` the predicate is refused.
+does no harm). The predicate belongs in the trigger alone: under a `not` and in a `feedback_stop`
+it is refused (`schedule_invalid` at the predicate, the compiler's `predicate_uncomputable`).
+Beside a state condition in an `all`, the rule waits on that condition as any state rule does, the
+no-progress guard included: a run that changed none of its readings holds it in the next day too,
+until a reading changes.
 
 ```json
 {"id": "<rule>", "package_id": "<package>", "trigger": {"kind": "once_per_window"}, ...}

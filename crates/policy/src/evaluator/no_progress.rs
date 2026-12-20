@@ -24,8 +24,8 @@
 //!   and no guard: those are edges of their own; one with more than [`MAX_NO_PROGRESS_BASIS_KEYS`]
 //!   keys arms none. The coordinator's ruling of 12-20: a `once_per_window` names no basis key,
 //!   and a part of the trigger that holds by a `once_per_window` alone (an `all` each of whose
-//!   members does, an `any` one of whose members does) is decided by it while it is true, so no
-//!   other predicate of that part gives a key; while it is false the part is read as before.
+//!   members does, an `any` one of whose members does) is decided by it only while it is true, so
+//!   no other predicate of that part gives a key; while it is false the part is read as before.
 //! - **Armed.** The Runtime captures the basis of each new intent ([`NoProgressMemory::capture`])
 //!   and arms the pair's guard when that intent is admitted ([`NoProgressMemory::admit`]),
 //!   replacing the pair's earlier one.

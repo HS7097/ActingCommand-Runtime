@@ -720,9 +720,9 @@ pub enum PredicateSpec {
     /// window"): `{"kind": "once_per_window"}`, no other member. True while the task's latest run
     /// on the decision's instance has not settled as a success in the instance's current activity
     /// window, whatever its outcome key (never run, failed, cancelled, settled in an earlier
-    /// window); false once it has, waking at the window's end. It names no time. It stands in
-    /// `all` and `any`; under a `not` it is refused. A `schedule.json` that writes one names
-    /// [`TRIGGER_ONCE_PER_WINDOW_SUBSYSTEM`] in `requires`.
+    /// window); false once it has, waking at the window's end. It names no time. It stands in a
+    /// trigger, in `all` and `any`; under a `not` and in a `feedback_stop` it is refused. A
+    /// `schedule.json` that writes one names [`TRIGGER_ONCE_PER_WINDOW_SUBSYSTEM`] in `requires`.
     OncePerWindow {},
 }
 

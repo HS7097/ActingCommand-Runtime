@@ -1401,9 +1401,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: a task predicate asks for something the evaluator cannot compute for its input: a comparison its value does not take, a clock outside its bounds, or a predicate where its truth cannot make the task due (a clock's missed rule, a self-read probe or, since 0.12.181, a once_per_window under a not; a probe in a feedback_stop).",
-      "common_causes": "A comparison written for another value kind (contains on integers, an order on a boolean); a clock's day, weekday or minute outside its range, or a local source for a calendar clock; a missed rule, a probe or a once_per_window placed under a not, a probe in a feedback_stop or on a key no reading writes.",
-      "handling": "Correct the predicate at the diagnostic's pointer: compare with a value of the kind the fact holds, keep the clock within its bounds, and keep a missed rule, a probe or a once_per_window in the trigger outside every not (to stop after a run, use the rule's feedback_stop on its own end, or once_per_window itself)."
+      "description": "Catalog compile diagnostic: a task predicate asks for something the evaluator cannot compute for its input: a comparison its value does not take, a clock outside its bounds, or a predicate where its truth cannot make the task due (a clock's missed rule, a self-read probe or, since 0.12.181, a once_per_window under a not; a probe or, since 0.12.181, a once_per_window in a feedback_stop).",
+      "common_causes": "A comparison written for another value kind (contains on integers, an order on a boolean); a clock's day, weekday or minute outside its range, or a local source for a calendar clock; a missed rule, a probe or a once_per_window placed under a not; a probe or a once_per_window placed in a feedback_stop; a probe on a key no reading writes.",
+      "handling": "Correct the predicate at the diagnostic's pointer: compare with a value of the kind the fact holds, keep the clock within its bounds, and keep a missed rule, a probe or a once_per_window in the trigger outside every not (to keep a rule from running twice in its window, write once_per_window in its trigger, not in its feedback_stop)."
     },
     "loop_budget_missing": {
       "category": "error",

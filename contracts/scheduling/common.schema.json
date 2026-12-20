@@ -427,7 +427,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The coordinator's ruling of 12-20 (since 0.12.181): true while the task's latest run on the instance has not settled as a success in the instance's current activity window, whatever its outcome key; false once it has, waking at the window's end. No other member. Refused under a not (predicate_uncomputable). A schedule.json that writes one names trigger_once_per_window in requires.",
+          "description": "The coordinator's ruling of 12-20 (since 0.12.181): true while the task's latest run on the instance has not settled as a success in the instance's current activity window, whatever its outcome key; false once it has, waking at the window's end. No other member. A trigger's alone: refused under a not and in a feedback_stop (predicate_uncomputable at the predicate). A schedule.json that writes one names trigger_once_per_window in requires.",
           "type": "object",
           "required": ["kind"],
           "properties": {

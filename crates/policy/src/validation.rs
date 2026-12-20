@@ -999,6 +999,17 @@ fn validate_task(
         descriptor,
         diagnostics,
     );
+    // The coordinator's ruling of 12-20: a `once_per_window` stands in the trigger alone; in the
+    // `feedback_stop`, at its root or through `all` and `any`, it is refused at the predicate, V1
+    // and V2 alike (one under a `not` there is refused by the `not`).
+    refuse_once_per_window(
+        &task.feedback_stop,
+        &format!("{path}/feedback_stop"),
+        ONCE_PER_WINDOW_IN_STOP,
+        map,
+        descriptor,
+        diagnostics,
+    );
     // SS-5: a probe admits its task, so it stands in the trigger alone, outside every `not`. A
     // V1 document is refused at the member itself (`validate_predicate_node`).
     if map.schema_version.as_deref() == Some(SCHEDULING_SCHEMA_VERSION_V2) {
@@ -1614,7 +1625,14 @@ fn validate_predicate_node(
         PredicateSpec::Not { predicate } => {
             let child_path = format!("{path}/predicate");
             refuse_missed_under_not(predicate, &child_path, map, descriptor, diagnostics);
-            refuse_once_per_window_under_not(predicate, &child_path, map, descriptor, diagnostics);
+            refuse_once_per_window(
+                predicate,
+                &child_path,
+                ONCE_PER_WINDOW_UNDER_NOT,
+                map,
+                descriptor,
+                diagnostics,
+            );
             validate_predicate_node(
                 predicate,
                 &child_path,
@@ -2164,14 +2182,25 @@ fn refuse_missed_under_not(
     }
 }
 
+/// The coordinator's ruling of 12-20: the reason of a `once_per_window` refused under a `not`.
+const ONCE_PER_WINDOW_UNDER_NOT: &str = "once_per_window cannot stand under not";
+
+/// The coordinator's ruling of 12-20: the reason of a `once_per_window` refused in a
+/// `feedback_stop`.
+const ONCE_PER_WINDOW_IN_STOP: &str = "once_per_window cannot stand in a feedback_stop";
+
 /// The coordinator's ruling of 12-20 (`contracts/scheduling/README.md`, "Once per activity
 /// window"): a `once_per_window` makes its task due while the task has not ended successfully in
-/// its window, so it stands only where its truth makes the task due: under a `not` (a place not
-/// opened for now) it is `predicate_uncomputable` at the predicate. `predicate` is the child of a
-/// `not` at `path`; a nested `not` refuses its own subtree when it is validated.
-fn refuse_once_per_window_under_not(
+/// its window, so it stands only where its truth makes the task due, in a trigger outside every
+/// `not`. Under a `not` (a place not opened for now) and in a `feedback_stop` ("not yet succeeded
+/// in this window" is no stop, and after a failure it would keep the rule from being tried again)
+/// it is `predicate_uncomputable` at the predicate, with `reason`. `predicate` at `path` is the
+/// child of a `not` or a task's `feedback_stop`, walked through `all` and `any`; a `not` below it
+/// refuses its own subtree when it is validated, so each predicate is refused once.
+fn refuse_once_per_window(
     predicate: &PredicateSpec,
     path: &str,
+    reason: &str,
     map: &SourceMap,
     descriptor: Option<(&str, u64)>,
     diagnostics: &mut Vec<CatalogDiagnostic>,
@@ -2179,9 +2208,10 @@ fn refuse_once_per_window_under_not(
     match predicate {
         PredicateSpec::All { predicates } | PredicateSpec::Any { predicates } => {
             for (index, child) in predicates.iter().enumerate() {
-                refuse_once_per_window_under_not(
+                refuse_once_per_window(
                     child,
                     &format!("{path}/predicates/{index}"),
+                    reason,
                     map,
                     descriptor,
                     diagnostics,
@@ -2191,7 +2221,7 @@ fn refuse_once_per_window_under_not(
         PredicateSpec::OncePerWindow {} => diagnostics.push(map.diagnostic(
             CatalogDiagnosticCode::PredicateUncomputable,
             path,
-            "once_per_window cannot stand under not",
+            reason,
             descriptor,
         )),
         PredicateSpec::Not { .. }
