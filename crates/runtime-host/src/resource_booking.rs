@@ -44,14 +44,35 @@
 //! here (the second fix round's ruling 12): it books nothing and stops nothing.
 //!
 //! The declared numbers (an amount, `max_runs`) are never stored: a row holds what was booked.
+//!
+//! Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20 to 26;
+//! `contracts/resource-readings.md`, "Reconciliation"), before any of the above for the key:
+//!
+//! - **Compared.** The run's first record of a key is a real reading that replaced the record the
+//!   key's row in force rests on ([`BookReading`]). It is expected to hold the row's value with,
+//!   when the run books the key, each change of its bookings confirmed on or before the reading's
+//!   frame ([`expected_changes`]; one confirmed after it is booked on the row the reading opens, as
+//!   above). A key no pool that regenerates reads must read exactly that; a key one rule of
+//!   regeneration of exactly the instance's scope reads lies in a range walked forward change by
+//!   change ([`expected_range`], the coordinator's rulings of 12-20 on B3, ruling 28); a key of any
+//!   other rule ([`key_regeneration`]) is not compared: its row is replaced as by any reading.
+//! - **Drifted.** A reading outside its expectation ends the row (`drift`), resting on the reading,
+//!   so no row opens on it; the run's end tells how far outside it lay ([`BookDrift`]), never the
+//!   reading or the expectation. A later reading of the key in the same run is the next real
+//!   reading: the run's end goes on with it as above. A reading that matches is booked on as above,
+//!   unchanged.
 
 use actingcommand_contract::{
     FactContent, FactRecord, FactValue, ResourceAdjustmentDirection, ResourceBook,
     ResourceBookEndReason, ResourceBookRow, ResourceBookRowEnd, ResourceBookState,
     ResourceBookWrite, ResourceBookingDeclaration,
 };
-use actingcommand_policy::{CompiledCatalog, ObservationRef, PoolValueSource, ScopeSelector};
+use actingcommand_policy::{
+    CompiledCatalog, EvaluationTime, ObservationRef, ObservedFact, PoolProjection, PoolSpec,
+    PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
+};
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 
 /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 12): the keys a run of the
 /// task `task_id` of `catalog` may change on the instance `alias` by what the catalog says of it:
@@ -83,6 +104,133 @@ pub(crate) fn catalog_book_keys(
             .then(|| fact_key.clone())
         })
         .collect()
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): what the pools of a
+/// catalog say of how the key `fact_key` of the instance `alias` regenerates, among the
+/// `ledger_fact` pools that read it: B2's reading of the catalog ([`catalog_book_keys`]), a pool of
+/// another instance left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyRegeneration<'a> {
+    /// No pool that regenerates reads the key: a reading must be the expected value.
+    Never,
+    /// Every pool that regenerates and reads the key is of exactly the instance's scope and of one
+    /// rule, `pool`'s: its `projection` and its capacity.
+    By {
+        pool: &'a PoolSpec,
+        projection: &'a RegenProjection,
+    },
+    /// Pools of different rules regenerate the key, or one of a scope wider than the instance (a
+    /// server's or a game's): the key is not compared.
+    Unknown,
+}
+
+/// [`KeyRegeneration`] of the key `fact_key` of the instance `alias` by `pools`, a catalog's.
+pub(crate) fn key_regeneration<'a>(
+    pools: &'a [PoolSpec],
+    alias: &str,
+    fact_key: &str,
+) -> KeyRegeneration<'a> {
+    let mut found: Option<(&PoolSpec, &RegenProjection)> = None;
+    for pool in pools {
+        let ObservationRef::Fact { fact_key: observed } = &pool.observation else {
+            continue;
+        };
+        let PoolProjection::Regenerating(projection) = &pool.projection else {
+            continue;
+        };
+        if observed != fact_key || !matches!(pool.value_source, PoolValueSource::LedgerFact { .. })
+        {
+            continue;
+        }
+        match &pool.scope {
+            ScopeSelector::Instance { instance_id } if instance_id != alias => continue,
+            ScopeSelector::Instance { .. } => {}
+            ScopeSelector::Server { .. } | ScopeSelector::Game { .. } => {
+                return KeyRegeneration::Unknown;
+            }
+        }
+        match found {
+            None => found = Some((pool, projection)),
+            Some((first, rule)) if rule == projection && first.capacity == pool.capacity => {}
+            Some(_) => return KeyRegeneration::Unknown,
+        }
+    }
+    found.map_or(KeyRegeneration::Never, |(pool, projection)| {
+        KeyRegeneration::By { pool, projection }
+    })
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 22 and 29): the capacity
+/// at `time` of `pool`, whose capacity the catalog reads from a fact, as an evaluation reads it
+/// (`actingcommand_policy::pool_capacity_with`, the evaluation's `pool_bound`): `record` is the
+/// store's active record of that fact in the pool's own scope, if any. `None` when the fact gives
+/// no capacity (none, another key's, an artifact, too low a confidence, expired, no integer, or no
+/// positive capacity with the offset): the key is then not compared.
+pub(crate) fn fact_capacity(
+    pool: &PoolSpec,
+    record: Option<&FactRecord>,
+    time: EvaluationTime,
+) -> Option<u64> {
+    let fact = record.and_then(|record| match &record.content {
+        FactContent::Inline { value } => Some(ObservedFact {
+            scope: pool.scope.clone(),
+            fact_key: record.key.clone(),
+            value: crate::fact_store::policy_value(value),
+            observed_at_unix_ms: record.observed_at_unix_ms,
+            expires_at_unix_ms: record.expires_at_unix_ms,
+            confidence_milli: record.confidence_milli,
+        }),
+        FactContent::Artifact { .. } => None,
+    });
+    pool_capacity_with(pool, fact, time)
+}
+
+/// Workflow #522 BOOK-B3 (ruling 22): how a reading of a key is compared with its expected value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BookRule {
+    /// The reading must be the expected value.
+    Exact,
+    /// The key regenerates `amount` every `per_ms` up to `capacity`, as the catalog in force says
+    /// and its capacity reads now: the reading must lie in [`expected_range`].
+    Regenerating {
+        amount: u64,
+        per_ms: NonZeroU64,
+        capacity: u64,
+    },
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): the run's first
+/// record of a key, a real reading that replaced the record the key held when the run's end began
+/// to publish, while the key's row was in force; compared at the run's end with the row that rests
+/// on the record it replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BookReading {
+    /// The `fact.published` event of the record the reading replaced, its text.
+    pub(crate) replaced: String,
+    /// The reading's own `fact.published` event, its text.
+    pub(crate) event: String,
+    /// What it read: `None` for anything but an integer of 0 or more (never compared).
+    pub(crate) value: Option<i64>,
+    /// Its frame's capture instant.
+    pub(crate) observed_at_unix_ms: u64,
+    /// A later reading of the key in the same run replaced it.
+    pub(crate) superseded: bool,
+}
+
+/// What a successful run's end notes of the records it publishes, in memory only, for its book:
+/// each key's trail (Workflow #522 BOOK-B2) and the readings to compare (BOOK-B3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RunTrails {
+    /// Each key's trail.
+    pub(crate) keys: BTreeMap<String, KeyTrail>,
+    /// Each key the run is about to read whose row is in force on its instance's book, with the
+    /// event of the key's record then, its text: what the run's first record of the key replaces.
+    /// Read once, before the first record is published; empty where no row of those keys is in
+    /// force.
+    pub(crate) in_force: BTreeMap<String, String>,
+    /// Each key of `in_force` whose first record of the run is a reading.
+    pub(crate) readings: BTreeMap<String, BookReading>,
 }
 
 /// A key's active record as a book write reads it, in the hold of the gate it writes in.
@@ -222,19 +370,45 @@ impl TrailNote {
         }
     }
 
-    /// Notes the record, published as `event` (its event's text), on its key's trail.
-    pub(crate) fn note(self, trails: &mut BTreeMap<String, KeyTrail>, event: String) {
+    /// Notes the record, published as `event` (its event's text), on its key's trail. Workflow #522
+    /// BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): a reading that is the run's
+    /// first record of a key of `trails.in_force` is kept to be compared at the run's end; a later
+    /// reading of the key supersedes it. An adjustment's write is never compared.
+    pub(crate) fn note(self, trails: &mut RunTrails, event: String) {
         match self {
             Self::Reading {
                 fact_key,
                 value,
                 observed_at_unix_ms,
-            } => KeyTrail::note_reading(trails, &fact_key, event, value, observed_at_unix_ms),
+            } => {
+                let first = !trails.keys.contains_key(&fact_key);
+                if first && let Some(replaced) = trails.in_force.get(&fact_key) {
+                    trails.readings.insert(
+                        fact_key.clone(),
+                        BookReading {
+                            replaced: replaced.clone(),
+                            event: event.clone(),
+                            value,
+                            observed_at_unix_ms,
+                            superseded: false,
+                        },
+                    );
+                } else if !first && let Some(reading) = trails.readings.get_mut(&fact_key) {
+                    reading.superseded = true;
+                }
+                KeyTrail::note_reading(
+                    &mut trails.keys,
+                    &fact_key,
+                    event,
+                    value,
+                    observed_at_unix_ms,
+                );
+            }
             Self::Adjustment {
                 fact_key,
                 pre_run,
                 change,
-            } => KeyTrail::note_adjustment(trails, &fact_key, pre_run, change, event),
+            } => KeyTrail::note_adjustment(&mut trails.keys, &fact_key, pre_run, change, event),
         }
     }
 }
@@ -273,6 +447,12 @@ pub(crate) struct RunBooking {
     /// Ruling 2: the run's own reading opens a row only when observed after this instant (this
     /// start, and anything that moved on the instance after the run began).
     pub(crate) own_quiet_since_unix_ms: u64,
+    /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): each key whose
+    /// first record the run published at its end is a real reading of a key whose row was in force.
+    pub(crate) readings: BTreeMap<String, BookReading>,
+    /// Workflow #522 BOOK-B3 (ruling 22): how each key of `readings` is compared, as the catalog in
+    /// force says; a key not here is not compared.
+    pub(crate) rules: BTreeMap<String, BookRule>,
 }
 
 impl RunBooking {
@@ -310,6 +490,197 @@ pub(crate) struct BookWrite {
     pub(crate) underflows: Vec<(String, u32)>,
     /// The keys whose row the format could not take: a Warning `resource_book_unwritten` each.
     pub(crate) unwritten: Vec<String>,
+    /// Workflow #522 BOOK-B3: the keys whose reading did not match their row: a Warning
+    /// `resource_book_drift` each, under the run's links.
+    pub(crate) drifts: Vec<BookDrift>,
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 23): what the Warning
+/// `resource_book_drift` of one key names: the key, the runs its row had booked, its base's and
+/// its `as_of` instants, its first and latest runs, and how far the reading lay outside its
+/// expectation. Never the reading itself, nor the expected value or range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BookDrift {
+    pub(crate) fact_key: String,
+    pub(crate) runs: u32,
+    pub(crate) base_observed_at_unix_ms: u64,
+    pub(crate) as_of_unix_ms: u64,
+    pub(crate) first_run: Option<String>,
+    pub(crate) last_run: Option<String>,
+    /// How far the reading lay above the expectation's upper bound (positive) or below its lower
+    /// bound (negative); never 0.
+    pub(crate) by: i64,
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 21): the changes the
+/// book expects a reading of a key observed at `read_at_unix_ms` to hold besides its row's value:
+/// when the run books the key (`declared`), each change of its bookings confirmed on or before the
+/// reading's frame, at that confirmation's frame, in the order they were confirmed. A booking of
+/// the run is booked at its end, after every reading; a change confirmed after the frame is not in
+/// the reading and goes on the row the reading opens. `None` when a confirmation of the run could
+/// not be counted: what the reading holds is not known then, and nothing is compared.
+pub(crate) fn expected_changes(
+    run: &RunBooking,
+    declared: &[&ResourceBookingDeclaration],
+    read_at_unix_ms: u64,
+) -> Option<Vec<BookChange>> {
+    if run.uncounted && !declared.is_empty() {
+        return None;
+    }
+    let mut changes = Vec::new();
+    for (at_unix_ms, operation_id) in &run.confirmations {
+        if *at_unix_ms > read_at_unix_ms {
+            continue;
+        }
+        for booking in declared
+            .iter()
+            .filter(|booking| booking.operation_id() == Some(operation_id.as_str()))
+        {
+            changes.push(BookChange {
+                at_unix_ms: *at_unix_ms,
+                direction: booking.direction,
+                amount: booking.amount,
+            });
+        }
+    }
+    // A stable sort: changes of one frame keep their order.
+    changes.sort_by_key(|change| change.at_unix_ms);
+    Some(changes)
+}
+
+/// One change taken as a signed number: a gain added, a loss taken.
+fn signed(change: &BookChange) -> i128 {
+    let amount = i128::from(change.amount);
+    match change.direction {
+        ResourceAdjustmentDirection::Gain => amount,
+        ResourceAdjustmentDirection::Consume => -amount,
+    }
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 22 and 28): the range,
+/// lower and upper bound, a reading of a key observed at `read_at_unix_ms` must lie in, for `row`'s
+/// value `V` and the run's `changes` before the reading ([`expected_changes`]), by `rule`. Wide
+/// rather than a false drift.
+///
+/// - **Exact:** `V` with every change, both bounds.
+/// - **Regenerating** (`amount` every `per_ms` up to the capacity `C`): each bound walks forward
+///   from the row's `as_of` through each change at its frame's instant to the reading's frame. On
+///   each stretch, a value below `C` regenerates up to `C` and no further (a value at or above it
+///   does not), then the change is added: a change is never held to `C`. The lower bound starts at
+///   `V` (nothing regenerated before `as_of`) and counts whole periods of each stretch; the upper
+///   bound starts at `V` with the most that could have regenerated between the row's base and
+///   `as_of` (whole periods rounded up) and one more period, not held to `C` (the row holds only
+///   sums, so a gain may have taken the value past `C` after it regenerated), and counts each
+///   stretch's periods rounded up.
+pub(crate) fn expected_range(
+    row: &ResourceBookRow,
+    changes: &[BookChange],
+    rule: BookRule,
+    read_at_unix_ms: u64,
+) -> (i128, i128) {
+    let value = i128::from(row.value);
+    let BookRule::Regenerating {
+        amount,
+        per_ms,
+        capacity,
+    } = rule
+    else {
+        let expected = changes
+            .iter()
+            .fold(value, |value, change| value.saturating_add(signed(change)));
+        return (expected, expected);
+    };
+    let capacity = i128::from(capacity);
+    // What a value regenerates over `span` milliseconds, whole periods or (`up`) rounded up, held
+    // to the capacity; a value at or above it stays.
+    let regenerate = |value: i128, span: u64, up: bool| {
+        if value >= capacity {
+            return value;
+        }
+        let periods = if up {
+            span.div_ceil(per_ms.get())
+        } else {
+            span / per_ms
+        };
+        value
+            .saturating_add(i128::from(periods).saturating_mul(i128::from(amount)))
+            .min(capacity)
+    };
+    let walk = |start: i128, up: bool| {
+        let mut value = start;
+        let mut at = row.as_of_unix_ms;
+        for change in changes {
+            value = regenerate(value, change.at_unix_ms.saturating_sub(at), up);
+            at = at.max(change.at_unix_ms);
+            value = value.saturating_add(signed(change));
+        }
+        regenerate(value, read_at_unix_ms.saturating_sub(at), up)
+    };
+    let before_as_of = row
+        .as_of_unix_ms
+        .saturating_sub(row.base_observed_at_unix_ms)
+        .div_ceil(per_ms.get());
+    let upper_start = value
+        .saturating_add(i128::from(before_as_of).saturating_mul(i128::from(amount)))
+        .saturating_add(i128::from(amount));
+    (walk(value, false), walk(upper_start, true))
+}
+
+/// Workflow #522 BOOK-B3 (ruling 23): how far `reading` lies outside `range`: above its upper bound
+/// (positive) or below its lower bound (negative); `None` within it.
+pub(crate) fn drift_of(reading: i64, (lower, upper): (i128, i128)) -> Option<i64> {
+    let reading = i128::from(reading);
+    let by = if reading > upper {
+        reading - upper
+    } else if reading < lower {
+        reading - lower
+    } else {
+        return None;
+    };
+    Some(i64::try_from(by).unwrap_or(if by > 0 { i64::MAX } else { i64::MIN }))
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20 to 24): the run's
+/// reading of `fact_key` compared with the stored row `row`, when it is in force and rests on the
+/// record the reading replaced: on a mismatch, the row ended `drift` (by the run) resting on the
+/// reading, so no row opens on it, what the warning names, and whether a later reading of the run
+/// superseded it. `None` when it matches or is not compared: no such reading or row, no rule of
+/// the key, a reading that is no integer, a confirmation of the run that could not be counted.
+fn reconciled(
+    run: &RunBooking,
+    fact_key: &str,
+    declared: &[&ResourceBookingDeclaration],
+    row: Option<&ResourceBookRow>,
+) -> Option<(ResourceBookRow, BookDrift, bool)> {
+    let reading = run.readings.get(fact_key)?;
+    let row = row.filter(|row| {
+        row.state == ResourceBookState::InForce && row.base_event == reading.replaced
+    })?;
+    let rule = *run.rules.get(fact_key)?;
+    let value = reading.value?;
+    let changes = expected_changes(run, declared, reading.observed_at_unix_ms)?;
+    let by = drift_of(
+        value,
+        expected_range(row, &changes, rule, reading.observed_at_unix_ms),
+    )?;
+    let drifted = ended(
+        &ResourceBookRow {
+            base_event: reading.event.clone(),
+            ..row.clone()
+        },
+        ResourceBookEndReason::Drift,
+        Some(run.run.as_str()),
+    );
+    let drift = BookDrift {
+        fact_key: fact_key.to_owned(),
+        runs: row.runs,
+        base_observed_at_unix_ms: row.base_observed_at_unix_ms,
+        as_of_unix_ms: row.as_of_unix_ms,
+        first_run: row.first_run.clone(),
+        last_run: row.last_run.clone(),
+        by,
+    };
+    Some((drifted, drift, reading.superseded))
 }
 
 /// A row ended by `reason` (by `by`): as it was, its state `ended`.
@@ -453,8 +824,11 @@ pub(crate) fn book_run(
     let mut write = None;
     let mut underflows = Vec::new();
     let mut unwritten = Vec::new();
+    let mut drifts = Vec::new();
     for fact_key in run.keys(book) {
-        let Some(outcome) = book_key(book, run, &fact_key, bases, now_unix_ms, unreadable) else {
+        let (outcome, drift) = plan_key(book, run, &fact_key, bases, now_unix_ms, unreadable);
+        drifts.extend(drift);
+        let Some(outcome) = outcome else {
             continue;
         };
         let (row, word) = match outcome {
@@ -480,16 +854,64 @@ pub(crate) fn book_run(
             (kept, _) => kept,
         };
     }
-    (write.is_some() || !unwritten.is_empty()).then_some(BookWrite {
+    (write.is_some() || !unwritten.is_empty() || !drifts.is_empty()).then_some(BookWrite {
         write,
         underflows,
         unwritten,
+        drifts,
     })
 }
 
-/// What the run's end does to one key; `None` leaves it as it is.
-fn book_key(
+/// What the run's end does to one key, and the drift its reading showed. Workflow #522 BOOK-B3 (the
+/// coordinator's rulings of 12-20 on B3, rulings 20 to 25): the run's reading of the key is compared
+/// first ([`reconciled`]). A reading that drifted, and that no later reading of the run superseded,
+/// ends the row on it and the run books nothing more of the key (ruling 24). One a later reading
+/// superseded leaves its ended row in place of the stored one, and the run's end goes on with the
+/// later reading ([`book_key`]): that row stays where the run's end writes nothing else. A reading
+/// that matches, or that is not compared, leaves the stored row to the run's end as before.
+fn plan_key(
     book: &ResourceBook,
+    run: &RunBooking,
+    fact_key: &str,
+    bases: &BTreeMap<String, BookBase>,
+    now_unix_ms: u64,
+    unreadable: bool,
+) -> (Option<KeyOutcome>, Option<BookDrift>) {
+    let declared = run
+        .bookings
+        .iter()
+        .filter(|booking| booking.fact_key == fact_key)
+        .collect::<Vec<_>>();
+    let stored = if unreadable { None } else { book.row(fact_key) };
+    match reconciled(run, fact_key, &declared, stored) {
+        None => (
+            book_key(stored, run, fact_key, bases, now_unix_ms, unreadable),
+            None,
+        ),
+        Some((drifted, drift, false)) => (
+            Some(KeyOutcome::Stopped(drifted, ResourceBookEndReason::Drift)),
+            Some(drift),
+        ),
+        Some((drifted, drift, true)) => {
+            let later = book_key(
+                Some(&drifted),
+                run,
+                fact_key,
+                bases,
+                now_unix_ms,
+                unreadable,
+            );
+            let outcome =
+                later.unwrap_or(KeyOutcome::Stopped(drifted, ResourceBookEndReason::Drift));
+            (Some(outcome), Some(drift))
+        }
+    }
+}
+
+/// What the run's end does to one key whose row is `row` (the stored one, or none where the stored
+/// book could not be read); `None` leaves it as it is.
+fn book_key(
+    row: Option<&ResourceBookRow>,
     run: &RunBooking,
     fact_key: &str,
     bases: &BTreeMap<String, BookBase>,
@@ -502,7 +924,6 @@ fn book_key(
         .filter(|booking| booking.fact_key == fact_key)
         .collect::<Vec<_>>();
     let base = bases.get(fact_key);
-    let row = if unreadable { None } else { book.row(fact_key) };
     let trail = run.trails.get(fact_key);
     let by = Some(run.run.as_str());
     // The run's last record of the key is still the key's record (nothing wrote it since).

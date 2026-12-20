@@ -15231,11 +15231,12 @@ impl HostShared {
             // live pool check, the terminal checks and the publication (stages 0-2); then this
             // original flow runs again in full (stage 3). Every other terminal runs it alone.
             // Workflow #522 BOOK-B2: while books are in use, the records the publication wrote of
-            // each key are kept for the run's book (`trails`), in memory only.
+            // each key are kept for the run's book (`trails`), in memory only; BOOK-B3: and the
+            // readings it compares.
             let mut trails = self
                 .book_use
                 .since()
-                .map(|_| BTreeMap::<String, crate::resource_booking::KeyTrail>::new());
+                .map(|_| crate::resource_booking::RunTrails::default());
             let reading_failure = match draft.resource_readings.take() {
                 Some(readings) if draft.outcome == TaskOutcome::Success => self
                     .publish_contained_task_resource_readings(
@@ -15309,15 +15310,15 @@ impl HostShared {
             // in this hold of the gate and before its terminal: a success books on the outcome
             // its terminal selects, every other end stops what the run may have changed. What the
             // write met is recorded once the gate is released; nothing of it changes the terminal.
+            // BOOK-B3 ("Reconciliation"): the readings it published are compared in the same
+            // write, and a drift is told under the run's links after its terminal.
             let succeeded_on = scheduling_disposition
                 .as_ref()
                 .filter(|_| draft.outcome == TaskOutcome::Success)
                 .map(|disposition| disposition.outcome_key().to_owned());
-            let book_notes = self.book_run_under_gate(
-                run_book,
-                draft.run_id.transport(),
-                succeeded_on.as_deref(),
-            );
+            let book_notes = self
+                .book_run_under_gate(run_book, draft.run_id.transport(), succeeded_on.as_deref())
+                .map(|notes| notes.on_run(&links));
             let mut appended = Vec::with_capacity(3);
             if !summary_committed && let Some(summary) = requested_summary {
                 appended.push(
@@ -15710,7 +15711,7 @@ impl HostShared {
         links: &EventLinksDraft,
         draft: &mut ContainedTaskTerminalDraft,
         readings: ContainedTaskResourceReadings,
-        trails: Option<&mut BTreeMap<String, crate::resource_booking::KeyTrail>>,
+        trails: Option<&mut crate::resource_booking::RunTrails>,
     ) -> Result<Option<RequestFailure>, RequestFailure> {
         let instance_alias = readings.instance_alias.clone();
         match self
@@ -15739,6 +15740,10 @@ impl HostShared {
     /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 1 and 5): every record
     /// is published as before, an adjustment's write too; with `trails` (books in use), each
     /// reading and each adjustment write published is noted for the run's book, in memory only.
+    /// BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): before the first record is
+    /// published, the keys the run reads whose row is in force, with the record each first record
+    /// replaces (`HostShared::book_reconciliation_bases`): nothing more is read where no such row
+    /// is in force, and no record is published otherwise than without it.
     fn publish_resource_readings_in_order(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -15746,7 +15751,7 @@ impl HostShared {
         links: &EventLinksDraft,
         draft: &mut ContainedTaskTerminalDraft,
         readings: ContainedTaskResourceReadings,
-        mut trails: Option<&mut BTreeMap<String, crate::resource_booking::KeyTrail>>,
+        mut trails: Option<&mut crate::resource_booking::RunTrails>,
     ) -> Result<Option<RequestFailure>, RequestFailure> {
         // The records to publish: the plan's, or every reading in the order of its frame's
         // capture time (Workflow #384 D2-S2).
@@ -15966,6 +15971,23 @@ impl HostShared {
                     )));
                 }
             }
+        }
+        // Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): with
+        // `trails`, the keys this run reads whose row is in force, each with the record its first
+        // record replaces, read once before the first record is published.
+        if let Some(trails) = trails.as_deref_mut() {
+            let read_keys = publications
+                .iter()
+                .filter_map(|publication| match publication {
+                    PlannedPublication::Reading { frame, reading } => readings
+                        .frames
+                        .get(*frame)
+                        .and_then(|joined| joined.readings.get(*reading))
+                        .map(|value| value.fact_key.clone()),
+                    PlannedPublication::Adjustment(_) => None,
+                })
+                .collect::<BTreeSet<_>>();
+            trails.in_force = self.book_reconciliation_bases(&readings.instance_alias, &read_keys);
         }
         // Workflow #384 D2-S2 (model §3.5): each reading is observed when its frame was captured;
         // D2-S3: an adjustment write when its operation was confirmed, adjusting the record it

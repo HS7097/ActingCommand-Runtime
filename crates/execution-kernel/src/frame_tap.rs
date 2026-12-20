@@ -31,12 +31,22 @@
 //!
 //! The tap reads no clock, writes no record, keeps no frame anywhere but in a mailbox and its
 //! spares, and a tapped frame's `Debug` shows sizes and never a pixel.
+//!
+//! **The stream** (slice S3, since 0.12.182; the coordinator's rulings of 12-20 on S3, item 1). A
+//! point also holds the live stream its application's capture backend keeps, when it keeps one
+//! (`CaptureBackend::live_stream`): the hub reads it there ([`FrameTapPoint::stream`]) and never
+//! touches a session. The session's worker hands it over beside the frame, at the same place and
+//! only there ([`StreamHandOver`]): after each frame it looks at its backend's stream again and
+//! compares it with the one it handed, keeping that to itself with no lock; only another stream (or
+//! none where it handed one) takes the point's lock, once. When the worker ends, by whichever path,
+//! it withdraws the stream it handed. With no stream, the worker's cost a frame is one call that
+//! answers none and one comparison: no lock, no allocation.
 
 use actingcommand_contract::{
     CaptureBackendName, CaptureExtent, CaptureFrameTransform, CaptureGeometryObservation,
     CaptureInsets, CaptureRotation, CaptureRotationObservation,
 };
-use actingcommand_device::{Frame, PixelFormat};
+use actingcommand_device::{Frame, LiveStream, PixelFormat};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -110,6 +120,9 @@ pub struct FrameTapPoint {
     subscribed: AtomicBool,
     /// The subscribed mailboxes. A leaf lock but for each mailbox's own, taken under it.
     mailboxes: Mutex<Vec<Arc<FrameMailbox>>>,
+    /// The live stream the application's session handed last (S3), until it withdraws it. A leaf
+    /// lock.
+    stream: Mutex<Option<LiveStream>>,
 }
 
 impl FrameTapPoint {
@@ -122,6 +135,35 @@ impl FrameTapPoint {
             latest_number: AtomicU64::new(0),
             subscribed: AtomicBool::new(false),
             mailboxes: Mutex::new(Vec::new()),
+            stream: Mutex::new(None),
+        }
+    }
+
+    /// The alias of the application whose sessions hand this point their frames.
+    pub fn alias(&self) -> &str {
+        &self.alias
+    }
+
+    /// The live stream this application's session handed (S3) and has not withdrawn; it may have
+    /// ended since (`LiveStream::video_size`).
+    pub fn stream(&self) -> Option<LiveStream> {
+        self.stream
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// A session's worker hands `stream`, which replaces the one held.
+    fn hand_stream(&self, stream: LiveStream) {
+        *self.stream.lock().unwrap_or_else(PoisonError::into_inner) = Some(stream);
+    }
+
+    /// A session's worker withdraws `stream`: the point lets it go if it still holds it (a later
+    /// session's stream stays).
+    fn withdraw_stream(&self, stream: &LiveStream) {
+        let mut held = self.stream.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.as_ref().is_some_and(|held| held.same_stream(stream)) {
+            *held = None;
         }
     }
 
@@ -255,6 +297,53 @@ impl FrameTapPoint {
             .find_map(|mailbox| mailbox.take_spare(needed))?;
         Arc::get_mut(&mut spare)?.refill(&self.alias, frame);
         Some(spare)
+    }
+}
+
+/// The console's live view, S3 (the coordinator's rulings of 12-20 on S3, item 1): the live stream
+/// a session's worker handed its application's tap point, which the worker alone keeps, with no
+/// lock. After each frame its backend gave, the worker looks at the backend's stream
+/// ([`Self::look`]); only a stream other than the one it handed takes the point's lock. When the
+/// worker ends, by whichever path, the drop withdraws the stream it handed.
+pub(crate) struct StreamHandOver<'a> {
+    point: &'a FrameTapPoint,
+    handed: Option<LiveStream>,
+}
+
+impl<'a> StreamHandOver<'a> {
+    pub(crate) const fn new(point: &'a FrameTapPoint) -> Self {
+        Self {
+            point,
+            handed: None,
+        }
+    }
+
+    /// `current`: the stream of the backend that gave the frame now, `None` for a backend that
+    /// keeps none. The same as the one handed (none and none included) changes nothing; another
+    /// one is handed, and none where one was handed withdraws it.
+    pub(crate) fn look(&mut self, current: Option<LiveStream>) {
+        let same = match (&self.handed, &current) {
+            (Some(handed), Some(current)) => handed.same_stream(current),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        if same {
+            return;
+        }
+        match (&current, &self.handed) {
+            (Some(stream), _) => self.point.hand_stream(stream.clone()),
+            (None, Some(handed)) => self.point.withdraw_stream(handed),
+            (None, None) => {}
+        }
+        self.handed = current;
+    }
+}
+
+impl Drop for StreamHandOver<'_> {
+    fn drop(&mut self) {
+        if let Some(handed) = self.handed.take() {
+            self.point.withdraw_stream(&handed);
+        }
     }
 }
 
