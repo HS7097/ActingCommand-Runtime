@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The console's live view, slice S0 (since 0.12.181; `runtime-client` 34; the coordinator's rulings
+// of 12-20; contracts/live-view.md; contracts/component-interfaces.md, the `runtime-client` row of
+// revision 34): the four requests of a view and their answers.
+// - c1: `OpenLiveView` (a scaled and an original edge; a request without members takes scaled
+//   1280, 60 and 6 000), `RenewLiveView`, `CloseLiveView` and `LiveViewStatus` (with and without a
+//   view) round-trip on the wire; an unknown member of each structure, the original edge's
+//   included, a word outside the edge's kinds, a missing request and a member of the wrong type
+//   are refused; each kind is a general read that records nothing, on the UI list, with no success
+//   code until a later slice serves it; an open names its alias for the door, and its Debug does
+//   not.
+// - c2: an open past a bound (an edge outside 320 to 1280, a rate outside 1 to 60, a lease outside
+//   2 000 to 30 000) is `invalid_live_view_request` naming the member, by the request, the
+//   operation and its envelope; the bounds themselves pass; an empty alias keeps
+//   `invalid_instance_alias`.
+// - c3: the four answers round-trip; an opened view's surface holds the layout's name and three
+//   slots; a status's pause comes only with `paused`, its end only with `ended`, `until_unix_ms`
+//   only under `following_work` or `paused`, a cap is at most 60 and no view is listed twice; an
+//   unknown member of each answer is refused.
+// - c4: the words of the state, the pause, the end, the cap's reason and the source are exactly
+//   the contract's, each encodes as its spelling and decodes back, and a device another
+//   application holds is no pause (`device_held_by_member` is refused).
+// The aliases and names are made up; no Runtime, no clock.
+
+use super::*;
+use serde_json::{Value, json};
+
+const ALIAS: &str = "neutral.instance";
+const STATES: [&str; 4] = ["live", "following_work", "paused", "ended"];
+const PAUSES: [&str; 6] = [
+    "host_busy",
+    "instance_fenced",
+    "device_lent",
+    "session_closed",
+    "backend_not_streaming",
+    "capture_failed",
+];
+const ENDS: [&str; 8] = [
+    "closed",
+    "expired",
+    "connection_closed",
+    "instance_removed",
+    "runtime_stopping",
+    "stream_failed",
+    "geometry_outgrew",
+    "internal_failure",
+];
+const CAP_REASONS: [&str; 4] = ["requested", "backend", "performance_level", "work_cadence"];
+const SOURCES: [&str; 3] = ["work", "stream", "idle"];
+
+fn envelope(operation: RuntimeOperation) -> RuntimeContractResult<RuntimeRequest> {
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    RuntimeRequest::new(
+        ids.mint_request_id().expect("request id"),
+        ids.mint_correlation_id().expect("correlation id"),
+        None,
+        EventActor::Cli,
+        EventSource::Cli,
+        1,
+        operation,
+    )
+}
+
+fn open(request: LiveViewRequest) -> RuntimeOperation {
+    RuntimeOperation::OpenLiveView {
+        instance_alias: ALIAS.to_owned(),
+        request,
+    }
+}
+
+/// `operation` encodes as `wire`, and `wire` decodes into it.
+fn round_trips(operation: &RuntimeOperation, wire: &Value) {
+    assert_eq!(
+        &serde_json::to_value(operation).expect("the request encodes"),
+        wire
+    );
+    assert!(
+        serde_json::from_value::<RuntimeOperation>(wire.clone()).expect("the request decodes")
+            == *operation,
+        "{wire}"
+    );
+}
+
+/// `answer` encodes as `wire`, and `wire` decodes into it.
+fn answer_round_trips(answer: &RuntimeResult, wire: &Value) {
+    assert_eq!(
+        &serde_json::to_value(answer).expect("the answer encodes"),
+        wire
+    );
+    assert_eq!(
+        &serde_json::from_value::<RuntimeResult>(wire.clone()).expect("the answer decodes"),
+        answer
+    );
+}
+
+/// Each of `words` encodes as its spelling in `spellings`, in order, and decodes back.
+fn spelled<T>(words: &[T], spellings: &[&str])
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    assert_eq!(words.len(), spellings.len());
+    for (word, spelling) in words.iter().zip(spellings) {
+        assert_eq!(
+            serde_json::to_value(word).expect("a word encodes"),
+            json!(spelling)
+        );
+        assert_eq!(
+            &serde_json::from_value::<T>(json!(spelling)).expect("a word decodes"),
+            word
+        );
+    }
+}
+
+fn surface() -> LiveViewSurface {
+    LiveViewSurface {
+        name: "Local\\ActingCommand.LiveView.0123456789abcdef0123456789abcdef".to_owned(),
+        bytes: 11_075_584,
+        slots: LIVE_VIEW_SLOTS,
+        slot_bytes: 3_690_496,
+        header_bytes: 4_096,
+        layout: LIVE_VIEW_LAYOUT.to_owned(),
+    }
+}
+
+fn opened() -> LiveViewOpened {
+    LiveViewOpened {
+        view_id: 7,
+        surface: surface(),
+        source: LiveViewSource::Stream,
+        capture_backend: RuntimeCaptureBackend::Scrcpy,
+        fps_cap: 60,
+        fps_cap_reason: LiveViewFpsCapReason::Requested,
+        expires_at_unix_ms: 1_000_006_000,
+    }
+}
+
+/// A view of the alias in `state`, with no pause, end or time.
+fn entry(view_id: u64, state: LiveViewState) -> LiveViewStatusEntry {
+    LiveViewStatusEntry {
+        view_id,
+        instance_alias: ALIAS.to_owned(),
+        state,
+        pause: None,
+        end: None,
+        until_unix_ms: None,
+        fps_cap: 60,
+        fps_cap_reason: LiveViewFpsCapReason::Requested,
+        frames_delivered: 0,
+        frames_dropped: 0,
+        last_frame_age_ms: None,
+    }
+}
+
+/// `entry(view_id, state)` changed by `change`.
+fn changed(
+    view_id: u64,
+    state: LiveViewState,
+    change: impl FnOnce(&mut LiveViewStatusEntry),
+) -> LiveViewStatusEntry {
+    let mut changed = entry(view_id, state);
+    change(&mut changed);
+    changed
+}
+
+#[test]
+fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
+    let scaled = open(LiveViewRequest {
+        edge: LiveViewEdge::Scaled { max_edge: 960 },
+        max_fps: 30,
+        ttl_ms: 9_000,
+    });
+    round_trips(
+        &scaled,
+        &json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {"edge": {"kind": "scaled", "max_edge": 960}, "max_fps": 30, "ttl_ms": 9000},
+        }),
+    );
+    let original = open(LiveViewRequest {
+        edge: LiveViewEdge::Original {},
+        max_fps: 1,
+        ttl_ms: MAX_LIVE_VIEW_TTL_MS,
+    });
+    round_trips(
+        &original,
+        &json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {"edge": {"kind": "original"}, "max_fps": 1, "ttl_ms": 30000},
+        }),
+    );
+    // A request that names no member takes the defaults: scaled 1280, 60 frames a second, 6 s.
+    assert_eq!(
+        LiveViewRequest::default(),
+        LiveViewRequest {
+            edge: LiveViewEdge::Scaled { max_edge: 1280 },
+            max_fps: 60,
+            ttl_ms: 6_000,
+        }
+    );
+    assert!(
+        serde_json::from_value::<RuntimeOperation>(json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {},
+        }))
+        .expect("a request of defaults decodes")
+            == open(LiveViewRequest::default())
+    );
+
+    let renew = RuntimeOperation::RenewLiveView { view_id: u64::MAX };
+    round_trips(
+        &renew,
+        &json!({"operation": "renew_live_view", "view_id": u64::MAX}),
+    );
+    let close = RuntimeOperation::CloseLiveView { view_id: 7 };
+    round_trips(
+        &close,
+        &json!({"operation": "close_live_view", "view_id": 7}),
+    );
+    let every = RuntimeOperation::LiveViewStatus { view_id: None };
+    round_trips(&every, &json!({"operation": "live_view_status"}));
+    let one = RuntimeOperation::LiveViewStatus { view_id: Some(7) };
+    round_trips(
+        &one,
+        &json!({"operation": "live_view_status", "view_id": 7}),
+    );
+
+    for wire in [
+        json!({"operation": "open_live_view", "instance_alias": ALIAS, "request": {}, "device": 1}),
+        json!({"operation": "open_live_view", "instance_alias": ALIAS, "request": {"zoom": 2}}),
+        json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {"edge": {"kind": "scaled", "max_edge": 960, "zoom": 2}},
+        }),
+        json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {"edge": {"kind": "original", "max_edge": 960}},
+        }),
+        json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {"edge": {"kind": "fit"}},
+        }),
+        json!({"operation": "open_live_view", "instance_alias": ALIAS}),
+        json!({"operation": "renew_live_view", "view_id": 7, "ttl_ms": 6000}),
+        json!({"operation": "renew_live_view", "view_id": "7"}),
+        json!({"operation": "close_live_view", "view_id": 7, "end": "closed"}),
+        json!({"operation": "close_live_view"}),
+        json!({"operation": "live_view_status", "view_id": -1}),
+        json!({"operation": "live_view_status", "instance_alias": ALIAS}),
+    ] {
+        assert!(
+            serde_json::from_value::<RuntimeOperation>(wire.clone()).is_err(),
+            "{wire}"
+        );
+    }
+
+    for (operation, kind) in [
+        (&scaled, RuntimeOperationKind::OpenLiveView),
+        (&original, RuntimeOperationKind::OpenLiveView),
+        (&renew, RuntimeOperationKind::RenewLiveView),
+        (&close, RuntimeOperationKind::CloseLiveView),
+        (&every, RuntimeOperationKind::LiveViewStatus),
+        (&one, RuntimeOperationKind::LiveViewStatus),
+    ] {
+        assert_eq!(operation.kind(), kind);
+        let class = kind.interface_class();
+        assert_eq!(
+            (class.block, class.class, class.g14_copied),
+            (InterfaceBlock::General, Some(InterfaceClass::Read), false),
+            "{kind:?}"
+        );
+        assert!(ui_allows(kind), "{kind:?}");
+        assert!(kind.success_code().is_none(), "{kind:?}");
+        operation.validate().expect("the request validates");
+        envelope(operation.clone()).expect("the envelope validates");
+    }
+    assert_eq!(scaled.instance_alias(), Some(ALIAS));
+    for operation in [&renew, &close, &every, &one] {
+        assert_eq!(operation.instance_alias(), None);
+    }
+    assert!(!format!("{scaled:?}").contains(ALIAS), "{scaled:?}");
+}
+
+#[test]
+fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
+    let request = |edge, max_fps, ttl_ms| LiveViewRequest {
+        edge,
+        max_fps,
+        ttl_ms,
+    };
+    let scaled = |max_edge| LiveViewEdge::Scaled { max_edge };
+    assert_eq!(
+        (
+            MIN_LIVE_VIEW_MAX_EDGE,
+            MAX_LIVE_VIEW_MAX_EDGE,
+            MAX_LIVE_VIEW_FPS,
+            MIN_LIVE_VIEW_TTL_MS,
+            MAX_LIVE_VIEW_TTL_MS,
+            DEFAULT_LIVE_VIEW_TTL_MS,
+        ),
+        (320, 1280, 60, 2_000, 30_000, 6_000)
+    );
+    for passes in [
+        request(scaled(MIN_LIVE_VIEW_MAX_EDGE), 1, MIN_LIVE_VIEW_TTL_MS),
+        request(
+            scaled(MAX_LIVE_VIEW_MAX_EDGE),
+            MAX_LIVE_VIEW_FPS,
+            MAX_LIVE_VIEW_TTL_MS,
+        ),
+        request(LiveViewEdge::Original {}, 1, DEFAULT_LIVE_VIEW_TTL_MS),
+    ] {
+        passes.validate().expect("within the bounds");
+        open(passes).validate().expect("the open validates");
+    }
+    for (refused, member) in [
+        (
+            request(scaled(MIN_LIVE_VIEW_MAX_EDGE - 1), 60, 6_000),
+            "edge.max_edge",
+        ),
+        (
+            request(scaled(MAX_LIVE_VIEW_MAX_EDGE + 1), 60, 6_000),
+            "edge.max_edge",
+        ),
+        (request(scaled(0), 60, 6_000), "edge.max_edge"),
+        (request(LiveViewEdge::default(), 0, 6_000), "max_fps"),
+        (
+            request(LiveViewEdge::default(), MAX_LIVE_VIEW_FPS + 1, 6_000),
+            "max_fps",
+        ),
+        (
+            request(LiveViewEdge::default(), 60, MIN_LIVE_VIEW_TTL_MS - 1),
+            "ttl_ms",
+        ),
+        (
+            request(LiveViewEdge::default(), 60, MAX_LIVE_VIEW_TTL_MS + 1),
+            "ttl_ms",
+        ),
+    ] {
+        let invalid = refused.validate().expect_err(member);
+        assert_eq!(invalid.member(), member);
+        assert_eq!(
+            invalid.code(),
+            RuntimeContractCode::InvalidLiveViewRequest.code()
+        );
+        assert_eq!(invalid.code().as_str(), "invalid_live_view_request");
+        let operation = open(refused);
+        assert_eq!(
+            operation.validate().map_err(RuntimeContractError::code),
+            Err(RuntimeContractCode::InvalidLiveViewRequest.code()),
+            "{member}"
+        );
+        assert_eq!(
+            envelope(operation)
+                .map(|_| ())
+                .map_err(RuntimeContractError::code),
+            Err(RuntimeContractCode::InvalidLiveViewRequest.code()),
+            "{member}"
+        );
+    }
+    let unnamed = RuntimeOperation::OpenLiveView {
+        instance_alias: String::new(),
+        request: LiveViewRequest::default(),
+    };
+    assert_eq!(
+        unnamed.validate().map_err(RuntimeContractError::code),
+        Err(SharedCode::InvalidInstanceAlias.code())
+    );
+}
+
+#[test]
+fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_member() {
+    assert_eq!(
+        (LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS),
+        ("actingcommand.live-view.v1", 3)
+    );
+    let answer = RuntimeResult::LiveViewOpened {
+        opened: Box::new(opened()),
+    };
+    answer_round_trips(
+        &answer,
+        &json!({
+            "kind": "live_view_opened",
+            "opened": {
+                "view_id": 7,
+                "surface": {
+                    "name": "Local\\ActingCommand.LiveView.0123456789abcdef0123456789abcdef",
+                    "bytes": 11_075_584,
+                    "slots": 3,
+                    "slot_bytes": 3_690_496,
+                    "header_bytes": 4_096,
+                    "layout": "actingcommand.live-view.v1",
+                },
+                "source": "stream",
+                "capture_backend": "scrcpy",
+                "fps_cap": 60,
+                "fps_cap_reason": "requested",
+                "expires_at_unix_ms": 1_000_006_000_u64,
+            },
+        }),
+    );
+    assert!(opened().is_well_formed());
+    let ill_formed_opened = [
+        LiveViewOpened {
+            fps_cap: 61,
+            ..opened()
+        },
+        LiveViewOpened {
+            surface: LiveViewSurface {
+                layout: "actingcommand.live-view.v2".to_owned(),
+                ..surface()
+            },
+            ..opened()
+        },
+        LiveViewOpened {
+            surface: LiveViewSurface {
+                slots: 2,
+                ..surface()
+            },
+            ..opened()
+        },
+        LiveViewOpened {
+            surface: LiveViewSurface {
+                name: String::new(),
+                ..surface()
+            },
+            ..opened()
+        },
+        LiveViewOpened {
+            surface: LiveViewSurface {
+                name: "Local\\ActingCommand.LiveView.\n".to_owned(),
+                ..surface()
+            },
+            ..opened()
+        },
+        LiveViewOpened {
+            surface: LiveViewSurface {
+                bytes: 0,
+                ..surface()
+            },
+            ..opened()
+        },
+        LiveViewOpened {
+            surface: LiveViewSurface {
+                slot_bytes: 0,
+                ..surface()
+            },
+            ..opened()
+        },
+        LiveViewOpened {
+            surface: LiveViewSurface {
+                header_bytes: 0,
+                ..surface()
+            },
+            ..opened()
+        },
+    ];
+    for opened in &ill_formed_opened {
+        assert!(!opened.is_well_formed(), "{opened:?}");
+    }
+
+    let renewed = RuntimeResult::LiveViewRenewed {
+        renewed: LiveViewRenewed {
+            view_id: 7,
+            expires_at_unix_ms: 1_000_012_000,
+        },
+    };
+    answer_round_trips(
+        &renewed,
+        &json!({
+            "kind": "live_view_renewed",
+            "renewed": {"view_id": 7, "expires_at_unix_ms": 1_000_012_000_u64},
+        }),
+    );
+    let closed = RuntimeResult::LiveViewClosed {
+        closed: LiveViewClosed {
+            view_id: 7,
+            frames_delivered: 120,
+            frames_dropped: 3,
+        },
+    };
+    answer_round_trips(
+        &closed,
+        &json!({
+            "kind": "live_view_closed",
+            "closed": {"view_id": 7, "frames_delivered": 120, "frames_dropped": 3},
+        }),
+    );
+
+    let views = vec![
+        entry(1, LiveViewState::Live),
+        changed(2, LiveViewState::FollowingWork, |view| {
+            view.until_unix_ms = Some(1_000_600_000);
+            view.fps_cap = 10;
+            view.fps_cap_reason = LiveViewFpsCapReason::WorkCadence;
+        }),
+        entry(3, LiveViewState::FollowingWork),
+        changed(4, LiveViewState::Paused, |view| {
+            view.pause = Some(LiveViewPause::CaptureFailed);
+            view.until_unix_ms = Some(1_000_001_000);
+            view.fps_cap = 0;
+            view.fps_cap_reason = LiveViewFpsCapReason::Backend;
+            view.frames_delivered = 10;
+            view.frames_dropped = 1;
+            view.last_frame_age_ms = Some(250);
+        }),
+        changed(5, LiveViewState::Paused, |view| {
+            view.pause = Some(LiveViewPause::HostBusy);
+            view.fps_cap = 0;
+            view.fps_cap_reason = LiveViewFpsCapReason::PerformanceLevel;
+        }),
+        changed(6, LiveViewState::Ended, |view| {
+            view.end = Some(LiveViewEnd::Expired);
+        }),
+    ];
+    let status = LiveViewStatusRead {
+        views: views.clone(),
+    };
+    assert!(status.is_well_formed());
+    let read = RuntimeResult::LiveViewStatusRead { status };
+    let encoded = serde_json::to_value(&read).expect("the status encodes");
+    assert_eq!(encoded["kind"], json!("live_view_status_read"));
+    assert_eq!(
+        encoded["status"]["views"][3],
+        json!({
+            "view_id": 4,
+            "instance_alias": ALIAS,
+            "state": "paused",
+            "pause": "capture_failed",
+            "until_unix_ms": 1_000_001_000_u64,
+            "fps_cap": 0,
+            "fps_cap_reason": "backend",
+            "frames_delivered": 10,
+            "frames_dropped": 1,
+            "last_frame_age_ms": 250,
+        })
+    );
+    assert_eq!(
+        encoded["status"]["views"][0],
+        json!({
+            "view_id": 1,
+            "instance_alias": ALIAS,
+            "state": "live",
+            "fps_cap": 60,
+            "fps_cap_reason": "requested",
+            "frames_delivered": 0,
+            "frames_dropped": 0,
+        })
+    );
+    answer_round_trips(&read, &encoded);
+
+    let ill_formed_views = [
+        changed(1, LiveViewState::Live, |view| {
+            view.pause = Some(LiveViewPause::HostBusy);
+        }),
+        changed(1, LiveViewState::Live, |view| {
+            view.until_unix_ms = Some(1);
+        }),
+        changed(1, LiveViewState::FollowingWork, |view| {
+            view.end = Some(LiveViewEnd::Closed);
+        }),
+        entry(1, LiveViewState::Paused),
+        changed(1, LiveViewState::Paused, |view| {
+            view.pause = Some(LiveViewPause::SessionClosed);
+            view.end = Some(LiveViewEnd::Closed);
+        }),
+        entry(1, LiveViewState::Ended),
+        changed(1, LiveViewState::Ended, |view| {
+            view.end = Some(LiveViewEnd::Closed);
+            view.pause = Some(LiveViewPause::DeviceLent);
+        }),
+        changed(1, LiveViewState::Ended, |view| {
+            view.end = Some(LiveViewEnd::RuntimeStopping);
+            view.until_unix_ms = Some(1);
+        }),
+        changed(1, LiveViewState::Live, |view| view.fps_cap = 61),
+        changed(1, LiveViewState::Live, |view| view.instance_alias.clear()),
+    ];
+    for view in &ill_formed_views {
+        assert!(!view.is_well_formed(), "{view:?}");
+        assert!(
+            !LiveViewStatusRead {
+                views: vec![view.clone()],
+            }
+            .is_well_formed(),
+            "{view:?}"
+        );
+    }
+    let mut twice = views;
+    twice.push(entry(1, LiveViewState::Live));
+    assert!(!LiveViewStatusRead { views: twice }.is_well_formed());
+
+    let opened_wire = serde_json::to_value(opened()).expect("the view encodes");
+    let mut refused = Vec::new();
+    for (member, value) in [("zoom", json!(2)), ("pixels", json!([]))] {
+        let mut extra = opened_wire.clone();
+        extra[member] = value.clone();
+        refused.push(serde_json::from_value::<LiveViewOpened>(extra).is_err());
+        let mut extra = opened_wire.clone();
+        extra["surface"][member] = value.clone();
+        refused.push(serde_json::from_value::<LiveViewOpened>(extra).is_err());
+        let mut extra = serde_json::to_value(entry(1, LiveViewState::Live)).expect("a view");
+        extra[member] = value.clone();
+        refused.push(serde_json::from_value::<LiveViewStatusEntry>(extra).is_err());
+        let mut extra = json!({"views": []});
+        extra[member] = value.clone();
+        refused.push(serde_json::from_value::<LiveViewStatusRead>(extra).is_err());
+        let mut extra = json!({"view_id": 7, "expires_at_unix_ms": 1});
+        extra[member] = value.clone();
+        refused.push(serde_json::from_value::<LiveViewRenewed>(extra).is_err());
+        let mut extra = json!({"view_id": 7, "frames_delivered": 0, "frames_dropped": 0});
+        extra[member] = value;
+        refused.push(serde_json::from_value::<LiveViewClosed>(extra).is_err());
+    }
+    assert_eq!(refused, [true; 12]);
+}
+
+#[test]
+fn live_view_s0_c4_the_words_are_the_contracts_and_a_held_device_is_no_pause() {
+    spelled(&LiveViewState::ALL, &STATES);
+    spelled(&LiveViewPause::ALL, &PAUSES);
+    spelled(&LiveViewEnd::ALL, &ENDS);
+    spelled(&LiveViewFpsCapReason::ALL, &CAP_REASONS);
+    spelled(&LiveViewSource::ALL, &SOURCES);
+    assert_eq!(LiveViewState::ALL.map(LiveViewState::as_str), STATES);
+    assert_eq!(LiveViewPause::ALL.map(LiveViewPause::as_str), PAUSES);
+    assert_eq!(LiveViewEnd::ALL.map(LiveViewEnd::as_str), ENDS);
+    assert_eq!(
+        LiveViewFpsCapReason::ALL.map(LiveViewFpsCapReason::as_str),
+        CAP_REASONS
+    );
+    assert_eq!(LiveViewSource::ALL.map(LiveViewSource::as_str), SOURCES);
+    assert!(serde_json::from_value::<LiveViewPause>(json!("device_held_by_member")).is_err());
+    assert!(serde_json::from_value::<LiveViewState>(json!("stopped")).is_err());
+    assert!(serde_json::from_value::<LiveViewEnd>(json!("lost")).is_err());
+    assert!(serde_json::from_value::<LiveViewFpsCapReason>(json!("device")).is_err());
+    assert!(serde_json::from_value::<LiveViewSource>(json!("work_frames")).is_err());
+}

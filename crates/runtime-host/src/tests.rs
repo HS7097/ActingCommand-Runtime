@@ -899,6 +899,11 @@ mod gate_468_s5;
 // row counts only under its hold, also after a restart; after a press under a normal takeover
 // nothing is captured, leased or recorded.
 mod gate_realtime_s2;
+
+// The console's live view, S0 (`runtime-client` 34): on `ui` and on `lab` each of the four requests
+// of a view is taken and answered `not_implemented`, recording nothing; an open past a bound of the
+// contract is `invalid_live_view_request`, recording nothing.
+mod gate_live_view_s0;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

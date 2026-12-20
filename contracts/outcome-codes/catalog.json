@@ -14042,6 +14042,9 @@
       "runtime-database",
       "runtime-host"
     ],
+    "live_view_": [
+      "contract"
+    ],
     "load_": [
       "execution-kernel",
       "runtime-host"
