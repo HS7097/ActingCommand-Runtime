@@ -6,9 +6,9 @@
 // and its `expect_after.page_id` its `from`, which every Runtime before this slice refuses at
 // admission (`reason=to_equals_from`), so such a pack takes the `package` revision 50, which
 // `standard-pack build`'s revision table (`apps/actinglab/src/resource_verify/revision.rs`) counts
-// for it in a `linear_steps` pack, and for nothing else. This build declares [3, 51] (Workflow #522
-// S4d raised it from [3, 50]). The zip entries are built in memory as the table reads them; every
-// name is made up.
+// for it in a `linear_steps` pack, and for nothing else. This build declares [3, 52] (Workflow #522
+// S4d raised it from [3, 50] to [3, 51], a drag's pause written as a range to [3, 52]). The zip
+// entries are built in memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};
@@ -85,7 +85,7 @@ fn revision_of(entries: &[Entry]) -> u64 {
 // two destinations written alike). Nothing else does: the same pack whose `pick` leads to the
 // detail page keeps row 13's select step, and so does one whose two destinations disagree, which
 // admission refuses before it compares a page with `from`; the same task in a page-graph pack
-// needs nothing above 3. This build's range, [3, 51], holds 50, and one that ends at 49, every
+// needs nothing above 3. This build's range, [3, 52], holds 50, and one that ends at 49, every
 // earlier build's, does not.
 #[test]
 fn stay_a_select_step_that_stays_on_its_page_needs_revision_50_in_a_linear_pack_only() {
@@ -124,7 +124,7 @@ fn stay_a_select_step_that_stays_on_its_page_needs_revision_50_in_a_linear_pack_
         "a page-graph pack"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 51]);
+    assert_eq!(own, [3, 52]);
     assert!(package_edge_holds(own, [50, 50]));
     assert!(!package_edge_holds([3, 49], [50, 50]));
 }

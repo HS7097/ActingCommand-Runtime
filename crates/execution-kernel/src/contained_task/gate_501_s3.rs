@@ -882,7 +882,8 @@ fn s3_a_page_graph_package_with_an_external_step_is_refused_at_admission() {
 // The revision pair (contracts/component-interfaces.md, the `package` row 47): this build reads
 // `package` up to 47 (48 since an OCR region between two templates, 49 since Workflow #522 S4b,
 // a box's display anchor, 50 since Workflow #463 SELECT-STAY, a select step that stays on its
-// page, 51 since Workflow #522 S4d, an input's own display anchor), so at the installer's
+// page, 51 since Workflow #522 S4d, an input's own display anchor, 52 since a scan's drag whose
+// pause is written as a range), so at the installer's
 // `package` edge (`package_edge_holds`) its range holds a bundle whose package has an external
 // step, which declares [47, 47], and a range that ends at 46, every earlier build's, refuses it; a
 // bundle without one keeps its revision ([3, 15]) and both ranges hold it. This build admits both
@@ -902,7 +903,7 @@ fn s3_a_package_with_an_external_step_needs_revision_47_and_an_earlier_range_ref
     let with_external = [EXTERNAL_REVISION, EXTERNAL_REVISION];
     let without_external = [3, 15];
 
-    assert_eq!(own, [3, EXTERNAL_REVISION + 4]);
+    assert_eq!(own, [3, EXTERNAL_REVISION + 5]);
     assert!(package_edge_holds(own, with_external));
     assert!(!package_edge_holds(earlier, with_external));
     assert!(package_edge_holds(own, without_external));
