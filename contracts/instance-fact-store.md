@@ -1513,6 +1513,13 @@ path writes it outside the tests yet, so no instance holds one and every evaluat
   (`booked_runs`); neither names an amount. Each of these writers replaces a record it cannot read
   as the next write above does, an empty book when it writes nothing else, so the record is told
   once (the coordinator's rulings of 12-20, the second fix round's ruling 14).
+- **Drift** (Workflow #522 BOOK-B3, since 0.12.182; the coordinator's rulings of 12-20 on B3). A
+  run's real reading of a key whose row was in force on the record it replaced, and which lay
+  outside what the row expected, ends the row in the same write as the run's book (`end_reason`
+  `drift`, `end_by` the run), its `base_event` the reading, its sums and `as_of` kept, so no row
+  opens on that reading; the Warning `resource_book_drift` names how far outside it lay
+  (`drift_by`), never the reading ([resource-readings.md](resource-readings.md),
+  "Reconciliation"). No writer writes the state `held`.
 
 ## Application update facts (UPD-1, since 0.12.30)
 
