@@ -39,9 +39,9 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 1438 |
+| `common_causes` and `handling` both written | 1439 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 2613 |
+| neither written (`TBD` or empty) | 2612 |
 | `settled` | 636 |
 | `pending` | 3419 |
 | all active codes | 4055 |
@@ -67,7 +67,7 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 0 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
 | [page-detector](page-detector.md) | 2 | 2 | 2 | 0 |
-| [policy](policy.md) | 135 | 132 | 72 | 0 |
+| [policy](policy.md) | 135 | 132 | 73 | 0 |
 | [recognition](recognition.md) | 6 | 6 | 0 | 0 |
 | [recognition-pack](recognition-pack.md) | 22 | 22 | 0 | 0 |
 | [resource-tooling](resource-tooling.md) | 118 | 116 | 40 | 0 |
@@ -79,4 +79,4 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4219 | 4055 | 1438 | 636 |
+| all | 4219 | 4055 | 1439 | 636 |

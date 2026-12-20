@@ -716,7 +716,25 @@ pub enum PredicateSpec {
         comparison: Comparison,
         value: FactValue,
     },
+    /// The coordinator's ruling of 12-20 (`contracts/scheduling/README.md`, "Once per activity
+    /// window"): `{"kind": "once_per_window"}`, no other member. True while the task's latest run
+    /// on the decision's instance has not settled as a success in the instance's current activity
+    /// window, whatever its outcome key (never run, failed, cancelled, settled in an earlier
+    /// window); false once it has, waking at the window's end. It names no time. It stands in
+    /// `all` and `any`; under a `not` it is refused. A `schedule.json` that writes one names
+    /// [`TRIGGER_ONCE_PER_WINDOW_SUBSYSTEM`] in `requires`.
+    OncePerWindow {},
 }
+
+/// The coordinator's ruling of 12-20: the `kind` of [`PredicateSpec::OncePerWindow`], as written.
+pub const ONCE_PER_WINDOW_KIND: &str = "once_per_window";
+
+/// The coordinator's ruling of 12-20 (`contracts/standard-pack-schedule.md`, "`requires`"): the
+/// configuration-manifest subsystem of a Runtime that reads a `once_per_window` predicate; a
+/// `schedule.json` whose rule's `trigger` or `feedback_stop` writes one names it in `requires`. No
+/// Runtime before 0.12.181 names it, so every such Runtime refuses the file
+/// (`schedule_requires_missing`) and keeps the game's last good rules.
+pub const TRIGGER_ONCE_PER_WINDOW_SUBSYSTEM: &str = "trigger_once_per_window";
 
 /// SS-5 (register §1.223): a `fact` predicate's rule for an unknown fact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
