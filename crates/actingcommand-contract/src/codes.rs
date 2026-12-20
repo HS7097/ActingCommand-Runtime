@@ -939,6 +939,9 @@ crate::outcome_codes! {
         // Realtime S2 (`runtime-client` 33): a `RealtimeControl` request or answer of the wrong
         // shape.
         InvalidRealtimeControl => "invalid_realtime_control": error / none,
+        // The console's live view, S0 (`runtime-client` 34): an `OpenLiveView` whose request is
+        // past a bound the contract writes.
+        InvalidLiveViewRequest => "invalid_live_view_request": error / none,
         // Workflow #429 R-7a (register §1.233, since 0.12.35): the player hold's contract
         // checks (contracts/player-hold.md). `invalid_player_hold_origin` is retired in 0.12.58
         // with the source gate (Workflow #434 LAB-6S1b).
@@ -1440,6 +1443,12 @@ crate::outcome_locations! {
         /// the host's handling of it name it.
         QueryRuntimeRuns => "query_runtime_runs",
         QueueLease => "queue_lease",
+        /// The console's live view, S0 (`runtime-client` 34): the four requests of a view, as the
+        /// client's request and the host's handling of it name each.
+        LiveViewOpen => "live_view_open",
+        LiveViewRenew => "live_view_renew",
+        LiveViewClose => "live_view_close",
+        LiveViewStatus => "live_view_status",
         ReadInstanceState => "read_instance_state",
         ReadLedgerViews => "read_ledger_views",
         ReadProjectedArtifactRange => "read_projected_artifact_range",

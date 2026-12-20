@@ -104,6 +104,10 @@ pub use foreground_view::*;
 // its answer.
 mod realtime;
 pub use realtime::*;
+// The console's live view, S0 (`runtime-client` 34): the four requests of a view (open, renew,
+// close, status), their answers and the words of a view's state.
+mod live_view;
+pub use live_view::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -200,6 +204,10 @@ pub use realtime::*;
 // answered as before; `min` stays 18, declared [18, 32]. Revision 33 (Realtime S2): the request
 // kind `RealtimeControl` with its result `RealtimeControlled` (`realtime.rs`), which no client of
 // 32 sends; every earlier request is answered as before; `min` stays 18, declared [18, 33].
+// Revision 34 (the console's live view, S0): the request kinds `OpenLiveView`, `RenewLiveView`,
+// `CloseLiveView` and `LiveViewStatus` with their results `LiveViewOpened`, `LiveViewRenewed`,
+// `LiveViewClosed` and `LiveViewStatusRead` (`live_view.rs`), which no client of 33 sends; every
+// earlier request is answered as before; `min` stays 18, declared [18, 34].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4922,6 +4930,32 @@ pub enum RuntimeOperation {
         hold_reason: SchedulingPauseReason,
         action: RealtimeAction,
     },
+    // The console's live view, S0 (since 0.12.181; `runtime-client` 34; `live_view.rs`; the
+    // coordinator's rulings of 12-20): the four requests of a view, which no client of revision 33
+    // sends. Each is a general read that records nothing and is on the UI list; until a later slice
+    // serves them the Runtime answers each `not_implemented`.
+    /// Opens a live view of the device of the application `instance_alias` (`OpenLiveView`): any
+    /// application on the device may name it, and the view shows that device whichever
+    /// application's session takes a frame. `request` is the size of the pictures, the most frames
+    /// a second and the lease.
+    OpenLiveView {
+        instance_alias: String,
+        request: LiveViewRequest,
+    },
+    /// Renews the lease of the view `view_id` by its length again (`RenewLiveView`).
+    RenewLiveView {
+        view_id: u64,
+    },
+    /// Closes the view `view_id` (`CloseLiveView`).
+    CloseLiveView {
+        view_id: u64,
+    },
+    /// Reads the view `view_id`, or without it every view the request's connection opened
+    /// (`LiveViewStatus`).
+    LiveViewStatus {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_id: Option<u64>,
+    },
 }
 
 impl RuntimeOperation {
@@ -5043,6 +5077,19 @@ impl RuntimeOperation {
                 validate_instance_alias(instance_alias)?;
                 validate_scheduling_pause_reason(hold_reason.as_str())?;
                 action.validate()
+            }
+            // The console's live view, S0: the alias and the request's bounds
+            // (`invalid_live_view_request`); a view id is any number, and which views exist only
+            // the Runtime knows.
+            Self::OpenLiveView {
+                instance_alias,
+                request,
+            } => {
+                validate_instance_alias(instance_alias)?;
+                request.validate().map_err(RuntimeContractError::from)
+            }
+            Self::RenewLiveView { .. } | Self::CloseLiveView { .. } | Self::LiveViewStatus { .. } => {
+                Ok(())
             }
             Self::ReadMaterial { request } => request.validate(),
             Self::ProjectInterface { request } => request.validate().map_err(|_| {
@@ -5423,7 +5470,10 @@ impl RuntimeOperation {
             | Self::ForegroundView { instance_alias }
             // Realtime S2: a takeover's realtime state of one application, whose failure the
             // request door contains against that instance.
-            | Self::RealtimeControl { instance_alias, .. } => Some(instance_alias),
+            | Self::RealtimeControl { instance_alias, .. }
+            // The console's live view, S0: the view of the device of the application it names,
+            // whose failure the request door contains against that instance.
+            | Self::OpenLiveView { instance_alias, .. } => Some(instance_alias),
             Self::RecordClientAction { action } => action.instance_alias(),
             _ => None,
         }
@@ -5559,6 +5609,10 @@ impl fmt::Debug for RuntimeOperation {
             Self::ForegroundView { .. } => "RuntimeOperation::ForegroundView(<redacted>)",
             Self::QueryRuns { .. } => "RuntimeOperation::QueryRuns(<typed-query>)",
             Self::RealtimeControl { .. } => "RuntimeOperation::RealtimeControl(<redacted>)",
+            Self::OpenLiveView { .. } => "RuntimeOperation::OpenLiveView(<redacted>)",
+            Self::RenewLiveView { .. } => "RuntimeOperation::RenewLiveView(<view>)",
+            Self::CloseLiveView { .. } => "RuntimeOperation::CloseLiveView(<view>)",
+            Self::LiveViewStatus { .. } => "RuntimeOperation::LiveViewStatus(<view>)",
         })
     }
 }
@@ -6572,6 +6626,24 @@ pub enum RuntimeResult {
     /// request's hold and, for a realtime declaration, what it declares.
     RealtimeControlled {
         answer: Box<RealtimeControlAnswer>,
+    },
+    // The console's live view, S0 (`runtime-client` 34): the answers of the four requests of a
+    // view, which the slices that serve them answer with.
+    /// `OpenLiveView`: the view, its surface, its source, cap and lease.
+    LiveViewOpened {
+        opened: Box<LiveViewOpened>,
+    },
+    /// `RenewLiveView`: the view and when its lease ends now.
+    LiveViewRenewed {
+        renewed: LiveViewRenewed,
+    },
+    /// `CloseLiveView`: the view and its counts.
+    LiveViewClosed {
+        closed: LiveViewClosed,
+    },
+    /// `LiveViewStatus`: the views read.
+    LiveViewStatusRead {
+        status: LiveViewStatusRead,
     },
 }
 
@@ -7820,3 +7892,8 @@ mod gate_515_focus_read;
 // an `Input` without it byte for byte as under revision 30 (`runtime-client` 31).
 #[cfg(test)]
 mod gate_515_named_tap;
+
+// The console's live view, S0: the four requests of a view and their answers, the words of a
+// view's state, their classification and the UI list (`runtime-client` 34).
+#[cfg(test)]
+mod gate_live_view_s0;
