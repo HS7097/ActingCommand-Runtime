@@ -266,7 +266,9 @@ keepalives are later slices; scrcpy, MaaTouch, minitouch and adb screencap are u
 - **Keys and text.** The back key alone, as the system's `input keyevent KEYCODE_BACK` through
   adb's shell (the `adb_shell_input` way), not yet verified on a phone whose touch is ACIPB; every
   other key and every text are refused before anything is sent (`input_acipb_unsupported`, above).
-  The reset (`touch-probe`) sends nothing: no session is kept between two inputs.
+  The reset presses nothing. `touch-probe` sends one under a lease of its own (0.12.183), so the
+  Runtime opens this touch for it (self-check and handshake) when it is not open; the probe
+  answers by the reset's receipt, its code when it failed.
 - **A frame** is one single-frame command (`exec-out`): its 40-byte header and its PNG picture,
   decoded. Its geometry is the header's width, height and rotation (`acipb_frame_header`, rotation
   source `frame_header`, untransformed); the display's geometry is the last frame's, and no command

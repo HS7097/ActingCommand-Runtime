@@ -123,7 +123,10 @@ pub struct Caller<'a> {
     /// (each cuts it; `pools` is never exported) and of
     /// `facts`, `config`, `packs`, `remedy` and `summary` (each writes it whole through the
     /// budget's export and answers its header, `answer_exported` the line's one warning,
-    /// [`budget::line_members`]). Every other row answers whole whatever the budget.
+    /// [`budget::line_members`]). Every other row answers whole whatever the budget. The
+    /// coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `frame` with `out`
+    /// writes into `out` as a directory with a budget (MCP's export directory), else to `out` as
+    /// a file ([`frame_export`]).
     pub budget: Option<&'a Budget<'a>>,
     /// Workflow #434 LAB-5G1b: the binding of the cursors `events` issues and takes and of the
     /// cursor of `diagnose`'s errors page: a session and a connection generation (actinglab: a
@@ -519,7 +522,9 @@ fn dispatched_with_state_root(
         // Workflow #434 LAB-5G1b: the read within the caller's budget; `remedy lift` has none.
         "remedy" => remedy::dispatch_within(&argv, detail, connection, budget),
         "remedy lift" => remedy::dispatch_on(&argv, detail, connection),
-        "frame" => observe_export::dispatch_on(&argv, connection),
+        // The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `out` is the
+        // file to write, or MCP's export directory ([`frame_export`]).
+        "frame" => observe_export::dispatch_to(&argv, connection, frame_export(budget)),
         "preset" | "preset set" => perf_preset::dispatch_on(&argv, detail, connection),
         "evidence read" => evidence_read::dispatch_on(&argv, detail, connection),
         // Reads no Runtime: the state root's binding file and adb.
@@ -527,6 +532,19 @@ fn dispatched_with_state_root(
         _ => return None,
     };
     Some(dispatched(exit))
+}
+
+/// The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): where `frame` with
+/// `out` writes its frame, by its caller. A caller that gives an answer budget is the Lab's MCP
+/// server, which gives `out` itself (its export directory; `ac_frame` takes no `out`): the frame
+/// goes into that directory as `<sha256 hex>.png`, as before. Every other caller gives none
+/// (actinglab's command line and `serve --stdio`), and `out` is the path its user gave: the frame
+/// is written to that file.
+pub fn frame_export(budget: Option<&Budget<'_>>) -> observe_export::ExportTo {
+    match budget {
+        Some(_) => observe_export::ExportTo::Directory,
+        None => observe_export::ExportTo::File,
+    }
 }
 
 /// Workflow #434 LAB-5C: the words a row LAB-1 moved with its parsing gives its command in
@@ -1901,7 +1919,7 @@ pub fn material_read(params: &Map<String, Value>) -> Result<MaterialRead<'_>, Ex
 }
 
 /// Workflow #434 LAB-5C: `material --out`: the whole material's `bytes`, whose `sha256` the read
-/// verified, written into `out` as `<hex>.<extension>` by the writer `frame --out` and MCP share
+/// verified, written into `out` as `<hex>.<extension>` by the writer MCP's exports share
 /// (`material_export::write`); the line names the file, `{path, sha256, size}` beside
 /// `lab_operation_completed`. A failed write is the writer's `material_export_failed`.
 pub fn material_written(out: &Path, sha256: &str, extension: &str, bytes: &[u8]) -> Exit {
