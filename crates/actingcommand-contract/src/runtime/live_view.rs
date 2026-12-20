@@ -11,13 +11,13 @@
 //! memory surface of the layout [`LIVE_VIEW_LAYOUT`] (`contracts/live-view-surface.md`), which this
 //! crate only names; no request and no answer carries a pixel.
 //!
-//! S0 builds the shapes alone: the Runtime answers each of the four requests `not_implemented`
-//! until a later slice serves it. A request's own check is its shape and the bounds the contract
+//! S0 built the shapes; since S2 (0.12.182) the Runtime serves the four requests, each answered
+//! with its own success code. A request's own check is its shape and the bounds the contract
 //! writes ([`MIN_LIVE_VIEW_MAX_EDGE`] to [`MAX_LIVE_VIEW_MAX_EDGE`], 1 to [`MAX_LIVE_VIEW_FPS`],
 //! [`MIN_LIVE_VIEW_TTL_MS`] to [`MAX_LIVE_VIEW_TTL_MS`]); a refusal names the member it refuses
 //! ([`LiveViewRequestInvalid::member`]) under one code, `invalid_live_view_request`. How many views
 //! may be open, how large the original tier may be and the frame rate each performance level allows
-//! are the configuration's, from a later slice. Ids are numbers; no game is named here.
+//! are the configuration's `live_view` section (S2). Ids are numbers; no game is named here.
 
 use super::{RuntimeCaptureBackend, RuntimeContractError, validate_instance_alias};
 use crate::codes::RuntimeContractCode;
@@ -90,9 +90,9 @@ pub enum LiveViewEdge {
     /// The device's frame scaled so that its longest edge is at most `max_edge` pixels
     /// ([`MIN_LIVE_VIEW_MAX_EDGE`] to [`MAX_LIVE_VIEW_MAX_EDGE`]), never scaled up.
     Scaled { max_edge: u32 },
-    /// The device's frame at its own size, the surface sized by the latest frame; the largest the
-    /// configuration allows is a later slice's. A struct variant without members, so that a member
-    /// it does not have is refused as every other structure's is.
+    /// The device's frame at its own size, the surface sized by the latest frame; the largest is
+    /// the configuration's `live_view.original_max_edge` (S2). A struct variant without members,
+    /// so that a member it does not have is refused as every other structure's is.
     Original {},
 }
 
@@ -188,7 +188,9 @@ pub enum LiveViewState {
     /// Work holds the device and its backend gives no second reader: frames come only when the
     /// work takes one; `until_unix_ms` is the work's host deadline when known.
     FollowingWork,
-    /// No frames come; `pause` says why.
+    /// The view's own source gives no frame; `pause` says why. A frame another reader takes of the
+    /// device meanwhile is still shown, within the cap (the coordinator's rulings of 12-20 on S2,
+    /// item 6).
     Paused,
     /// The view is over; `end` says why. Nothing comes after it.
     Ended,

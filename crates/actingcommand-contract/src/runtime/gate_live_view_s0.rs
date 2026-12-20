@@ -7,9 +7,9 @@
 //   1280, 60 and 6 000), `RenewLiveView`, `CloseLiveView` and `LiveViewStatus` (with and without a
 //   view) round-trip on the wire; an unknown member of each structure, the original edge's
 //   included, a word outside the edge's kinds, a missing request and a member of the wrong type
-//   are refused; each kind is a general read that records nothing, on the UI list, with no success
-//   code until a later slice serves it; an open names its alias for the door, and its Debug does
-//   not.
+//   are refused; each kind is a general read that records nothing, on the UI list, with its own
+//   success code since S2 serves it (0.12.182); an open names its alias for the door, and its
+//   Debug does not.
 // - c2: an open past a bound (an edge outside 320 to 1280, a rate outside 1 to 60, a lease outside
 //   2 000 to 30 000) is `invalid_live_view_request` naming the member, by the request, the
 //   operation and its envelope; the bounds themselves pass; an empty alias keeps
@@ -260,13 +260,37 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         );
     }
 
-    for (operation, kind) in [
-        (&scaled, RuntimeOperationKind::OpenLiveView),
-        (&original, RuntimeOperationKind::OpenLiveView),
-        (&renew, RuntimeOperationKind::RenewLiveView),
-        (&close, RuntimeOperationKind::CloseLiveView),
-        (&every, RuntimeOperationKind::LiveViewStatus),
-        (&one, RuntimeOperationKind::LiveViewStatus),
+    for (operation, kind, completed) in [
+        (
+            &scaled,
+            RuntimeOperationKind::OpenLiveView,
+            "request_open_live_view_completed",
+        ),
+        (
+            &original,
+            RuntimeOperationKind::OpenLiveView,
+            "request_open_live_view_completed",
+        ),
+        (
+            &renew,
+            RuntimeOperationKind::RenewLiveView,
+            "request_renew_live_view_completed",
+        ),
+        (
+            &close,
+            RuntimeOperationKind::CloseLiveView,
+            "request_close_live_view_completed",
+        ),
+        (
+            &every,
+            RuntimeOperationKind::LiveViewStatus,
+            "request_live_view_status_completed",
+        ),
+        (
+            &one,
+            RuntimeOperationKind::LiveViewStatus,
+            "request_live_view_status_completed",
+        ),
     ] {
         assert_eq!(operation.kind(), kind);
         let class = kind.interface_class();
@@ -276,7 +300,11 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
             "{kind:?}"
         );
         assert!(ui_allows(kind), "{kind:?}");
-        assert!(kind.success_code().is_none(), "{kind:?}");
+        assert_eq!(
+            kind.success_code().map(|code| code.as_str()),
+            Some(completed),
+            "{kind:?}"
+        );
         operation.validate().expect("the request validates");
         envelope(operation.clone()).expect("the envelope validates");
     }

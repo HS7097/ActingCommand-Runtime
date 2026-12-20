@@ -2303,6 +2303,24 @@ the foreground is read.
   configured instance's `application_id` (a tap would name its way into that instance's
   application), `section_check`.
 
+## The `live_view` section (the console's live view, S2)
+
+The bounds of the console's live views ([live-view.md](live-view.md); the coordinator's rulings of
+12-20, items 7 and 9, and on S2, item 7); the code writes none of them. Since 0.12.182,
+`actingd-config` revision 61: nine keys; a file that does not name the section keeps its revision.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `live_view.max_streams` | integer `1..=16`: the views open at once, whatever their connection or device | `2` | yes |
+| `live_view.original_max_edge` | integer `320..=4096`: the longest edge of an original view's picture | `2560` | yes |
+| `live_view.fps_by_level.<level>` | integer `0..=60` for each of `normal`, `dispatch_paused`, `throttled`, `yield_requested`, `qos_reduced`, `suspended`, `shutdown_requested`: the most frames a second at that performance level (`normal`'s is the everyday bound; there is no other), so a cap below the request's rate has the reason `performance_level`; 0 pauses the view `host_busy` | `60`, `30`, `30`, `15`, `10`, `0`, `0` | yes |
+
+- **Read at each `OpenLiveView`**: a view keeps the values it opened with; an instruction applies
+  to the views opened after it. No per-instance form; console tier `hidden`; the rows are reported
+  in `config.parameters.live_view`.
+- **Refusal**: a value of another type, `wrong_type`; one past its range, `out_of_range`; each
+  `config_value_invalid` naming the key.
+
 ## The `agent_wake` section (Workflow #432 AGT-1a)
 
 [agent-wake.md](agent-wake.md) is the section's contract: its 19 keys, its ranges and its refusals.

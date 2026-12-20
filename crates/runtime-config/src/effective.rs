@@ -26,6 +26,7 @@ use crate::host::HostProcessConfig;
 use crate::idle::IdleConfig;
 use crate::instance::BackendKindRules;
 use crate::ledger_observer::LedgerObserverConfig;
+use crate::live_view::LiveViewConfig;
 use crate::named_tap::NamedTapConfig;
 use crate::recovery_ladder::LadderConfig;
 use crate::scheduling::{
@@ -41,8 +42,8 @@ use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
     agent_wake, device_link, device_state, display_safe_area, emulator_control, emulator_host,
-    execution, host, host_claims, idle, instance, ledger_observer, named_tap, performance,
-    recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
+    execution, host, host_claims, idle, instance, ledger_observer, live_view, named_tap,
+    performance, recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
@@ -684,6 +685,12 @@ impl EffectiveConfig {
         NamedTapConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// The console's live view, S2: the `live_view` section in effect, checked whole; the host
+    /// reads it at each `OpenLiveView`.
+    pub fn live_view(&self) -> Result<LiveViewConfig, ConfigFailure> {
+        LiveViewConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// Workflow #432 AGT-1a: the `agent_wake` section in effect, checked whole; `None` for a
     /// configuration that does not carry the section.
     pub fn agent_wake(&self) -> Result<Option<AgentWakeConfig>, ConfigFailure> {
@@ -1316,6 +1323,9 @@ impl EffectiveConfig {
         }
         if sections.contains(named_tap::SECTION) {
             self.named_tap()?;
+        }
+        if sections.contains(live_view::SECTION) {
+            self.live_view()?;
         }
         if sections.contains(agent_wake::SECTION) {
             self.agent_wake()?;

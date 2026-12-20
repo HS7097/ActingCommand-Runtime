@@ -1097,6 +1097,12 @@ outcome_keys! {
     // why a game root's `realtime.json` or the package it names does not serve a realtime
     // declaration (`realtime_declaration_invalid`). ----
     realtime_problem: vocab(realtime_problem),
+    // ---- The console's live view, S2 (the coordinator's rulings of 12-20 on S2, items 3 and 10;
+    // contracts/live-view.md): the step of making a view's surface or writer that failed
+    // (`live_view_surface_failed`), and the bytes the open views' surfaces map, beside `count`
+    // the views (`live_view_surface_mapped`, `live_view_surface_released`, daemon lines only). ----
+    live_view_surface_step: vocab(live_view_surface_step),
+    mapped_bytes: integer,
     // ---- Realtime S3 (contracts/runtime-interface.md, `RealtimeControl`): a realtime judgement
     // that pressed nothing for want of safe evidence or pressed without seeing its page in time
     // (`realtime_not_pressed`, `realtime_unconfirmed`): the click it was about, what the screen

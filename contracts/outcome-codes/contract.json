@@ -18984,6 +18984,62 @@
       "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView whose request is past a bound the contract writes: a scaled edge whose max_edge is outside 320 to 1280, a max_fps outside 1 to 60, or a ttl_ms outside 2000 to 30000. The Runtime denies such a request before anything is read; runtime-client refuses to send it, and its contract type names the member (LiveViewRequestInvalid::member: edge.max_edge, max_fps or ttl_ms). An alias that breaks its form keeps its own code (invalid_instance_alias).",
       "common_causes": "A client that built the request by hand with an edge, a frame rate or a lease past its bound, or a peer of another build.",
       "handling": "Ask for a scaled edge of 320 to 1280 pixels (or the original tier), 1 to 60 frames a second and a lease of 2000 to 30000 ms, then open the view again."
+    },
+    "request_open_live_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (runtime-client 34, whose shapes S0 gave; contracts/live-view.md): the Runtime opened a view of the device of an OpenLiveView's application: its shared memory surface is made and named in the answer, with its source, capture backend, frame-rate cap and lease. Nothing is recorded; the frames reach the surface alone.",
+      "common_causes": "The console opened a view of a device.",
+      "handling": "Nothing to do; map the surface the answer names and renew the view about every third of its lease."
+    },
+    "request_renew_live_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime renewed the lease of a view the request's connection opened; the answer says when it ends now. Nothing is recorded.",
+      "common_causes": "The console renewed an open view.",
+      "handling": "Nothing to do; renew it again before the answer's expires_at_unix_ms."
+    },
+    "request_close_live_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime closed a view the request's connection opened, ended closed; the answer carries the frames it wrote and left out, as its surface's header does. Nothing is recorded.",
+      "common_causes": "The console closed a view it no longer shows.",
+      "handling": "Nothing to do; unmap the surface."
+    },
+    "request_live_view_status_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime read the view a LiveViewStatus names, or every view the request's connection opened, ended ones included until that connection closes: each view's state with its pause or end, its cap and counts. Nothing is recorded.",
+      "common_causes": "The console read the state of its views.",
+      "handling": "Nothing to do; read each view's state."
     }
   },
   "locations": {
@@ -19242,7 +19298,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView, a live view of a device opened over the door, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView, a live view of a device opened over the door, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
     },
     "live_view_renew": {
       "owner": "contract",
@@ -19250,7 +19306,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a RenewLiveView, the renewal of a view's lease, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a RenewLiveView, the renewal of a view's lease, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
     },
     "live_view_close": {
       "owner": "contract",
@@ -19258,7 +19314,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a CloseLiveView, the close of a view, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a CloseLiveView, the close of a view, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
     },
     "live_view_status": {
       "owner": "contract",
@@ -19266,7 +19322,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a LiveViewStatus, the read of a view's state or of the views a connection opened, as the client's request and the host's handling of it name it; the Runtime answers not_implemented until a later slice serves it."
+      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a LiveViewStatus, the read of a view's state or of the views a connection opened, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
     },
     "queue_lease": {
       "owner": "contract",

@@ -4,10 +4,53 @@ Since 0.12.181 (slice S0; `runtime-client` 34; the owner's direction that the co
 device's screen live, in memory only and never through the disk; the coordinator's rulings of
 12-20). The console asks for a view over the one door, with four requests; the pixels come through
 a shared memory surface of the layout `actingcommand.live-view.v1`, whose header, slots, words'
-numbers and synchronisation are [live-view-surface.md](live-view-surface.md)'s. **In S0 the
-Runtime answers each of the four requests `not_implemented`** and records nothing; the shapes,
-words and rules below are what the later slices serve. Shapes: `crates/actingcommand-contract`,
-`runtime/live_view.rs`.
+numbers and synchronisation are [live-view-surface.md](live-view-surface.md)'s. S0 gave the shapes;
+**since 0.12.182 (S2) the Runtime serves the four requests** with the frames the device's sessions
+take (below); a stream and frames taken for an idle view are later slices'. Nothing is recorded.
+Shapes: `crates/actingcommand-contract`, `runtime/live_view.rs`; the hub: `crates/runtime-host`,
+`host/live_view.rs`. The coordinator's rulings of 12-20 on S2 (items 1 to 11) shaped what follows.
+
+## Where the frames come from (S2)
+
+- Every frame a session of an application of the device takes (a run, a Lab operation, an
+  observation, a monitor probe) is handed by the session's worker to its frame tap the moment the
+  backend gave it (`crates/execution-kernel`, `frame_tap.rs`). Its width, height and backend are
+  noted then, with or without a view: three numbers, nothing copied.
+- Without a view the worker reads one flag beyond that and nothing else. With one, the frame is
+  copied into a spare frame the view's writer made beforehand (two of the device's size kept
+  ready), never into memory the worker allocates; one copy serves every view of the device whose
+  gate is open, and it goes back to the spares once written. A frame that finds no spare large
+  enough is left out (`frames_dropped`) and wakes the writer, which makes one. The view's mailbox
+  holds the latest frame only.
+- **What the copy costs** (item 1). What the work records is unchanged: the same records with the
+  same content. While a view of the device is open, each frame any session of the device takes
+  costs one copy of the whole frame on the session's worker before it answers (about a millisecond
+  for a 1080p frame), so every span that holds a capture includes it: the capture's own span in a
+  run's timing and the run's duration. `capture_acquire_us`, measured inside the backend, does not.
+  Without a view nothing is copied. A copy or a spare that fails ends the view `internal_failure`,
+  and so does a poisoned lock of the tap (item 9): a view is never left without frames silently.
+- The view takes a frame only while its gate is open: once a second divided by `fps_cap` has passed
+  since the frame it wrote. A frame met by a shut gate, replaced before it was written or left in
+  the mailbox at the end is counted in `frames_dropped`. Each view has one writer thread, which
+  resamples the frame (nearest neighbour) to RGBA8 within the view's edge, never up, and writes it.
+- The configuration's `live_view` section bounds the views ([runtime-config.md](runtime-config.md),
+  "The `live_view` section"; nine keys): how many may be open (`max_streams`), the most frames a
+  second at each performance level (`fps_by_level`, whose `normal` is the everyday bound; there is
+  no other, item 7), the original tier's longest edge. The cap is the request's `max_fps`, or the
+  level's when lower (`performance_level`); the level is the highest directive level among the
+  device's applications.
+- The original tier is sized by the latest frame any session of the device took since the Runtime
+  started, whether or not a view was open (item 5); none taken yet is `live_view_frame_size_unknown`.
+- `capture_backend` (item 4) is the backend the named application's session uses, read off its
+  latest frame, the very backend a run's record names for its frames; before the session's first
+  frame, the one its session's open selects (an iOS handset's `acib_screen_capture`, a
+  configuration's `adb` as `adb_screencap`). `live_view_unsupported` is kept for an application
+  that gives a view no frame it can name.
+- The views' memory (item 3): each view's mapped bytes are its open's `surface.bytes`, and
+  `LiveViewStatus` lists the views. The daemon's log has one line at each open and each end of a
+  view, `live_view_surface_mapped` and `live_view_surface_released`, with `count` (the views open)
+  and `mapped_bytes` (the bytes their surfaces map): numbers only. The performance status is as it
+  was. A surface is shareable memory the paging file backs.
 
 ## One view, one device
 
@@ -35,13 +78,19 @@ name.
   bounds are the contract's (`MIN_LIVE_VIEW_MAX_EDGE`, `MAX_LIVE_VIEW_MAX_EDGE`,
   `MAX_LIVE_VIEW_FPS`, `MIN_LIVE_VIEW_TTL_MS`, `MAX_LIVE_VIEW_TTL_MS`); how many views may be open
   at once, the original tier's largest size and the frame rate each performance level allows are
-  configuration keys of a later slice.
+  the `live_view` section's keys (S2).
 - `surface.layout` is `actingcommand.live-view.v1` and `surface.slots` 3; `source` (where the
-  frames come from as the view opens) and `capture_backend` (the instance's) are closed words.
+  frames come from as the view opens) and `capture_backend` (the backend the instance's session
+  uses, above) are closed words.
 - All four are general reads that record nothing ([runtime-interface.md](runtime-interface.md),
   "New request kinds"). They are on the UI list ([lab-two-entries.md](lab-two-entries.md) §3) and
   the `lab` entry takes them too; no Lab operation sends them (the operation table's
-  `not_exposed`, `unsent`).
+  `not_exposed`, `unsent`). Since S2 each completes with its own success code:
+  `request_open_live_view_completed`, `request_renew_live_view_completed`,
+  `request_close_live_view_completed`, `request_live_view_status_completed`.
+- Only the connection that opened a view renews or closes it (item 8); another connection that
+  names it is answered `live_view_unknown`. `LiveViewStatus` with a `view_id` reads any
+  connection's view.
 
 ## Refusals
 
@@ -51,11 +100,19 @@ name.
   (`runtime_request_invalid`). An alias of the wrong form keeps `invalid_instance_alias`. A
   request with a member of the wrong type, or one its structure does not have, does not decode,
   and the Runtime ends the connection as for every request it cannot decode.
-- `not_implemented` (Denied), S0: each of the four, with the operation `live_view_open`,
-  `live_view_renew`, `live_view_close` or `live_view_status`; nothing is recorded.
-- A later slice that serves a request adds its own refusals then, one code per cause with the
-  cause's detail in a value: too many views, an instance with no source of frames, a surface that
-  cannot be made, an original size not known yet, a view that is unknown or over.
+- S2's refusals, each Denied, one code per cause, nothing recorded (operation `live_view_open`,
+  `live_view_renew`, `live_view_close` or `live_view_status`): `live_view_streams_exhausted`
+  (`limit_count`, `live_view.max_streams`); `live_view_unknown` (a renew or a close of a view not
+  open for the request's connection, another connection's included; a status of a view the
+  Runtime does not know); `live_view_surface_failed` (`live_view_surface_step`, the step that
+  failed: a system call of the surface word for word, `size`, `name`, `initial_status`, `layout`,
+  `writer_thread` or `platform`; `os_error` when the system refused, item 10);
+  `live_view_frame_size_unknown` (an original view of a device none of whose sessions has taken a
+  frame since the Runtime started); `live_view_frame_too_large` (`frame_width`, `frame_height`,
+  `limit_count`, `live_view.original_max_edge`); `live_view_unsupported` (an application that
+  gives a view no frame it can name: its session's frames are a simulation's, or the capture its
+  session would open is none this build implements). An unknown application keeps
+  `instance_unknown`, and an open during the shutdown `runtime_stopping`.
 
 ## The words of a view
 
@@ -63,7 +120,7 @@ name.
 |---|---|---|
 | `live` | frames come at the cap | — |
 | `following_work` | work holds the device and its backend gives no second reader: frames come only when the work takes one | `until_unix_ms`, when known: the work's host deadline. **An upper bound, never an estimate** of when the work ends (the coordinator's rulings of 12-20, item 12) |
-| `paused` | no frames come | `pause`: `host_busy`, `instance_fenced`, `device_lent`, `session_closed`, `backend_not_streaming`, `capture_failed` (with `until_unix_ms`, the next try) |
+| `paused` | the view's own source gives no frame; a frame another reader takes of the device meanwhile is still shown, within `fps_cap` (item 6) | `pause`: `host_busy`, `instance_fenced`, `device_lent`, `session_closed`, `backend_not_streaming`, `capture_failed` (with `until_unix_ms`, the next try) |
 | `ended` | the view is over; nothing comes after it | `end`: `closed`, `expired`, `connection_closed`, `instance_removed`, `runtime_stopping`, `stream_failed`, `geometry_outgrew` (a frame grew past the surface: open a new view), `internal_failure` |
 
 - A pause comes only with `paused` and always with it, an end only with `ended` and always with
@@ -73,6 +130,19 @@ name.
   `requested`, `backend`, `performance_level` or `work_cadence`.
 - `source`: `work` (frames work takes, given to the view as well), `stream` (the newest frame of the
   backend's stream), `idle` (frames taken for the view while no work holds the device).
+- In S2, read at each wake of the view's writer and at each request: `paused` `instance_fenced`
+  while an application of the device is fenced, `device_lent` while one is lent, `host_busy` while
+  the device's level allows 0 frames a second (by default `suspended` and `shutdown_requested`, the
+  levels that defer dispatch); otherwise `following_work` while a lease holds the device, and
+  **`paused` `backend_not_streaming` while none does** (no work runs, and no stream or frame taken
+  for the view exists yet). Under every pause a frame another reader takes of the device (an
+  observation, a monitor probe) is still shown, within the cap: only `host_busy`, whose cap is 0,
+  shows none. `until_unix_ms` is not known in S2.
+- A view ends `closed`, `expired`, `connection_closed`, `instance_removed` (the application it named
+  was removed), `geometry_outgrew`, `runtime_stopping` (the shutdown, before the connections end)
+  or `internal_failure` (its mailbox, its spares, its writer or its thread failed, or a lock of
+  the tap was poisoned); the failure of one view ends that view alone. An ended view is told to
+  `LiveViewStatus` until the connection that opened it closes.
 
 ## Lease and heartbeat
 
