@@ -14047,7 +14047,8 @@
       "runtime-host"
     ],
     "live_view_": [
-      "contract"
+      "contract",
+      "runtime-host"
     ],
     "load_": [
       "execution-kernel",

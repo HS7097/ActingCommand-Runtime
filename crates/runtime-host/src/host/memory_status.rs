@@ -86,6 +86,9 @@ impl HostShared {
                 instance_facts,
                 runtime_facts,
             },
+            // The console's live view, S2: the views open and their surfaces' bytes, apart from
+            // the parts (a surface is shareable memory, never the process's private bytes).
+            live_view: self.live_view_memory(),
         };
         match (self.process_memory)() {
             Ok(sample) => {

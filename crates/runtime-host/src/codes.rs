@@ -4721,3 +4721,38 @@ actingcommand_contract::outcome_codes! {
     }
 }
 // ---- Realtime S2: end ----
+
+// ---- The console's live view, S2 (`contracts/live-view.md`): begin ----
+actingcommand_contract::outcome_codes! {
+    /// The host's refusals of the four requests of the console's live view (S2, since 0.12.182;
+    /// the coordinator's rulings of 12-20; one code for one cause, the cause's detail in a value).
+    /// A request past a bound of the contract keeps the contract's `invalid_live_view_request`, an
+    /// unknown application `instance_unknown` and a Runtime that stops `runtime_stopping`.
+    pub(crate) enum LiveViewCode {
+        /// Error (since 0.12.182). An `OpenLiveView` while `live_view.max_streams` views
+        /// (`limit_count`) are open already, whatever their connection or device. Denied; no
+        /// surface is made.
+        StreamsExhausted => "live_view_streams_exhausted": error / none,
+        /// Error (since 0.12.182). A `RenewLiveView` or a `CloseLiveView` of a view the Runtime
+        /// does not hold open, or a `LiveViewStatus` of one it does not know: never opened, ended
+        /// (its end is told once more to its own connection only), or opened by a connection that
+        /// closed or before a restart. Denied.
+        Unknown => "live_view_unknown": error / none,
+        /// Error (since 0.12.182). The view's surface could not be made: its shared memory
+        /// (`os_error` when a system call refused) or the writer that serves it. Denied; nothing of
+        /// the view is kept.
+        SurfaceFailed => "live_view_surface_failed": error / none,
+        /// Error (since 0.12.182). An `OpenLiveView` of the original tier on a device (`alias`)
+        /// whose frame size the Runtime does not know yet: no view of it has received a frame
+        /// since the Runtime started. Denied.
+        FrameSizeUnknown => "live_view_frame_size_unknown": error / none,
+        /// Error (since 0.12.182). An `OpenLiveView` of the original tier on a device (`alias`)
+        /// whose latest frame (`frame_width`, `frame_height`) has a longer edge than
+        /// `live_view.original_max_edge` (`limit_count`). Denied.
+        FrameTooLarge => "live_view_frame_too_large": error / none,
+        /// Error (since 0.12.182). An `OpenLiveView` of an application (`alias`) whose
+        /// configuration names no capture backend a view can name. Denied.
+        Unsupported => "live_view_unsupported": error / none,
+    }
+}
+// ---- The console's live view, S2: end ----

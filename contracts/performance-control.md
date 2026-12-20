@@ -365,7 +365,10 @@ takes the factor of the new mode. `full` is set only in the configuration file.
     bytes across its load (absent when a sample failed); `ledger_capture {bytes, entries}`, the
     capture queue's memory segment; `packages {runs, resident_bytes}`, the running runs' measured
     main packages (`package_load_bytes`); `facts {instance_facts, runtime_facts}`, entries. The
-    parts' bytes never exceed `private_bytes`. `process` is absent, never zero, when its sample
+    parts' bytes never exceed `private_bytes`. The console's live view, S2 (since 0.12.182):
+    `live_view {views, mapped_bytes}`, present while a view is open, the views and the bytes their
+    surfaces map; a surface is a section the paging file backs, shareable, so it is no part and is
+    held against nothing ([live-view.md](live-view.md)). `process` is absent, never zero, when its sample
     failed or the parts would claim more than it; the warning `perf_memory_unavailable` says
     which (caused by the sampler's failure, or `actual_bytes` the parts and `limit_bytes` the
     private bytes), first among the warnings.

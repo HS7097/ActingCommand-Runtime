@@ -14,6 +14,8 @@ mod drive;
 mod environment;
 mod error;
 mod failure_frames;
+// The console's live view, S2: each frame a session takes, handed to the views of its device.
+mod frame_tap;
 mod kernel;
 mod maintenance;
 mod monitor;
@@ -36,6 +38,7 @@ pub use drive::*;
 pub use environment::*;
 pub use error::*;
 pub use failure_frames::*;
+pub use frame_tap::{FrameMailbox, FrameTapPoint, MailboxTake, TappedFrame};
 pub use kernel::*;
 pub use maintenance::*;
 pub use monitor::*;

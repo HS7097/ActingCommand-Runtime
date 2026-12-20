@@ -39,6 +39,8 @@
 //!   applications a store update package may tap in, only from the configuration file);
 //!   `named_tap` (Workflow #515 NAMED-TAP: the packages a client's plain tap may name as the one
 //!   whose window it is for, only from the configuration file);
+//!   `live_view` (the console's live view, S2: how many views may be open, the frames a second
+//!   each performance level allows them and the original tier's largest picture);
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
 //!   absent, with no default anywhere); `external_runners` (Workflow #501 S2: the programs an
 //!   external step may run, with the digests of their files, only from the configuration file;
@@ -104,6 +106,8 @@ pub mod install;
 mod instance;
 pub mod lab_module;
 pub mod ledger_observer;
+// The console's live view, S2: `live_view.*`, the bounds of the console's live views.
+pub mod live_view;
 pub mod performance;
 pub mod recovery_ladder;
 mod resolve;
@@ -170,6 +174,7 @@ pub use instance::{
     STUCK_RECOVERY_COOLDOWN_SECS, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS, backend_switch_instance,
 };
 pub use ledger_observer::{CaptureTiers, LedgerObserverConfig, LedgerObserverFile};
+pub use live_view::{LiveViewConfig, LiveViewFile, LiveViewLevelFps};
 pub use named_tap::{NamedTapConfig, NamedTapFile};
 pub use performance::PerformanceFile;
 pub use recovery_ladder::{

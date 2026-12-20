@@ -2,7 +2,7 @@
 
 use crate::codes::ExecutionKernelCode;
 use crate::{
-    ExecutionBackendProvider, ExecutionKernelError, ExecutionKernelResult,
+    ExecutionBackendProvider, ExecutionKernelError, ExecutionKernelResult, FrameTapPoint,
     ResolvedExecutionInstance,
 };
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
@@ -519,11 +519,14 @@ pub struct ExecutionSession {
 }
 
 impl ExecutionSession {
+    /// `tap` (the console's live view, S2): the tap point of `instance_alias`, which the worker
+    /// hands every frame its backend gives (`FrameTapPoint::offer`).
     pub(crate) fn start(
         provider: Arc<dyn ExecutionBackendProvider>,
         instance_alias: String,
         resolved: ResolvedExecutionInstance,
         generation: u64,
+        tap: Arc<FrameTapPoint>,
     ) -> ExecutionKernelResult<Self> {
         let (sender, receiver) = mpsc::sync_channel(SESSION_CHANNEL_CAPACITY);
         let needs_close = Arc::new(AtomicBool::new(false));
@@ -540,6 +543,7 @@ impl ExecutionSession {
                         &mut backends,
                         generation,
                         &worker_needs_close,
+                        &tap,
                     )
                 })) {
                     Ok(result) => result,
@@ -1159,6 +1163,7 @@ fn run_session(
     backends: &mut SessionBackends,
     generation: u64,
     needs_close: &AtomicBool,
+    tap: &FrameTapPoint,
 ) -> ExecutionKernelResult<()> {
     let mut input_frames = InputFrames::default();
     while let Ok(command) = receiver.recv() {
@@ -1252,6 +1257,12 @@ fn run_session(
                 if let (Some(frame_id), Ok(frame)) = (frame_id, &result) {
                     input_frames.owned(owner).pending =
                         Some(InputFrameContext::captured(frame_id, frame));
+                }
+                // The console's live view, S2: the frame the backend gave, handed to the tap
+                // before the answer; without a subscription one atomic read, and the frame, the
+                // answer and every record stay as they are whatever the tap does.
+                if let Ok(frame) = &result {
+                    tap.offer(&instance_alias, frame);
                 }
                 match result {
                     Ok(frame) => response.send(Ok(frame)).map_err(|_| {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::ExecutionKernelCode;
+use crate::frame_tap::FrameTaps;
 use crate::{
     ExecutionBackendProvider, ExecutionInputOutcome, ExecutionKernelError, ExecutionKernelResult,
-    ExecutionResourceCloseOutcome, ExecutionSession, FrameOwner, InputFrameContext,
+    ExecutionResourceCloseOutcome, ExecutionSession, FrameOwner, FrameTapPoint, InputFrameContext,
     PreparedInputAction, ResolvedExecutionInstance,
 };
 use actingcommand_contract::{
@@ -33,6 +34,10 @@ struct KernelState {
 pub struct ExecutionKernel {
     provider: Arc<dyn ExecutionBackendProvider>,
     state: Mutex<KernelState>,
+    /// The console's live view, S2: each application's frame tap point, by alias, which every
+    /// session of that application hands its frames. Taken under `state` when a session starts,
+    /// and alone by [`Self::frame_tap`].
+    frame_taps: FrameTaps,
 }
 
 /// Weak association with the exact session that produced a retained frame.
@@ -63,7 +68,16 @@ impl ExecutionKernel {
                 close_result: None,
                 instance_closes: BTreeMap::new(),
             }),
+            frame_taps: FrameTaps::default(),
         }
+    }
+
+    /// The console's live view, S2 (`contracts/live-view.md`): the frame tap point of
+    /// `instance_alias`, the same one every session of that application hands its frames to, made
+    /// the first time it is asked for. Subscribing a mailbox to it touches no session, backend or
+    /// device.
+    pub fn frame_tap(&self, instance_alias: &str) -> Arc<FrameTapPoint> {
+        self.frame_taps.point(instance_alias)
     }
 
     pub fn resolve(
@@ -1059,6 +1073,7 @@ impl ExecutionKernel {
             instance_alias.to_string(),
             resolved.clone(),
             generation,
+            self.frame_taps.point(instance_alias),
         )?);
         state
             .sessions

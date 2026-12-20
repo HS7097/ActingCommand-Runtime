@@ -28,6 +28,9 @@ actingcommand-display-adapter = { workspace = true }
 actingcommand-execution-kernel = { workspace = true }
 actingcommand-host-metrics = { workspace = true }
 actingcommand-ledger = { workspace = true }
+# The console's live view, S2: each view's shared memory surface, which the host writes (the
+# crate is Windows only; elsewhere it is empty and no surface can be made).
+actingcommand-live-view-surface = { workspace = true }
 actingcommand-pack-containment = { workspace = true }
 actingcommand-page-detector = { workspace = true }
 actingcommand-policy = { workspace = true }

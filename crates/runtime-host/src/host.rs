@@ -250,6 +250,9 @@ mod lab_operation;
 mod ladder_busy_hold;
 mod lease;
 mod lifecycle;
+// The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
+// the four requests of a view.
+mod live_view;
 mod material_read;
 // #407 PERF-READ: the performance status's memory parts and vision times, from their owners.
 mod memory_status;
@@ -2729,6 +2732,7 @@ impl RuntimeHost {
             fatal,
             pause_carry_ons: Mutex::new(Vec::new()),
             own_handle: OnceLock::new(),
+            live_views: live_view::LiveViews::default(),
         });
         // #480 PG-2c: the handle a standing pause's request gives the thread that carries its
         // stages on; weak, so that the host's close still owns the last reference.
@@ -7534,6 +7538,10 @@ impl RuntimeHost {
                     }),
             );
         }
+        // The console's live view, S2: before the connections end, so every open view ends
+        // `runtime_stopping` (not `connection_closed`); its writers are joined. It records nothing
+        // and cannot fail.
+        shared.stop_live_views();
         shared.record_lifecycle_result(
             RuntimeLifecycleFailureStage::ShutdownJoin,
             &mut failure,
@@ -8710,6 +8718,10 @@ struct HostShared {
     pause_carry_ons: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
     /// #480 PG-2c: this host's own handle, given to those threads (weak, set once at the start).
     own_handle: OnceLock<std::sync::Weak<HostShared>>,
+    /// The console's live view, S2 (`live_view.rs`): the views, open and ended, the latest frame
+    /// size of each device a view received and the views' writer threads (memory only; leaf
+    /// locks, see the module).
+    live_views: live_view::LiveViews,
 }
 
 #[derive(Debug, Clone, Copy)]

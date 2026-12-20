@@ -26585,6 +26585,134 @@
       "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed.",
       "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
       "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume."
+    },
+    "live_view_streams_exhausted": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "limit_count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (contracts/live-view.md): an OpenLiveView while live_view.max_streams views (limit_count) are open already, whatever their connection or device. Denied (operation live_view_open); no surface is made and nothing is recorded.",
+      "common_causes": "Views left open by a console that kept them renewed, or a limit set lower than the consoles open at once.",
+      "handling": "Close a view (CloseLiveView) or let its lease lapse, then open again; raise live_view.max_streams when more views at once are wanted."
+    },
+    "live_view_unknown": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (contracts/live-view.md): a RenewLiveView or a CloseLiveView of a view the Runtime does not hold open, or a LiveViewStatus of a view it does not know: never opened, ended (an ended view is still told to the connection that opened it), opened by a connection that has closed, or opened before a restart. Denied (operation live_view_renew, live_view_close or live_view_status); nothing is recorded.",
+      "common_causes": "The view's lease lapsed between two renewals, its connection was replaced by a reconnect, the Runtime restarted, or the view was closed already.",
+      "handling": "Open a new view; renew a view about every third of its lease."
+    },
+    "live_view_surface_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "os_error": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (contracts/live-view.md, contracts/live-view-surface.md): the surface of an OpenLiveView could not be made: its shared memory (os_error when a system call refused it; the native detail names the call) or the writer that serves it. Denied (operation live_view_open); nothing of the view is kept, nothing is recorded, and every other view and the work go on.",
+      "common_causes": "Memory or the paging file exhausted, or a platform without the surface.",
+      "handling": "Free memory or open a smaller view (a scaled edge), then open again; the os_error says what the system refused."
+    },
+    "live_view_frame_size_unknown": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (contracts/live-view.md): an OpenLiveView of the original tier on the device of the application alias whose frame size the Runtime does not know: no view of the device has received a frame since the Runtime started, and the surface is sized by the latest frame. Denied (operation live_view_open); nothing is recorded.",
+      "common_causes": "The first view of the device since the Runtime started asks for the original tier.",
+      "handling": "Open a scaled view first; once it has shown a frame, an original view of the device can be opened."
+    },
+    "live_view_frame_too_large": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "frame_width": "required",
+        "frame_height": "required",
+        "limit_count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (contracts/live-view.md): an OpenLiveView of the original tier on the device of the application alias whose latest frame (frame_width by frame_height) has a longer edge than live_view.original_max_edge (limit_count pixels). Denied (operation live_view_open); nothing is recorded.",
+      "common_causes": "A device whose display is larger than the original tier allows.",
+      "handling": "Open a scaled view, or raise live_view.original_max_edge."
+    },
+    "live_view_unsupported": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "The console's live view, S2 (contracts/live-view.md): an OpenLiveView of the application alias whose configuration names no capture backend a view can name (an automatic choice, a simulation's fixture backend, or no device configuration). Denied (operation live_view_open); nothing is recorded.",
+      "common_causes": "An instance whose capture backend is chosen automatically or simulated.",
+      "handling": "Name the instance's capture backend in its configuration, or show the device by the frames an observation reads."
     }
   },
   "locations": {
