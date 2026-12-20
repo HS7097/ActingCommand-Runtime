@@ -69,6 +69,7 @@ fn kept(replies: Vec<Reply>, then: Vec<Script>) -> (Arc<ScriptedLauncher>, Box<d
 }
 
 /// A scheduler-shaped step witness, test-only like the device crate's other gates' own.
+#[cfg(test)]
 fn witness() -> FencedWrite {
     let issuer = actingcommand_contract::IdentifierIssuer::new().expect("ids");
     actingcommand_contract::issue_fenced_write(
