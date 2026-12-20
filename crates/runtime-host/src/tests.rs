@@ -881,6 +881,9 @@ mod gate_526_a3a;
 // steps; a task due within the threshold keeps it from resting; a rest whose payload is lost on its
 // worker leaves the member free to rest in its next stretch.
 mod gate_526_rest;
+// Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): on an instance that can sleep
+// or rest, a decision its cooldown defers wakes the plan at the cooldown's end; elsewhere as before.
+mod gate_idle_cool_plan;
 // Workflow #468 S4b: `QueryRuns` through runtime-client on a real host answers the ledger's page,
 // its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
 // them; the console's connection is refused, and a window past the bound refused whole.

@@ -1427,6 +1427,7 @@ fn waiting_decision(task_id: &str, reasons: Vec<Outcome>) -> TaskDecision {
             })
             .collect(),
         next_wake_unix_ms: None,
+        cooldown_until_unix_ms: None,
     }
 }
 

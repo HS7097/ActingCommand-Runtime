@@ -4054,7 +4054,12 @@ then held back; the idle check stopped it again, with no end.
   decision whose wake is only a regenerating pool's next projection step (the evaluation's next
   reading of the pool, `pool_projection_steps`; a `trigger_false` on a `resource_projection`
   among them) names no wake in the idle plan either; the evaluation in which the candidate would
-  be selected wakes the instance. After a Runtime start it is asleep once
+  be selected wakes the instance. Since 0.12.181 (the coordinator's ruling of 12-20) a decision its
+  cooldown defers (`task_cooldown_active`) carries the cooldown's end beside its own wake
+  (`TaskDecision::cooldown_until_unix_ms`, never serialized; its own wake stays the earlier of that
+  end and its trigger's next time), and on every such instance, and in the plan a rest is decided by
+  ([runtime-config.md](../runtime-config.md), "The `idle` section"), the idle plan takes that end
+  as the decision's wake, whichever pool's step it equals. After a Runtime start it is asleep once
   the start's preparation made it available ([runtime-config.md](../runtime-config.md), "What wakes
   an idle instance").
 - **A later position that names no time** (#486 ASLEEP-3, since 0.12.79; register §1.512, the
@@ -4070,7 +4075,10 @@ then held back; the idle check stopped it again, with no end.
   asleep instance for a task the next evaluation held back again (production v0.12.78 on 11-22, a
   closed pack schedule, after a start) and kept an awake one from its action. When the gate opens
   the evaluation selects the task, or on an asleep instance names it the task the instance is
-  woken for. An entry block's candidates (position 4b) still count due.
+  woken for. An entry block's candidates (position 4b) still count due. Since 0.12.181 (the
+  coordinator's ruling of 12-20) this and the candidate before its time below hold, for the idle
+  plan alone, on an instance whose plan a rest is decided by too (`return_home`, `auto` with no
+  startup package, and every member of such a member's device of several).
   - **The candidate before its time** (#486 ASLEEP-4, since 0.12.82; register §1.520, the
     coordinator's rulings 1 to 3 of 11-23). On the same instances, a decision whose own wake is a
     time that has not come (its trigger's next time, a cooldown's end, the release of a time-bound

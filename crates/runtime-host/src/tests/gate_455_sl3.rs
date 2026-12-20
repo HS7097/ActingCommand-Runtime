@@ -355,6 +355,7 @@ fn pressed_spender(state: SchedulingDecisionState, last: Outcome) -> TaskDecisio
             reason_of(last),
         ],
         next_wake_unix_ms: None,
+        cooldown_until_unix_ms: None,
     }
 }
 
@@ -369,6 +370,7 @@ fn idle_task() -> TaskDecision {
         detection_suggestions: Vec::new(),
         reasons: vec![reason_of(Outcome::new(PolicyCode::TriggerFalse))],
         next_wake_unix_ms: None,
+        cooldown_until_unix_ms: None,
     }
 }
 
