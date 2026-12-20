@@ -31,7 +31,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S4d | an input's own anchor (`package` 51): a click with a box or a point of its own (an operation's point, box, long press, drag and vertical-brake drag; a navigation edge's, page operation's or control point's click) names the one anchor they all move with (`display_anchor` in the click), and a recognition target's `click` its own (`click_display_anchor` beside it, else the target's); on a translation each such box, a point as the one-pixel box there, is placed strictly with it (`outside_frame` at `display_input_map` naming the operation, `pack_operation_id`, nothing sent, no later step run), and its sampling regions carry it (`ledger` 17's member), so the host's exit, the task evidence and the Lab's declared operation read one anchor; in the Lab's projection such a box that does not fit leaves its element alone not actionable (`invalid_frame_geometry`); a path drag takes none (no record of one carries a sampling region); every other input, and every input under the identity and a pure scale, as before, byte for byte | sections 3, 4, 10 and 11 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
 | #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
-| #522 S4e | a candidate layout's anchor (`package` 55; the coordinator's rulings of 12-20 on anchored scans): a layout of either kind names the one anchor (`display_anchor`) its slots' rectangles, its readable band and its shared read's rectangle move with, and so do the tracking area and the drags of every scan of it; on a translation each such box is placed whole and wholly inside the scale frame, never cut (a layout one of whose boxes does not fit is left alone unprojected; a scan of it fails before it sends anything, `outside_frame`), and such a scan draws its drags as declared, never cut to a part nor refused `translation_unsupported`, each sampling region carrying the anchor (`ledger` 17's member); a layout without it, and every layout under the identity, a pure scale and a display within a pixel of the base's shape, as before, byte for byte | sections 3, 4 and 8, 0.12.183 |
+| #522 S4e | a candidate layout's anchor (`package` 55; the coordinator's rulings of 12-20 on anchored scans): a layout of either kind names the one anchor (`display_anchor`) its slots' rectangles, its readable band and its shared read's rectangle move with, and so do the tracking area and the drags of every scan of it; on a translation each such box is placed whole and wholly inside the scale frame, never cut (a layout one of whose boxes does not fit is left alone unprojected; a scan of it fails before it sends anything, `outside_frame`), and such a scan draws its drags as declared, never cut to a part nor refused `translation_unsupported`, each sampling region carrying the anchor (`ledger` 17's member); fix round 1: the tap of a selected candidate of such a layout and a scan's page flip take its anchor too, so a slot is tapped where it is read, each placed strictly (`outside_frame` at `display_input_map`, nothing sent) and its regions carrying it; a layout without it, and every layout under the identity, a pure scale and a display within a pixel of the base's shape, as before, byte for byte | sections 3, 4 and 8, 0.12.183 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -571,8 +571,22 @@ DA-3.
   `display_region_map` for the tracking area, the band or the shared read, at `display_input_map`
   for a drag's box, the detail naming the drag and its box. Every sampling region of a drag carries
   the anchor (`display_anchor`, `ledger` 17's member), so the host sends each point, and the task
-  evidence pairs it, in the anchor's zones; a page flip's tap, a select's tap and the brake's length
-  are as before. Recognition places the same layout's slots, band and shared read with the anchor
+  evidence pairs it, in the anchor's zones; the brake's length is as before. Fix round 1 (the
+  coordinator's rulings of 12-20 on anchored scans, items 10 to 13): a layout's anchor reads and
+  taps by the same map. A page flip of the scan (its `advance` or `reposition` of the kind `rect`,
+  either way) takes the anchor as its drags do, its box wholly inside the scale frame where the
+  anchor places it, else the scan fails before it sends anything (`outside_frame` at
+  `display_input_map`, the detail naming `advance.rect`, `advance.back_rect`, `reposition.rect` or
+  `reposition.back_rect`); and the tap of the selected candidate of such a layout, a single-frame
+  select's or a scan's, leaves in the anchor's zones: a fixed slot's `click` placed strictly with
+  it, a `repeated_anchor` candidate's `click` found on the scale frame brought back to the base in
+  the anchor's zones alone (never `between_zones`) and placed strictly again; one that does not fit
+  is `display_map_unresolved` (`outside_frame`) at `display_input_map` with nothing drawn or sent,
+  and every sampling region of the tap carries the anchor. On 2400×1080 by the factor 1734 with the
+  anchors on the safe area a slot (512, 300, 60, 40) kept to `right` is read at (599, 251, 60, 40)
+  and its click (542, 320, 1, 1), its centre, is tapped at the device pixel (1091, 470), the centre
+  of the slot as read; without the member the same click leaves at (1030, 470) as before. An
+  operation's own click keeps its own anchor (section 10, "An operation's own anchor"). Recognition places the same layout's slots, band and shared read with the anchor
   in every projection of a translated scene (a select step's, an online observation's, and the
   Lab's on a scene brought under a rule), strictly: a layout one of whose boxes does not fit the scene is left alone
   unprojected there, its projection answering `display_map_unresolved` (`outside_frame`,

@@ -591,9 +591,15 @@ it on the layout, last; a layout without it derives byte for byte as before. A w
 is `InvalidValue` and a value that is no text `InvalidType`, at the member; the scan's drags follow
 its tracking area, so `display_anchor` on a scan's `track`, `advance`, `reposition` or a seek's
 `within_page` is `UnconsumedField`, and on a slot, a feature or a shared read `UnknownField`, as
-before. A layout's `click`, `instance_rect` and its features' offsets keep to the found anchor, and
-a slot's `click`, a page flip's tap and a select's tap are placed as before. A package that writes it
-needs `package` 55; one that does not keeps its revision.
+before. A layout's `click`, `instance_rect` and its features' offsets keep to the found anchor.
+Fix round 1 (items 10 to 13): every tap placed from the layout or its scan is read and tapped by the
+same map: the tap of the selected candidate (a slot's `click`, or a `repeated_anchor` layout's
+`click` placed from its found anchor, which goes back to the base in the anchor's zones) and a
+scan's page flip (`advance.rect`, `advance.back_rect`, `reposition.rect`, `reposition.back_rect`)
+take the layout's anchor; each such box must lie wholly inside the scale frame where the anchor
+places it (`outside_frame` at `display_input_map`, nothing sent) and its sampling region carries
+the anchor. An operation's own click keeps the anchor it declares of its own (Workflow #522 S4d). A
+package that writes it needs `package` 55; one that does not keeps its revision.
 
 ### Pack schema `0.7` declarations
 

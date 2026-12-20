@@ -620,8 +620,8 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
         // rulings of 12-20 on anchored scans, items 2 and 6): on a translation a drag of a scan
         // whose layout declares its anchor follows it, so every sampling region of the drag carries
         // it (`ledger` 17's member) and the host sends it, and the task evidence pairs it, in that
-        // anchor's zones; a page flip's tap is drawn in its own box, as every tap. Without one, and
-        // under every other map, as before, byte for byte.
+        // anchor's zones. Fix round 1 (items 11 and 13): so does a page flip's tap, its box the
+        // scan's own. Without one, and under every other map, as before, byte for byte.
         let anchor = self
             .layout
             .display_anchor
@@ -678,7 +678,12 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
             }
             ScanInput::Tap { rect } => {
                 rect.validate(resolution)?;
-                drawn_tap::<R::Error>(rect, draw, &mut runtime_touch_choice(&mut *self.runtime))?
+                let (action, sampling) = drawn_tap::<R::Error>(
+                    rect,
+                    draw,
+                    &mut runtime_touch_choice(&mut *self.runtime),
+                )?;
+                (action, anchored(sampling))
             }
         };
         let press = forward_press_of(&drag, &action);

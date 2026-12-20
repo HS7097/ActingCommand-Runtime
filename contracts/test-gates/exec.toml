@@ -6130,3 +6130,12 @@ tests = [
     "actingcommand-pack-containment::lib::source::gate_522_s4e::s4e_the_source_gate_refuses_another_word_and_an_anchor_of_a_scan_or_a_slot",
 ]
 incident = ["#522 S4e"]
+
+# Workflow #522 S4e fix round 1 (the coordinator's rulings of 12-20 on anchored scans, items 10 to 13; contracts/display-adapter.md section 8, "A layout's anchor"): a layout's anchor reads and taps by one map. On 2400x1080 by 1734 with insets of 30 left and right on the safe area a slot kept to right, read at (599, 251, 60, 40), has its centre click, whose own centre lies in the middle third, tapped at the device pixel (1091, 470), the slot's centre as read, its region carrying right, and without the member at (1030, 470) as before; a slot's click kept to center past the scale frame is outside_frame at display_input_map with nothing drawn; a repeated_anchor candidate's click found between two stretches goes back under top instead of between_zones; on the base's display the anchor changes nothing; a scan's page flip kept to bottom_left above the frame fails the scan with outside_frame naming advance.rect, one inside is placed, and the same layout without the member checks no flip (2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_fix1_a_slot_of_an_anchored_layout_is_tapped_where_it_is_read",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_fix1_a_scans_page_flip_follows_its_layouts_anchor",
+]
+incident = ["#522 S4e"]

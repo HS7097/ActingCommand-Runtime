@@ -67,8 +67,9 @@
 //! ([`scan_draw_refused`]); its moves leave as every input does. Workflow #522 S4e (the
 //! coordinator's rulings of 12-20 on anchored scans): a scan whose layout declares its anchor
 //! places both with that anchor, wholly inside the scale frame, and draws its drags as declared,
-//! each box wholly inside the scale frame where the anchor places it ([`scan_drag_fits`]), so a
-//! drag follows the tracking area's anchor and nothing is cut or refused for its zones.
+//! each box wholly inside the scale frame where the anchor places it ([`scan_box_fits`]), so a
+//! drag follows the tracking area's anchor and nothing is cut or refused for its zones; fix round
+//! 1: a page flip's box too, and a select's tap on such a layout leaves in the same anchor.
 //!
 //! Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10): the kernel draws every input
 //! of a translated frame in base pixels as on any other frame, and the host maps it. A box an
@@ -548,8 +549,9 @@ pub(super) fn scan_draw_refused(map: &DisplayMap, detail: String) -> ContainedTa
 /// host places each of its boxes strictly with the anchor (`DisplayMap::map_input_box`), so the box
 /// must lie wholly inside the scale frame there, else `display_map_unresolved` (`outside_frame`)
 /// at stage `display_input_map`, before the scan sends anything; `detail` names the drag and its
-/// box. Without an anchor, and under every other map, nothing is checked.
-pub(super) fn scan_drag_fits(
+/// box. Without an anchor, and under every other map, nothing is checked. Fix round 1 (items 11
+/// and 13): and so for the box of a page flip the scan declares, whose tap follows the anchor too.
+pub(super) fn scan_box_fits(
     map: &DisplayMap,
     rect: ClickRect,
     anchor: Option<DisplayAnchor>,

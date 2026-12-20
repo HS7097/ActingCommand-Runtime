@@ -24,9 +24,17 @@
 // -97 down; a scale-frame column `v` is the device column round_half_up(v * 867 / 500). The outside
 // gate takes 960x720 by height, whose scale frame is 960x720 (room -320 across). Every expected
 // value is worked out by hand from contracts/display-adapter.md section 3.
+//
+// Fix round 1 (items 10 to 13): a layout's anchor reads and taps by the same map. The tap of the
+// selected candidate of an anchored layout (a fixed slot's `click`, a `repeated_anchor` candidate's
+// found `click`) and a scan's page flip leave in the anchor's zones, placed strictly, their sampling
+// regions carrying the anchor; without the member, and off a translation, as before.
 
 use super::*;
-use actingcommand_contract::{CaptureInsets, DisplayAnchor, DisplayMapKind, DisplayScaleBy};
+use crate::contained_task::selection::SelectedCandidate;
+use actingcommand_contract::{
+    CandidateLayoutKind, CaptureInsets, DisplayAnchor, DisplayMapKind, DisplayScaleBy,
+};
 use actingcommand_display_adapter::sampled_input_boxes;
 use actingcommand_recognition_pack::{
     AssetResolver, CandidateLayout, PackRect, PackRegion, PlacedEvaluator, RecognitionPackError,
@@ -146,9 +154,11 @@ fn evidence(device: &RunDevice) -> Vec<String> {
 /// the record of 1280x720. Its drags are drawn as declared, from (800, 340) to (480, 340) in their
 /// one-pixel boxes, each region carrying `center`, and leave moved by 140 together, from (940, 340)
 /// to (620, 340); the reposition from (1000, 340), in the last third, which would have moved 280,
-/// is neither cut nor refused. The tap on card 10 is drawn at its base box (726, 336, 1, 1), which
-/// carries no anchor, and leaves at (866, 336), as before. The same package without the member is
-/// refused before any input as before: `translation_unsupported`, the reposition's press box named.
+/// is neither cut nor refused. The tap on card 10, found on the third screen at (866, 336), goes
+/// back in the layout's zones (fix round 1, item 10) to its base box (726, 336, 1, 1), which carries
+/// `center`, and leaves at (866, 336), where the card was read. The same package without the member
+/// is refused before any input as before: `translation_unsupported`, the reposition's press box
+/// named.
 #[test]
 fn s4e_an_anchored_scan_runs_where_its_drags_were_refused_and_its_drags_carry_the_anchor() {
     let task = far_row_pick(
@@ -176,7 +186,7 @@ fn s4e_an_anchored_scan_runs_where_its_drags_were_refused_and_its_drags_carry_th
             drag,
             (
                 InputAction::Tap { x: 726, y: 336 },
-                vec![([726, 336, 1, 1], None)]
+                vec![([726, 336, 1, 1], centre)]
             ),
         ]
     );
@@ -583,4 +593,234 @@ fn s4e_a_layout_whose_anchored_box_does_not_fit_is_left_alone_unprojected() {
             .rect,
         rect(652, 553, 40, 30)
     );
+}
+
+/// A confirmation frame on `scene` under `map`, for a select's tap (its clock read from a scripted
+/// runtime, never the system's).
+fn confirmation(map: DisplayMap, scene: Scene) -> PageObservation {
+    PageObservation {
+        page_label: "neutral/list".to_owned(),
+        scene,
+        stability_sample: None,
+        input_context: None,
+        captured_at: std::time::SystemTime::UNIX_EPOCH,
+        frame_started: ScriptedRuntime::new(vec![vec![ScriptedFrame::rgb(1, 1, &[[0, 0, 0]])]])
+            .monotonic_now(),
+        sample_scenes: Vec::new(),
+        sampling: None,
+        display_map: map,
+    }
+}
+
+fn click(x: i32, y: i32, width: i32, height: i32) -> ClickRect {
+    ClickRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// What a select's tap gives: the input the kernel drew, its sampling regions, and the input the
+/// host's exit sends for it.
+type Tapped = Result<(InputAction, Vec<Region>, InputAction), ContainedTaskError>;
+
+/// The tap of the selected candidate whose click rectangle is `rect`, of a layout of `kind`
+/// declaring `anchor`, on a confirmation frame under `map` of the device size `frame`, drawn with
+/// the seed 7, and what the host's exit sends for it, reading its boxes and anchors by the one
+/// reading the task evidence takes (`sampled_input_boxes`).
+fn tapped(
+    (map, scene, frame): (DisplayMap, &Scene, (u32, u32)),
+    (rect, kind, anchor): (ClickRect, CandidateLayoutKind, Option<DisplayAnchor>),
+) -> Tapped {
+    let (action, sampling) =
+        SelectedCandidate::for_test_anchored(rect, confirmation(map, scene.clone()), kind, anchor)
+            .draw_input::<std::convert::Infallible>(
+                &Resolution {
+                    width: BASE.0,
+                    height: BASE.1,
+                },
+                PointDraw::uniform(Some(7)),
+                &mut no_touch_choice,
+            )
+            .map_err(uniform_draw_error)?;
+    let regions = sampling.as_ref().map_or_else(Vec::new, |sampling| {
+        sampling
+            .source_regions()
+            .iter()
+            .map(|region| {
+                (
+                    [region.x(), region.y(), region.width(), region.height()],
+                    region.display_anchor(),
+                )
+            })
+            .collect()
+    });
+    let (boxes, anchors) = sampled_input_boxes(sampling.as_ref());
+    let sent = map
+        .send_input_anchored(
+            &action,
+            &boxes,
+            &anchors,
+            CaptureExtent::new(frame.0, frame.1),
+        )
+        .unwrap_or_else(|error| panic!("{action:?} leaves {frame:?}: {error:?}"));
+    Ok((action, regions, sent))
+}
+
+/// The code and the problem, the stage of a refusal.
+fn refusal_of(error: &ContainedTaskError) -> (String, Option<Value>, Option<Value>) {
+    let outcome = error.outcome();
+    (
+        error.code().as_str().to_owned(),
+        outcome.value("display_problem").cloned(),
+        outcome.value("stage").cloned(),
+    )
+}
+
+/// Fix round 1, items 10, 12 and 13: on 2400x1080 by 1734 on the safe area the slot
+/// (512, 300, 60, 40) of the fixed slots kept to `right` is read at (599, 251, 60, 40), its centre
+/// (629, 271) the device pixel (1091, 470) (629 * 1.734 = 1090.7, 271 * 1.734 = 469.9). Its click,
+/// the one-pixel box (542, 320, 1, 1) at its centre, whose own centre lies in the middle third
+/// across where the anchor keeps to the end, is drawn there, its region carrying `right`, and
+/// leaves at (1091, 470): read and tapped at one pixel. Without the member the same click leaves by
+/// the zones of its centre, as before, at (1030, 470) (594 * 1.734 = 1030.0), its region carrying
+/// nothing. The low slot's click (600, 650, 40, 30) kept to `center` lands at y 601 to 631, past the
+/// scale frame's 623: `display_map_unresolved` (`outside_frame`) at `display_input_map`, nothing
+/// drawn; without the member it moves with its centre's zones and leaves. A `repeated_anchor`
+/// candidate's click found at (450, 100, 20, 20), between the start's stretch and the middle's, is
+/// `between_zones` without the member and goes back to (398, 100, 20, 20) under `top`, its region
+/// carrying it. On the base's display a slot kept to `right` taps as one kept to nothing, byte for
+/// byte, at its base point.
+#[test]
+fn s4e_fix1_a_slot_of_an_anchored_layout_is_tapped_where_it_is_read() {
+    let (map, scene, _) = factor_scenes();
+    let placed = placed_on(&placement_evaluator(true), &scene);
+    assert_eq!(
+        placed
+            .candidate_layout("layout/slots")
+            .expect("the slots")
+            .slots[0]
+            .rect,
+        rect(599, 251, 60, 40)
+    );
+    let wide = (map, &scene, FACTOR_WIDE);
+    let slot = click(542, 320, 1, 1);
+    let fixed = CandidateLayoutKind::FixedSlots;
+    let right = Some(DisplayAnchor::Right);
+    let tap = |x: i32, y: i32| InputAction::Tap { x, y };
+
+    let kept = tapped(wide, (slot, fixed, right)).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(
+        kept,
+        (
+            tap(542, 320),
+            vec![([542, 320, 1, 1], right)],
+            tap(1091, 470)
+        )
+    );
+    let plain = tapped(wide, (slot, fixed, None)).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(
+        plain,
+        (
+            tap(542, 320),
+            vec![([542, 320, 1, 1], None)],
+            tap(1030, 470)
+        )
+    );
+
+    let low = click(600, 650, 40, 30);
+    let refused = tapped(wide, (low, fixed, Some(DisplayAnchor::Center)))
+        .expect_err("the low slot's click does not fit");
+    assert_eq!(
+        refusal_of(&refused),
+        (
+            "display_map_unresolved".to_owned(),
+            Some(json!("outside_frame")),
+            Some(json!("display_input_map"))
+        )
+    );
+    tapped(wide, (low, fixed, None)).unwrap_or_else(|error| panic!("without: {error:?}"));
+
+    let found = click(450, 100, 20, 20);
+    let repeated = CandidateLayoutKind::RepeatedAnchor;
+    let between = tapped(wide, (found, repeated, None)).expect_err("a box between two stretches");
+    assert_eq!(
+        refusal_of(&between),
+        (
+            "display_map_unresolved".to_owned(),
+            Some(json!("between_zones")),
+            Some(json!("display_input_map"))
+        )
+    );
+    let (_, regions, _) = tapped(wide, (found, repeated, Some(DisplayAnchor::Top)))
+        .unwrap_or_else(|error| panic!("under top: {error:?}"));
+    assert_eq!(regions, [([398, 100, 20, 20], Some(DisplayAnchor::Top))]);
+
+    let base = (
+        crate::contained_task::display_gate::identity_for_test(BASE.0, BASE.1),
+        &scene,
+        BASE,
+    );
+    let on_base = tapped(base, (slot, fixed, right)).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(
+        on_base,
+        tapped(base, (slot, fixed, None)).unwrap_or_else(|error| panic!("{error:?}"))
+    );
+    assert_eq!(on_base.2, tap(542, 320));
+}
+
+/// Fix round 1, items 11 and 13: a page flip the scan declares follows its layout's anchor. The
+/// second list kept to `bottom_left` (the end down, by -97) on 2400x1080 by 1734: a list reading
+/// whose advance flips by a tap in (200, 50, 20, 20) would tap at y -47, above the scale frame, so
+/// its scan fails before it sends anything, `display_map_unresolved` (`outside_frame`) at
+/// `display_input_map`, its detail naming `advance.rect`; a flip in (200, 300, 20, 20) is placed.
+/// The same layout without the member checks no flip, as before.
+#[test]
+fn s4e_fix1_a_scans_page_flip_follows_its_layouts_anchor() {
+    let (map, _, _) = factor_scenes();
+    let evaluator = placement_evaluator(true);
+    let list = evaluator
+        .candidate_layout("layout/list")
+        .expect("the second list");
+    let mut unanchored = list.clone();
+    unanchored.display_anchor = None;
+    let flipping = |rect: Value| {
+        let mut declared = list_scan();
+        declared["track"]["area"] = json!({"x": 100, "y": 200, "width": 300, "height": 200});
+        declared["advance"] = json!({
+            "kind": "rect", "rect": rect,
+            "back_rect": {"x": 200, "y": 300, "width": 20, "height": 20},
+            "min_content_step_px": 96, "max_content_step_px": 400
+        });
+        ScanDeclaration::for_test(declared)
+    };
+    let placed = |scan: &ScanDeclaration, layout: &CandidateLayout| {
+        ScanSession::for_list(
+            scan,
+            layout,
+            Vec::new(),
+            (1384, 623),
+            Duration::from_secs(60),
+        )
+        .expect("a list reading's session")
+        .place_on(&map)
+    };
+    let high = flipping(json!({"x": 200, "y": 50, "width": 20, "height": 20}));
+    let refused = placed(&high, list).expect_err("the flip above the frame");
+    assert_eq!(
+        refusal_of(&refused),
+        (
+            "display_map_unresolved".to_owned(),
+            Some(json!("outside_frame")),
+            Some(json!("display_input_map"))
+        )
+    );
+    assert_eq!(
+        refused.detail(),
+        Some("layout=layout/list scan advance.rect=outside_scale_frame")
+    );
+    placed(&high, &unanchored).unwrap_or_else(|error| panic!("without: {error}"));
+    let low = flipping(json!({"x": 200, "y": 300, "width": 20, "height": 20}));
+    placed(&low, list).unwrap_or_else(|error| panic!("inside: {error}"));
 }

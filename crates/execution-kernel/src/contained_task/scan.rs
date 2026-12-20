@@ -651,22 +651,34 @@ impl ScanInput {
     /// `translation_unsupported` ([`super::display_gate::scan_draw_refused`]), as before. With the
     /// anchor its layout declares (no part) it is drawn as declared, since its drags follow the
     /// tracking area's anchor: each box of a drag must lie wholly inside the scale frame where the
-    /// anchor places it ([`super::display_gate::scan_drag_fits`]), a page flip's tap is drawn in its
-    /// own box, as every tap. `(from, to)` names the move's declared press and end boxes.
+    /// anchor places it ([`super::display_gate::scan_box_fits`]). Fix round 1 (items 11 and 13): so
+    /// must a page flip's tap box, which the scan declares and which follows the layout's anchor
+    /// too. `(from, to, tap)` names the move's declared press and end boxes and its tap box.
     fn placed_on(
         self,
         map: &DisplayMap,
         (part, anchor): (Option<ScanDrawPart>, Option<DisplayAnchor>),
         layout_id: &str,
-        (from, to): (&str, &str),
+        (from, to, tap): (&str, &str, &str),
     ) -> Result<Self, ContainedTaskError> {
         let Some(part) = part else {
-            if let Some((pressed, released)) = self.drag_boxes() {
-                for (rect, declared) in [(pressed, from), (released, to)] {
-                    super::display_gate::scan_drag_fits(map, rect, anchor, || {
-                        format!("layout={layout_id} scan {declared}=outside_scale_frame")
-                    })?;
+            let boxes = match self {
+                Self::Drag {
+                    from: pressed,
+                    to: released,
+                    ..
                 }
+                | Self::HeldDrag {
+                    from: pressed,
+                    to: released,
+                    ..
+                } => [Some((pressed, from)), Some((released, to))],
+                Self::Tap { rect } => [Some((rect, tap)), None],
+            };
+            for (rect, declared) in boxes.into_iter().flatten() {
+                super::display_gate::scan_box_fits(map, rect, anchor, || {
+                    format!("layout={layout_id} scan {declared}=outside_scale_frame")
+                })?;
             }
             return Ok(self);
         };
@@ -680,14 +692,6 @@ impl ScanInput {
                 format!("layout={layout_id} scan {declared}=moved_unlike_track_area"),
             )
         })
-    }
-
-    /// Workflow #522 S4e: a drag's press and end boxes; `None` for a page flip's tap.
-    const fn drag_boxes(self) -> Option<(ClickRect, ClickRect)> {
-        match self {
-            Self::Drag { from, to, .. } | Self::HeldDrag { from, to, .. } => Some((from, to)),
-            Self::Tap { .. } => None,
-        }
     }
 }
 
@@ -1758,8 +1762,9 @@ impl<'a> ScanSession<'a> {
     /// or refused for its zones: each is drawn as declared and every box of every drag the session
     /// can make must lie wholly inside the scale frame where the anchor places it, else
     /// `display_map_unresolved` (`outside_frame`) at `display_input_map` naming the drag and its
-    /// box, before the scan sends anything. A scan whose layout declares none, as before, byte for
-    /// byte.
+    /// box, before the scan sends anything. Fix round 1 (items 11 and 13): so must the box of every
+    /// page flip it can make, which follows the layout's anchor too. A scan whose layout declares
+    /// none, as before, byte for byte.
     pub(super) fn place_on(&mut self, map: &DisplayMap) -> Result<(), ContainedTaskError> {
         if map.kind() != DisplayMapKind::Translate {
             return Ok(());
@@ -1814,38 +1819,48 @@ impl<'a> ScanSession<'a> {
         let layout_id = self.layout_id;
         let moves = &mut self.moves;
         // Each move, whether the session can make it, and the declared boxes it is drawn from and
-        // to: the corrective is the advance reversed, the rewind the reposition reversed.
-        for (input, used, (from, to)) in [
-            (&mut moves.advance, true, ("advance.from", "advance.to")),
-            (&mut moves.corrective, true, ("advance.to", "advance.from")),
+        // to: the corrective is the advance reversed, the rewind the reposition reversed. Workflow
+        // #522 S4e fix round 1: and the box a page flip of it taps.
+        for (input, used, declared) in [
+            (
+                &mut moves.advance,
+                true,
+                ("advance.from", "advance.to", "advance.rect"),
+            ),
+            (
+                &mut moves.corrective,
+                true,
+                ("advance.to", "advance.from", "advance.back_rect"),
+            ),
             (
                 &mut moves.rewind,
                 rewinds,
-                ("reposition.to", "reposition.from"),
+                ("reposition.to", "reposition.from", "reposition.back_rect"),
             ),
             (
                 &mut moves.reposition_forward,
                 select,
-                ("reposition.from", "reposition.to"),
+                ("reposition.from", "reposition.to", "reposition.rect"),
             ),
         ] {
             if !used {
                 continue;
             }
-            *input = input.placed_on(map, (part, anchor), layout_id, (from, to))?;
+            *input = input.placed_on(map, (part, anchor), layout_id, declared)?;
         }
         // `package` revision 42: and a select step's drag within the page its scan seeks, both
         // ways, by the same rule.
         if select && let Some(within) = &mut moves.within {
-            let (from, to) = (
+            let (from, to, page) = (
                 "advance.page_order.seek.within_page.from",
                 "advance.page_order.seek.within_page.to",
+                "advance.page_order.seek.within_page",
             );
-            for (input, (pressed, released)) in [
-                (&mut within.forward, (from, to)),
-                (&mut within.reverse, (to, from)),
+            for (input, declared) in [
+                (&mut within.forward, (from, to, page)),
+                (&mut within.reverse, (to, from, page)),
             ] {
-                *input = input.placed_on(map, (part, anchor), layout_id, (pressed, released))?;
+                *input = input.placed_on(map, (part, anchor), layout_id, declared)?;
             }
         }
         Ok(())

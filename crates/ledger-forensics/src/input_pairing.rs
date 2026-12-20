@@ -1021,4 +1021,43 @@ mod tests {
             );
         }
     }
+
+    /// Workflow #522 S4e fix round 1 (`ledger` revision 17's member, no record shape added): the
+    /// tap of a slot whose layout declares its anchor records its region carrying that anchor and
+    /// converts in its zones, as the host's exit sent it, where the slot is read. On 1560x720 under
+    /// the rule by height on the screen the tap (542, 320) drawn in (542, 320, 1, 1) under `right`
+    /// was sent at (822, 320), moved by 280; the same region recorded without the anchor converts by
+    /// its centre's zone, the middle third, at (682, 320), moved by 140. Each pairs with its own
+    /// record and not with the other's.
+    #[test]
+    fn s4e_a_slots_tap_recorded_with_its_layouts_anchor_pairs_in_its_zones() {
+        let device = Some(extent(1560, 720));
+        let record = recorded(by_height(1, 1, 1560));
+        let asked = tap(542, 320);
+        let plain = sampling(&[(542, 320, 1, 1)]);
+        let anchored = plain
+            .clone()
+            .with_display_anchor(Some(actingcommand_contract::DisplayAnchor::Right));
+        assert_eq!(
+            input_as_sent(&asked, Some(&anchored), device, Some(&record)),
+            SentInput::Converted(tap(822, 320))
+        );
+        assert_eq!(
+            input_as_sent(&asked, Some(&plain), device, Some(&record)),
+            SentInput::Converted(tap(682, 320))
+        );
+        for (sent, with_anchor, pairs) in [
+            (tap(822, 320), true, true),
+            (tap(682, 320), true, false),
+            (tap(682, 320), false, true),
+            (tap(822, 320), false, false),
+        ] {
+            let sampling = if with_anchor { &anchored } else { &plain };
+            assert_eq!(
+                sent_as_recorded(&sent, &asked, Some(sampling), device, Some(&record)),
+                pairs,
+                "{sent:?} recorded with the anchor {with_anchor}"
+            );
+        }
+    }
 }

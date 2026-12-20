@@ -60,11 +60,12 @@ use crate::codes::ExecutionKernelCode;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    CandidateFeature, CandidateLayoutKind, CandidateProjection, CandidateRect, InputAction,
-    InputSamplingEvidence, InstanceFactSnapshot, PolicyReasonRecord, TASK_SELECTION_MAX_TRACK_PX,
-    TaskSelectionBlocking, TaskSelectionConfirmation, TaskSelectionGateResult,
-    TaskSelectionOutcome, TaskSelectionPolicy, TaskSelectionRecord, TaskSelectionTermResult,
-    TaskSelectionUnknownCheck, TaskSelectionVerdict, validate_candidate_layout_id,
+    CandidateFeature, CandidateLayoutKind, CandidateProjection, CandidateRect, DisplayAnchor,
+    InputAction, InputSamplingEvidence, InstanceFactSnapshot, PolicyReasonRecord,
+    TASK_SELECTION_MAX_TRACK_PX, TaskSelectionBlocking, TaskSelectionConfirmation,
+    TaskSelectionGateResult, TaskSelectionOutcome, TaskSelectionPolicy, TaskSelectionRecord,
+    TaskSelectionTermResult, TaskSelectionUnknownCheck, TaskSelectionVerdict,
+    validate_candidate_layout_id,
 };
 use actingcommand_device::Frame;
 use actingcommand_pack_containment::LoadedBundle;
@@ -395,6 +396,10 @@ pub(super) struct SelectedCandidate {
     /// slot's `click`, kept in base pixels): under a translation a found rectangle lies in the
     /// scale frame and goes back to its base box before the tap is drawn.
     found: bool,
+    /// Workflow #522 S4e fix round 1 (the coordinator's rulings of 12-20 on anchored scans, item
+    /// 10): the anchor the candidate's layout declares (`display_anchor`), with which its slots,
+    /// its band and its shared read are read, so its tap is placed with it too; `None` without one.
+    anchor: Option<DisplayAnchor>,
 }
 
 /// How one attempt of a select step ended without a failure (Workflow #308 SEL-L4b).
@@ -440,6 +445,22 @@ impl SelectedCandidate {
             identity: None,
             draw: None,
             found: Self::found_by(kind),
+            anchor: None,
+        }
+    }
+
+    /// Tests only (Workflow #522 S4e fix round 1): [`Self::for_test`] of a layout that declares
+    /// `anchor`.
+    #[cfg(test)]
+    pub(super) fn for_test_anchored(
+        click: ClickRect,
+        frame: PageObservation,
+        kind: CandidateLayoutKind,
+        anchor: Option<DisplayAnchor>,
+    ) -> Self {
+        Self {
+            anchor,
+            ..Self::for_test(click, frame, kind)
         }
     }
 
@@ -447,19 +468,36 @@ impl SelectedCandidate {
     /// (Workflow #406 T12: drawn by `draw`, landing where `choose` chooses). Workflow #392
     /// DA-2b-B: a rectangle found on a translated frame is first brought back to the base box the
     /// frame's map places there (`between_zones` when none is).
+    ///
+    /// Workflow #522 S4e fix round 1 (the coordinator's rulings of 12-20 on anchored scans, items
+    /// 10 and 13): on a translation the tap of a candidate whose layout declares its anchor goes
+    /// where the layout's boxes are read, by the same map. A found rectangle goes back to the base
+    /// box the anchor's zones move onto it (`base_click_box_anchored`: never `between_zones`), a
+    /// fixed slot's `click` stays its base box; either must lie wholly inside the scale frame where
+    /// the anchor places it, else `display_map_unresolved` (`outside_frame`) at
+    /// `display_input_map` before anything is drawn, and every sampling region of the tap carries
+    /// the anchor (`ledger` 17's member), so the host sends it, and the task evidence pairs it, in
+    /// the anchor's zones. Without one, and under every map but a translation, as before, byte for
+    /// byte.
     pub(super) fn draw_input<E>(
         &self,
         resolution: &Resolution,
         draw: PointDraw,
         choose: &mut TouchChoice<'_, E>,
     ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        let map = &self.frame.display_map;
+        let anchor = self
+            .anchor
+            .filter(|_| map.kind() == actingcommand_contract::DisplayMapKind::Translate);
         let click = if self.found {
-            super::display_gate::base_click_box(&self.frame.display_map, self.click)?
+            super::display_gate::base_click_box_anchored(map, self.click, anchor)?
         } else {
+            super::display_gate::own_box_fits(map, self.click, anchor)?;
             self.click
         };
         click.validate(resolution)?;
         let (action, sampling) = drawn_tap(click, draw, choose)?;
+        let sampling = sampling.map(|sampling| sampling.with_display_anchor(anchor));
         action.validate().map_err(|_| {
             ContainedTaskError::new(ExecutionKernelCode::ContainedTaskOperationInvalid.code())
         })?;
@@ -3083,6 +3121,8 @@ impl PreparedContainedTask {
                 frame,
                 draw: None,
                 found: SelectedCandidate::found_by(layout.kind),
+                // Workflow #522 S4e fix round 1: tapped where the layout's anchor reads it.
+                anchor: layout.display_anchor,
                 identity: prepared.identity_feature().and_then(|name| {
                     match candidate.features.get(name) {
                         Some(CandidateFeature::Identity { value, .. }) => Some(value.clone()),
@@ -3312,6 +3352,8 @@ impl PreparedContainedTask {
                             // on its scale frame, as a projection's of the same layout, so on a
                             // translated frame it goes back to its base box before it is drawn.
                             found: SelectedCandidate::found_by(layout.kind),
+                            // Workflow #522 S4e fix round 1: in the layout's anchor's zones.
+                            anchor: layout.display_anchor,
                         }))
                     })
                     .map_err(ContainedTaskRunError::Task),
