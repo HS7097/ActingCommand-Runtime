@@ -94,6 +94,8 @@ pub(super) fn run_contained_lab_do(global: &GlobalOptions, flags: &FlagArgs) -> 
     // Realtime S5 fix round (the coordinator's rulings of 12-20 on S5, item 10): where the press
     // is sent, its place and what one status read before it showed (`realtime::press_seen`).
     let mut judging: Option<(crate::realtime::PressPlace, crate::realtime::Seen)> = None;
+    // Item 14: whether its press went out, or may have, as the Lab operation's record says.
+    let mut sent = false;
     let result = (|| {
         let path = reader.path();
         let request = ContainedLabOperationRequest {
@@ -150,9 +152,9 @@ pub(super) fn run_contained_lab_do(global: &GlobalOptions, flags: &FlagArgs) -> 
         // Realtime S5 fix round (item 10): the press of `do --capture` is a press as a tap's is:
         // one status read before it, where the Runtime judges realtime takeovers (item 12).
         judging = Some(realtime_judging(&instance)?);
-        let verified = session
-            .run_contained_lab_operation(&instance, request, frames)
-            .map_err(lab_operation_call_error)?;
+        let ran = session.run_contained_lab_operation(&instance, request, frames);
+        sent = operation_sent(&ran);
+        let verified = ran.map_err(lab_operation_call_error)?;
         let answered = operation_answer(global, flags, &instance, &verified, package_base)?;
         if let Some(failure) = &verified.operation().record.failure {
             return Err(operation_failure_error(
@@ -169,7 +171,21 @@ pub(super) fn run_contained_lab_do(global: &GlobalOptions, flags: &FlagArgs) -> 
     // Realtime S5 fix round (items 2 and 10): once the press answered, under a takeover, the
     // Runtime's judgement after it; a `do` that sent no press, or `--record`'s, as before. #411
     // A19: `arrival` stays the last member when a realtime answer gains `realtime` and `look`.
-    crate::realtime::answer_unlooked(finished, judging).map(arrival_last)
+    // Item 14: a `do` that failed once its press went out, or may have, is judged too.
+    crate::realtime::answer_unlooked(finished, judging, sent).map(arrival_last)
+}
+
+/// Realtime S5, item 14 of the coordinator's rulings of 12-20 on S5: whether the Lab operation
+/// `ran` answered pressed, or may have: as its record's effect says (`not_performed` alone did
+/// not), and for a failure as the answer it carries says, else as the failure says
+/// (`realtime::lab_operation_may_have_run`).
+fn operation_sent(
+    ran: &Result<actingcommand_runtime_client::VerifiedLabOperation, RuntimeClientError>,
+) -> bool {
+    match ran {
+        Ok(verified) => verified.operation().record.effect != EffectDisposition::NotPerformed,
+        Err(error) => crate::realtime::lab_operation_may_have_run(error),
+    }
 }
 
 /// Realtime S5 fix round (the coordinator's rulings of 12-20 on S5, items 10 and 12): the place of
@@ -593,6 +609,8 @@ fn run_declared_operation(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
     // Realtime S5 fix round (the coordinator's rulings of 12-20 on S5, item 10): `do --capture
     // --operation` presses as `do --capture` does.
     let mut judging: Option<(crate::realtime::PressPlace, crate::realtime::Seen)> = None;
+    // Item 14: whether its press went out, or may have.
+    let mut sent = false;
     let result = (|| {
         let path = reader.path();
         let request = ContainedLabOperationRequest {
@@ -616,9 +634,10 @@ fn run_declared_operation(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
         let (frames, _) = super::super::contained_resources::online_frame_plan(&instance, path)?;
         let session = begin_runtime_debug_session()?;
         judging = Some(realtime_judging(&instance)?);
-        let verified = session
-            .run_contained_lab_declared_operation(&instance, request, frames, task_timeout)
-            .map_err(lab_operation_call_error)?;
+        let ran =
+            session.run_contained_lab_declared_operation(&instance, request, frames, task_timeout);
+        sent = operation_sent(&ran);
+        let verified = ran.map_err(lab_operation_call_error)?;
         let operation = verified.operation();
         let record = &operation.record;
         let prepared = &record.prepared;
@@ -713,8 +732,9 @@ fn run_declared_operation(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
     })();
     // The logical publication's generation stays referenced throughout the RPC and validation.
     let finished = super::super::contained_resources::finish_package_use(result, reader.close());
-    // Realtime S5 fix round (items 2 and 10): the judgement after the operation's press.
-    crate::realtime::answer_unlooked(finished, judging)
+    // Realtime S5 fix round (items 2 and 10): the judgement after the operation's press; item 14:
+    // after one that failed once it pressed, or may have, too.
+    crate::realtime::answer_unlooked(finished, judging, sent)
 }
 
 /// LR-10 (#412 Lab B-3 S2, design §1.2): the kernel's admission of the package at `path` and of

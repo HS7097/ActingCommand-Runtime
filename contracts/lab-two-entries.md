@@ -1566,7 +1566,18 @@ expiry").
   still) are refused `conflicting` before anything is sent under a realtime takeover, which one
   read of the application's `host.realtime_holds` row tells, made only for a press that gives one
   of them under a takeover. Not in a takeover, nothing more is read or sent but that one read.
-  `resume_first` is not taken (an open point of the owner's).
+  A press that fails after its input went out, or may have (second fix round, item 14: the
+  Runtime took the input and failed it, or its receipt did not come; a `do` whose operation
+  record does not say `not_performed`: an arrival that timed out, a check after the press), is
+  judged all the same: it fails as before, its code, its class and every member of its details
+  as they were, its details gaining `realtime` and `look` where the Runtime judged, and
+  `realtime_outcome` (the outcome in full) where the judgement fell short, got no answer or was
+  refused, or the status was not read: a member of its own, so that the press's own
+  `details.outcome` stays its. A press surely not sent (refused before its input, no lease, the
+  Runtime's refusal of the input) asks nothing, as before. That a press not under a takeover
+  answers byte for byte as before is pinned by the gates on the seam after the press
+  (`gate_realtime_s5`); no golden of a press on the command line runs from an install root
+  (item 16). `resume_first` is not taken (an open point of the owner's).
 - **The realtime rows** (Realtime S5). `realtime pause` (judge now and pause a running battle,
   pressing nothing else), `realtime resume` and `realtime step --ms <n>` (run the battle `n`
   milliseconds, 1 to 10000, and pause it again), actinglab's own commands of the debugging module,

@@ -50,6 +50,15 @@
 // - f3: where the install root's manifest declares 34, or there is no root, a press asks nothing
 //   after it, its answer byte for byte as before under a normal takeover too, and a key or a `do`
 //   reads no status for it; the timings of a look are not checked either.
+// Second fix round (the coordinator's rulings of 12-20 on S5, item 14):
+// - f4: a tap that failed after its input went out is judged once: its code, class and every
+//   member of its details as they were, `realtime` and the paused `look` after them (its line exit
+//   1 with its code); a judgement that fell short adds `realtime_outcome`, its code; a refused
+//   judgement adds the refusal as `realtime_outcome` alone; a tap surely not sent asks nothing.
+// - f5: a `do` that pressed and then saw no page arrive is judged once the same way, its
+//   `lab_arrival_timeout` kept; one surely not sent asks nothing.
+// - f6: a request the Runtime refused, or one never sent (no Runtime), is surely not sent; one
+//   the Runtime took and failed may have been.
 
 use super::gate_434_lab5b4::{Isolated, printed};
 use super::*;
@@ -58,8 +67,8 @@ use crate::commands::device_commands::DIRECT_TOUCH_SWITCHES;
 use crate::look::{LookPins, LookRequest};
 use crate::realtime::{
     Judged, LookPorts, PressLook, PressPlace, Seen, Unanswered, answer_after_press,
-    answer_unlooked, judged_after, press_seen, refuse_settle_timings, row_answer, row_unanswered,
-    settle_timing,
+    answer_unlooked, judged_after, may_have_been_sent, press_seen, refuse_settle_timings,
+    row_answer, row_unanswered, settle_timing,
 };
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
@@ -698,7 +707,7 @@ fn realtime_s5_p1_no_takeover_and_a_normal_one_answer_a_press_as_before() {
             Seen::TakenOver(takeover_id(DEADLINE)),
         ] {
             let pressed = Ok(press.clone());
-            let judged = judged_after(&pressed, &place, &seen);
+            let judged = judged_after(true, &place, &seen);
             let answered = answer_after_press(pressed, no_look(), judged, &mut ports)
                 .expect("the press's answer");
             assert_eq!(text(&answered), before, "byte for byte: {seen:?}");
@@ -710,7 +719,7 @@ fn realtime_s5_p1_no_takeover_and_a_normal_one_answer_a_press_as_before() {
     let looked = text(&with(&tap, &[("look", json!({"settled": true}))]));
     for seen in [Seen::Free, Seen::TakenOver(takeover_id(DEADLINE))] {
         let pressed = Ok(tap.clone());
-        let judged = judged_after(&pressed, &place, &seen);
+        let judged = judged_after(true, &place, &seen);
         let look = PressLook {
             asked: Some(asked),
             pins: LookPins::default(),
@@ -729,7 +738,7 @@ fn realtime_s5_p1_no_takeover_and_a_normal_one_answer_a_press_as_before() {
     // A press that was not sent asks nothing.
     let refused = CliError::device("the Runtime refused the press");
     let failed = Err(refused.clone());
-    let judged = judged_after(&failed, &place, &Seen::TakenOver(takeover_id(DEADLINE)));
+    let judged = judged_after(false, &place, &Seen::TakenOver(takeover_id(DEADLINE)));
     let answered = answer_after_press(failed, no_look(), judged, &mut ports);
     let error = answered.expect_err("the press's own failure");
     assert_eq!((error.code, error.details), (refused.code, refused.details));
@@ -763,7 +772,7 @@ fn realtime_s5_p2_a_realtime_judgement_adds_realtime_and_the_paused_look() {
     let seen = Seen::TakenOver(takeover_id(DEADLINE));
 
     let pressed = Ok(tap.clone());
-    let judged_tap = judged_after(&pressed, &place, &seen);
+    let judged_tap = judged_after(true, &place, &seen);
     let answered =
         answer_after_press(pressed, no_look(), judged_tap, &mut ports).expect("the press's answer");
     let mut expected_members = members_of(&tap);
@@ -794,7 +803,7 @@ fn realtime_s5_p2_a_realtime_judgement_adds_realtime_and_the_paused_look() {
 
     // A key: the battle found paused already, nothing pressed; its look the same way.
     let pressed = Ok(key.clone());
-    let judged_key = judged_after(&pressed, &place, &seen);
+    let judged_key = judged_after(true, &place, &seen);
     let answered =
         answer_after_press(pressed, no_look(), judged_key, &mut ports).expect("the key's answer");
     assert_eq!(
@@ -832,7 +841,7 @@ fn realtime_s5_p3_no_battle_takes_the_look_until_still_from_there_on() {
     let seen = Seen::TakenOver(takeover_id(DEADLINE));
 
     let pressed = Ok(tap.clone());
-    let judged_once = judged_after(&pressed, &place, &seen);
+    let judged_once = judged_after(true, &place, &seen);
     let answered = answer_after_press(pressed, no_look(), judged_once, &mut ports)
         .expect("the press's answer");
     assert_eq!(
@@ -844,7 +853,7 @@ fn realtime_s5_p3_no_battle_takes_the_look_until_still_from_there_on() {
     // With --look and its edge: the press's own look, from the judgement on.
     let asked = look_of(&["--look", "--look-edge", "640"]);
     let pressed = Ok(tap.clone());
-    let judged_twice = judged_after(&pressed, &place, &seen);
+    let judged_twice = judged_after(true, &place, &seen);
     let look = PressLook {
         asked: Some(asked),
         pins: LookPins::default(),
@@ -905,7 +914,7 @@ fn realtime_s5_p4_a_pause_that_fell_short_fails_the_press_with_its_answer() {
         ),
     ] {
         let pressed = Ok(press.clone());
-        let judged_now = judged_after(&pressed, &place, &seen);
+        let judged_now = judged_after(true, &place, &seen);
         let error = answer_after_press(pressed, no_look(), judged_now, &mut ports)
             .expect_err("the press fails");
         assert_eq!(error.code, code, "{}", error.message);
@@ -957,7 +966,7 @@ fn realtime_s5_p5_a_hold_gone_or_a_status_unread_answers_as_before_with_a_warnin
     let seen = Seen::TakenOver(takeover_id(DEADLINE));
 
     let pressed = Ok(tap.clone());
-    let judged_gone = judged_after(&pressed, &place, &seen);
+    let judged_gone = judged_after(true, &place, &seen);
     let answered = answer_after_press(pressed, no_look(), judged_gone, &mut ports)
         .expect("the press as before");
     let warnings = answered["warnings"].as_array().expect("warnings");
@@ -974,7 +983,7 @@ fn realtime_s5_p5_a_hold_gone_or_a_status_unread_answers_as_before_with_a_warnin
     assert_eq!(text(&without), text(&tap), "the press as before");
 
     let pressed = Ok(tap.clone());
-    let judged_held = judged_after(&pressed, &place, &seen);
+    let judged_held = judged_after(true, &place, &seen);
     let error = answer_after_press(pressed, no_look(), judged_held, &mut ports)
         .expect_err("the hold stands: the press fails");
     assert_eq!(error.code, "realtime_hold_missing", "{}", error.message);
@@ -986,7 +995,7 @@ fn realtime_s5_p5_a_hold_gone_or_a_status_unread_answers_as_before_with_a_warnin
     // A status read that failed: as before, warned, nothing sent.
     let unread = Seen::Unread(Outcome::new(SharedCode::RuntimeNotRunning));
     let pressed = Ok(tap.clone());
-    let judged_unread = judged_after(&pressed, &place, &unread);
+    let judged_unread = judged_after(true, &place, &unread);
     let answered = answer_after_press(pressed, no_look(), judged_unread, &mut ports)
         .expect("the press as before");
     let warning = &answered["warnings"][0]["outcome"];
@@ -1470,7 +1479,7 @@ fn realtime_s5_f1_a_key_and_do_capture_read_the_status_before_their_press() {
         let seen = press_seen(&place, Some(root.as_path()), Seen::NotRead);
         assert!(matches!(seen, Seen::TakenOver(_)), "{seen:?}");
         let pressed = Ok(own.clone());
-        let judged_now = judged_after(&pressed, &place, &seen);
+        let judged_now = judged_after(true, &place, &seen);
         let answered = answer_after_press(pressed, no_look(), judged_now, &mut ports)
             .expect("the press's answer");
         assert_eq!(answered["realtime"], paused_view(), "{answered}");
@@ -1485,7 +1494,7 @@ fn realtime_s5_f1_a_key_and_do_capture_read_the_status_before_their_press() {
         let seen = press_seen(&place, Some(root.as_path()), Seen::NotRead);
         assert!(matches!(seen, Seen::Free), "{seen:?}");
         let answered =
-            answer_unlooked(Ok(own.clone()), Some((place.clone(), seen))).expect("as before");
+            answer_unlooked(Ok(own.clone()), Some((place.clone(), seen)), true).expect("as before");
         assert_eq!(text(&answered), text(&own), "byte for byte");
     }
 
@@ -1583,15 +1592,15 @@ fn realtime_s5_f3_an_old_runtime_asks_nothing_after_a_press() {
             assert!(matches!(seen, Seen::NotServed), "{seen:?}");
             for press in presses() {
                 let pressed = Ok(press.clone());
-                let judged_now = judged_after(&pressed, &place, &seen);
+                let judged_now = judged_after(true, &place, &seen);
                 let answered = answer_after_press(pressed, no_look(), judged_now, &mut ports)
                     .expect("the press's answer");
                 assert_eq!(text(&answered), text(&press), "byte for byte");
             }
             refuse_settle_timings(&place, &seen, Some("still_ms")).expect("nothing to check");
             let done = do_answer();
-            let answered =
-                answer_unlooked(Ok(done.clone()), Some((place.clone(), seen))).expect("as before");
+            let answered = answer_unlooked(Ok(done.clone()), Some((place.clone(), seen)), true)
+                .expect("as before");
             assert_eq!(text(&answered), text(&done), "byte for byte");
         }
     }
@@ -1601,4 +1610,238 @@ fn realtime_s5_f3_an_old_runtime_asks_nothing_after_a_press() {
         record.connections.is_empty() && record.unscripted.is_empty(),
         "nothing read or sent for the presses"
     );
+}
+
+/// A tap's failure after its input went out: its proxy did not close.
+fn tap_failure() -> CliError {
+    CliError::device("the input proxy did not close: closed").with_details(json!({
+        "input_outcome": {
+            "input_stage": "committed",
+            "input_receipt": Value::Null,
+            "close_stage": "failed",
+            "close_error": "closed",
+        },
+        "touch_backend_warnings": ["the instance's status could not be read"],
+    }))
+}
+
+/// A `do --capture`'s failure after its press: the page it waited for did not arrive.
+fn do_failure() -> CliError {
+    CliError::safety_blocked(
+        SharedCode::LabArrivalTimeout.as_str(),
+        "the action was performed, but no frame sampled after it matched the requested page",
+        &["arrival_page"],
+    )
+    .with_details(json!({
+        "req_id": "req-neutral",
+        "state": "failed",
+        "instance": A,
+        "executed": true,
+        "effect": "performed",
+        "failure": {"stage": "arrival", "code": SharedCode::LabArrivalTimeout.as_str()},
+        "arrival": {"page": BATTLE_PAGE, "samples": []},
+    }))
+}
+
+/// The members `error`'s details gained after `own`'s, which they keep first, each as it was.
+fn gained(error: &CliError, own: &Value) -> Vec<String> {
+    let details = error.details.as_ref().expect("its details");
+    let members = members_of(details);
+    let kept = members_of(own);
+    assert_eq!(members[..kept.len()], kept[..], "{details}");
+    for member in &kept {
+        assert_eq!(details[member], own[member], "{member} as it was");
+    }
+    members[kept.len()..].to_vec()
+}
+
+#[test]
+fn realtime_s5_f4_a_tap_that_failed_after_its_input_is_judged_and_keeps_its_failure() {
+    let _guard = env_lock();
+    let (temp, state, place) = state_root();
+    let a = App::new(A);
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        vec![
+            ScriptedConnection::new().request(completed(judged(paused_once()))),
+            ScriptedConnection::new()
+                .request(fell_short(judged(unconfirmed()), "realtime_unconfirmed")),
+            // A refusal while the hold still stands: no judgement.
+            ScriptedConnection::new()
+                .request(denied("realtime_hold_missing"))
+                .request(status_at(epoch, vec![a.status(held())])),
+        ]
+    });
+    let mut ports = Ports::new(temp.path().join("look"));
+    let seen = Seen::TakenOver(takeover_id(DEADLINE));
+    let failure = tap_failure();
+    let own = failure.details.clone().expect("the failure's details");
+
+    // Judged and paused: the tap's own failure, realtime and the paused look after its details.
+    let judged_now = judged_after(true, &place, &seen);
+    let paused = answer_after_press(Err(failure.clone()), no_look(), judged_now, &mut ports)
+        .expect_err("the tap's own failure");
+    assert_eq!(paused.code, failure.code, "{}", paused.message);
+    assert_eq!(paused.class, failure.class);
+    assert_eq!(gained(&paused, &own), ["realtime", "look"]);
+    let details = paused.details.clone().expect("its details");
+    assert_eq!(details["realtime"], paused_view(), "{details}");
+    assert!(details["look"]["path"].is_string(), "{details}");
+    assert!(details["look"]["still"].is_null(), "{details}");
+    // Its line: the tap's code, exit 1.
+    let exit = own_line::exit(&CliResult::err("tap".to_owned(), paused, true));
+    assert_eq!(exit.code, 1);
+    let line = exit.line.expect("the failure's line");
+    assert_eq!(line["outcome"]["code"], failure.code.as_str(), "{line}");
+    assert_eq!(line["details"]["realtime"], paused_view(), "{line}");
+
+    // The judgement fell short: still the tap's code, the judgement's in realtime_outcome.
+    let judged_now = judged_after(true, &place, &seen);
+    let short = answer_after_press(Err(failure.clone()), no_look(), judged_now, &mut ports)
+        .expect_err("the tap's own failure");
+    assert_eq!(short.code, failure.code, "{}", short.message);
+    assert_eq!(
+        gained(&short, &own),
+        ["realtime", "look", "realtime_outcome"]
+    );
+    let details = short.details.clone().expect("its details");
+    assert_eq!(
+        details["realtime"]["judgement"]["press"], "pause",
+        "{details}"
+    );
+    assert_eq!(
+        details["realtime_outcome"]["code"], "realtime_unconfirmed",
+        "{details}"
+    );
+
+    // No judgement (the Runtime refused it, the hold standing): its refusal in realtime_outcome.
+    let judged_now = judged_after(true, &place, &seen);
+    let refused = answer_after_press(Err(failure.clone()), no_look(), judged_now, &mut ports)
+        .expect_err("the tap's own failure");
+    assert_eq!(refused.code, failure.code, "{}", refused.message);
+    assert_eq!(gained(&refused, &own), ["realtime_outcome"]);
+    let details = refused.details.clone().expect("its details");
+    assert_eq!(
+        details["realtime_outcome"]["code"], "realtime_hold_missing",
+        "{details}"
+    );
+
+    // A tap surely not sent asks nothing: its failure as it was.
+    let judged_now = judged_after(false, &place, &seen);
+    let unsent = answer_after_press(Err(failure.clone()), no_look(), judged_now, &mut ports)
+        .expect_err("the tap's own failure");
+    assert_eq!(
+        (unsent.code, unsent.message, unsent.details),
+        (failure.code, failure.message, failure.details)
+    );
+
+    assert_eq!(
+        ports.framed,
+        [32, 56],
+        "the paused frame, the unconfirmed one's last"
+    );
+    let record = runtime.finish();
+    assert!(
+        record.unscripted.is_empty(),
+        "a connection beyond the three"
+    );
+    for connection in &record.connections {
+        assert_eq!(
+            realtime_asked(connection),
+            [(A.to_owned(), id_of(DEADLINE), RealtimeAction::AfterPress)],
+            "one after-press each, under the takeover id"
+        );
+    }
+}
+
+#[test]
+fn realtime_s5_f5_a_do_that_failed_after_its_press_is_judged_and_keeps_its_failure() {
+    let _guard = env_lock();
+    let (temp, state, place) = state_root();
+    let runtime = ScriptedRuntime::start(&state, |_| {
+        vec![ScriptedConnection::new().request(completed(judged(paused_once())))]
+    });
+    let mut ports = Ports::new(temp.path().join("look"));
+    let seen = Seen::TakenOver(takeover_id(DEADLINE));
+    let failure = do_failure();
+    let own = failure.details.clone().expect("the failure's details");
+
+    // Pressed, then the page did not arrive: judged once, its own code and details kept.
+    let judged_now = judged_after(true, &place, &seen);
+    let error = answer_after_press(Err(failure.clone()), no_look(), judged_now, &mut ports)
+        .expect_err("the do's own failure");
+    assert_eq!(error.code, failure.code, "{}", error.message);
+    assert_eq!(error.class, failure.class);
+    assert_eq!(error.blocked_by, failure.blocked_by);
+    assert_eq!(gained(&error, &own), ["realtime", "look"]);
+    let details = error.details.clone().expect("its details");
+    assert_eq!(details["realtime"], paused_view(), "{details}");
+    assert!(details["look"]["path"].is_string(), "{details}");
+    let exit = own_line::exit(&CliResult::err("do".to_owned(), error, true));
+    assert_eq!(exit.code, 1);
+    let line = exit.line.expect("the failure's line");
+    assert_eq!(
+        line["outcome"]["code"],
+        SharedCode::LabArrivalTimeout.as_str(),
+        "{line}"
+    );
+
+    // A do surely not sent (its operation not performed, refused before it): nothing asked.
+    let unsent = answer_unlooked(Err(failure.clone()), Some((place.clone(), seen)), false)
+        .expect_err("the do's own failure");
+    assert_eq!(
+        (unsent.code, unsent.message, unsent.details),
+        (failure.code, failure.message, failure.details)
+    );
+
+    assert_eq!(ports.framed, [32], "the paused frame");
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "a connection beyond the one");
+    let [judged_once] = &record.connections[..] else {
+        panic!("one connection");
+    };
+    assert_eq!(operations(judged_once), wire(&[REALTIME]), "judged once");
+}
+
+#[test]
+fn realtime_s5_f6_only_a_refusal_or_an_unsent_request_is_surely_not_sent() {
+    let _guard = env_lock();
+    let (temp, state, _place) = state_root();
+    let a = App::new(A);
+    let runtime = ScriptedRuntime::start(&state, move |epoch| {
+        vec![
+            // The Runtime refused the request: surely not performed.
+            ScriptedConnection::new().request(denied("invalid_request")),
+            // The Runtime took it and failed it: it may have been performed.
+            ScriptedConnection::new().request(move |request: &RuntimeRequest| {
+                ScriptedAnswer::failed(
+                    request,
+                    RuntimeReceiptState::Failed,
+                    RuntimeErrorProjection::new(RuntimeErrorCode::RuntimeUnavailable, false)
+                        .with_receipt_values(Outcome::new(RuntimeErrorCode::RuntimeUnavailable)),
+                )
+            }),
+            // Answered: no failure to judge.
+            ScriptedConnection::new().request(status_at(epoch, vec![a.status(None)])),
+        ]
+    });
+    let read = || RuntimeClient::connect(crate::lab_client_config(&state)).and_then(|c| c.status());
+
+    let refused = read().expect_err("the refusal");
+    assert!(!may_have_been_sent(&refused), "{refused}");
+    let failed = read().expect_err("the failure");
+    assert!(may_have_been_sent(&failed), "{failed}");
+    read().expect("the status");
+    let record = runtime.finish();
+    assert!(
+        record.unscripted.is_empty(),
+        "a connection beyond the three"
+    );
+
+    // No Runtime to send to: nothing was sent.
+    let nowhere = temp.path().join("no-runtime");
+    fs::create_dir_all(&nowhere).expect("a state root without a Runtime");
+    let unsent = RuntimeClient::connect(crate::lab_client_config(&nowhere))
+        .and_then(|client| client.status())
+        .expect_err("no Runtime");
+    assert!(!may_have_been_sent(&unsent), "{unsent}");
 }

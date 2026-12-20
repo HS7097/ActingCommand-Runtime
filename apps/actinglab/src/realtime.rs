@@ -20,7 +20,11 @@
 //!   before. A status read that failed adds the warning `lab_realtime_status_unread`; a refusal
 //!   after which one status read shows the takeover's hold gone adds the refusal as a warning. A
 //!   judgement that fell short, and one that got no answer, fail the row (exit 1), the press's
-//!   answer in `details.press`: it was sent, never send it again.
+//!   answer in `details.press`: it was sent, never send it again. Second fix round (item 14): a
+//!   press that failed after its input went out, or may have ([`may_have_been_sent`],
+//!   [`lab_operation_may_have_run`]), is judged all the same and keeps its failure, its details
+//!   gaining `realtime`, `look` and, for a judgement that fell short or got no answer,
+//!   `realtime_outcome`; one surely not sent asks nothing.
 //! - **The timings of a look taken until still** (`--after-ms`, `--interval-ms`, `--still-ms`,
 //!   `--still-max-ms`, a press's with `--look`) conflict with a realtime takeover: only a press
 //!   that gives one, under a takeover, reads its application's realtime fact once more before
@@ -50,8 +54,8 @@ use actingcommand_artifact_store::read_projected_verified;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    FactScalar, FactValue, MAX_REALTIME_STEP_MS, REALTIME_HOLDS_FACT_KEY, ReadonlyObservation,
-    RealtimeAction, RealtimeControlAnswer, RealtimeMode, RealtimeVerdict,
+    EffectDisposition, FactScalar, FactValue, MAX_REALTIME_STEP_MS, REALTIME_HOLDS_FACT_KEY,
+    ReadonlyObservation, RealtimeAction, RealtimeControlAnswer, RealtimeMode, RealtimeVerdict,
     RuntimeControlPlaneStatus, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
     RuntimeReceiptState,
 };
@@ -109,6 +113,10 @@ const RESULT_UNKNOWN: &str = "result_unknown";
 const OUTCOME: &str = "outcome";
 const WARNINGS: &str = "warnings";
 const INSTANCE: &str = "instance";
+/// The coordinator's rulings of 12-20 on S5, item 14: a failed press's judgement's own outcome,
+/// beside `realtime`; and where details that are no object move.
+const REALTIME_OUTCOME: &str = "realtime_outcome";
+const DETAILS: &str = "details";
 
 /// The flags of a press's look that time a screen taken until still, each with its argument's
 /// name: they conflict with a realtime takeover (the coordinator's rulings of 12-20 on S5, item 4).
@@ -203,19 +211,20 @@ fn status_seen(place: &PressPlace) -> Seen {
     }
 }
 
-/// The coordinator's rulings of 12-20 on S5, items 1, 2 and 10: the answer of a press that takes no
-/// look of its own (`key`, `do --capture`), `pressed` its own answer, after the judgement its
-/// place and status read ask for (`judging`, none where it made no read: a press refused before it,
-/// or a `do` that ended before its press): [`judged_after`], then [`answer_after_press`] with the
-/// Runtime's looks.
+/// The coordinator's rulings of 12-20 on S5, items 1, 2, 10 and 14: the answer of a press that
+/// takes no look of its own (`key`, `do --capture`), `pressed` its own answer and `sent` whether
+/// its input was or may have been sent, after the judgement its place and status read ask for
+/// (`judging`, none where it made no read: a press refused before it, or a `do` that ended before
+/// its press): [`judged_after`], then [`answer_after_press`] with the Runtime's looks.
 pub(crate) fn answer_unlooked(
     pressed: CliOutcome<Value>,
     judging: Option<(PressPlace, Seen)>,
+    sent: bool,
 ) -> CliOutcome<Value> {
     let Some((place, seen)) = judging else {
         return pressed;
     };
-    let judged = judged_after(&pressed, &place, &seen);
+    let judged = judged_after(sent, &place, &seen);
     let look = PressLook {
         asked: None,
         pins: LookPins::default(),
@@ -262,8 +271,8 @@ enum Asked {
 #[derive(Debug)]
 pub(crate) enum Judged {
     /// The press is answered as before (no takeover, a normal one, no judgement to ask); with
-    /// this warning beside its answer when one is given (its status unread, its hold gone).
-    AsBefore(Option<Value>),
+    /// this outcome as its warning when one is given (its status unread, its hold gone).
+    AsBefore(Option<Outcome>),
     /// A realtime takeover's judgement: the Runtime's answer, and the outcome of its failed
     /// receipt when it fell short.
     Realtime {
@@ -412,28 +421,30 @@ fn row_text<'r>(row: &'r BTreeMap<String, FactScalar>, member: &str) -> Option<&
     }
 }
 
-/// The coordinator's rulings of 12-20 on S5, items 2, 3 and 9: what follows the plain press
-/// `pressed` on `place`, whose status read showed `seen`. Nothing for a press that failed (its
-/// failure is its answer, as before), for an application the read showed no takeover on, and for a
-/// press no status read was made for. The warning `lab_realtime_status_unread` (caused by the
-/// read's failure) when the read failed. Under a takeover, one `RealtimeControl` asking what follows
-/// the press (`after_press`) under its takeover id, on a connection of its own, its receipt waited
-/// for as the contract's `realtime_control_receipt_wait` says ([`ask`]): a normal takeover is
-/// answered at once and changes nothing; a realtime one is the judgement; a refusal after which one
-/// status read shows the takeover's hold gone (it ended, was handed back or was displaced between
-/// the two reads) is the press as before with the refusal as its warning.
-pub(crate) fn judged_after(pressed: &CliOutcome<Value>, place: &PressPlace, seen: &Seen) -> Judged {
-    if pressed.is_err() {
+/// The coordinator's rulings of 12-20 on S5, items 2, 3, 9 and 14: what follows a plain press on
+/// `place`, whose status read showed `seen`, `sent` whether its input was sent or may have been
+/// (its answer a success, or a failure after its input went out or whose effect is not known:
+/// [`may_have_been_sent`]). Nothing for a press whose input was surely not sent (refused before
+/// it, no lease), for an application the read showed no takeover on, and for a press no status
+/// read was made for. The outcome `lab_realtime_status_unread` (caused by the read's failure) when
+/// the read failed. Under a takeover, one `RealtimeControl` asking what follows the press
+/// (`after_press`) under its takeover id, on a connection of its own, its receipt waited for as
+/// the contract's `realtime_control_receipt_wait` says ([`ask`]): a normal takeover is answered at
+/// once and changes nothing; a realtime one is the judgement; a refusal after which one status
+/// read shows the takeover's hold gone (it ended, was handed back or was displaced between the two
+/// reads) is the press as before with the refusal as its outcome.
+pub(crate) fn judged_after(sent: bool, place: &PressPlace, seen: &Seen) -> Judged {
+    if !sent {
         return Judged::AsBefore(None);
     }
     let id = match seen {
         Seen::NotRead | Seen::NotServed | Seen::Free => return Judged::AsBefore(None),
         Seen::Unread(cause) => {
-            return Judged::AsBefore(Some(cli_line::warning(
-                &Outcome::new(ActingctlCode::LabRealtimeStatusUnread)
+            return Judged::AsBefore(Some(
+                Outcome::new(ActingctlCode::LabRealtimeStatusUnread)
                     .alias(place.instance.as_str())
                     .caused_by(cause.clone()),
-            )));
+            ));
         }
         Seen::TakenOver(id) => id,
     };
@@ -458,9 +469,34 @@ pub(crate) fn judged_after(pressed: &CliOutcome<Value>, place: &PressPlace, seen
             fell_short: Some(outcome),
         },
         Asked::Unanswered(unanswered) if unanswered.hold_gone => {
-            Judged::AsBefore(Some(cli_line::warning(&unanswered.outcome)))
+            Judged::AsBefore(Some(unanswered.outcome))
         }
         Asked::Unanswered(unanswered) => Judged::Unanswered(unanswered),
+    }
+}
+
+/// The coordinator's rulings of 12-20 on S5, item 14: whether a request that failed with `error`
+/// (a press's input) was, or may have been, performed. Not where the Runtime refused it (a denied
+/// receipt) or the client never sent it (no receipt and nothing uncertain: refused before it, no
+/// lease, a closed proxy); else it may have been (a receipt of a request it took, a receipt that
+/// did not come, `runtime_receipt_timeout`).
+pub(crate) fn may_have_been_sent(error: &RuntimeClientError) -> bool {
+    match error.received_receipt() {
+        Some(receipt) => receipt.state() != RuntimeReceiptState::Denied,
+        None => error.disposition() == RuntimeClientErrorClass::Uncertain,
+    }
+}
+
+/// The coordinator's rulings of 12-20 on S5, item 14: whether a Lab operation (`do --capture`)
+/// that failed with `error` may have pressed: as its answer's operation record says when the
+/// Runtime answered (`effect` not `not_performed`), else as [`may_have_been_sent`] says.
+pub(crate) fn lab_operation_may_have_run(error: &RuntimeClientError) -> bool {
+    match error
+        .lab_operation_answer()
+        .and_then(|answer| answer.effect)
+    {
+        Some(effect) => effect != EffectDisposition::NotPerformed,
+        None => may_have_been_sent(error),
     }
 }
 
@@ -527,6 +563,8 @@ fn hold_gone(client: &RuntimeClient, instance: &str, id: &TakeoverId) -> bool {
 ///   outcome}`.
 /// - **Unanswered**: the row fails with that outcome, `details{press, press_sent, outcome}` and
 ///   `result_unknown` true where the judgement may have been sent; the press is never sent again.
+///
+/// A press that failed is its failure ([`failed_after_press`]).
 pub(crate) fn answer_after_press(
     pressed: CliOutcome<Value>,
     look: PressLook,
@@ -534,15 +572,13 @@ pub(crate) fn answer_after_press(
     ports: &mut impl LookPorts,
 ) -> CliOutcome<Value> {
     let PressLook { asked, pins } = look;
-    // A press that was not sent asks no judgement (`judged_after`): its failure as before.
     let press = match pressed {
         Ok(press) => press,
-        Err(error) => return as_before(Err(error), asked, pins, ports),
+        Err(error) => return failed_after_press(error, asked, pins, judged, ports),
     };
     match judged {
-        Judged::AsBefore(warning) => {
-            as_before(Ok(press), asked, pins, ports).map(|answer| warned(answer, warning))
-        }
+        Judged::AsBefore(warning) => as_before(Ok(press), asked, pins, ports)
+            .map(|answer| warned(answer, warning.map(|outcome| cli_line::warning(&outcome)))),
         Judged::Realtime { answer, fell_short } => {
             let realtime = takeover::realtime_view(&answer);
             let look = realtime_look(&answer, asked.as_ref(), pins, ports);
@@ -592,6 +628,87 @@ pub(crate) fn answer_after_press(
             Err(unanswered_error(&unanswered.outcome, details, &message))
         }
     }
+}
+
+/// The coordinator's rulings of 12-20 on S5, item 14: the answer of a press that failed, `error`
+/// its failure, after `judged`. A press whose input was surely not sent asks no judgement
+/// ([`judged_after`]), and nor does one under no takeover: its failure as before, with `--look`
+/// the pins of its frames as `details.look`. One whose input went out, or may have, and that was
+/// judged keeps its failure, its code, its class and every member of its details as they were
+/// (details that are no object move to `details.details`), its details gaining after them
+/// `realtime` (the judgement, as `takeover` answers it) and `look` (made as after a press that
+/// answered, [`realtime_look`]) where the Runtime judged, and `realtime_outcome` (the outcome in
+/// full) where the judgement fell short (its receipt's), got no answer (its failure), could not be
+/// asked under the hold any more (the refusal), or the status was not read
+/// (`lab_realtime_status_unread`): a member of its own, beside `realtime`, so that the failure's
+/// own `details.outcome`, which its line's values come from, stays the press's. Its message says
+/// where the judgement is.
+fn failed_after_press(
+    mut error: CliError,
+    asked: Option<LookRequest>,
+    pins: LookPins,
+    judged: Judged,
+    ports: &mut impl LookPorts,
+) -> CliOutcome<Value> {
+    let (realtime, look, outcome) = match judged {
+        Judged::AsBefore(None) => return as_before(Err(error), asked, pins, ports),
+        Judged::Realtime { answer, fell_short } => (
+            takeover::realtime_view(&answer),
+            realtime_look(&answer, asked.as_ref(), pins, ports),
+            fell_short,
+        ),
+        Judged::AsBefore(Some(outcome)) => (
+            None,
+            (!pins.is_empty()).then(|| pins.alone()),
+            Some(outcome),
+        ),
+        Judged::Unanswered(unanswered) => (
+            None,
+            (!pins.is_empty()).then(|| pins.alone()),
+            Some(unanswered.outcome),
+        ),
+    };
+    let mut details = match error.details.take() {
+        Some(Value::Object(details)) => details,
+        Some(other) => Map::from_iter([(DETAILS.to_owned(), other)]),
+        None => Map::new(),
+    };
+    let judged_now = realtime.is_some();
+    let fell_short = judged_now && outcome.is_some();
+    if let Some(realtime) = realtime {
+        details.insert(REALTIME.to_owned(), realtime);
+    }
+    if let Some(look) = look {
+        details.insert(LOOK.to_owned(), look);
+    }
+    if let Some(outcome) = &outcome {
+        details.insert(
+            REALTIME_OUTCOME.to_owned(),
+            cli_line::outcome_value(outcome, Detail::Full),
+        );
+    }
+    error.message = if fell_short {
+        format!(
+            "{}; the press may have been sent (never send it again) and the realtime takeover's \
+             judgement after it fell short (details.realtime, details.realtime_outcome): the \
+             game may still run; look at details.look, then pause it with realtime pause",
+            error.message
+        )
+    } else if judged_now {
+        format!(
+            "{}; the press may have been sent (never send it again): the realtime takeover's \
+             judgement after it is details.realtime, the screen details.look",
+            error.message
+        )
+    } else {
+        format!(
+            "{}; the press may have been sent (never send it again) and no realtime judgement \
+             after it was made (details.realtime_outcome): the game may still run; look at the \
+             screen, then pause it with realtime pause",
+            error.message
+        )
+    };
+    Err(error.with_details(Value::Object(details)))
 }
 
 /// The press's answer as before: as it is, or with `--look` (`asked`) the look taken until still

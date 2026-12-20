@@ -341,7 +341,10 @@ naming this file.
   frame, its image attached; `look` true is not needed, and `after_ms`, `interval_ms`, `still_ms`
   and `still_max_ms` are refused there (`conflicting`). A press whose pause fell short fails with
   the Runtime's code, `details.press` (it was sent: never send it again), `details.realtime` and
-  `details.look`, whose image is attached too. `ac_realtime_pause` pauses now, `ac_realtime_resume`
+  `details.look`, whose image is attached too. A press that fails after it may have been sent (an
+  arrival that timed out, an input the Runtime took and failed) keeps its own failure and code,
+  its details gaining `realtime` and `look` (its image attached) and `realtime_outcome` where the
+  judgement fell short or got no answer. `ac_realtime_pause` pauses now, `ac_realtime_resume`
   resumes, and `ac_realtime_step` (`ms`, 1 to 10000) lets the battle run that long and pauses it
   again; each answers `realtime` and `look` the same way. Under a normal takeover, and without one,
   every press answers as before; so does every press where the installed Runtime does not declare
