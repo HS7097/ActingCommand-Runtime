@@ -235,6 +235,10 @@ mod gate_realtime_s5;
 // serve it are refused before anything is sent.
 #[path = "gate_task_lift.rs"]
 mod gate_task_lift;
+// The coordinator's rulings of 12-20 on the kept session, item 7: `touch-probe` sends one reset
+// under its own lease, answers by its receipt and releases the lease either way.
+#[path = "gate_probe_reset.rs"]
+mod gate_probe_reset;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;
