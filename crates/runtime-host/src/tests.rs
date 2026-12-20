@@ -906,6 +906,11 @@ mod gate_realtime_s2;
 // its declaration, on a resume and on a step; nothing pressed without safe evidence, a press not
 // confirmed in time failing the request, the lease let go on every path.
 mod gate_realtime_s3;
+
+// The console's live view, S0 (`runtime-client` 34): on `ui` and on `lab` each of the four requests
+// of a view is taken and answered `not_implemented`, recording nothing; an open past a bound of the
+// contract is `invalid_live_view_request`, recording nothing.
+mod gate_live_view_s0;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

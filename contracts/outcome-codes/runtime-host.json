@@ -21146,13 +21146,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.181",
-      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
-      "common_causes": "None: no release emitted it.",
-      "handling": "None: nothing emits the code."
+      "description": "Retired in 0.12.181. The planned host check for a Lab request when neither Lab option was installed was never implemented. No released host emitted this code.",
+      "common_causes": "No released host used this refusal. The proposed check concerned a Lab request other than the handshake when both authoring and debugging were absent or disabled.",
+      "handling": "Check the bound channel and the actual refusal. Do not infer that both options are missing from a channel restriction."
     },
     "lab_module_option_disabled": {
       "category": "error",
@@ -21168,13 +21168,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.181",
-      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
-      "common_causes": "None: no release emitted it.",
-      "handling": "None: nothing emits the code."
+      "description": "Retired in 0.12.181. The planned host check for the particular Lab option required by a request was never implemented. No released host emitted this code.",
+      "common_causes": "No released host used this refusal. The proposed check concerned a request needing authoring or debugging when only the other option was installed.",
+      "handling": "Check the operation and actual response. The authoring option affects listing; a missing listing does not establish a host refusal."
     },
     "upgrade_state_entered": {
       "category": "success",
@@ -32622,20 +32622,20 @@
     "upgrade_state": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.181",
-      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeState went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state."
+      "description": "Retired in 0.12.181. The former UpgradeState request to change the installation transition. Through 0.12.62 the dispatcher returned not_implemented. In 0.12.58 through 0.12.62 an earlier UI channel refusal could name this operation and record command.rejected. The request was removed in 0.12.63."
     },
     "upgrade_state_status": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.181",
-      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeStateStatus went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state status."
+      "description": "Retired in 0.12.181. The former UpgradeStateStatus query for an installation transition. Through 0.12.62 the dispatcher returned not_implemented. In 0.12.58 through 0.12.62 an earlier UI channel refusal could name this read in its receipt without recording an event. The request was removed in 0.12.63."
     },
     "validate_catalog_failure": {
       "owner": "runtime-host",

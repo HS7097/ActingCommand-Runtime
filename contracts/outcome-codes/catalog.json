@@ -14101,6 +14101,9 @@
       "runtime-database",
       "runtime-host"
     ],
+    "live_view_": [
+      "contract"
+    ],
     "load_": [
       "execution-kernel",
       "runtime-host"
@@ -15752,6 +15755,7 @@
     "actinglab-architecture": "tools/actinglab-architecture",
     "outcome-guard": "tools/outcome-guard",
     "display-adapter": "crates/display-adapter",
+    "live-view-surface": "crates/live-view-surface",
     "mcp-entry-g2": "apps/mcp-entry-g2",
     "watchdog": "crates/watchdog",
     "actingwatch": "apps/actingwatch",

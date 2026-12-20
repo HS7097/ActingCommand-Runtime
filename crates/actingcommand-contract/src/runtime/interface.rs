@@ -463,6 +463,11 @@ runtime_operation_kinds! {
     QueryRuns,
     // Realtime S2 (`runtime-client` 33): a takeover's realtime state.
     RealtimeControl,
+    // The console's live view, S0 (`runtime-client` 34): the four requests of a view.
+    OpenLiveView,
+    RenewLiveView,
+    CloseLiveView,
+    LiveViewStatus,
 }
 
 impl RuntimeOperationKind {
@@ -509,7 +514,13 @@ impl RuntimeOperationKind {
             | Self::ForegroundView
             // Workflow #468 S4b: one page of a window's runs, a general read that records nothing,
             // as `QueryEvents`; not on the UI list.
-            | Self::QueryRuns => GENERAL_QUERY,
+            | Self::QueryRuns
+            // The console's live view, S0: the four requests of a view, general reads that record
+            // nothing; on the UI list.
+            | Self::OpenLiveView
+            | Self::RenewLiveView
+            | Self::CloseLiveView
+            | Self::LiveViewStatus => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery.
             Self::ObserveReadonly | Self::CaptureSequence | Self::DiscoverInstances => {
                 GENERAL_RECORDED_READ
@@ -602,7 +613,9 @@ impl RuntimeOperationKind {
 /// (`runtime-client` 23): `PoolView` joins it, an application's pools read now. Workflow #468 S5
 /// (0.12.181; the coordinator's ruling of 12-20): `QueryRuns` joins it, one page of a window's
 /// runs by the run index, which the operations `runs`, `diagnose` and `report export` send, so
-/// that each of them stays whole on this entry.
+/// that each of them stays whole on this entry. The console's live view, S0 (0.12.181; the
+/// coordinator's rulings of 12-20): `OpenLiveView`, `RenewLiveView`, `CloseLiveView` and
+/// `LiveViewStatus` join it, the four requests of a view, before the console sends them.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -657,6 +670,13 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // the run index, a read that records nothing, so that the operations `runs`,
             // `diagnose` and `report export`, which send it, stay whole on this entry.
             | Kind::QueryRuns
+            // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
+            // 12-20): the four requests of a view, reads that record nothing, on the list before
+            // the console sends them and before a later slice serves them.
+            | Kind::OpenLiveView
+            | Kind::RenewLiveView
+            | Kind::CloseLiveView
+            | Kind::LiveViewStatus
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -790,6 +810,12 @@ impl RuntimeOperationKind {
             Self::QueryRuns => Some(ReceiptCode::QueryRunsCompleted.code()),
             // Realtime S2 (`runtime-client` 33).
             Self::RealtimeControl => Some(ReceiptCode::RealtimeControlCompleted.code()),
+            // The console's live view, S0 (`runtime-client` 34): each gets its success code with
+            // the slice that serves it; until then each is refused.
+            Self::OpenLiveView
+            | Self::RenewLiveView
+            | Self::CloseLiveView
+            | Self::LiveViewStatus => None,
         }
     }
 }
@@ -891,6 +917,10 @@ impl RuntimeOperation {
             Self::ForegroundView { .. } => Kind::ForegroundView,
             Self::QueryRuns { .. } => Kind::QueryRuns,
             Self::RealtimeControl { .. } => Kind::RealtimeControl,
+            Self::OpenLiveView { .. } => Kind::OpenLiveView,
+            Self::RenewLiveView { .. } => Kind::RenewLiveView,
+            Self::CloseLiveView { .. } => Kind::CloseLiveView,
+            Self::LiveViewStatus { .. } => Kind::LiveViewStatus,
         }
     }
 
@@ -1067,6 +1097,12 @@ mod tests {
             // Realtime S2 (`runtime-client` 33): a takeover's realtime state, an option-two
             // operation recorded through G14.
             K::RealtimeControl => (Lab(Debugging), Some(Operation), true),
+            // The console's live view, S0 (`runtime-client` 34): the four requests of a view,
+            // general reads that record nothing.
+            K::OpenLiveView => (General, Some(Read), false),
+            K::RenewLiveView => (General, Some(Read), false),
+            K::CloseLiveView => (General, Some(Read), false),
+            K::LiveViewStatus => (General, Some(Read), false),
         }
     }
 

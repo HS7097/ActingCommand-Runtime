@@ -274,6 +274,21 @@ does not name it is refused while a game's `schedule.json` or a fragment of the 
 lists it. `standard-pack adopt` adds it to `requires` when the rule it writes holds such a clock.
 A clock of another kind needs no subsystem, as before.
 
+The coordinator's ruling of 12-20 (since 0.12.181; no `package` revision, no interface range). A
+rule whose `trigger` or `feedback_stop` holds a `once_per_window` predicate
+([scheduling/README.md](scheduling/README.md), "Once per activity window"; "A task done once a
+day that the screen does not show" below) requires `trigger_once_per_window`, alike: the composer
+refuses a file that writes one while `requires` does not name it, Runtime and resource tools
+alike, `schedule_invalid` at the first such predicate in the order rules (their `trigger`, then
+`feedback_stop`, through `all`, `any` and `not`; for example `/rules/0/trigger/predicates/1`). A
+Runtime names `trigger_once_per_window` in `config.subsystems`, always on, from 0.12.181; given
+subsystems that do not name it (an older Runtime) the composer refuses the file at `requires`,
+`schedule_requires_missing` at that entry, before its compiler would meet the kind it does not
+know, and the workbench keeps the game's last good rules. The installer's plan of Workflow #429
+RB-1 covers it with no change. `standard-pack adopt` adds it to `requires` when the rule it writes
+holds the predicate. A `feedback_stop` that holds one is refused by the compiler whatever
+`requires` names ("A task done once a day that the screen does not show" below).
+
 SCHED-C1f (register §1.303; SCHED-C1f1, since 0.12.54). A rule whose `consumes` entry writes its `amount` as a
 fact ("A run's consumption read from a fact" below) requires `consumption_fact`, alike: the composer
 refuses a file that writes one while `requires` does not name it, `schedule_invalid` at the first
@@ -456,10 +471,12 @@ two dispatches. The Runtime's scheduling does not change; the files tell it befo
 - **A rule bounded by something of its own** is not judged: its `trigger` reaches, from its root
   through `all` alone, a `clock`, a `dependency_completed` with `since_own_run: true`, a
   `fact_time_reached`, a `fact` or `record_deadline` on a `resource.` or `inventory.` key (a probe
-  included) or a `resource_projection` (an `any` when each of its members does; nothing under
-  `not`); or it declares `reserves`; or its `loop_budget` writes `daily_limit` or
-  `window_iteration_limit`; or its `feedback_stop` reads such a key or a pool, or stops, at its
-  root or through `any`, on its own `dependency_completed` that takes `succeeded`.
+  included), a `resource_projection` or (since 0.12.181, the coordinator's ruling of 12-20) a
+  `once_per_window`, false after the rule's success in its window whatever its end (an `any` when
+  each of its members does; nothing under `not`); or it declares `reserves`; or its `loop_budget`
+  writes `daily_limit` or `window_iteration_limit`; or its `feedback_stop` reads such a key or a
+  pool, or stops, at its root or through `any`, on its own `dependency_completed` that takes
+  `succeeded`.
 - **The comparison** is one function of the policy crate (`standard_pack_ends_not_stopped`): every
   rule of the file, **held or not**, in file order; each end above of its package that its
   `trigger` or `feedback_stop` does not name of its own outcome (through `all`, `any` and `not`
@@ -490,7 +507,7 @@ scheduling does not change, and a rule told is composed and dispatched as before
   the minute of a `weekly` or `monthly` clock is a minute of a `daily` reset, or the weekday (day)
   and minute of a `weekly` (`monthly`) reset. A clock at the game's refresh, the instant its reset
   event writes, is the form of "once each game day" and is not told. A `feedback_stop`'s clock is
-  not judged.
+  not judged. A `once_per_window` (since 0.12.181) names no time and is not told.
 - **The comparison** is one function of the policy crate (`standard_pack_fixed_clocks`) over each
   rule's trigger as the composer hands it to the compiler; a trigger that does not read as a
   predicate is not judged here.
@@ -508,13 +525,35 @@ scheduling does not change, and a rule told is composed and dispatched as before
 | Stamina or energy spent every N hours, or at fixed hours | The pool's `projection`, its capacity reading, `trigger_line` and `stop_line` and a valuation; the rule's `consumes` and a `resource_projection` trigger, no clock |
 | Collecting what finishes at a time (a dispatch, a build) | `fact_time_reached` on the completion time the package reads, with `once_per_reading`; no clock |
 | Once a day, the count left readable | A `fact` on the `resource.` key of the count left, `greater_than_or_equal` 1, with `"on_unknown": "probe"`, beside a reset event that invalidates the key |
-| Once a day, nothing readable | One `daily` clock at the reset event's minute, on its clock source |
+| Once a day, nothing readable | `{"kind": "once_per_window"}` (since 0.12.181; "A task done once a day that the screen does not show" below); no clock |
 | B after A | `dependency_completed` on A with `"since_own_run": true` |
 | Running to gather something | The rule's `produces`, the pool's `target_defaults`; the user's resource goal and the net benefit decide |
 | A long `cooldown_ms` against repeats | The derived `feedback_stop` on the rule's own ends and the no-progress guard; `cooldown_ms` of a debounce's size |
 | A second clock the same day as a retry | A state trigger: a failure then waits its pacing (one minute, doubling to thirty with the shipped values) within the window |
 | Only while an event is open | `timeline_active` on the event of the kind `activity` |
 | Only in some hours of the day | Nothing in the pack: the user's blackout or pack schedule closes those hours |
+
+### A task done once a day that the screen does not show
+
+Since 0.12.181 (the coordinator's ruling of 12-20; [scheduling/README.md](scheduling/README.md),
+"Once per activity window"). A task to do once each game day, whose being done no reading shows
+(nothing on the screen says whether today's run happened), writes no clock: its trigger is
+`{"kind": "once_per_window"}`, alone, or in an `all` beside what else must hold. It is true until
+the rule's run succeeds in the instance's activity window, whatever end the run reports, and then
+false until the window ends; a failed run leaves it due, and the failure waits its usual pacing.
+The day is the activity profile's window, so the file writes that window as the game's day, from
+the reset's minute to the minute before it ("A server without an activity profile" below), and
+names `trigger_once_per_window` in `requires` ("`requires`" above; `standard-pack adopt` adds
+it). Nothing else bounds the rule: no `daily_limit` and no stop is needed for it (a derived stop
+does no harm). The predicate belongs in the trigger alone: under a `not` and in a `feedback_stop`
+it is refused (`schedule_invalid` at the predicate, the compiler's `predicate_uncomputable`).
+Beside a state condition in an `all`, the rule waits on that condition as any state rule does, the
+no-progress guard included: a run that changed none of its readings holds it in the next day too,
+until a reading changes.
+
+```json
+{"id": "<rule>", "package_id": "<package>", "trigger": {"kind": "once_per_window"}, ...}
+```
 
 ### A server without an activity profile
 
