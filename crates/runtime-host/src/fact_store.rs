@@ -2194,10 +2194,13 @@ impl InstanceFactStore {
             // The instance projection consumes the policy instance keys, the priority
             // offset projection the offset keys and the expected-duration projection (SCH-M
             // ED-2) the run-duration samples; none of them is an ordinary fact. Workflow #428
-            // S168-LB1a: a list reading is a selection's input, never the scheduler's.
+            // S168-LB1a: a list reading is a selection's input, never the scheduler's. Workflow
+            // #522 BOOK-B1: an instance's resource book is no fact of an evaluation either, so
+            // every reader sees the same facts with it and without it.
             if is_policy_instance_fact_key(&stored.record.key)
                 || priority_offset_task_id(&stored.record.key).is_some()
                 || stored.record.key == crate::run_duration::RUN_DURATION_FACT_KEY
+                || stored.record.key == actingcommand_contract::RESOURCE_BOOK_FACT_KEY
                 || actingcommand_contract::is_list_reading_key(&stored.record.key)
             {
                 continue;

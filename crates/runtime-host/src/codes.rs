@@ -4033,6 +4033,36 @@ actingcommand_contract::outcome_locations! {
 }
 // ---- SCH-M ED-2: end ----
 
+// ---- Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; the resource book): begin ----
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of an instance's resource book `session.book` (Workflow #522 BOOK-B1; the
+    /// coordinator's rulings of 12-20, ruling 14: each new code one cause). Everything else is an
+    /// existing code: the store's own refusals.
+    pub(crate) enum ResourceBookCode {
+        /// Error. A publication other than the Runtime's own write of the book named
+        /// `session.book`: a client's `PublishFact` / `PublishFacts` (a package's, the Lab's, any
+        /// request's) or another publication path of the Runtime. Refused before the fact write
+        /// gate; nothing is appended. Keys `fact_key`.
+        KeyReserved => "resource_book_key_reserved": error / none,
+        /// Warning (Fail Loud). The Runtime's write of an instance's book met a stored
+        /// `session.book` record the version 1 format cannot read whole: no row of it is taken,
+        /// the write replaces it whole and the host goes on. Keys `alias`,
+        /// `resource_book_problem`, and `member`, `fact_key`, `schema_version` where the problem
+        /// names them; never an amount.
+        RecordUnreadable => "resource_book_record_unreadable": warning / none,
+    }
+}
+
+actingcommand_contract::outcome_locations! {
+    /// The host's operations of the resource book (Workflow #522 BOOK-B1).
+    pub(crate) enum ResourceBookLocation {
+        /// One instance's book read, changed and published whole in one hold of the fact write
+        /// gate (`HostShared::write_resource_book`).
+        Write => "write_resource_book",
+    }
+}
+// ---- Workflow #522 BOOK-B1: end ----
+
 // ---- STORE-FG-2 (design-store-fg §2.2, §3; Alice's ruling of 2026-10-29 10:1x): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's code of the store foreground allowance (STORE-FG-2; design §3: the slice's one

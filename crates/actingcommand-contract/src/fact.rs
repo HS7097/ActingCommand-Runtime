@@ -39,6 +39,12 @@ pub const RESOURCE_TARGETS_FACT_KEY: &str = "session.resource_targets";
 /// publication or a configured or caller-supplied fact of this key is refused, as one of
 /// [`RESOURCE_TARGETS_FACT_KEY`] is.
 pub const GOAL_RECORDS_FACT_KEY: &str = "session.goal_records";
+/// Workflow #522 BOOK-B1 (`contracts/instance-fact-store.md`, "Resource book facts"): an
+/// instance's resource book, one instance-scoped inline record-list fact that only the Runtime's
+/// own write of the book publishes; any other publication of the key is refused
+/// (`resource_book_key_reserved`), and the scheduler's projection leaves it out. The format of its
+/// rows is [`ResourceBook`]'s.
+pub const RESOURCE_BOOK_FACT_KEY: &str = "session.book";
 /// Workflow #411 B15 R6: the instance's remedy choices (`contracts/instance-fact-store.md`,
 /// "Remedy choice facts"), one inline record-list fact per scope (instance or game; never
 /// server, whose id is not game-qualified), written by a person or an agent and checked by the
@@ -1024,11 +1030,20 @@ fn path_safe_string(value: &str) -> bool {
         && !Path::new(value).is_absolute()
 }
 
+// Workflow #522 BOOK-B1: the version 1 format of an instance's resource book `session.book`.
+mod resource_book;
+pub use resource_book::*;
+
 // Workflow #428 S168-LB1a: the row bound of a record list, the records' bound and the instance fact
 // read's new members.
 #[cfg(test)]
 #[path = "fact/gate_428_s168_lb1a.rs"]
 mod gate_428_s168_lb1a;
+
+// Workflow #522 BOOK-B1: the resource book's format, read and written whole.
+#[cfg(test)]
+#[path = "fact/gate_522_book_b1.rs"]
+mod gate_522_book_b1;
 
 // Workflow #503 FACT-P (register §1.563): the instance fact read in pages, its members' shapes.
 #[cfg(test)]

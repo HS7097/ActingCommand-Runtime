@@ -294,6 +294,12 @@ pub(super) enum FactPublicationPurpose {
     /// for the key when it is not later (two writes in one millisecond, a wall clock stepped
     /// back), and it is judged at that observation (`observed_after_stored`).
     RuntimeAvailability,
+    /// Workflow #522 BOOK-B1 (`contracts/instance-fact-store.md`, "Resource book facts"): the
+    /// Runtime's own write of one instance's resource book `session.book`
+    /// (`HostShared::write_resource_book`), the key's only entry. Its observation is raised and
+    /// judged as `RuntimeAvailability`'s, so a second write in one millisecond is taken. This slice
+    /// has no writer outside tests.
+    ResourceBook,
 }
 
 /// #503 ISO-A (the coordinator's ruling 3): `record`, the Runtime's own availability record, is
@@ -601,6 +607,22 @@ impl HostShared {
                 )
                 .with_outcome_values(|outcome| outcome.fact_key(fact_key.as_str())));
             }
+            // Workflow #522 BOOK-B1: the Runtime is the only writer of an instance's resource book;
+            // any other publication of the key, from every origin, is refused before the gate.
+            if purpose != FactPublicationPurpose::ResourceBook
+                && let Some(record) = observation
+                    .records
+                    .iter()
+                    .find(|record| record.key == actingcommand_contract::RESOURCE_BOOK_FACT_KEY)
+            {
+                let fact_key = record.key.clone();
+                return Err(RuntimeHostError::request(
+                    crate::codes::ResourceBookCode::KeyReserved,
+                    ContractLocation::PublishFacts,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| outcome.fact_key(fact_key.as_str())));
+            }
             // Workflow #428 S168-4: only a list reading writes under `inventory.list.`; every
             // other publication of such a key, from every origin, is refused before the gate.
             if purpose != FactPublicationPurpose::ListReading
@@ -642,6 +664,7 @@ impl HostShared {
                 | FactPublicationPurpose::ListReading
                 | FactPublicationPurpose::GoalRecords
                 | FactPublicationPurpose::RuntimeAvailability
+                | FactPublicationPurpose::ResourceBook
                 | FactPublicationPurpose::ResourceAdjustment { .. } => {
                     if observation
                         .records
@@ -772,9 +795,13 @@ impl HostShared {
         // #503 ISO-A (the coordinator's ruling 3): the Runtime's own availability record follows
         // what the store holds for its key, read in this hold of the gate, which every writer of
         // a fact takes, and is judged at its own observation: one a clock that has not moved past
-        // the stored one (or has stepped back) leaves ahead of `now`. Every other publication is
-        // judged at `now`, as before.
-        let now = if purpose == FactPublicationPurpose::RuntimeAvailability {
+        // the stored one (or has stepped back) leaves ahead of `now`. Workflow #522 BOOK-B1: so is
+        // the Runtime's own write of a resource book, observed at max(the clock, the stored
+        // record's observation + 1). Every other publication is judged at `now`, as before.
+        let now = if matches!(
+            purpose,
+            FactPublicationPurpose::RuntimeAvailability | FactPublicationPurpose::ResourceBook
+        ) {
             let facts = lock(&self.facts, ContractLocation::PublishFact)?;
             observation
                 .records
@@ -799,7 +826,8 @@ impl HostShared {
             | FactPublicationPurpose::PersonRequired
             | FactPublicationPurpose::Maintenance
             | FactPublicationPurpose::ListReading
-            | FactPublicationPurpose::RuntimeAvailability => None,
+            | FactPublicationPurpose::RuntimeAvailability
+            | FactPublicationPurpose::ResourceBook => None,
         };
         if let Some(expected_version) = replayable {
             let record = &observation.records[0];
