@@ -64,7 +64,9 @@
 //! `execution.template_variants`, in the entry's `execution` member: the instance's template
 //! variants in order, no default (absent is none), settable, checked with the instance. Workflow
 //! #522 S1 adds `display_layout.scale.factor_milli` and the word `factor` of
-//! `display_layout.scale.by`: a rule that gives its factor, checked with the instance.
+//! `display_layout.scale.by`: a rule that gives its factor, checked with the instance. Workflow
+//! #522 C2b adds `display_layout.calibration.generation` and the word `calibrated`: a rule whose
+//! factor the Runtime finds on the display, checked with the instance.
 
 use crate::codes::ConfigValueProblem;
 use crate::display_layout;
@@ -373,6 +375,9 @@ pub(crate) static ROWS: &[KeyRow] = &[
     // Workflow #522 S1 (`actingd-config` revision 49): the factor of a rule by `factor`, per
     // instance only, no default row, settable.
     display_layout::INSTANCE_ROWS[3],
+    // Workflow #522 C2b (`actingd-config` revision 62): the calibration's generation of a rule by
+    // `calibrated`, per instance only, no default row (absent is 0), settable.
+    display_layout::INSTANCE_ROWS[4],
     // Workflow #392 DA-V (`actingd-config` revision 47): the instance's template variants, in
     // order; reported only for an entry that names them or an instruction that sets them (no
     // default row: absent is none), settable, so a configuration without them renders the rows it
@@ -680,8 +685,9 @@ pub(crate) fn check_instance(
     // variant names, none twice.
     execution::instance_template_variants(&read, instance)?;
     // Workflow #392 DA-2b-B: the instance's display layout rule, when it names one, is all three
-    // keys, each one of its words.
-    display_layout::instance_rule(&read, instance)?;
+    // keys, each one of its words. Workflow #522 C2b: a rule by `calibrated` and its generation
+    // too.
+    display_layout::instance_setting(&read, instance)?;
     // IDLE-1: the instance's idle keys in effect, checked whole; an instance whose action in
     // effect is `stop_emulator` is one whose emulator the Runtime starts (`start_emulator`), since
     // its wake starts the emulator through that configured start. IDLE-2: `auto` needs no

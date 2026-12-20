@@ -240,8 +240,9 @@ enum FrameSafeInsets {
 /// source and the outcome `display_map_unresolved` with `problem` (`base_undeclared` when it names
 /// no base and the registry holds no package of the game, `base_not_unique` when its packages have
 /// several coordinate spaces, `rotation_unknown` when the instance needs the display's rotation and
-/// the request states none) at stage `display_map_build`, where the map of the frame is built, and
-/// the frame's size `frame`; no base's size.
+/// the request states none; Workflow #522 C2b: `calibration_missing` when the instance's rule is
+/// `calibrated`) at stage `display_map_build`, where the map of the frame is built, and the frame's
+/// size `frame`; no base's size.
 fn base_unresolved(
     rule_source: actingcommand_contract::DisplayRuleSource,
     problem: actingcommand_display_adapter::DisplayProblem,
@@ -258,6 +259,38 @@ fn base_unresolved(
                 .frame_height(frame_height),
         ),
     }
+}
+
+/// Workflow #522 C2b (`contracts/runtime-config.md`, "An instance's display layout"): the display
+/// a run of an instance maps under, as its preparation settles it ([`HostShared::settle_display`]).
+enum SettledDisplay {
+    /// The game root's own declaration, else the instance's rule as written, else none.
+    Layout(Option<StandardPackDisplayLayout>),
+    /// The instance's rule by `calibrated`, the game declaring none: no declaration until the
+    /// Runtime has found the factor on the display, which this build does not do.
+    Calibrated(actingcommand_runtime_config::InstanceCalibratedRule),
+}
+
+/// Workflow #522 C2b (the coordinator's rulings of 12-20 on the first-run calibration, items 4, 5
+/// and 14): the refusal of what would map a frame of an instance whose rule is `calibrated` (a
+/// run's frame, a Lab request, a ladder's comparison), of which this build holds no calibration:
+/// `display_map_unresolved` with `calibration_missing` at `display_map_build`, with the frame's
+/// size when there is a frame (`frame`, width and height). Nothing is judged, pressed or stored.
+pub(super) fn display_calibration_missing(frame: Option<(u32, u32)>) -> RuntimeHostError {
+    RuntimeHostError::request(
+        actingcommand_display_adapter::DisplayCode::MapUnresolved,
+        HostLocation::ObserveTaskGeometry,
+        RuntimeErrorCode::CaptureFailed,
+    )
+    .with_outcome_values(|outcome| {
+        let outcome = outcome
+            .display_problem(actingcommand_display_adapter::DisplayProblem::CalibrationMissing)
+            .stage(actingcommand_display_adapter::DisplayLocation::MapBuild);
+        match frame {
+            Some((width, height)) => outcome.frame_width(width).frame_height(height),
+            None => outcome,
+        }
+    })
 }
 
 /// Why a game root (or the root itself) cannot be used.
@@ -666,6 +699,11 @@ struct RunInterrupt {
 pub(super) struct RunStandardPack {
     pub(super) interrupts: Option<Box<RunInterrupts>>,
     pub(super) display_layout: Option<StandardPackDisplayLayout>,
+    /// Workflow #522 C2b (`contracts/runtime-config.md`, "An instance's display layout"): the
+    /// instance's rule by `calibrated`, when it is the run's (the game declaring no display
+    /// layout; `display_layout` is then none). This build holds no calibration, so the run ends at
+    /// its first frame (`RuntimeContainedTask::refuse_uncalibrated_display`).
+    pub(super) display_calibration: Option<actingcommand_runtime_config::InstanceCalibratedRule>,
     /// Workflow #357 DB-2 (M-357a v1.1 §2.4, K4): the shared tables of the run's packages, read
     /// once in its preparation and kept to its end.
     pub(super) tables: RunTables,
@@ -884,17 +922,24 @@ impl HostShared {
     /// the game root's own, else the instance's rule in effect ([`Self::run_display_layout`]).
     /// Workflow #392 DA-2b-C1: the rule is settled by [`Self::run_display_layout`], which a Lab
     /// request settles its rule by too ([`Self::lab_display_layout`]).
+    ///
+    /// Workflow #522 C2b: an instance's rule by `calibrated` (the game declaring none) is kept as
+    /// the run's ([`RunStandardPack::display_calibration`]) with no declaration; the run ends at its
+    /// first frame, before any input.
     pub(super) fn prepare_run_interrupts(
         &self,
         instance_alias: &str,
         prepared: &PreparedContainedTask,
     ) -> Result<RunStandardPack, RequestFailure> {
         let mut standard_pack = self.read_run_interrupts(prepared)?;
-        standard_pack.display_layout = self.run_display_layout(
+        match self.settle_display(
             instance_alias,
             prepared.game(),
             standard_pack.display_layout.take(),
-        )?;
+        )? {
+            SettledDisplay::Layout(layout) => standard_pack.display_layout = layout,
+            SettledDisplay::Calibrated(rule) => standard_pack.display_calibration = Some(rule),
+        }
         Ok(standard_pack)
     }
 
@@ -1002,7 +1047,18 @@ impl HostShared {
             .game_display_layout(game)
             .map_err(|failure| failure.request_error(game))?;
         let declared_by_game = game_layout.is_some();
-        let layout = self.run_display_layout(instance_alias, game, game_layout)?;
+        let layout = match self.settle_display(instance_alias, game, game_layout)? {
+            SettledDisplay::Layout(layout) => layout,
+            // Workflow #522 C2b: the instance's rule by `calibrated`, of which this build holds no
+            // calibration: no factor to judge the frame by.
+            SettledDisplay::Calibrated(_) => {
+                return Ok(base_unresolved(
+                    actingcommand_contract::DisplayRuleSource::Instance,
+                    actingcommand_display_adapter::DisplayProblem::CalibrationMissing,
+                    frame,
+                ));
+            }
+        };
         let rule_source = match (&layout, declared_by_game) {
             (None, _) => actingcommand_contract::DisplayRuleSource::None,
             (Some(_), true) => actingcommand_contract::DisplayRuleSource::GameRoot,
@@ -1337,6 +1393,7 @@ impl HostShared {
         let declared = |interrupts: Option<Box<RunInterrupts>>| RunStandardPack {
             interrupts,
             display_layout: read.display_layout.clone(),
+            display_calibration: None,
             tables: RunTables::default(),
         };
         let Some(pages) = &read.pages else {
@@ -1428,18 +1485,43 @@ impl HostShared {
     /// [`Self::lab_display_layout`], so the Lab's requests take the declaration a run takes.
     /// Workflow #522 S1: an instance's rule by `factor` carries its factor in the declaration
     /// (`InstanceDisplayRule::layout`), which the frame gate and the run's records take as it is.
+    /// Workflow #522 C2b: an instance's rule by `calibrated` (the game declaring none) has no
+    /// declaration in this build: the request is refused `display_map_unresolved`
+    /// (`calibration_missing`, [`display_calibration_missing`]) before any frame is judged.
     fn run_display_layout(
         &self,
         instance_alias: &str,
         game: &str,
         game_layout: Option<StandardPackDisplayLayout>,
     ) -> RuntimeHostResult<Option<StandardPackDisplayLayout>> {
-        if game_layout.is_some() {
-            return Ok(game_layout);
+        match self.settle_display(instance_alias, game, game_layout)? {
+            SettledDisplay::Layout(layout) => Ok(layout),
+            SettledDisplay::Calibrated(_) => Err(display_calibration_missing(None)),
         }
-        Ok(self
-            .display_layout_rule(instance_alias)?
-            .map(|rule| rule.layout(game)))
+    }
+
+    /// Workflow #522 C2b: the display a run of `game` on the instance `instance_alias` maps under,
+    /// as [`Self::run_display_layout`] settles it (the game root's own declaration `game_layout`,
+    /// else the instance's rule as written, else none), or the instance's rule by `calibrated`
+    /// when the game declares none.
+    fn settle_display(
+        &self,
+        instance_alias: &str,
+        game: &str,
+        game_layout: Option<StandardPackDisplayLayout>,
+    ) -> RuntimeHostResult<SettledDisplay> {
+        if game_layout.is_some() {
+            return Ok(SettledDisplay::Layout(game_layout));
+        }
+        Ok(match self.display_layout_setting(instance_alias)? {
+            None => SettledDisplay::Layout(None),
+            Some(actingcommand_runtime_config::InstanceDisplaySetting::Rule(rule)) => {
+                SettledDisplay::Layout(Some(rule.layout(game)))
+            }
+            Some(actingcommand_runtime_config::InstanceDisplaySetting::Calibrated(rule)) => {
+                SettledDisplay::Calibrated(rule)
+            }
+        })
     }
 
     /// [`Self::prepare_run_interrupts`] with the tables of the run's own package (Workflow #357

@@ -1211,8 +1211,8 @@ struct InstanceConfig {
     display_safe_area: Option<actingcommand_runtime_config::InstanceDisplaySafeAreaFile>,
     /// Workflow #392 DA-2b-B: the instance's own display layout rule
     /// (`instance.<id>.display_layout.scale.by`, `.scale.area`, `.anchor_area`; Workflow #522 S1:
-    /// `.scale.factor_milli` of a rule by `factor`), read for a game that declares none; left out,
-    /// none.
+    /// `.scale.factor_milli` of a rule by `factor`; Workflow #522 C2b: `.calibration.generation` of
+    /// a rule by `calibrated`), read for a game that declares none; left out, none.
     // Interface anchor `actingd-config` revision 42: a Runtime before DA-2b-B refuses an entry
     // that names it, because the entry denies unknown members.
     #[serde(default)]
@@ -1652,8 +1652,8 @@ fn assemble_instance(
             .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
     );
     // Workflow #392 DA-2b-B: reported as `instance.<id>.display_layout.scale.by`,
-    // `.scale.area` and `.anchor_area` (Workflow #522 S1: and `.scale.factor_milli`) when the file
-    // names them; left out, none.
+    // `.scale.area` and `.anchor_area` (Workflow #522 S1: and `.scale.factor_milli`; Workflow #522
+    // C2b: and `.calibration.generation`) when the file names them; left out, none.
     members.insert(
         actingcommand_runtime_config::display_layout::MEMBER.to_owned(),
         serde_json::to_value(&instance.display_layout)

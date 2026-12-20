@@ -328,6 +328,10 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   Workflow #522 S5b, 0.12.170: a handset, or an emulator instance whose declaration has not
   exactly one form of the frame's size); it
   does not say a run would be refused.
+  Workflow #522 C2b (0.12.183) adds `calibration_missing`, which no map gives either: the
+  instance's rule is `calibrated` and the Runtime holds no calibration of the display; a run's
+  first frame ends the run with it at `display_map_build` with the frame's size, before any input
+  ([runtime-config.md](runtime-config.md), "An instance's display layout").
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
