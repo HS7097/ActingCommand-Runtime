@@ -69,7 +69,7 @@ pub(crate) struct IdleGates<'a> {
 pub(crate) struct IdleSleepers<'a> {
     /// The instances whose idle action in effect can stop their emulator or close their
     /// application, by alias (`HostShared::idle_sleepers_for_policy`), and (Workflow #526 rest
-    /// plan, 0.12.180, the owner's ruling of 12-20) those whose plan a rest is decided by
+    /// plan, 0.12.180, the coordinator's ruling of 12-20) those whose plan a rest is decided by
     /// (`HostShared::idle_resters_for_policy`: `return_home`, and every member of such a member's
     /// device of several), whose plan is read here as a sleeper's and nowhere else.
     pub(crate) instances: &'a BTreeSet<String>,
@@ -218,7 +218,8 @@ struct InstanceRows {
 /// (register §1.506, ruling 2): so does an instance whose idle action in effect can close its
 /// application (`close_app`, and `auto` at any tier, its startup package in effect: the same
 /// set), whose closed application the time would start for nothing. Workflow #526 rest plan
-/// (0.12.180, the owner's ruling of 12-20): so does an instance whose plan a rest is decided by
+/// (0.12.180, the coordinator's ruling of 12-20): so does an instance whose plan a rest is decided
+/// by
 /// (`return_home`, and every member of such a member's device of several), whose rest the time
 /// would keep from ever coming; the application stays open, and the evaluation in which a task can
 /// be dispatched dispatches it. On every other instance (its idle action `none`, or none it can

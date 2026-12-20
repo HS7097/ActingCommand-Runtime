@@ -14,7 +14,7 @@
 //! - (c) What the idle side hands the evaluator as a policy cycle starts (the closed instances,
 //!   those held stopped or closed, the sleepers) is the same under `return_home` as under `none`,
 //!   before and after a rest; under `close_app` the same instance is a sleeper. Since 0.12.180 (the
-//!   owner's ruling of 12-20) the set the idle plan alone reads as a sleeper's names it under
+//!   coordinator's ruling of 12-20) the set the idle plan alone reads as a sleeper's names it under
 //!   `return_home` (its rest's plan), and nothing under `none` or `close_app`.
 //! - (d) Relief may not stop it: of two idle emulators the one under `stop_emulator` is stopped
 //!   though the other comes first by alias, and with only `return_home` instances on, nothing is
@@ -327,7 +327,7 @@ fn a1_h1_a_rest_runs_once_however_far_the_next_task_and_nothing_is_stopped_or_ke
 // a policy cycle starts (the closed instances, those whose emulator is held stopped or whose
 // application is held closed, and the sleepers of the look ahead) is the same, all empty, at the
 // start and after a check that rests X under `return_home` (and takes nothing under `none`). Under
-// `close_app`, which may close the application, X is a sleeper. The owner's ruling of 12-20
+// `close_app`, which may close the application, X is a sleeper. The coordinator's ruling of 12-20
 // (0.12.180): the instances whose plan a rest is decided by, which the idle plan alone reads as a
 // sleeper's (no wake from a gate without a time or a pool's next step), name X under `return_home`,
 // at the start and after the rest, and nothing under `none` or `close_app`.
@@ -400,7 +400,7 @@ fn a1_h2_the_scheduler_reads_it_as_none() {
         assert_eq!(
             home.resters,
             BTreeSet::from([X_ALIAS.to_owned()]),
-            "{at}: the owner's ruling of 12-20, its rest's plan read as a sleeper's"
+            "{at}: the coordinator's ruling of 12-20, its rest's plan read as a sleeper's"
         );
     }
     let (close_start, _) = inputs_of("close_app", 0);

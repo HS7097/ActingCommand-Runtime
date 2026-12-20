@@ -1550,7 +1550,7 @@ needs no way back, so no startup package or `start_emulator` is asked of it and 
 `startup_package` warning is given. Its threshold is range-checked only: `auto`'s order of the
 three gaps is not asked. For the evaluator it is as `none`: an instance under it is never asleep
 and no sleeper of #484's look ahead ("What wakes an idle instance" below). Since 0.12.180 (the
-owner's ruling of 12-20; production: a device whose members all name it never rested, the plan's
+coordinator's ruling of 12-20; production: a device whose members all name it never rested, the plan's
 next wake always a regenerating pool's next step, closer than the threshold) the plan its rest is
 decided by is read as a sleeper's: on it, and on every member of its device of several whose plan
 that rest reads, a decision a gate without a time holds and one whose wake is only a regenerating

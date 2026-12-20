@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #526 rest plan (0.12.180; the owner's ruling of 12-20; `contracts/runtime-config.md`,
+//! Workflow #526 rest plan (0.12.180; the coordinator's ruling of 12-20;
+//! `contracts/runtime-config.md`,
 //! "The `idle` section"): a device group of several whose members all name `idle.action`
 //! `return_home` rests by its member in front on a plan that, as a sleeper's, takes no wake from a
 //! regenerating pool's next projection step; the evaluator reads the members as `none`. Before,

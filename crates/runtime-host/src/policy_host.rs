@@ -755,7 +755,8 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// (`HostShared::idle_sleepers_for_policy`): their idle plan takes no wake from a decision a
     /// gate without a time holds. Only the plan reads it.
     pub(crate) idle_sleepers: &'a BTreeSet<String>,
-    /// Workflow #526 rest plan (0.12.180, the owner's ruling of 12-20): the instances whose idle
+    /// Workflow #526 rest plan (0.12.180, the coordinator's ruling of 12-20): the instances whose
+    /// idle
     /// plan a rest is decided by (`HostShared::idle_resters_for_policy`: `return_home`, and every
     /// member of such a member's device of several). Their idle plan, as a sleeper's, takes no wake
     /// from a decision a gate without a time holds nor from one whose wake is only a regenerating

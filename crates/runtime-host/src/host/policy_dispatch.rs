@@ -2263,7 +2263,8 @@ impl HostShared {
         // emulator (#486 ASLEEP-2, ruling 2: or close their application), whose idle plans take no
         // wake from a decision a gate without a time holds.
         let idle_sleepers = self.idle_sleepers_for_policy()?;
-        // Workflow #526 rest plan (0.12.180, the owner's ruling of 12-20): the instances whose idle
+        // Workflow #526 rest plan (0.12.180, the coordinator's ruling of 12-20): the instances
+        // whose idle
         // plan a rest is decided by (`return_home`, and every member of such a member's device of
         // several), which their plan alone reads as a sleeper's; the evaluator reads them as before.
         let idle_resters = self.idle_resters_for_policy()?;

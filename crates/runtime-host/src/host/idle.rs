@@ -180,7 +180,8 @@
 //!   task is or with none. It closes and stops nothing, so an instance under it is no sleeper of
 //!   the policy (`idle_sleepers_for_policy`, as `none`), relief and the ladder rung never stop its
 //!   emulator, and a start that cannot read what the action left restores nothing closed for it.
-//!   Since 0.12.180 (the owner's ruling of 12-20; production: a device whose members all name it
+//!   Since 0.12.180 (the coordinator's ruling of 12-20; production: a device whose members all
+//!   name it
 //!   never rested, its plan's next wake always a regenerating pool's next step, closer than the
 //!   threshold) the plan its rest is decided by is read as a sleeper's (`idle_resters_for_policy`):
 //!   on it, and on every other member of its device of several, a decision a gate without a time
@@ -1125,7 +1126,8 @@ impl HostShared {
         Ok(sleepers)
     }
 
-    /// Workflow #526 rest plan (0.12.180, the owner's ruling of 12-20; `contracts/runtime-config.md`,
+    /// Workflow #526 rest plan (0.12.180, the coordinator's ruling of 12-20;
+    /// `contracts/runtime-config.md`,
     /// "The `idle` section"): the instances whose idle plan a rest is decided by, by alias: of the
     /// instances the idle check plans for, each whose idle action in effect is `return_home`, and,
     /// for a member of a device group of several, every member of its device the registry holds
