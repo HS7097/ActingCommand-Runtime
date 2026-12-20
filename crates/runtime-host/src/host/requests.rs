@@ -573,14 +573,29 @@ impl HostShared {
                 if let Some(instance_alias) = scope.instance_alias() {
                     self.require_physical_instance_alias(instance_alias)?;
                 }
-                self.pause_scheduling(
+                let paused = self.pause_scheduling(
                     validated,
                     scope,
                     pause_reason,
                     *drain_timeout_ms,
                     *pause_mode,
                     *expires_at_unix_ms,
-                )
+                );
+                // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): a client's
+                // pause of one instance takes it over from the scheduler, so whatever is done on
+                // it next is no run's: its book stops (`takeover`).
+                if paused.is_ok()
+                    && let Some(instance_alias) = scope.instance_alias()
+                {
+                    self.stop_resource_book_of_alias(
+                        instance_alias,
+                        actingcommand_contract::ResourceBookEndReason::Takeover,
+                        request.request_id(),
+                    )
+                    .or_else(|error| if error.is_fatal() { Err(error) } else { Ok(()) })
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                }
+                paused
             }
             RuntimeOperation::ResumeScheduling {
                 scope,
@@ -654,25 +669,44 @@ impl HostShared {
                 action,
                 frame,
                 named_application_id,
-            } => self
-                .input(
-                    validated,
-                    token,
-                    action,
-                    connection_id,
-                    ExecutionBackendProvenance::PhysicalDevice,
-                    RuntimeInputContext {
-                        input_frame: *frame,
-                        // Workflow #515 NAMED-TAP: a client's plain tap may name the package of
-                        // the window it is for; every other client input expects the assigned
-                        // application, as before.
-                        foreground: named_application_id
-                            .clone()
-                            .map_or(InputForeground::Assigned, InputForeground::Named),
-                        ..RuntimeInputContext::default()
-                    },
-                )
-                .map(|(success, _)| success),
+            } => {
+                let answered = self
+                    .input(
+                        validated,
+                        token,
+                        action,
+                        connection_id,
+                        ExecutionBackendProvenance::PhysicalDevice,
+                        RuntimeInputContext {
+                            input_frame: *frame,
+                            // Workflow #515 NAMED-TAP: a client's plain tap may name the package
+                            // of the window it is for; every other client input expects the
+                            // assigned application, as before.
+                            foreground: named_application_id
+                                .clone()
+                                .map_or(InputForeground::Assigned, InputForeground::Named),
+                            ..RuntimeInputContext::default()
+                        },
+                    )
+                    .map(|(success, _)| success);
+                // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): a client's
+                // own input on the instance, outside a run (a person's, an agent's, a Lab step),
+                // stops its book (`outside_input`) unless it was denied before the device; an
+                // input that failed on the device may have been taken.
+                let denied = answered
+                    .as_ref()
+                    .is_err_and(|failure| failure.state == RuntimeReceiptState::Denied);
+                if !denied {
+                    self.stop_resource_book_of_instance(
+                        token.instance_id(),
+                        actingcommand_contract::ResourceBookEndReason::OutsideInput,
+                        request.request_id(),
+                    )
+                    .or_else(|error| if error.is_fatal() { Err(error) } else { Ok(()) })
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                }
+                answered
+            }
             RuntimeOperation::PublishFact { record } => {
                 let event_id = self
                     .publish_facts(

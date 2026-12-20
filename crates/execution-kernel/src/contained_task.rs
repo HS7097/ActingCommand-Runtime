@@ -2597,6 +2597,15 @@ pub enum ContainedTaskTrace {
         captured_at: SystemTime,
         operation_label: String,
     },
+    /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the run confirmed the
+    /// operation `operation_label`, which a booking of the task counts (`per.operation_id`), on
+    /// the frame it captured last (`captured_at`, that frame's device capture time), right after
+    /// its `StepFinished`, by the confirmation an adjustment reads. Nothing is handed to
+    /// recognition and nothing is read; the host counts it for the run's book. In memory only.
+    ResourceBookingConfirmed {
+        captured_at: SystemTime,
+        operation_label: String,
+    },
     /// The adjustments of one confirmation, joined before `Finalizing` in confirmation order,
     /// after every handed-off frame's readings (D2 model §3.6). In memory only; `captured_at` is
     /// the confirmation frame's device capture time.
@@ -4148,6 +4157,33 @@ impl PreparedContainedTask {
         self.program.resource_adjustments.is_some()
     }
 
+    /// Workflow #522 BOOK-B2: whether the task declares `resource_bookings`; offline simulation
+    /// books none of them.
+    pub const fn has_resource_bookings(&self) -> bool {
+        self.program.resource_bookings.is_some()
+    }
+
+    /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the task's bookings,
+    /// in declaration order, as admission checked them; none without the member. The host books
+    /// a run's end by them and never stores them.
+    pub fn resource_bookings(&self) -> &[actingcommand_contract::ResourceBookingDeclaration] {
+        self.program
+            .resource_bookings
+            .as_deref()
+            .unwrap_or_default()
+    }
+
+    /// Workflow #522 BOOK-B2: the keys the task's adjustments change, in declaration order: a run
+    /// of the task may change them beside what it books.
+    pub fn adjustment_keys(&self) -> Vec<String> {
+        self.program
+            .resource_adjustments
+            .iter()
+            .flatten()
+            .map(|adjustment| adjustment.fact_key.clone())
+            .collect()
+    }
+
     /// Workflow #384 D2-S2: the instance fact keys the task's reading marks write, in
     /// declaration order (Workflow #390 READ-1: a mark's capacity key after its key).
     pub fn reading_keys(&self) -> Vec<String> {
@@ -4200,6 +4236,10 @@ impl PreparedContainedTask {
             // Workflow #501 S3, fix round 2 (`contracts/linear-steps.md`, "External steps"): nor
             // does it lend the instance to an external runner; only a run of its own package does.
             Some(ReaderProblem::ExternalStep)
+        } else if self.has_resource_bookings() {
+            // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): nor does it
+            // book anything; a reading run never spends.
+            Some(ReaderProblem::Bookings)
         } else {
             None
         }
@@ -4233,6 +4273,9 @@ impl PreparedContainedTask {
             Some("resource_readings")
         } else if self.has_resource_adjustments() {
             Some("resource_adjustments")
+        } else if self.has_resource_bookings() {
+            // Workflow #522 BOOK-B2: a host-scheduled run books nothing, as it publishes nothing.
+            Some("resource_bookings")
         } else if self.program.declares_list_readings() {
             // Workflow #428 S168-4: a list reading is refused as readings are.
             Some(list_reading::READ_LIST_MEMBER)
@@ -10455,6 +10498,12 @@ struct TaskProgram {
     /// Workflow #384 D2-S3.
     #[serde(default, deserialize_with = "deserialize_non_null_option")]
     resource_adjustments: Option<Vec<ResourceAdjustmentDeclaration>>,
+    /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): what a run that
+    /// succeeded books on the instance's book; admission checks it with the gate's one rule
+    /// ([`TaskProgram::validate_bookings`]) and the run tells each confirmation it counts
+    /// (`ContainedTaskTrace::ResourceBookingConfirmed`).
+    #[serde(default, deserialize_with = "deserialize_non_null_option")]
+    resource_bookings: Option<Vec<actingcommand_contract::ResourceBookingDeclaration>>,
     /// Workflow #450 FL-1b: the task's field lists, as the package writes them; admission reads
     /// them (`field_list::prepare_field_lists`).
     #[serde(default)]
@@ -10518,6 +10567,69 @@ impl TaskProgram {
                 .map_err(|code| invalid(format!("{}:{}", reading.id, code.as_str())))?;
         }
         validate_resource_readings(readings).map_err(|code| invalid(code.as_str().to_owned()))
+    }
+
+    /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings", "Declaration"): the
+    /// task's bookings follow the declaration gate's one rule
+    /// ([`actingcommand_contract::validate_resource_bookings`]), against the same task: its
+    /// schema, its scheduling outcome, its operations (a `read_list` or `wait` step counts no
+    /// confirmation), the ids of its marks, adjustments and lists, its completion-time marks' keys
+    /// and its adjustments. A refusal is `contained_task_resource_reading_invalid` with the detail
+    /// `<id>:<member>`, `<id>:<rule>` or the task's member.
+    fn validate_bookings(&self) -> Result<(), ContainedTaskError> {
+        let Some(bookings) = &self.resource_bookings else {
+            return Ok(());
+        };
+        let readings = self.resource_readings.as_deref().unwrap_or_default();
+        let adjustments = self.resource_adjustments.as_deref().unwrap_or_default();
+        let operations = self
+            .operations
+            .iter()
+            .map(|operation| {
+                (
+                    operation.id.as_str(),
+                    operation.read_list.is_none() && operation.wait.is_none(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let taken_ids = readings
+            .iter()
+            .map(|reading| reading.id.clone())
+            .chain(adjustments.iter().map(|adjustment| adjustment.id.clone()))
+            .chain(self.field_lists.declared_ids())
+            .chain(
+                self.operations
+                    .iter()
+                    .filter(|operation| operation.read_list.is_some())
+                    .map(|operation| operation.id.clone()),
+            )
+            .collect::<BTreeSet<_>>();
+        let completion_keys = readings
+            .iter()
+            .filter(|reading| reading.value.is_timestamp())
+            .flat_map(|reading| reading.fact_keys().map(str::to_owned))
+            .collect::<BTreeSet<_>>();
+        let adjusted = adjustments
+            .iter()
+            .map(|adjustment| (adjustment.operation_id.clone(), adjustment.fact_key.clone()))
+            .collect::<BTreeSet<_>>();
+        actingcommand_contract::validate_resource_bookings(
+            bookings,
+            actingcommand_contract::ResourceBookingTask {
+                schema_version: &self.schema_version,
+                scheduling: self.scheduling_outcome.as_ref(),
+                operations: &operations,
+                taken_ids: &taken_ids,
+                completion_keys: &completion_keys,
+                adjusted: &adjusted,
+            },
+        )
+        .map_err(|refusal| {
+            ContainedTaskError::with_detail(
+                ExecutionKernelCode::ContainedTaskResourceReadingInvalid.code(),
+                refusal.detail(),
+            )
+        })
     }
 
     fn validate(
@@ -10648,6 +10760,7 @@ impl TaskProgram {
             )
             .map_err(|code| invalid(code.as_str()))?;
         }
+        self.validate_bookings()?;
         if self.schema_at_least(TaskSchema::V0_9)
             != (control.schema_version == PHASED_CONTROL_SCHEMA)
             || self.phases != control.phases
@@ -18289,6 +18402,7 @@ mod retry_wiring_tests {
             post_admission_ocr: None,
             resource_readings: None,
             resource_adjustments: None,
+            resource_bookings: None,
             field_lists: Default::default(),
             stability_termination: None,
             recovery: None,

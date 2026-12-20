@@ -1136,6 +1136,9 @@ mod gate_ed2;
 // Workflow #522 BOOK-B1: an instance's resource book `session.book`, the record only the Runtime
 // writes: its write, a record it cannot read, the reserved key, the projection and a restart.
 mod gate_522_book_b1;
+// Workflow #522 BOOK-B2: what a run's end books on its instance's book and what stops the book:
+// the plan of each end, a run that books, only booked and never used, a restart, a takeover.
+mod gate_522_book_b2;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

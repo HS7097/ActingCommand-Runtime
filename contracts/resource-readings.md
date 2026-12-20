@@ -688,6 +688,60 @@ at least the OCR target's `minimum_confidence`.
   [instance-fact-store.md](instance-fact-store.md)); a key without such a record, or whose
   record is newer than the confirmation, is left as it is.
 
+## Bookings
+
+Workflow #522 BOOK-B2 (since 0.12.181; `package` revision 54; the owner's plan for v1.0.0, the
+coordinator's rulings of 12-20). A package whose spending and gaining are fixed declares what a run
+that succeeded changed, and the Runtime books it on the instance's resource book `session.book`
+([instance-fact-store.md](instance-fact-store.md), "Resource book facts"), never on the reading key
+itself. Only booked in this revision: no reader of an evaluation, a spending gate or the scheduler
+reads the book.
+
+```json
+"resource_bookings": [
+  {"id": "spent", "fact_key": "resource.neutral_a", "direction": "consume", "amount": 30,
+   "per": {"operation_id": "confirm"}, "on_outcomes": ["done"], "max_runs": 8},
+  {"id": "got", "fact_key": "inventory.neutral_b", "direction": "gain", "amount": 1,
+   "per": "run", "on_outcomes": ["done"], "max_runs": 8}
+]
+```
+
+- **Declaration.** Task schema `0.9` and a `scheduling_outcome`; 1 to 16 entries, each of exactly
+  these members: `id` (the mark's identifier rule, distinct from the task's marks', adjustments'
+  and lists' ids), `fact_key` (the mark's key rule, not a completion time's key), `direction`
+  (`consume` or `gain`), `amount` (a constant, `1..=2^53-1`: an object's members are unknown),
+  `per` (`"run"`, or `{"operation_id"}` naming one operation that is no `read_list` and no `wait`
+  step), `on_outcomes` (1 to 8 distinct keys of the task's mappings that are not `busy`) and
+  `max_runs` (`1..=1000`, the most runs booked on one reading). Two bookings of one key counted
+  alike are refused (`booking_key_duplicate`), and so is a booking counted on an operation that
+  adjusts its key (`booking_adjustment_overlap`). The declaration gate refuses at the member
+  (`resource_declaration_invalid`), admission with `contained_task_resource_reading_invalid` and
+  `<id>:<member>` or `<id>:<rule>`, by one rule (`validate_resource_bookings`). A recognition
+  maintenance package that books is no reader (`reader_problem` `bookings`); a startup package or
+  a ladder rung that books is refused (`contained_task_resource_reading_run_kind_unsupported`).
+- **Counting.** A confirmation is an adjustment's: the operation's step finished on its arrival
+  (`ResourceBookingConfirmed`, in memory only, on the frame it finished on); a linear step that
+  arrives on an ending page confirms nothing.
+- **Booking.** A run whose terminal is a success on an outcome every booking of the key lists books
+  its changes in the order they were confirmed (a booking of the run at the run's end) on the row
+  in force whose base is the key's active record, else on a new row on that record when it was
+  observed since this start and no row of the key rests on it; a reading of the key the run took
+  itself is the base, and only the changes confirmed after it are booked. A run counts once even
+  with no change. Past the fewest `max_runs` of the key's bookings the row ends (`max_runs`); a step
+  below 0 ends it (`underflow`, Warning `resource_book_underflow`). An adjustment of a key whose
+  row is in force goes into the book and writes nothing to the key (ruling 10).
+- **Stopping.** Every other end (a failure, a cancellation, an end by a condition, a reading the
+  store refused, an outcome a booking does not list), and a run of a scheduled task whose catalog
+  task consumes or produces the key's pool with no booking of it (ruling 12), ends the key's row
+  in force (`run_unbooked`) or holds its active record; a run that executed no step changes
+  nothing. The start ends every row in force (`restart`, ruling 11); a client's pause of the
+  instance (`takeover`) and its own input on it (`outside_input`) end them too and hold the others
+  on their keys' changed records.
+- **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
+  the book holds only what was booked, never an amount or a bound the package declared. A write the
+  store refuses short of fatal is a Warning `resource_book_unwritten`: the run's terminal never
+  changes. No record or log line names an amount.
+
 ## Scheduling connection
 ## Scheduling connection
 
@@ -1649,5 +1703,7 @@ one end and one key per tab or category; a list maximum reads 1 to 16 lists), no
 `produces` amounts, effective weights, gaps and any other amount the policy computes are never
 written back. Workflow #384 D2-S3: an adjustment's amount comes only from live recognition after
 its operation is confirmed (a mark read after it, or the change the screen shows), never from
-the policy or a constant in the package. No event type, no persisted field and no diagnostic
-record kind is added.
+the policy or a constant in the package. Workflow #522 BOOK-B2: this holds for every reading key;
+a package's constant amount is only booked on the instance's `session.book` ("Bookings"), never
+written to a reading key. No event type, no persisted field and no diagnostic record kind is
+added.

@@ -98,7 +98,7 @@ fn between_a_region_between_two_templates_needs_revision_48_and_nothing_else_doe
         );
     }
     let own = own_package_range();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 54]);
     assert!(package_edge_holds(own, [48, 48]));
     assert!(!package_edge_holds([3, 47], [48, 48]));
 }

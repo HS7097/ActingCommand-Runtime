@@ -277,6 +277,9 @@ crate::outcome_vocabulary! {
         /// a fact refresh's reading run is one the Runtime starts for its own ends, which lends
         /// the instance to no runner.
         ExternalStep => "external_step",
+        /// Workflow #522 BOOK-B2 (since 0.12.181): the bound package declares
+        /// `resource_bookings`; a reading run only navigates and reads, and books nothing.
+        Bookings => "bookings",
     }
 }
 

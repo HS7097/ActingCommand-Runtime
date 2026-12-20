@@ -1043,6 +1043,10 @@ pub(super) struct ContainedRunControl {
     /// once as it begins to execute; the lease sweep leaves that lease, lapsed, to the run while it
     /// runs (`HostShared::run_keeps_lease`).
     lease: std::sync::OnceLock<LeaseId>,
+    /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): what the run's end
+    /// books on its instance's book, noted as the run goes and taken once by its terminal
+    /// (`HostShared::book_run_under_gate`); `None` until something is noted.
+    run_book: Mutex<Option<super::resource_book::RunBookNotes>>,
 }
 
 /// Workflow #490 ENTRY-A fix round 3 (ruling 6; `contracts/policy-suspension.md`, "Where a block's
@@ -1316,7 +1320,79 @@ impl ContainedRunControl {
             entry_started: std::sync::OnceLock::new(),
             policy_dispatch: std::sync::OnceLock::new(),
             lease: std::sync::OnceLock::new(),
+            run_book: Mutex::new(None),
         }
+    }
+
+    /// Workflow #522 BOOK-B2: changes what the run's end books (`run_book`), its notes made on
+    /// the first change.
+    fn note_run_book(
+        &self,
+        change: impl FnOnce(&mut super::resource_book::RunBookNotes),
+    ) -> RuntimeHostResult<()> {
+        let mut notes = lock(&self.run_book, HostLocation::AppendContainedTaskTerminal)?;
+        change(notes.get_or_insert_with(Default::default));
+        Ok(())
+    }
+
+    /// Workflow #522 BOOK-B2: notes, before the run executes, its instance alias, its package's
+    /// bookings and the keys its adjustments change.
+    pub(super) fn note_book_package(
+        &self,
+        alias: &str,
+        prepared: &PreparedContainedTask,
+    ) -> RuntimeHostResult<()> {
+        self.note_run_book(|notes| {
+            notes.alias = alias.to_owned();
+            notes.booking.bookings = prepared.resource_bookings().to_vec();
+            notes.booking.changed.extend(prepared.adjustment_keys());
+        })
+    }
+
+    /// Workflow #522 BOOK-B2 (ruling 12): notes, before a scheduled run executes, the keys of its
+    /// instance's pools its dispatch's task consumes or produces.
+    pub(super) fn note_book_catalog_keys(&self, keys: BTreeSet<String>) -> RuntimeHostResult<()> {
+        self.note_run_book(|notes| notes.booking.changed.extend(keys))
+    }
+
+    /// Workflow #522 BOOK-B2: notes that the run recorded a step, so it did not fail at its entry.
+    fn note_book_step(&self) -> RuntimeHostResult<()> {
+        self.note_run_book(|notes| notes.steps_began = true)
+    }
+
+    /// Workflow #522 BOOK-B2: notes one confirmation of an operation a booking counts, at its
+    /// frame's capture instant in Unix ms.
+    fn note_book_confirmation(&self, at_unix_ms: u64, operation: &str) -> RuntimeHostResult<()> {
+        self.note_run_book(|notes| {
+            notes
+                .booking
+                .confirmations
+                .push((at_unix_ms, operation.to_owned()));
+        })
+    }
+
+    /// Workflow #522 BOOK-B2 (ruling 10): notes an adjustment's change of `fact_key` that went into
+    /// the book instead of the key's record.
+    fn note_book_diverted(
+        &self,
+        fact_key: &str,
+        change: crate::resource_booking::BookChange,
+    ) -> RuntimeHostResult<()> {
+        self.note_run_book(|notes| {
+            notes
+                .booking
+                .diverted
+                .entry(fact_key.to_owned())
+                .or_default()
+                .push(change);
+        })
+    }
+
+    /// Workflow #522 BOOK-B2: what the run noted for its end's book, taken once by its terminal.
+    pub(super) fn take_run_book(
+        &self,
+    ) -> RuntimeHostResult<Option<super::resource_book::RunBookNotes>> {
+        Ok(lock(&self.run_book, HostLocation::AppendContainedTaskTerminal)?.take())
     }
 
     /// Workflow #429 R-6 (register §1.302) and R-6b2 (§1.314 R6B-1, §1.316): who started a run
@@ -8156,6 +8232,10 @@ impl RuntimeContainedTask<'_> {
                 from_page,
                 phase,
             } => {
+                // Workflow #522 BOOK-B2: a run that recorded a step did not fail at its entry.
+                self.control
+                    .note_book_step()
+                    .map_err(RequestFailure::poison_without_terminal)?;
                 let diagnostic_started = self
                     .host
                     .monotonic_ms()
@@ -8589,6 +8669,32 @@ impl RuntimeContainedTask<'_> {
                 self.adjustment_confirmations
                     .push((captured_at, frame_id, step_sequence));
                 Ok(())
+            }
+            // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): an operation a
+            // booking counts was confirmed on the frame captured last, right after its step
+            // finished, before Finalizing; the run's end books it at that frame's capture instant.
+            ContainedTaskTrace::ResourceBookingConfirmed {
+                captured_at,
+                operation_label,
+            } => {
+                if self.finalizing.is_some() {
+                    return Err(resource_reading_breach(
+                        HostCode::ContainedTaskResourceReadingDuplicate,
+                    ));
+                }
+                let frame_matches = self
+                    .last_step_finished
+                    .as_ref()
+                    .is_some_and(|(operation, _)| *operation == operation_label)
+                    && self.last_frame_captured_at == Some(captured_at);
+                if !frame_matches {
+                    return Err(resource_reading_breach(
+                        HostCode::ContainedTaskResourceReadingFrameMismatch,
+                    ));
+                }
+                self.control
+                    .note_book_confirmation(reading_unix_ms(captured_at)?, &operation_label)
+                    .map_err(RequestFailure::poison_without_terminal)
             }
             // Workflow #384 D2-S3: the adjustments of the next confirmation, joined before
             // Finalizing in confirmation order, after every handed-off frame. An amount that gave
@@ -11416,6 +11522,16 @@ impl HostShared {
         // Workflow #506 S1 (`contracts/linear-steps.md`, "A bounded loop"): the run is the policy's
         // dispatch, so its package's loop takes its rounds from what the dispatch carries.
         active_run.control.note_policy_dispatch();
+        // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 12): the keys of the
+        // instance's pools the dispatch's task consumes or produces, which its run's end stops when
+        // its package books none of them.
+        let book_keys = self
+            .catalog_book_keys(context.catalog_task_id(), instance_alias)
+            .map_err(RequestFailure::poison_without_terminal)?;
+        active_run
+            .control
+            .note_book_catalog_keys(book_keys)
+            .map_err(RequestFailure::poison_without_terminal)?;
         // Workflow #429 R-0b (register §1.238): the policy run shows while it executes, with the
         // request it runs as (the one `contained_runs` tracks) and its package; its guard drops
         // however the run returns.
@@ -11617,6 +11733,11 @@ impl HostShared {
                 HostLocation::NoteContainedTaskPackage,
             ))
         })?;
+        // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): what the run's end
+        // books: its instance, its package's bookings and the keys its adjustments change.
+        control
+            .note_book_package(instance_alias, &prepared)
+            .map_err(|error| breach_before_run(RequestFailure::poison_without_terminal(error)))?;
         let mut runtime = RuntimeContainedTask {
             host: self,
             request,
@@ -15142,6 +15263,10 @@ impl HostShared {
                     self.clear_maintenance_before_terminal(request, token, &mut draft, own_startup)?
                 }
             };
+            // Workflow #522 BOOK-B2: what the run noted for its book, taken before the gate.
+            let run_book = self
+                .take_run_book_of(request.request_id())
+                .map_err(RequestFailure::poison_without_terminal)?;
             let gate = lock(
                 &self.fact_write_gate,
                 HostLocation::AppendContainedTaskTerminal,
@@ -15171,6 +15296,17 @@ impl HostShared {
                 }
                 Err(failure) => return Err(failure),
             };
+            // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the run's book,
+            // in this hold of the gate and before its terminal: a success books on the outcome
+            // its terminal selects, every other end stops what the run may have changed. What the
+            // write met is recorded once the gate is released; nothing of it changes the terminal.
+            let succeeded_on = scheduling_disposition
+                .as_ref()
+                .filter(|_| draft.outcome == TaskOutcome::Success)
+                .map(|disposition| disposition.outcome_key().to_owned());
+            let book_notes = self
+                .book_run_under_gate(run_book, draft.run_id.transport(), succeeded_on.as_deref())
+                .map_err(RequestFailure::poison_without_terminal)?;
             let mut appended = Vec::with_capacity(3);
             if !summary_committed && let Some(summary) = requested_summary {
                 appended.push(
@@ -15278,6 +15414,11 @@ impl HostShared {
             drop(gate);
             for event in &appended {
                 self.observe_pipeline_event(event)
+                    .map_err(RequestFailure::poison_without_terminal)?;
+            }
+            // Workflow #522 BOOK-B2: what the run's book met, its warnings, after its terminal.
+            if let Some(notes) = book_notes {
+                self.record_book_notes(notes)
                     .map_err(RequestFailure::poison_without_terminal)?;
             }
             // #411 A64 (ruling C-43): the lapsed lease of the run's end fences its instance (the
@@ -15816,6 +15957,27 @@ impl HostShared {
         // entry (`FactPublicationPurpose::ListReading`); a refusal stops publishing as a
         // reading's does.
         let mut published: Vec<Option<(u64, EventId)>> = Vec::with_capacity(publications.len());
+        // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 10): the rows of the
+        // instance's book in force, each with the record it rests on and what that record read;
+        // an adjustment of such a record goes into the book (noted on the run's control for its
+        // end) and writes nothing to its key. `diverted` holds the value each such adjustment would
+        // have written, by its position, which an adjustment after it on the same key starts from.
+        let (in_force, run_control) = if readings.adjustments.is_some() {
+            (
+                self.resource_book_rows_in_force(&readings.instance_alias)
+                    .map_err(RequestFailure::poison_without_terminal)?,
+                lock(
+                    &self.contained_runs,
+                    HostLocation::AppendContainedTaskTerminal,
+                )
+                .map_err(RequestFailure::poison_without_terminal)?
+                .get(&request.request_id())
+                .cloned(),
+            )
+        } else {
+            (BTreeMap::new(), None)
+        };
+        let mut diverted: BTreeMap<usize, i64> = BTreeMap::new();
         for step in order {
             let position = match step {
                 PublicationStep::Planned(position) => position,
@@ -15889,6 +16051,43 @@ impl HostShared {
                             HostCode::ContainedTaskResourceReadingFrameMissing,
                         ));
                     };
+                    // Workflow #522 BOOK-B2 (ruling 10): the value the adjusted record holds when
+                    // that record is the base of a row in force (or an adjustment that went into
+                    // the book); its change goes into the book instead of the key's record.
+                    let into_book = match adjustment.base {
+                        PlannedBase::PreRun { event_id, .. } => {
+                            let event = super::resource_book::book_identifier_text(&event_id);
+                            in_force
+                                .get(&adjustment.fact_key)
+                                .filter(|(base_event, _)| {
+                                    event.as_deref() == Some(base_event.as_str())
+                                })
+                                .map(|(_, base_value)| *base_value)
+                        }
+                        PlannedBase::Run(base) => diverted.get(&base).copied(),
+                    };
+                    if let (Some(from), Some(value), Some(control)) =
+                        (into_book, adjustment.value, run_control.as_ref())
+                    {
+                        let change = value.abs_diff(from);
+                        control
+                            .note_book_diverted(
+                                &adjustment.fact_key,
+                                crate::resource_booking::BookChange {
+                                    at_unix_ms: adjustment.observed_at_unix_ms,
+                                    direction: if value < from {
+                                        actingcommand_contract::ResourceAdjustmentDirection::Consume
+                                    } else {
+                                        actingcommand_contract::ResourceAdjustmentDirection::Gain
+                                    },
+                                    amount: change,
+                                },
+                            )
+                            .map_err(RequestFailure::poison_without_terminal)?;
+                        diverted.insert(position, value);
+                        published.push(None);
+                        continue;
+                    }
                     let base = match adjustment.base {
                         PlannedBase::PreRun { sequence, event_id } => Some((sequence, event_id)),
                         PlannedBase::Run(position) => published.get(position).copied().flatten(),

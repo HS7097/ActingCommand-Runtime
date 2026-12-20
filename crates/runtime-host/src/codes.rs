@@ -4051,6 +4051,16 @@ actingcommand_contract::outcome_codes! {
         /// `resource_book_problem`, and `member`, `fact_key`, `schema_version` where the problem
         /// names them; never an amount.
         RecordUnreadable => "resource_book_record_unreadable": warning / none,
+        /// Warning (Fail Loud; Workflow #522 BOOK-B2). An instance's book could not take a write:
+        /// the store refused its publication short of fatal (`caused_by` its refusal), or a row
+        /// past the format's bound of keys (`resource_book_problem` `keys_exceeded`, `fact_key`).
+        /// The book keeps what it held; the run's terminal and the host go on. Keys `alias`.
+        Unwritten => "resource_book_unwritten": warning / none,
+        /// Warning (Workflow #522 BOOK-B2). Booking a run's changes of a key would have taken its
+        /// booked value below 0 at one of its steps (or past an integer): nothing of the run is
+        /// booked and the key's row ends (`underflow`). Keys `alias`, `fact_key`, `booked_runs`;
+        /// never an amount.
+        Underflow => "resource_book_underflow": warning / none,
     }
 }
 
@@ -4060,6 +4070,12 @@ actingcommand_contract::outcome_locations! {
         /// One instance's book read, changed and published whole in one hold of the fact write
         /// gate (`HostShared::write_resource_book`).
         Write => "write_resource_book",
+        /// Workflow #522 BOOK-B2: a run's end booked on its instance's book, in the hold of the
+        /// gate its terminal is committed in (`HostShared::book_run_under_gate`).
+        BookRun => "write_run_resource_book",
+        /// Workflow #522 BOOK-B2: an instance's book stopped outside a run: at the start, by a
+        /// takeover or by a client's own input (`HostShared::stop_resource_book`).
+        Stop => "stop_resource_book",
     }
 }
 // ---- Workflow #522 BOOK-B1: end ----

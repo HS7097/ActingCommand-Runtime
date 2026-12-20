@@ -3121,6 +3121,10 @@ impl RuntimeHost {
             // MAINT-HOLD: `health.application.maintenance` 0 for each configured instance without
             // a record; a count a run left is kept.
             shared.seed_maintenance_facts()?;
+            // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 11): every row in
+            // force of each registered instance's resource book ends (`restart`); a refusal short
+            // of fatal is a warning and never stops the start.
+            shared.end_resource_books_on_start()?;
             // #479 PERSON fix round 1: the instances that wait for a person, as the store holds
             // their fact, before any gate reads them (nothing is seeded: a restart keeps the wait).
             shared.load_person_waits()?;

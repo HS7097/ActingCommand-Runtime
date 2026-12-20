@@ -124,7 +124,7 @@ fn stay_a_select_step_that_stays_on_its_page_needs_revision_50_in_a_linear_pack_
         "a page-graph pack"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 54]);
     assert!(package_edge_holds(own, [50, 50]));
     assert!(!package_edge_holds([3, 49], [50, 50]));
 }

@@ -175,6 +175,18 @@ const PRESS_OTHER_EFFECTS: &[&str] = &["application", "select", "wait", "key", E
 /// Workflow #477 LR-1: the `from` of an application entry, any screen, which is no page.
 const ANY_PAGE: &str = "any";
 
+/// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the members of a
+/// `resource_bookings` entry, every one required.
+const BOOKING_MEMBERS: &[&str] = &[
+    "id",
+    "fact_key",
+    "direction",
+    "amount",
+    "per",
+    "on_outcomes",
+    "max_runs",
+];
+
 /// Workflow #450 FL-1b: the members of a `field_lists` entry, every one required.
 const FIELD_LIST_MEMBERS: &[&str] = &[
     "id",
@@ -2209,6 +2221,171 @@ impl Declaration<'_> {
                 scheduling: scheduling.as_ref(),
                 taken_ids: &taken_ids,
                 written_keys: &written_keys,
+            },
+        )
+        .map_err(|refusal| self.error(&refusal.pointer(), refusal.reason))
+    }
+
+    /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings", "Declaration"; the
+    /// coordinator's rulings of 12-20): the structure of a task's `resource_bookings`, entry by
+    /// entry: an array, each entry an object of [`BOOKING_MEMBERS`] (`UnknownField` for another
+    /// member, `MissingField` for a missing one), `id`, `fact_key` and `direction` strings (a
+    /// `direction` other than `consume` or `gain` is `InvalidValue`), `amount` an unsigned integer
+    /// (a constant only: an object's members are unknown, any other type `InvalidType`, a negative
+    /// integer `InvalidValue`), `per` the word `run` (another word `InvalidValue`) or an object of
+    /// `operation_id`, a string, `on_outcomes` an array of strings and `max_runs` an unsigned
+    /// integer (`InvalidValue` beyond 32 bits). The rules of the values, of the whole task and of
+    /// the references are [`Self::resource_booking_rules`]'.
+    fn resource_bookings(&self, value: &Value, pointer: &str) -> CliOutcome<()> {
+        for (index, entry) in self.array(value, pointer)?.iter().enumerate() {
+            let pointer = child(pointer, &index.to_string());
+            let object = self.object(entry, &pointer, BOOKING_MEMBERS)?;
+            for member in BOOKING_MEMBERS {
+                self.required(object, &pointer, member)?;
+            }
+            for member in ["id", "fact_key", "direction"] {
+                self.string(&object[member], &child(&pointer, member))?;
+            }
+            if serde_json::from_value::<actingcommand_contract::ResourceAdjustmentDirection>(
+                object["direction"].clone(),
+            )
+            .is_err()
+            {
+                return Err(self.error(
+                    &child(&pointer, "direction"),
+                    ResourceDeclarationReason::InvalidValue,
+                ));
+            }
+            let amount_pointer = child(&pointer, "amount");
+            let amount = &object["amount"];
+            if amount.as_u64().is_none() {
+                if amount.is_object() {
+                    self.object(amount, &amount_pointer, &[])?;
+                }
+                let reason = if amount.as_i64().is_some() {
+                    ResourceDeclarationReason::InvalidValue
+                } else {
+                    ResourceDeclarationReason::InvalidType
+                };
+                return Err(self.error(&amount_pointer, reason));
+            }
+            let per_pointer = child(&pointer, "per");
+            match &object["per"] {
+                Value::String(word) if word == "run" => {}
+                Value::String(_) => {
+                    return Err(self.error(&per_pointer, ResourceDeclarationReason::InvalidValue));
+                }
+                per @ Value::Object(_) => {
+                    let per = self.object(per, &per_pointer, &["operation_id"])?;
+                    self.string(
+                        self.required(per, &per_pointer, "operation_id")?,
+                        &child(&per_pointer, "operation_id"),
+                    )?;
+                }
+                _ => {
+                    return Err(self.error(&per_pointer, ResourceDeclarationReason::InvalidType));
+                }
+            }
+            self.strings(&object["on_outcomes"], &child(&pointer, "on_outcomes"))?;
+            let max_runs_pointer = child(&pointer, "max_runs");
+            self.unsigned(&object["max_runs"], &max_runs_pointer)?;
+            if object["max_runs"]
+                .as_u64()
+                .is_none_or(|value| u32::try_from(value).is_err())
+            {
+                return Err(self.error(&max_runs_pointer, ResourceDeclarationReason::InvalidValue));
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #522 BOOK-B2: the rule of a task's `resource_bookings` once each entry's structure
+    /// passed, the contract crate's [`actingcommand_contract::validate_resource_bookings`], which
+    /// admission applies too: against the task's schema, its `scheduling_outcome`, its operations
+    /// (a `read_list` or `wait` step counts no confirmation), the ids of its reading marks,
+    /// adjustments and list readings, the keys of its completion-time marks and its adjustments.
+    /// Each refusal is at the pointer the rule names, with its reason.
+    fn resource_booking_rules(&self, task: &Map<String, Value>) -> CliOutcome<()> {
+        let Some(value) = task.get("resource_bookings") else {
+            return Ok(());
+        };
+        let bookings: Vec<actingcommand_contract::ResourceBookingDeclaration> =
+            serde_json::from_value(value.clone()).map_err(|_| {
+                self.error(
+                    "/resource_bookings",
+                    ResourceDeclarationReason::InvalidValue,
+                )
+            })?;
+        let scheduling = task
+            .get("scheduling_outcome")
+            .filter(|value| !value.is_null())
+            .and_then(|value| {
+                serde_json::from_value::<actingcommand_contract::SchedulingOutcomeDeclaration>(
+                    value.clone(),
+                )
+                .ok()
+            });
+        let entries = |member: &str| {
+            task.get(member)
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        };
+        let operations = entries("operations")
+            .iter()
+            .filter_map(|operation| {
+                let id = operation.get("id").and_then(Value::as_str)?;
+                let counted =
+                    operation.get(read_list_member()).is_none() && operation.get("wait").is_none();
+                Some((id, counted))
+            })
+            .collect::<Vec<_>>();
+        let taken_ids = entries("resource_readings")
+            .iter()
+            .chain(entries("resource_adjustments"))
+            .chain(entries("field_lists"))
+            .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+            .chain(entries("operations").iter().filter_map(|operation| {
+                operation
+                    .get(read_list_member())
+                    .and(operation.get("id"))
+                    .and_then(Value::as_str)
+            }))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        let completion_keys = entries("resource_readings")
+            .iter()
+            .filter(|mark| {
+                mark.get("value")
+                    .and_then(|value| value.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("timestamp_ms")
+            })
+            .flat_map(|mark| {
+                ["fact_key", "capacity_fact_key"]
+                    .into_iter()
+                    .filter_map(move |member| mark.get(member).and_then(Value::as_str))
+            })
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        let adjusted = entries("resource_adjustments")
+            .iter()
+            .filter_map(|adjustment| {
+                Some((
+                    adjustment.get("operation_id")?.as_str()?.to_owned(),
+                    adjustment.get("fact_key")?.as_str()?.to_owned(),
+                ))
+            })
+            .collect::<BTreeSet<_>>();
+        actingcommand_contract::validate_resource_bookings(
+            &bookings,
+            actingcommand_contract::ResourceBookingTask {
+                schema_version: self.schema.unwrap_or_default(),
+                scheduling: scheduling.as_ref(),
+                operations: &operations,
+                taken_ids: &taken_ids,
+                completion_keys: &completion_keys,
+                adjusted: &adjusted,
             },
         )
         .map_err(|refusal| self.error(&refusal.pointer(), refusal.reason))
@@ -5892,6 +6069,8 @@ impl Declaration<'_> {
                 "post_admission_ocr",
                 "resource_readings",
                 "resource_adjustments",
+                // Workflow #522 BOOK-B2 (package revision 54).
+                "resource_bookings",
                 // Workflow #450 FL-1b (package revision 11).
                 "field_lists",
                 "stability_termination",
@@ -5979,6 +6158,13 @@ impl Declaration<'_> {
         if object.contains_key("field_lists") && self.schema_before(TaskSchema::V0_8) {
             return Err(self.error("/field_lists", ResourceDeclarationReason::UnconsumedField));
         }
+        // Workflow #522 BOOK-B2: bookings come with task schema 0.9.
+        if object.contains_key("resource_bookings") && self.schema_before(TaskSchema::V0_9) {
+            return Err(self.error(
+                "/resource_bookings",
+                ResourceDeclarationReason::UnconsumedField,
+            ));
+        }
         if !canonical || object.contains_key("server_scope") {
             self.strings(self.required(object, "", "server_scope")?, "/server_scope")?;
         }
@@ -6012,6 +6198,7 @@ impl Declaration<'_> {
                 "post_admission_ocr" => self.post_ocr(value, &pointer)?,
                 "resource_readings" => self.resource_readings(value, &pointer, object)?,
                 "resource_adjustments" => self.resource_adjustments(value, &pointer, object)?,
+                "resource_bookings" => self.resource_bookings(value, &pointer)?,
                 "field_lists" => self.field_lists(value, &pointer)?,
                 "stability_termination" => self.stability(value, &pointer)?,
                 "recovery" if !value.is_null() => self.recovery(value, &pointer)?,
@@ -6070,6 +6257,8 @@ impl Declaration<'_> {
         self.list_readings(object)?;
         // Workflow #450 FL-1b: the rule of its field lists, once each entry's structure passed.
         self.field_list_rules(object)?;
+        // Workflow #522 BOOK-B2: the rule of its bookings, once each entry's structure passed.
+        self.resource_booking_rules(object)?;
         Ok(())
     }
 
@@ -8640,6 +8829,224 @@ mod tests {
                 refusal_at(field_list_gate(&with(&value))),
                 ("/field_lists/0/on_unresolved".to_owned(), reason.to_owned()),
                 "{value}"
+            );
+        }
+    }
+
+    /// Workflow #522 BOOK-B2: a schema 0.9 task whose `confirm` click leads from `shop` to `end`
+    /// (outcome `done`), whose `wait_here` waits, whose mark `count_mark` reads
+    /// `resource.neutral_a` on `end` and whose adjustment `adjusted` of `confirm` changes
+    /// `resource.neutral_c`; it books 30 of `resource.neutral_a` per confirmation of `confirm`.
+    fn booking_task() -> Value {
+        serde_json::json!({
+            "schema_version": "0.9", "task_id": "task", "game": "neutral",
+            "server_scope": ["test"], "coordinate_space": {"width": 8, "height": 1},
+            "target_page": "end",
+            "scheduling_outcome": {"mappings": [
+                {"outcome_key": "done", "effect": "no_designated_effect",
+                 "terminal_pages": ["end"]},
+                {"outcome_key": "waiting", "effect": "no_designated_effect",
+                 "terminal_pages": ["queue"], "busy": true}
+            ]},
+            "operations": [
+                {"id": "confirm", "from": "shop", "to": "end",
+                 "click": {"kind": "point", "x": 1, "y": 0},
+                 "unguarded_trusted_coordinate": true},
+                {"id": "wait_here", "from": "queue", "to": "end", "wait": {"max_ms": 1000}}
+            ],
+            "resource_readings": [{
+                "id": "count_mark", "fact_key": "resource.neutral_a", "page_id": "end",
+                "target_id": "count/page", "trim": "whitespace_v1",
+                "value": {"type": "unsigned_integer", "min": 0, "max": 100000},
+                "minimum_confidence_milli": 900, "valid_for_ms": 60000
+            }],
+            "resource_adjustments": [{"id": "adjusted", "fact_key": "resource.neutral_c",
+                                      "operation_id": "confirm",
+                                      "amount": {"target_id": "count/gain",
+                                                 "direction": "gain"}}],
+            "resource_bookings": [{
+                "id": "spent", "fact_key": "resource.neutral_a", "direction": "consume",
+                "amount": 30, "per": {"operation_id": "confirm"}, "on_outcomes": ["done"],
+                "max_runs": 8
+            }]
+        })
+    }
+
+    /// Workflow #522 BOOK-B2, the declaration gate's half (admission's half is the execution-kernel
+    /// test `book_b2_k1_admission_refuses_what_the_gate_refuses`; `contracts/resource-readings.md`,
+    /// "Bookings", "Declaration"): the task declares its booking and a task without the member
+    /// passes as before. Each row of the declaration table is refused at its pointer with its
+    /// reason: the member before task schema `0.9` (`UnconsumedField`), its structure (an unknown,
+    /// missing or mistyped member, an amount of another form, a `per` of another form), the rules
+    /// of the task (the count, no outcome) and each entry's rule (`InvalidValue` at the member),
+    /// and the bookings together (a key counted twice alike, a booking on an adjusting operation).
+    #[test]
+    fn book_b2_gate_refuses_each_row_of_the_declaration_table() {
+        field_list_gate(&booking_task()).expect("the booking is declared");
+        let mut without = booking_task();
+        without
+            .as_object_mut()
+            .expect("task")
+            .remove("resource_bookings");
+        field_list_gate(&without).expect("a task without the member passes as before");
+
+        let task = |patch: &dyn Fn(&mut Value)| {
+            let mut task = booking_task();
+            patch(&mut task);
+            task
+        };
+        let booking = |patch: &dyn Fn(&mut Value)| {
+            let mut task = booking_task();
+            patch(&mut task["resource_bookings"][0]);
+            task
+        };
+        let cases = [
+            (
+                task(&|task| task["schema_version"] = serde_json::json!("0.8")),
+                "/resource_bookings",
+                "unconsumed_field",
+            ),
+            (
+                task(&|task| task["resource_bookings"] = serde_json::json!({})),
+                "/resource_bookings",
+                "invalid_type",
+            ),
+            (
+                booking(&|entry| entry["rate"] = serde_json::json!(2)),
+                "/resource_bookings/0/rate",
+                "unknown_field",
+            ),
+            (
+                booking(&|entry| {
+                    entry.as_object_mut().expect("entry").remove("max_runs");
+                }),
+                "/resource_bookings/0/max_runs",
+                "missing_field",
+            ),
+            (
+                booking(&|entry| entry["fact_key"] = serde_json::json!(7)),
+                "/resource_bookings/0/fact_key",
+                "invalid_type",
+            ),
+            (
+                booking(&|entry| entry["direction"] = serde_json::json!("spend")),
+                "/resource_bookings/0/direction",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| {
+                    entry["amount"] = serde_json::json!({"target_id": "count/page"});
+                }),
+                "/resource_bookings/0/amount/target_id",
+                "unknown_field",
+            ),
+            (
+                booking(&|entry| entry["amount"] = serde_json::json!("30")),
+                "/resource_bookings/0/amount",
+                "invalid_type",
+            ),
+            (
+                booking(&|entry| entry["amount"] = serde_json::json!(-30)),
+                "/resource_bookings/0/amount",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| entry["per"] = serde_json::json!("each")),
+                "/resource_bookings/0/per",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| entry["per"] = serde_json::json!({"step": "confirm"})),
+                "/resource_bookings/0/per/step",
+                "unknown_field",
+            ),
+            (
+                booking(&|entry| entry["per"] = serde_json::json!(1)),
+                "/resource_bookings/0/per",
+                "invalid_type",
+            ),
+            (
+                booking(&|entry| entry["on_outcomes"] = serde_json::json!("done")),
+                "/resource_bookings/0/on_outcomes",
+                "invalid_type",
+            ),
+            (
+                booking(&|entry| entry["max_runs"] = serde_json::json!(5_000_000_000_u64)),
+                "/resource_bookings/0/max_runs",
+                "invalid_value",
+            ),
+            // The rules of the task.
+            (
+                task(&|task| task["resource_bookings"] = serde_json::json!([])),
+                "/resource_bookings",
+                "invalid_value",
+            ),
+            (
+                task(&|task| {
+                    task.as_object_mut()
+                        .expect("task")
+                        .remove("scheduling_outcome");
+                }),
+                "/scheduling_outcome",
+                "missing_field",
+            ),
+            // Each entry's rule.
+            (
+                booking(&|entry| entry["id"] = serde_json::json!("count_mark")),
+                "/resource_bookings/0/id",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| entry["fact_key"] = serde_json::json!("session.neutral")),
+                "/resource_bookings/0/fact_key",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| entry["amount"] = serde_json::json!(0)),
+                "/resource_bookings/0/amount",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| {
+                    entry["per"] = serde_json::json!({"operation_id": "wait_here"});
+                }),
+                "/resource_bookings/0/per/operation_id",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| entry["on_outcomes"] = serde_json::json!(["waiting"])),
+                "/resource_bookings/0/on_outcomes/0",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| entry["max_runs"] = serde_json::json!(0)),
+                "/resource_bookings/0/max_runs",
+                "invalid_value",
+            ),
+            // The bookings together.
+            (
+                task(&|task| {
+                    let mut again = task["resource_bookings"][0].clone();
+                    again["id"] = serde_json::json!("again");
+                    task["resource_bookings"]
+                        .as_array_mut()
+                        .expect("bookings")
+                        .push(again);
+                }),
+                "/resource_bookings/1/fact_key",
+                "invalid_value",
+            ),
+            (
+                booking(&|entry| entry["fact_key"] = serde_json::json!("resource.neutral_c")),
+                "/resource_bookings/0/per/operation_id",
+                "invalid_value",
+            ),
+        ];
+        for (task, pointer, reason) in cases {
+            assert_eq!(
+                refusal_at(field_list_gate(&task)),
+                (pointer.to_owned(), reason.to_owned()),
+                "{task}"
             );
         }
     }

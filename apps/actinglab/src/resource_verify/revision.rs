@@ -156,6 +156,9 @@
 //!   `pause_ms` of a scan's `advance`, `reposition` or a seek's `within_page` holding an object, in
 //!   a pack of either mode, three rows of [`ROWS`]; a pause written as a whole number keeps its
 //!   revision.
+//! - **A task's bookings**, 54 (Workflow #522 BOOK-B2): the member `resource_bookings` of a task
+//!   file, whatever it holds, in a pack of either mode, a row of [`ROWS`]; a task file without it
+//!   keeps its revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -324,6 +327,9 @@ const INPUT_ANCHOR_REVISION: u64 = 51;
 /// 12-20), the member `pause_ms` holding an object in a scan's `advance`, `reposition` or a seek's
 /// `within_page` (three rows of [`ROWS`]).
 const PAUSE_RANGE_REVISION: u64 = 52;
+/// Revision 54: a task's bookings (Workflow #522 BOOK-B2), the member `resource_bookings` of a task
+/// file (a row of [`ROWS`]).
+const BOOKINGS_REVISION: u64 = 54;
 /// The member of a scan's drag that declares its pause.
 const PAUSE_MS: &str = "pause_ms";
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
@@ -478,10 +484,11 @@ const fn when(
 /// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
 /// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and
 /// (Workflow #522 S4b) 49, and (Workflow #522 S4d) 51, and (a drag's pause written as a range) 52,
-/// and the register sections they cite, and the B train's sections, put into a revision: each with
-/// its file, its place, what it holds, its condition and its revision
-/// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
-const ROWS: [Row; 85] = [
+/// and (Workflow #522 BOOK-B2) 54, and the register sections they cite, and the B train's
+/// sections, put into a revision: each with its file, its place, what it holds, its condition and
+/// its revision (`contracts/resource-verify.md`, "The `package` revision", lists them with their
+/// sources).
+const ROWS: [Row; 86] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -1064,6 +1071,11 @@ const ROWS: [Row; 85] = [
         Holds::Object,
         PAUSE_RANGE_REVISION,
     ),
+    // 54, Workflow #522 BOOK-B2 (contracts/resource-readings.md, "Bookings"): a task's
+    // `resource_bookings`, the member of the task file itself, whatever it holds, in a pack of either
+    // mode: every Runtime before it refuses the member's name at its declaration gate
+    // (`UnknownField` at `/resource_bookings`).
+    row(TASK, "resource_bookings", Place::Top, BOOKINGS_REVISION),
 ];
 
 /// What the rows read of the document they walk.

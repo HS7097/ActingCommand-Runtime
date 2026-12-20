@@ -1097,6 +1097,15 @@ tests = [
 ]
 incident = ["#522 BOOK-B1"]
 
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20; contracts/resource-readings.md, "Bookings", "Declaration"): the one rule of a task's resource_bookings, shared by the declaration gate and admission: two valid bookings (a loss of 30 per confirmation of an operation, a gain of 5 per run) pass and round-trip; a task schema before 0.9 (UnconsumedField), no entry or more than 16 (InvalidValue) and no scheduling_outcome (MissingField) are refused at the task's member; each entry's id (empty, a mark's, an adjustment's), fact_key (no reading key, a list key, a completion time's key), amount (0, past 2^53-1), per.operation_id (unknown, a wait step, a read_list step), on_outcomes (none, more than 8, an unknown key, a busy mapping's, a repeated key) and max_runs (0, past 1000) are InvalidValue at the member with the detail <id>:<member>; a second booking's id, two bookings of one key counted alike (booking_key_duplicate) and a booking counted on an operation that adjusts its key (booking_adjustment_overlap) are refused with the detail <id>:<rule>; one key counted per run and per confirmation, and a key adjusted by another operation, pass. per decodes from "run" or {operation_id} alone and amount from an unsigned integer alone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::taskflow::gate_522_book_b2::book_b2_c1_each_rule_of_a_task_s_bookings_refuses_at_its_member",
+    "actingcommand-contract::lib::taskflow::gate_522_book_b2::book_b2_c2_per_and_amount_decode_only_in_their_forms",
+]
+incident = ["#522 BOOK-B2"]
+
 # Workflow #482 T (0.12.110; brief rd-1123/brief-onestep-t.md; contracts/runtime-interface.md, "The prerequisite paths of a contained run"; contracts/component-interfaces.md, the runtime-client row 17): ContainedTaskRequest's member prerequisite_paths ([{package_id, package_path}]). A request without paths, and the same request given none, encode byte for byte as revision 16's request with no prerequisite_paths member, alone and in the run's envelope; a request with two paths round-trips them in order, alone and in the run's envelope, and validates; a path that is blank, holds a NUL or is longer than a contained task's path is invalid_contained_task_path, through the constructor and a decoded request's validate alike; an entry with another member does not decode
 [[gate]]
 coverage = "Y"

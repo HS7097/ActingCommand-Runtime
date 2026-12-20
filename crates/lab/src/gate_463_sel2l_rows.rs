@@ -1134,7 +1134,7 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // select step that stays on its page, Workflow #522 S4d to [3, 51], an input's own display
     // anchor, and [3, 52], a scan's drag whose pause is written as a range; [20, 20] stays within
     // it.
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 54]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

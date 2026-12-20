@@ -532,7 +532,7 @@ fn rr1_lab_both_files_need_package_28_and_a_bundle_below_it_is_refused() {
     // between two templates to [3, 48], Workflow #522 S4b to [3, 49], Workflow #463 SELECT-STAY
     // to [3, 50], Workflow #522 S4d to [3, 51], and a drag's pause written as a range to [3, 52].
     let own = own_package();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 54]);
     let needed = [GOAL_TABLES_PACKAGE_REVISION, GOAL_TABLES_PACKAGE_REVISION];
     assert!(package_edge_holds(own, needed));
     assert!(
@@ -612,7 +612,7 @@ fn rr4a_lab_a_tables_file_that_writes_names_needs_package_32_and_one_without_kee
     assert_eq!(revision_of(&inside), 28, "the member of the document only");
 
     let own = own_package();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 54]);
     let named = [
         GOAL_TABLE_NAMES_PACKAGE_REVISION,
         GOAL_TABLE_NAMES_PACKAGE_REVISION,

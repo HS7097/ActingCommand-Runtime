@@ -92,6 +92,19 @@ impl TaskFieldLists {
         &self.prepared
     }
 
+    /// Workflow #522 BOOK-B2: the ids the package writes for its lists, read from the member as
+    /// it stands (a booking's id differs from each); none without the member.
+    pub(super) fn declared_ids(&self) -> Vec<String> {
+        self.declared
+            .as_ref()
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|list| list.get("id").and_then(serde_json::Value::as_str))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// A run starts: no capture yet. Nothing to forget for a task that declares no list.
     pub(super) fn run_started(&self) {
         if self.prepared.is_empty() {

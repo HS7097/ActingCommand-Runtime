@@ -778,6 +778,10 @@
       "type": "vocab:resource_book_problem",
       "description": "Why a stored resource book record (session.book) cannot be read whole by the version 1 format (Workflow #522 BOOK-B1)."
     },
+    "booked_runs": {
+      "type": "integer",
+      "description": "How many runs a resource book's row of one key had booked on its base when the event the outcome reports met it (Workflow #522 BOOK-B2); never an amount."
+    },
     "frame_indices": {
       "type": "list<integer>",
       "description": "The frames of a contained task's fields report (their frame_index) that a field list's miss names: the unresolved frames, every frame that holds a repeated key, the first frame (start not seen) or the last frame (end not seen), in ascending order; at most 64 kept, frame_indices_total past that (Workflow #450 FL-1b, contracts/resource-readings.md \"Lists from fields\")."
@@ -4218,6 +4222,9 @@
         },
         "external_step": {
           "description": "The bound package's step plan holds an external step, which lends the instance to an external runner; a fact refresh's reading run is one the Runtime starts for its own ends, and such a run lends the instance to none (Workflow #501 S3 fix round 2, contracts/linear-steps.md \"External steps\", since 0.12.165)."
+        },
+        "bookings": {
+          "description": "The bound package declares resource_bookings; a reading run only navigates and reads, and books nothing (Workflow #522 BOOK-B2, contracts/resource-readings.md \"Bookings\", since 0.12.181)."
         }
       }
     },
