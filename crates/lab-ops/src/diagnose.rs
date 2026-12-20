@@ -43,6 +43,18 @@
 //! `<section>_incomplete: true` (`runs`, `errors_page`, `runs_grouped`, `failures_grouped`) with
 //! the warning `call_budget_exhausted` naming it (`member`) or the read's failure, while the
 //! others answer; `not_run` cut so is absent with `call_budget_exhausted` (`member` `not_run`).
+//!
+//! Workflow #468 S5 (the coordinator's ruling of 12-20; the module `run_index`): the window's
+//! runs of `runs` and `runs_grouped` are read by the Runtime's run index (`QueryRuns`, which
+//! records nothing) where it covers the window, each run's brief status, policy task id and order
+//! from its row; where it does not (or its first page is denied as an index that cannot answer,
+//! the coordinator's ruling of 12-20 on the review), the window is listed and its runs read as
+//! before, with the warning `run_index_not_covering`. The two sections answer the same either way
+//! but where the two reads differ (`contracts/global-ledger-query.md`, "The Lab's readers"): a run
+//! stopped in its entry phase before a later admitted run of its instance is listed only the old
+//! way; a scheduled run with two dispatch intents refuses the index's page whole; and the old way
+//! counts among the 10 most recent, unshown, a run whose entry check was before the window, which
+//! the index does not list.
 
 // Workflow #434 LAB-5D: the caller's answer budget, by its module's path: `Budget` here is the
 // call's deadline (#422 QR-2b).
@@ -55,6 +67,7 @@ use crate::front::Connection;
 use crate::instance_selector::{self, SelectorMiss};
 use crate::overview::Warning;
 use crate::packs;
+use crate::run_index::{self, First, Later};
 use crate::schedule::{self, NotRun};
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
@@ -62,11 +75,11 @@ use actingcommand_contract::outcome::{
 };
 use actingcommand_contract::{
     CommandPayload, DiagnosticOutcomePayload, EventPayload, EventQuery, EventType,
-    InstalledProcess, InstanceId, LedgerView, MAX_RUNTIME_EVENT_QUERY_EVENTS,
+    InstalledProcess, InstanceId, LedgerView, MAX_QUERY_RUNS_ROWS, MAX_RUNTIME_EVENT_QUERY_EVENTS,
     PolicyExecutionOutcome, PolicyExecutionPayload, PolicyFailureDisposition, PolicyPayload,
-    ProjectedEvent, ProjectionPayload, RequestId, RuntimeControlPlaneStatus,
-    RuntimeEventQueryCursor, RuntimeEventQueryPage, RuntimeEventQueryPageRequest, RuntimePayload,
-    TaskId, scheduled_failure_code_str,
+    ProjectedEvent, ProjectionPayload, QueryRunsPage, QueryRunsRequest, QueryRunsRow, RequestId,
+    RuntimeControlPlaneStatus, RuntimeEventQueryCursor, RuntimeEventQueryPage,
+    RuntimeEventQueryPageRequest, RuntimePayload, TaskId, scheduled_failure_code_str,
 };
 use actingcommand_runtime_client::{
     ContainedRunState, ContainedRunStatus, RunDispatch, RuntimeClient, RuntimeClientError,
@@ -371,6 +384,18 @@ impl Unfinished {
         self.warnings.push(Warning::Runtime(error));
     }
 
+    /// Workflow #468 S5: a read that `sections` need was refused here, `outcome` saying why (a
+    /// later page of the run index that no longer covers the window): each is unfinished, and the
+    /// refusal is one warning.
+    fn refused(&mut self, sections: &[Section], outcome: Outcome) {
+        for section in sections {
+            if !self.sections.contains(section) {
+                self.sections.push(*section);
+            }
+        }
+        self.warnings.push(Warning::Outcome(outcome));
+    }
+
     /// `failure` of a read that `sections` need: a Runtime failure leaves them unfinished and
     /// the diagnosis goes on; any other failure (a query the contract refuses to form) fails the
     /// diagnosis.
@@ -580,6 +605,175 @@ struct WindowReads {
     grouped: Vec<GroupedRun>,
 }
 
+/// Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): the window's runs for `runs`
+/// and `runs_grouped`, on `instance_id` or on every instance. The run index's first page of the
+/// window (no filter, so that the 10 most recent are among its rows) decides the way: where the
+/// index covers the window the runs are its rows ([`indexed_window_runs`]); where it does not, the
+/// Runtime does not know `QueryRuns`, or it denies the page as an index that cannot answer
+/// (`ledger_index_mismatch`, `writer_unavailable`; the coordinator's ruling of 12-20 on the
+/// review), they are listed and read as before ([`listed_window_runs`]) with the warning
+/// `run_index_not_covering`. A first page the Runtime refuses otherwise or that fails,
+/// `query_runs_window_too_wide` among them, leaves both sections unread with its failure as the
+/// warning, as a failed listing does.
+fn window_runs(
+    client: &RuntimeClient,
+    instance_id: Option<InstanceId>,
+    since_unix_ms: u64,
+    task_id: Option<TaskId>,
+    budget: &Budget<'_>,
+    status: &mut Option<RuntimeControlPlaneStatus>,
+    unfinished: &mut Unfinished,
+) -> Result<WindowReads, Failure> {
+    if budget.spent() {
+        unfinished.cut_runs(true);
+        return Ok(WindowReads {
+            recent: Vec::new(),
+            grouped: Vec::new(),
+        });
+    }
+    let asked = QueryRunsRequest {
+        instance_id,
+        since_unix_ms,
+        until_unix_ms: None,
+        cursor: None,
+        limit: MAX_QUERY_RUNS_ROWS,
+        states: Vec::new(),
+        dispatch: None,
+        task_prefix: None,
+        package_prefix: None,
+    };
+    match run_index::first_page(client, asked.clone()) {
+        Ok(First::Covered(first)) => {
+            indexed_window_runs(client, &asked, first, task_id, budget, status, unfinished)
+        }
+        Ok(First::NotCovering(warning)) => {
+            unfinished.warnings.push(Warning::Outcome(warning));
+            listed_window_runs(
+                client,
+                instance_id,
+                since_unix_ms,
+                task_id,
+                budget,
+                status,
+                unfinished,
+            )
+        }
+        Err(error) => {
+            unfinished.failed(&[Section::Runs, Section::RunsGrouped], error);
+            Ok(WindowReads {
+                recent: Vec::new(),
+                grouped: Vec::new(),
+            })
+        }
+    }
+}
+
+/// Workflow #468 S5: the window's runs as the run index gives them, from its page `first` on, each
+/// page at `first`'s snapshot and newest first, as [`listed_window_runs`] keeps them: the first 10
+/// rows are the 10 most recent (`runs` keeps their failed and open ones), and each failed or open
+/// run (of `task_id`, when one is given) is grouped, its policy task id the row's and its failure
+/// code read back from its terminal record only when it is a relayed spelling the catalog does not
+/// register. No run's status is read: the row carries it. The groups name their instances by
+/// alias: one status read before the first run grouped, when none was read for the instance.
+///
+/// Every read starts only before the deadline: a cut leaves `runs_grouped` incomplete, and `runs`
+/// too until its 10 runs are found. A later page the index no longer covers, or that the Runtime
+/// denies as an index that cannot answer, is refused (`run_index_coverage_changed`, the warning)
+/// and one the Runtime refuses otherwise or that fails is its failure, each ending the run reads
+/// as a cut does.
+fn indexed_window_runs(
+    client: &RuntimeClient,
+    asked: &QueryRunsRequest,
+    first: QueryRunsPage,
+    task_id: Option<TaskId>,
+    budget: &Budget<'_>,
+    status: &mut Option<RuntimeControlPlaneStatus>,
+    unfinished: &mut Unfinished,
+) -> Result<WindowReads, Failure> {
+    let mut reads = WindowReads {
+        recent: Vec::new(),
+        grouped: Vec::new(),
+    };
+    let mut page = first;
+    // Whether the one status read for the groups' names was made (or not wanted).
+    let mut named = status.is_some();
+    loop {
+        let more = page.next.is_some();
+        let count = page.rows.len();
+        for (index, row) in page.rows.iter().enumerate() {
+            let run = ContainedRunStatus::from(row.status.clone());
+            if reads.recent.len() < RECENT_RUNS {
+                reads.recent.push(run.clone());
+            }
+            let grouped_wanted = FAILED_OR_OPEN.contains(&run.state)
+                && task_id.is_none_or(|id| run.task_id == Some(id));
+            if !grouped_wanted {
+                continue;
+            }
+            // `runs` is complete once its 10 runs are found or no run follows this one.
+            let recent_open = reads.recent.len() < RECENT_RUNS && (index + 1 < count || more);
+            if !named {
+                named = true;
+                if budget.spent() {
+                    unfinished.cut_runs(recent_open);
+                    return Ok(reads);
+                }
+                // A failed status read leaves the groups naming instances by instance_id.
+                match client.status() {
+                    Ok(read) => *status = Some(read),
+                    Err(error) => unfinished.failed(&[Section::RunsGrouped], error),
+                }
+            }
+            match indexed_grouped_run(client, row, &run, budget) {
+                Ok(Some(grouped)) => reads.grouped.push(grouped),
+                Ok(None) => {
+                    unfinished.cut_runs(recent_open);
+                    return Ok(reads);
+                }
+                Err(failure) => {
+                    let sections: &[Section] = if recent_open {
+                        &[Section::Runs, Section::RunsGrouped]
+                    } else {
+                        &[Section::RunsGrouped]
+                    };
+                    unfinished.failure(sections, failure)?;
+                    return Ok(reads);
+                }
+            }
+        }
+        let Some(next) = page.next else {
+            return Ok(reads);
+        };
+        let recent_open = reads.recent.len() < RECENT_RUNS;
+        if budget.spent() {
+            unfinished.cut_runs(recent_open);
+            return Ok(reads);
+        }
+        let sections: &[Section] = if recent_open {
+            &[Section::Runs, Section::RunsGrouped]
+        } else {
+            &[Section::RunsGrouped]
+        };
+        page = match run_index::later_page(
+            client,
+            QueryRunsRequest {
+                cursor: Some(next),
+                ..asked.clone()
+            },
+        ) {
+            Ok(page) => page,
+            Err(Later::Runtime(error)) => {
+                unfinished.failed(sections, error);
+                return Ok(reads);
+            }
+            Err(Later::CoverageChanged(refusal)) => {
+                unfinished.refused(sections, refusal);
+                return Ok(reads);
+            }
+        };
+    }
+}
+
 /// #422 QR-2b: the window's runs, on `instance_id` or on every instance, listed once for both
 /// `runs` and `runs_grouped` (runtime-client `list_window_runs`) and examined newest first. A
 /// run is read only when a section needs it:
@@ -600,8 +794,9 @@ struct WindowReads {
 /// starts only before the deadline; a listing the deadline cut leaves both sections unread (a
 /// partial listing may miss a newer run), a later cut leaves `runs_grouped` incomplete, and
 /// `runs` too until its 10 runs are found. A failed read ends the run reads as a cut does,
-/// with its failure as the warning.
-fn window_runs(
+/// with its failure as the warning. Workflow #468 S5: the way of a window the run index does not
+/// cover ([`window_runs`]).
+fn listed_window_runs(
     client: &RuntimeClient,
     instance_id: Option<InstanceId>,
     since_unix_ms: u64,
@@ -737,26 +932,70 @@ fn grouped_run(
         }
         _ => None,
     };
-    let terminal = status.terminal.as_ref();
-    let failure_code = match terminal.and_then(|terminal| terminal.failure_code.as_ref()) {
-        Some(code) if code.as_str() == ContractCode::OutcomeRelayUnregistered.as_str() => {
-            if budget.spent() {
-                return Ok(None);
-            }
-            let sequence = terminal.map_or(0, |terminal| terminal.sequence);
-            Some(relayed_failure_code(client, status.request_id, sequence)?)
-        }
-        Some(code) => Some(code.clone()),
-        None => None,
+    let Some(failure_code) = group_failure_code(client, status, budget)? else {
+        return Ok(None);
     };
     Ok(Some(GroupedRun {
         catalog_task_id,
         failure_code,
-        final_page: terminal.and_then(|terminal| terminal.final_page.clone()),
+        final_page: status
+            .terminal
+            .as_ref()
+            .and_then(|terminal| terminal.final_page.clone()),
         sequence: run.order_sequence,
         request_id: status.request_id,
         instance: status.instance_id,
     }))
+}
+
+/// Workflow #468 S5: one failed or open run of the run index as `runs_grouped` keeps it, as
+/// [`grouped_run`] keeps a listed one: the policy task its row carries (a run dispatched by hand
+/// has none), and its failure code as [`group_failure_code`] gives it; `None` when the deadline
+/// came before that code's read.
+fn indexed_grouped_run(
+    client: &RuntimeClient,
+    row: &QueryRunsRow,
+    status: &ContainedRunStatus,
+    budget: &Budget<'_>,
+) -> Result<Option<GroupedRun>, Failure> {
+    let Some(failure_code) = group_failure_code(client, status, budget)? else {
+        return Ok(None);
+    };
+    Ok(Some(GroupedRun {
+        catalog_task_id: row.catalog_task_id.clone(),
+        failure_code,
+        final_page: status
+            .terminal
+            .as_ref()
+            .and_then(|terminal| terminal.final_page.clone()),
+        sequence: row.order_sequence,
+        request_id: status.request_id,
+        instance: status.instance_id,
+    }))
+}
+
+/// The failure code a failed or open run is grouped by: its terminal's code, a relayed spelling
+/// the catalog does not register read back from its terminal record; none without a terminal code.
+/// `None` when the deadline came before that read.
+fn group_failure_code(
+    client: &RuntimeClient,
+    status: &ContainedRunStatus,
+    budget: &Budget<'_>,
+) -> Result<Option<Option<CodeStr>>, Failure> {
+    let terminal = status.terminal.as_ref();
+    Ok(Some(
+        match terminal.and_then(|terminal| terminal.failure_code.as_ref()) {
+            Some(code) if code.as_str() == ContractCode::OutcomeRelayUnregistered.as_str() => {
+                if budget.spent() {
+                    return Ok(None);
+                }
+                let sequence = terminal.map_or(0, |terminal| terminal.sequence);
+                Some(relayed_failure_code(client, status.request_id, sequence)?)
+            }
+            Some(code) => Some(code.clone()),
+            None => None,
+        },
+    ))
 }
 
 /// One failed or open run of `runs_grouped`.

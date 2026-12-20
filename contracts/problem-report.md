@@ -33,8 +33,9 @@ before it is written, a report while the Runtime is stopped: RPT-3); an MCP tool
 
 `writes` is false (nothing of the Runtime or the installation changes; one archive is written
 into `out`, as `material` with `out` writes its file), `irreversible` false, `runtime`
-`required`, `entries` `["lab", "ui"]` (it sends `Status`, `QueryEvents` and `ReadMaterial`, all
-on the UI list), MCP tool `ac_report_export` on `actinglab-mcp`. A Runtime that does not answer
+`required`, `entries` `["lab", "ui"]` (it sends `Status`, `QueryEvents`, `ReadMaterial` and,
+since Workflow #468 S5, `QueryRuns`, all on the UI list), MCP tool `ac_report_export` on
+`actinglab-mcp`. A Runtime that does not answer
 gives the line the Runtime client gives (the part that needs none comes with RPT-3).
 
 ```text
@@ -71,7 +72,7 @@ slow errors view never spends the time the runs need.
 | Read | Through | Bound |
 |---|---|---|
 | the instances | `Status` | the one named, else every one |
-| each instance's failed and unfinished runs | the run listing (`runs`' code): the instance, the window, the states `failed`, `admitted`, `running`, `interrupted_unterminated` | 20 an instance, newest first |
+| each instance's failed and unfinished runs | the run listing (`runs`' code): the instance, the window, the states `failed`, `admitted`, `running`, `interrupted_unterminated`; Workflow #468 S5: the run index's rows (`QueryRuns`) where it covers the window, else run by run with the warning `run_index_not_covering` naming the instance ([global-ledger-query.md](global-ledger-query.md), "The Lab's readers") | 20 an instance, newest first |
 | the run before the newest | the run listing on the newest run's instance, from the window's start to just before that run | one; kept only when it ended normally |
 | a run's status | `run show`'s read, by its request id | one run |
 | a run's steps | `run evidence`'s read, by its request id | every step |

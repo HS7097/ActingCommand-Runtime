@@ -3357,6 +3357,39 @@
       "description": "The tool's scheduling hold could not be treated as quiet from the returned pause receipt.",
       "common_causes": "The pause response carried a cause indicating that quietness was not established or the pause was already lifted or retained during shutdown.",
       "handling": "Check the instance's current pause, stage, cause and ownership. Do not repeat a pause or release an unrelated hold; use the owning operation's release path when applicable."
+    },
+    "run_index_not_covering": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "ledger_sequence": "optional",
+        "alias": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "A run reader's answer was read the old way, run by run, because the Runtime's run index does not answer its question (Workflow #468 S5, the coordinator's ruling of 12-20; contracts/global-ledger-query.md, \"The Lab's readers\"). The result: the answer beside this warning (a page of runs, the run sections of diagnose, an instance's run listing in report export) was read from the window's listing facts; it holds the runs that way holds, and it is slower, the more so the longer the window. ledger_sequence is the first ledger sequence the index covers when it covers the window from there on only (its coverage partial); without it the index covers none of the window (unavailable: missing, untrusted, or not reaching the read's snapshot), the Runtime does not know QueryRuns, which is then the caused_by link (runtime_operation_unsupported), or (the coordinator's ruling of 12-20 on the review) the Runtime, still answering, denied that first page with ledger_index_mismatch (a row of the index does not match the record it names) or writer_unavailable (no reader pool serves the index's pages), the denial then the caused_by link. In report export alias names the instance, once an instance. In runs, each later page of a question asked with package (its cursor r1) carries this warning again, without values and without caused_by: that page too was read run by run and kept by package in the Lab, by each run's main package, and the warning says nothing of the index's coverage then. Read so, a page reads on through the run list's pages until it holds limit rows, so it holds fewer only at the window's end or when incomplete (or truncated to an MCP answer's budget). The operation: the Lab's first QueryRuns page of the question, sent before any other run read; nothing was changed, and every later page of the question is read the old way too (its next_cursor starts r1).",
+      "common_causes": "A run index still being filled after an update or a ledger restore, a window that starts before the index's first sequence, a window whose index was set aside as untrusted or reset until it is rebuilt, a row of the index that does not match its record (until the ledger's scrub has the index reset), a ledger whose reader pool does not serve, or a Runtime older than the Lab.",
+      "handling": "Nothing to do for the answer, which is whole. For a faster read ask again later, once the index covers the window (ledger_sequence goes down as the index is filled back; a window is given by time, since or since_unix_ms, not by a sequence); a denial as caused_by is the ledger's own to mend, by the scrub's reset of the index, and asks nothing of the caller; with an older Runtime, update the Runtime to the Lab's release."
+    },
+    "run_index_coverage_changed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "ledger_sequence": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "A later page of a question the Runtime's run index answered was refused because the index no longer covers the question's window whole, or (the coordinator's ruling of 12-20 on the review) because the Runtime, still answering, denied it with ledger_index_mismatch or writer_unavailable (Workflow #468 S5, the coordinator's ruling of 12-20; contracts/global-ledger-query.md, \"The Lab's readers\"). The result: that page (a runs cursor starting r2; a further QueryRuns page runs asks to fill one page of limit rows, a page without a cursor among them; or a later QueryRuns page of diagnose's or report export's run reads) was not answered; ledger_sequence is the first sequence it covers now when it covers the window in part, absent when it covers none of it, and a Runtime that no longer knows QueryRuns (runtime_operation_unsupported) or the Runtime's denial is the caused_by link. No row of that page is answered: the rest of the window is neither answered short nor read run by run, whose order may repeat or skip a run of the pages already given. In diagnose the run sections it was read for are incomplete with it as their warning; in report export the instance's listing is missing (read_failed) caused by it. The operation: the Lab's QueryRuns read of that page, at the question's snapshot; nothing was changed. Exit 1 for runs.",
+      "common_causes": "The run index was reset between two pages: most often in place, without a restart, when the ledger's scrub found a row of it that does not match its record and the fill reset it (until then each page that meets that row is denied ledger_index_mismatch, its caused_by), or at a start of the Runtime that found it untrusted; the ledger's reader pool stopped serving (writer_unavailable); or the Runtime was rolled back to a release that does not know QueryRuns. A ledger restored to a point before the cursor's snapshot refuses the cursor itself (invalid_query_runs, member cursor), not with this code.",
+      "handling": "Ask the question again from its first page, without the cursor: it is then read by the index again where it covers the window, or the old way with run_index_not_covering."
     }
   },
   "locations": {

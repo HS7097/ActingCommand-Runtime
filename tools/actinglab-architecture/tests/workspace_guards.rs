@@ -2254,8 +2254,8 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // does not hold it).
     "ForegroundView",
     // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, a general read that
-    // takes no origin gate here, as QueryEvents; the channel decides at the door (the UI list does
-    // not hold it).
+    // takes no origin gate here, as QueryEvents; the channel decides at the door (the UI list holds
+    // it since Workflow #468 S5, 0.12.181).
     "QueryRuns",
     // Realtime S2 (`runtime-client` 33): a takeover's realtime state, a debugging operation that
     // takes no origin gate here; the channel decides at the door (the UI list does not hold it).

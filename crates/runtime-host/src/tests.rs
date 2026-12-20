@@ -888,6 +888,11 @@ mod gate_idle_cool_plan;
 // its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
 // them; the console's connection is refused, and a window past the bound refused whole.
 mod gate_468_s4b;
+// Workflow #468 S5: the Lab's run readers (`runs`, `diagnose`, `report export`) on a real host read
+// a question by the run index where it covers the window and run by run with a warning where it
+// does not, answering the same; a cursor goes on its own way, and the Runtime's refusals pass.
+mod gate_468_s5;
+
 // Realtime S2 (`runtime-client` 33): `RealtimeControl` under a takeover's hold: a realtime
 // declaration read from the game root and written to `host.realtime_holds`, a normal one dropping
 // the row; each refusal (absent, invalid by its word, a missing hold, no identity) writes nothing; a
