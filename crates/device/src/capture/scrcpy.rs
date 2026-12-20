@@ -23,12 +23,19 @@
 //! new capture session over the control channel, whose only message is that reset
 //! ([`control`]), and waits for a frame that meets the floor within the rest of its wait. The
 //! frames of the new session pass the same checks as any other.
+//!
+//! The console's live view, slice S3 (since 0.12.182; the coordinator's rulings of 12-20 on S3):
+//! the backend hands a read-only handle of its stream's slot ([`CaptureBackend::live_stream`],
+//! [`SlotLiveSource`]), the same one for as long as the stream lives. Every close of the backend,
+//! and so its drop, ends the slot first, so the handle answers that the stream ended from then on
+//! and a reader waiting on it is woken (item 2).
 
 use super::{
     CaptureBackend, CaptureBackendName, CaptureExtent, CaptureFloor, CaptureFrameTransform,
     CaptureGeometryObservation, CaptureGeometryUnknownReason, CaptureRotation,
-    CaptureRotationObservation, Frame, FrameStreamStamp, PixelFormat, read_adb_capture_geometry,
-    require_geometry_open, verify_adb_device,
+    CaptureRotationObservation, Frame, FrameStreamStamp, LiveStream, LiveStreamEnded,
+    LiveStreamGeometry, LiveStreamPicture, LiveStreamSource, LiveStreamWait, PixelFormat,
+    read_adb_capture_geometry, require_geometry_open, verify_adb_device,
 };
 use crate::adb::{Adb, AdbConfig, parse_wm_size, stop_child};
 use crate::{
@@ -52,6 +59,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 mod control;
+// The console's live view, S3: the stream's handle read with no device.
+#[cfg(test)]
+mod gate_live_view_s3;
 mod h264;
 #[cfg(test)]
 mod tests;
@@ -214,6 +224,62 @@ pub(crate) fn stream_frame_transform(
     (video == (region.width, region.height)).then_some(CaptureFrameTransform::Crop(region))
 }
 
+/// The console's live view, S3 (the coordinator's rulings of 12-20 on S3, item 10): what a stream
+/// picture of size `video` is of the display, from what the backend's open read alone (the
+/// display's natural size and the crop the server encodes, `natural_crop`) and never from the
+/// device: the display or the crop upright, or both turned a quarter (scrcpy applies the crop
+/// transposed then, as [`stream_frame_transform`] reads it). `None` when the size is neither, or
+/// is both and the two place the picture apart (a square crop off the diagonal).
+pub(crate) fn stream_geometry(
+    natural: (u32, u32),
+    natural_crop: Option<ScrcpyCrop>,
+    video: (u32, u32),
+) -> Option<LiveStreamGeometry> {
+    let placed = |turned: bool| {
+        let display = if turned {
+            (natural.1, natural.0)
+        } else {
+            natural
+        };
+        let (size, transform) = match natural_crop {
+            None => (display, CaptureFrameTransform::Identity),
+            Some(crop) => {
+                let region = if turned {
+                    CaptureFrameCrop {
+                        x: crop.y,
+                        y: crop.x,
+                        width: crop.height,
+                        height: crop.width,
+                    }
+                } else {
+                    CaptureFrameCrop {
+                        x: crop.x,
+                        y: crop.y,
+                        width: crop.width,
+                        height: crop.height,
+                    }
+                };
+                (
+                    (region.width, region.height),
+                    CaptureFrameTransform::Crop(region),
+                )
+            }
+        };
+        if size != video {
+            return None;
+        }
+        CaptureExtent::new(display.0, display.1).map(|logical_display| LiveStreamGeometry {
+            logical_display,
+            transform,
+        })
+    };
+    match (placed(false), placed(true)) {
+        (Some(upright), Some(turned)) => (upright == turned).then_some(upright),
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
+    }
+}
+
 /// #402 RD-3 / #398 R1 §5.5: the server's command line after `adb shell`. Video only, H.264
 /// only, no audio; no option that changes a device setting or the power state; no size limit, a
 /// fixed alignment and no retry at a smaller size, so the video is never downsampled.
@@ -352,13 +418,13 @@ pub(crate) struct StreamPicture {
 }
 
 enum PicturePixels {
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// RGB8, top row first: a picture of a source that decodes nothing of its own (a live
+    /// stream's fake, [`LiveStreamPicture::from_rgb8`], and the tests' decoders).
     Rgb8(Vec<u8>),
     Yuv420(h264::Yuv420Picture),
 }
 
 impl StreamPicture {
-    #[cfg(test)]
     pub(crate) fn rgb8(width: u32, height: u32, pixels: Vec<u8>) -> Self {
         Self {
             width,
@@ -385,6 +451,79 @@ impl StreamPicture {
             PicturePixels::Yuv420(picture) => picture.to_rgb8(),
         }
     }
+
+    /// The console's live view, S3 (the coordinator's rulings of 12-20 on S3, item 9): the picture
+    /// as a `width` × `height` RGBA8 picture in `out` ([`sample_rgba8`]), each pixel as
+    /// [`Self::to_rgb8`] gives it, made opaque, with no whole RGB picture made first. `false` when
+    /// a size or `out` does not fit, or the picture's own pixels do not fit its size.
+    pub(crate) fn write_rgba8(&self, width: u32, height: u32, out: &mut [u8]) -> bool {
+        match &self.pixels {
+            PicturePixels::Rgb8(pixels) => {
+                let row_bytes = self.width as usize * 3;
+                if row_bytes.checked_mul(self.height as usize) != Some(pixels.len()) {
+                    return false;
+                }
+                sample_rgba8(
+                    self.width,
+                    self.height,
+                    width,
+                    height,
+                    out,
+                    |column, row| {
+                        let at = row * row_bytes + column * 3;
+                        [pixels[at], pixels[at + 1], pixels[at + 2]]
+                    },
+                )
+            }
+            PicturePixels::Yuv420(picture) => picture.write_rgba8(width, height, out),
+        }
+    }
+}
+
+/// The console's live view, S3 (the coordinator's rulings of 12-20 on S3, item 9): writes a
+/// `width` × `height` RGBA8 picture into `out`, top row first, every pixel opaque and taken from a
+/// `source_width` × `source_height` picture as `pixel(column, row)` gives it, at source column
+/// `column × source_width / width` and source row `row × source_height / height`, rounded down.
+/// That is the live view hub's resampling rule (nearest neighbour), so a picture that reaches a
+/// view through the stream and the same one through the frame tap come out the same. The source
+/// column steps along each row with no division per pixel. `false`, `out` untouched, when a size
+/// is 0 or `out` is not `width` × `height` × 4 bytes.
+pub(crate) fn sample_rgba8(
+    source_width: u32,
+    source_height: u32,
+    width: u32,
+    height: u32,
+    out: &mut [u8],
+    mut pixel: impl FnMut(usize, usize) -> [u8; 3],
+) -> bool {
+    let (source_width, source_height) = (source_width as usize, source_height as usize);
+    let (width, height) = (width as usize, height as usize);
+    if source_width == 0 || source_height == 0 || width == 0 || height == 0 {
+        return false;
+    }
+    if width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        != Some(out.len())
+    {
+        return false;
+    }
+    for (row, line) in out.chunks_exact_mut(width * 4).enumerate() {
+        let source_row = row * source_height / height;
+        // `source_column` is `column × source_width / width` and `remainder` what that division
+        // leaves, kept exact as the column moves on by one.
+        let (mut source_column, mut remainder) = (0_usize, 0_usize);
+        for target in line.chunks_exact_mut(4) {
+            let [red, green, blue] = pixel(source_column, source_row);
+            target.copy_from_slice(&[red, green, blue, u8::MAX]);
+            remainder += source_width;
+            while remainder >= width {
+                remainder -= width;
+                source_column += 1;
+            }
+        }
+    }
+    true
 }
 
 /// Decodes the stream's packets (Annex B). A config packet, or a packet that completes no
@@ -698,6 +837,84 @@ impl FrameSlot {
     }
 }
 
+/// The console's live view, S3 (the coordinator's rulings of 12-20 on S3): a stream's slot read
+/// through its [`LiveStream`]. A wait takes the slot's latest picture once its sequence is above
+/// the reader's, sharing it (no copy, no conversion), and reads the time and blocks through
+/// `clock` as a capture's wait does. A slot that ended, or whose lock was poisoned, answers that
+/// the stream ended. Each picture carries the geometry its size gives with the display and the
+/// crop the open read ([`stream_geometry`]).
+pub(crate) struct SlotLiveSource<C> {
+    slot: Arc<FrameSlot>,
+    natural: (u32, u32),
+    natural_crop: Option<ScrcpyCrop>,
+    clock: C,
+}
+
+impl<C: SlotClock + Send + Sync> LiveStreamSource for SlotLiveSource<C> {
+    fn wait_newer(&self, after_sequence: u64, timeout: Duration) -> LiveStreamWait {
+        let now = self.clock.now();
+        // A timeout past the clock's range waits none.
+        let deadline = now.checked_add(timeout).unwrap_or(now);
+        let newer = CaptureFloor {
+            after: None,
+            after_sequence: Some(after_sequence),
+        };
+        match self
+            .slot
+            .wait_fresh_until(Some(newer), deadline, Duration::ZERO, &self.clock)
+        {
+            Ok(frame) => {
+                let geometry =
+                    stream_geometry(self.natural, self.natural_crop, frame.picture.dimensions());
+                LiveStreamWait::Picture(LiveStreamPicture::of_stream(
+                    frame.stamp.sequence,
+                    frame.picture,
+                    frame.stamp.received_at,
+                    geometry,
+                ))
+            }
+            Err(FreshWaitFailure::Stale { .. }) => LiveStreamWait::Unchanged,
+            Err(FreshWaitFailure::Ended(_) | FreshWaitFailure::Poisoned) => LiveStreamWait::Ended,
+        }
+    }
+
+    fn video_size(&self) -> Result<Option<CaptureExtent>, LiveStreamEnded> {
+        let state = self.slot.state.lock().map_err(|_| LiveStreamEnded)?;
+        if state.ended.is_some() {
+            return Err(LiveStreamEnded);
+        }
+        Ok(state
+            .video
+            .and_then(|(width, height)| CaptureExtent::new(width, height)))
+    }
+}
+
+/// The console's live view, S3: the handle a backend hands of its stream, and the slot it reads,
+/// which every close of the backend ends (the coordinator's rulings of 12-20 on S3, item 2).
+struct LiveHandle {
+    slot: Arc<FrameSlot>,
+    stream: LiveStream,
+}
+
+impl LiveHandle {
+    fn of(slot: &Arc<FrameSlot>, natural: (u32, u32), natural_crop: Option<ScrcpyCrop>) -> Self {
+        Self {
+            slot: Arc::clone(slot),
+            stream: LiveStream::new(Arc::new(SlotLiveSource {
+                slot: Arc::clone(slot),
+                natural,
+                natural_crop,
+                clock: SystemSlotClock,
+            })),
+        }
+    }
+
+    /// The stream ends: from now on the handle answers so, and a reader waiting on it wakes.
+    fn end(self) {
+        self.slot.update(|state| state.end(StreamEnd::SocketClosed));
+    }
+}
+
 /// Workflow #402 SCRCPY-STILL: when a stream's next video reset may be sent. Never while the
 /// last one is in flight: sent, with no capture session started since, and less than the
 /// capture's whole wait (`fresh_wait`) since it was sent (by then no capture waits for it any
@@ -914,6 +1131,9 @@ pub struct ScrcpyBackend {
     child: Option<Child>,
     stream: Option<StreamHandle>,
     control: Option<ControlHandle>,
+    /// The console's live view, S3: the handle of the stream's slot this backend hands, until its
+    /// close ends it.
+    live: Option<LiveHandle>,
     close_result: Option<DeviceResult<DeviceResourceCloseOutcome>>,
 }
 
@@ -959,6 +1179,7 @@ impl ScrcpyBackend {
             child: None,
             stream: None,
             control: None,
+            live: None,
             close_result: None,
         };
         match backend.start(&adb, scid, port, (natural.width, natural.height)) {
@@ -1018,6 +1239,7 @@ impl ScrcpyBackend {
             socket: shutdown,
             reader,
         });
+        self.live = Some(LiveHandle::of(&slot, natural, self.crop));
         let remaining = deadline.saturating_duration_since(Instant::now());
         match slot.wait_fresh(None, remaining, self.config.fresh_margin, &SystemSlotClock) {
             Ok(_) => Ok(()),
@@ -1102,6 +1324,12 @@ impl ScrcpyBackend {
     }
 
     fn release(&mut self) -> DeviceResult<DeviceResourceCloseOutcome> {
+        // The console's live view, S3 (the coordinator's rulings of 12-20 on S3, item 2): first of
+        // all, the handle this backend handed answers that the stream ended, whatever the rest of
+        // the close meets, and a reader waiting on it wakes now.
+        if let Some(live) = self.live.take() {
+            live.end();
+        }
         let mut outcome = DeviceResourceCloseOutcome::confirmed(0);
         let mut failure: Option<DeviceError> = None;
         let stream = self.stream.take();
@@ -1250,6 +1478,12 @@ impl CaptureBackend for ScrcpyBackend {
         let mut frame = picked.into_frame()?;
         frame.capture_acquire_us = acquired.and_then(|span| u64::try_from(span.as_micros()).ok());
         Ok(frame)
+    }
+
+    /// The console's live view, S3: the handle of the stream's slot, the same stream from the open
+    /// to the close; none once closed.
+    fn live_stream(&self) -> Option<LiveStream> {
+        self.live.as_ref().map(|live| live.stream.clone())
     }
 
     fn close_once(
