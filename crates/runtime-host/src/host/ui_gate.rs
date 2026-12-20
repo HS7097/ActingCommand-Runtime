@@ -233,5 +233,7 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         Kind::ForegroundView => "read_foreground_view",
         // Workflow #468 S4b: the contract's name of the request, the client's and the host's.
         Kind::QueryRuns => "query_runtime_runs",
+        // Realtime S2: the contract's name of the request, the client's and the host's.
+        Kind::RealtimeControl => "realtime_control",
     }
 }

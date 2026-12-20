@@ -461,6 +461,8 @@ runtime_operation_kinds! {
     // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, read by the ledger's
     // run index.
     QueryRuns,
+    // Realtime S2 (`runtime-client` 33): a takeover's realtime state.
+    RealtimeControl,
 }
 
 impl RuntimeOperationKind {
@@ -578,7 +580,10 @@ impl RuntimeOperationKind {
             | Self::RecordDebugEvent
             | Self::ReleaseLabPin
             | Self::LoadPack
-            | Self::UnloadPack => DEBUGGING_OPERATION,
+            | Self::UnloadPack
+            // Realtime S2: a takeover's realtime state, an option-two operation the Lab's takeover
+            // sends (later slices); not on the UI list.
+            | Self::RealtimeControl => DEBUGGING_OPERATION,
         }
     }
 }
@@ -783,6 +788,8 @@ impl RuntimeOperationKind {
             Self::ForegroundView => Some(ReceiptCode::ForegroundViewCompleted.code()),
             // Workflow #468 S4b (`runtime-client` 32).
             Self::QueryRuns => Some(ReceiptCode::QueryRunsCompleted.code()),
+            // Realtime S2 (`runtime-client` 33).
+            Self::RealtimeControl => Some(ReceiptCode::RealtimeControlCompleted.code()),
         }
     }
 }
@@ -883,6 +890,7 @@ impl RuntimeOperation {
             Self::PoolView { .. } => Kind::PoolView,
             Self::ForegroundView { .. } => Kind::ForegroundView,
             Self::QueryRuns { .. } => Kind::QueryRuns,
+            Self::RealtimeControl { .. } => Kind::RealtimeControl,
         }
     }
 
@@ -1056,6 +1064,9 @@ mod tests {
             // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, a general read
             // that records nothing.
             K::QueryRuns => (General, Some(Read), false),
+            // Realtime S2 (`runtime-client` 33): a takeover's realtime state, an option-two
+            // operation recorded through G14.
+            K::RealtimeControl => (Lab(Debugging), Some(Operation), true),
         }
     }
 
