@@ -636,7 +636,7 @@ fn record_scaled_g2_a_recorded_press_takes_the_recordings_coordinates_and_sends_
     ] {
         let (pressed, inputs) = bench.press(&request, &mut ports);
         let outcome = pressed.unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
-        assert_eq!(inputs, [sent.clone()], "{sent:?}");
+        assert_eq!(inputs, std::slice::from_ref(&sent), "{sent:?}");
         assert_eq!(
             outcome.sent_on_device.map(|on_device| on_device.frame),
             Some(RecordSize {
