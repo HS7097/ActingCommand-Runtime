@@ -22,7 +22,10 @@
 //!   dispatch whose trigger was decided by a clock, a timeline, an outcome or a dependency alone,
 //!   or whose trigger is not true as captured (an immediate rerun, a remedy request), has no basis
 //!   and no guard: those are edges of their own; one with more than [`MAX_NO_PROGRESS_BASIS_KEYS`]
-//!   keys arms none.
+//!   keys arms none. The coordinator's ruling of 12-20: a `once_per_window` names no basis key,
+//!   and a part of the trigger that holds by a `once_per_window` alone (an `all` each of whose
+//!   members does, an `any` one of whose members does) is decided by it only while it is true, so
+//!   no other predicate of that part gives a key; while it is false the part is read as before.
 //! - **Armed.** The Runtime captures the basis of each new intent ([`NoProgressMemory::capture`])
 //!   and arms the pair's guard when that intent is admitted ([`NoProgressMemory::admit`]),
 //!   replacing the pair's earlier one.
@@ -55,9 +58,10 @@ use sha2::{Digest, Sha256};
 
 use super::{
     DecisionReason, DispatchIntent, EvaluationFacts, EvaluationResources, EvaluationTime,
-    FACT_REFRESH_TASK_ID, GivenPoolReadings, PolicyEvaluationResult, PoolValues, PredicateTruth,
-    TaskRuntimeSnapshot, evaluate_predicate, evaluation_pool_values, project_given_validity,
-    project_time_validity, reason_with,
+    FACT_REFRESH_TASK_ID, GivenPoolReadings, OwnWindow, PolicyEvaluationResult, PoolValues,
+    PredicateTruth, TaskRuntimeSnapshot, current_activity_window, evaluate_predicate,
+    evaluation_pool_values, holds_by_once_per_window, names_once_per_window,
+    project_given_validity, project_time_validity, reason_with,
 };
 use crate::codes::PolicyCode;
 use crate::{
@@ -306,11 +310,29 @@ impl NoProgressMemory {
             let scope = ScopeSelector::Instance {
                 instance_id: intent.instance_id.clone(),
             };
+            // The coordinator's ruling of 12-20: the window a `once_per_window` of the task reads
+            // and the pair's snapshot as the resets leave it, as the evaluation reads them.
+            let own_window = match effective
+                .instances
+                .iter()
+                .find(|instance| instance.instance_id == intent.instance_id)
+            {
+                Some(instance) if names_once_per_window(task) => {
+                    current_activity_window(&bundle.activity.profiles, instance, time)?
+                }
+                _ => None,
+            };
             let context = Decision {
                 // Workflow #411 P19: the task's own last result, as the evaluation reads it.
                 task_state: facts.tasks.iter().find(|state| {
                     state.task_id == intent.task_id && state.instance_id == intent.instance_id
                 }),
+                own: OwnWindow {
+                    window: own_window.as_ref(),
+                    state: effective.tasks.iter().find(|state| {
+                        state.task_id == intent.task_id && state.instance_id == intent.instance_id
+                    }),
+                },
                 scope: &scope,
                 facts: &effective,
                 pool_specs: &pool_specs,
@@ -540,6 +562,8 @@ fn current_reading<'a>(
 /// the facts as the resets leave them, the pools and their values, the time and the timeline.
 pub(super) struct Decision<'a> {
     pub(super) task_state: Option<&'a TaskRuntimeSnapshot>,
+    /// The coordinator's ruling of 12-20: what a `once_per_window` of the trigger reads.
+    pub(super) own: OwnWindow<'a>,
     pub(super) scope: &'a ScopeSelector,
     pub(super) facts: &'a EvaluationFacts,
     pub(super) pool_specs: &'a BTreeMap<&'a str, &'a PoolSpec>,
@@ -554,6 +578,7 @@ impl Decision<'_> {
         Ok(evaluate_predicate(
             predicate,
             self.task_state,
+            self.own,
             self.scope,
             self.facts,
             self.pool_specs,
@@ -617,7 +642,9 @@ fn basis_keys(
 /// SS-4: whether `predicate` is true as `decision` reads it, and, when it is, the facts that made
 /// it true through `add` and the pools it projects into `pools`: every child of an `all`, the
 /// first true child of an `any` (in the evaluation's order), and below a `not` every fact of the
-/// negated predicate. A clock, a timeline, an outcome and a dependency add nothing.
+/// negated predicate. A clock, a timeline, an outcome, a dependency and a `once_per_window` add
+/// nothing. The coordinator's ruling of 12-20: a part that holds by a `once_per_window` alone
+/// ([`holds_by_once_per_window`]) is decided by it while it is true, and adds nothing either.
 fn decided_by<'a>(
     predicate: &'a PredicateSpec,
     decision: &Decision<'_>,
@@ -626,6 +653,9 @@ fn decided_by<'a>(
 ) -> PolicyEvaluationResult<bool> {
     if !decision.holds(predicate)? {
         return Ok(false);
+    }
+    if holds_by_once_per_window(predicate) && decision.holds(&PredicateSpec::OncePerWindow {})? {
+        return Ok(true);
     }
     match predicate {
         PredicateSpec::All { predicates } => {
@@ -711,6 +741,7 @@ fn predicate_keys<'a>(
             }
         }
         PredicateSpec::Clock { .. }
+        | PredicateSpec::OncePerWindow {}
         | PredicateSpec::TimelineActive { .. }
         | PredicateSpec::DependencyCompleted { .. }
         | PredicateSpec::Outcome { .. } => {}

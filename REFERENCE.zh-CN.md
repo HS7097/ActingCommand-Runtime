@@ -132,7 +132,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 
 ## Workspace 成员
 
-工作区声明 39 个成员，resolver `3`，工作区声明 edition 2024，全部 `publish = false`。
+工作区声明 40 个成员，resolver `3`，工作区声明 edition 2024，全部 `publish = false`。
 
 ### apps（8）
 
@@ -147,7 +147,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 | apps/mcp-entry-g2 | actingcommand-mcp-entry-g2 | bin `actingcommand-mcp-entry-g2` | MCP 入口的第二代（Workflow #434 LAB-5G5a；自 v0.12.57 随 Tools 发布，要手放进 `<root>\mcp-entry\g2\`）：把 JSON-RPC 转给已安装版本的 `actinglab-mcp.exe`，并照 `actinglab mcp plan --entry-protocol 2` 的计划在两次调用之间切换 |
 | apps/vision-provider-check | actingcommand-vision-provider-check | bin | 列出视觉模型文件夹及其内容身份，并从 Runtime 账本读取提供者启动事实；不加载任何模型 |
 
-### crates（28）
+### crates（29）
 
 | 路径 | 包 | 职责 |
 | --- | --- | --- |
@@ -163,6 +163,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 | crates/lab-rescue | actingcommand-lab-rescue | Lab 的救急与安装模块（Workflow #434 LAB-3；只在 Windows 上）：从 actingctl 原样搬来的安装工具（`install`、`mcp-entry`）、`start`、`restart` 和 `agent-channel`（LAB-7 起 actingctl 已删除）；以及 actinglab 在它们之上提供的救急行（日志记 `initiator`、没有确认参数、守卫只报不拦、只交还自己的暂停，组合操作 `deploy`、`config replace`、`instance add`、`place`、`alive`） |
 | crates/ledger | actingcommand-ledger | 全局运行时事件账本的可恢复单写者存储 |
 | crates/ledger-forensics | actingcommand-ledger-forensics | 基于 GlobalLedger 与已验证证据归档的只读取证 |
+| crates/live-view-surface | actingcommand-live-view-surface | 监控台实时画面的共享内存面（v0.12.181 起；只在 Windows 上）：每路一块本机具名共享内存，布局 v1（头部和三个带 seqlock 的槽，槽里是 RGBA8 画面）、写端和只读的读端；画面只在内存里，不对应任何文件；暂时没有调用方 |
 | crates/onnx-provider-support | actingcommand-onnx-provider-support | 引擎侧 ORT 生命周期：幂等初始化、可取消看门狗 |
 | crates/pack-containment | actingcommand-pack-containment | 加载与校验密封资源包，含投影与识别元数据校验 |
 | crates/page-detector | actingcommand-page-detector | 以识别结果求值声明式页面集合 |

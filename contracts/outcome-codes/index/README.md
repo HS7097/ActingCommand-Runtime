@@ -15,7 +15,7 @@ its fragment, retired ones included, sorted by code, with its category, ladder c
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
 within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1811
-locations are not in it, and 10 of the header's 39 owners have no fragment file and so no file here.
+locations are not in it, and 11 of the header's 40 owners have no fragment file and so no file here.
 
 ## Codes by status
 
@@ -39,11 +39,11 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 1449 |
+| `common_causes` and `handling` both written | 2176 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 2613 |
-| `settled` | 636 |
-| `pending` | 3430 |
+| neither written (`TBD` or empty) | 1886 |
+| `settled` | 1511 |
+| `pending` | 2555 |
 | all active codes | 4066 |
 
 ## By owner
@@ -56,7 +56,7 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
-| [contract](contract.md) | 954 | 916 | 190 | 37 |
+| [contract](contract.md) | 954 | 916 | 916 | 912 |
 | [device](device.md) | 40 | 40 | 34 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
@@ -67,7 +67,7 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 0 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
 | [page-detector](page-detector.md) | 2 | 2 | 2 | 0 |
-| [policy](policy.md) | 135 | 132 | 72 | 0 |
+| [policy](policy.md) | 135 | 132 | 73 | 0 |
 | [recognition](recognition.md) | 6 | 6 | 0 | 0 |
 | [recognition-pack](recognition-pack.md) | 22 | 22 | 0 | 0 |
 | [resource-tooling](resource-tooling.md) | 118 | 116 | 40 | 0 |
@@ -79,4 +79,4 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4230 | 4066 | 1449 | 636 |
+| all | 4230 | 4066 | 2176 | 1511 |

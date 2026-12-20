@@ -3585,6 +3585,23 @@ tests = [
 ]
 incident = ["#432 AGT-T1b"]
 
+# gate_live_view_s1: the console's live view, slice S1 (since 0.12.181; the coordinator's rulings of 12-20; contracts/live-view-surface.md), the live view's shared memory surface of layout v1, its writer and a reader of the same named section in one process, every time a number the test gives. A frame's members (its source, stream number, times, device and picture sizes, scale, geometry with its crop and insets, and the alias of the session that took it) and its pixels come back as written, and so do the header's status, heartbeat and counters; the name is Local\ActingCommand.LiveView.<32 lowercase hexadecimal digits> (g1). Seven frames, more than the three slots, are each read as the latest with their own pixels and slot, the frame number growing by one and the geometry number moving only when the picture turns (g2). A frame the writer begins in the slot the read chose, before the read takes the slot's number, is not read; the next read gets the latest whole frame (g3). A frame begun, or one written whole, over the slot while the read copies it is not read either (g4). Opened by name for writing, or with every right, the section is refused with access denied; for reading it opens (g5). The size of a slot and of the mapping for an extent and for a longest edge; an empty picture, a product that overflows and a total over the caller's limit are refused, as are a frame larger than its slot and pixels that are not width by height by 4 bytes, with nothing written (g6). Every word of the state, the pause, the end, the cap's reason, the frame's source and the pixel format, every rotation, transform, performance level and presence round-trips its number; an unknown number is reported with its vocabulary, and a status whose members contradict each other is reported (g7). Once the writer ends, a reader still mapping the section reads ended with its word and the last heartbeat, and a writer gone without ending leaves ended with internal_failure (g8). The Debug text of a frame shows its numbers and sizes and no pixel, and the writer's and the reader's none either (g9). The guard: the surface's crate depends on no workspace package but the contract and host-metrics, and its sources name no file system, artifact store, frame store, capture pipeline, kernel, host or ledger (the architecture guard)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g1_a_frame_and_the_status_come_back_as_written",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g2_after_many_frames_the_latest_is_read_and_its_number_only_grows",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g3_a_write_begun_before_the_copy_is_not_read",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g4_a_write_during_the_copy_is_not_read",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g5_opened_by_name_the_surface_gives_no_write_access",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g6_size_arithmetic_checks_every_overflow_and_the_limit",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g7_every_word_round_trips_and_an_unknown_number_is_reported",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g8_after_the_writer_ends_a_reader_reads_ended",
+    "actingcommand-live-view-surface::lib::gate_live_view_s1::s1_g9_debug_shows_sizes_and_numbers_and_no_pixel",
+    "actingcommand-actinglab-architecture::workspace_guards::live_view_surface_reaches_no_file_store_or_ledger",
+]
+incident = ["live view S1"]
+
 # Workflow #407 GPU-1 C (0.12.44; register §1.286; brief rd-1031/perf-407/brief-gpu1c.md; design rd-1031/perf-407/design-gpu1.md §2.4, §6.2 and §7 row C): the task diagnostic's post-admission OCR row of a DirectML request records requested_provider directml and resolved_provider directml, or cpu after a whole-model fallback, with the evidence's flags as they are (fallback not forbidden, observed) and no CUDA member, and the row round-trips in the ledger's existing free-text members (ledger 7)
 [[gate]]
 coverage = "Y"
