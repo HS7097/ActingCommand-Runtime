@@ -1060,6 +1060,7 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 None,
             )));
         };
+        let mut evidence = None;
         match step.kind {
             StepKind::LedgerVerify => {
                 operation
@@ -1155,7 +1156,12 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                     .start(n)
                     .map_err(|cause| operation.interrupted(cause))?;
                 match manifest::verify_build(&paths.root) {
-                    Ok(build) if build.commit == target => {}
+                    // DEPLOY-READ (the coordinator's ruling of 12-20): the files verified,
+                    // journalled for the operation's answer (`verified`), which hashes the tree
+                    // no more.
+                    Ok(build) if build.commit == target => {
+                        evidence = Some(super::deploy::files_verified(build.listed_files()));
+                    }
                     _ => {
                         let cause = super::adopt::verify_live(command, &paths)
                             .err()
@@ -1188,7 +1194,7 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
             }
         }
         operation
-            .done(n, None)
+            .done(n, evidence)
             .map_err(|cause| operation.interrupted(cause))?;
         n += 1;
     }

@@ -1405,8 +1405,10 @@ fn reverse_files(
         kept.extend(evidence.iter().cloned());
         operation.undone(step.n, Some(json!({ "kept": evidence })))?;
     }
-    match manifest::verify_build(&paths.root) {
-        Ok(build) if build.commit == to => {}
+    // DEPLOY-READ (the coordinator's ruling of 12-20): the files of the previous build verified in
+    // place, journalled for the operation's answer (`verified`).
+    let verified = match manifest::verify_build(&paths.root) {
+        Ok(build) if build.commit == to => build.listed_files(),
         _ => {
             return Err(super::adopt::verify_live(command, &paths)
                 .err()
@@ -1414,7 +1416,7 @@ fn reverse_files(
                     super::refusal(command, InstallRefusal::LiveBuildInvalid).path(&paths.root)
                 }));
         }
-    }
+    };
     if let Some(mut rollback) = operation.journal().rollback.clone() {
         rollback.reversed_at_unix_ms = Some(operation.host().now_unix_ms());
         operation.record_rollback(rollback)?;
@@ -1424,9 +1426,9 @@ fn reverse_files(
         .as_ref()
         .and_then(|evidence| evidence.get("rollback_gate"))
         .cloned();
-    Ok(StepEnd::Done(Some(
-        json!({"to": to, "kept": kept, "gate_passed": true, "rollback_gate": gate}),
-    )))
+    let mut evidence = json!({"to": to, "kept": kept, "gate_passed": true, "rollback_gate": gate});
+    evidence[FILES_VERIFIED] = json!(verified);
+    Ok(StepEnd::Done(Some(evidence)))
 }
 
 /// Workflow #515 START-ROLLBACK (`contracts/install-cli.md`, "The return to the replaced
@@ -1910,6 +1912,60 @@ pub(crate) struct FileCounts {
     pub(crate) added: usize,
 }
 
+/// DEPLOY-READ (since 0.12.182, the coordinator's ruling of 12-20): the member of the evidence of
+/// an update's or rollback's `verify_tree` step, and of an automatic rollback's `reverse_files`,
+/// that counts the files the step verified in the live tree (both manifests' entries), which the
+/// operation's answer gives as `verified`.
+pub(crate) const FILES_VERIFIED: &str = "files_verified";
+
+/// The evidence of a `verify_tree` step that verified `count` files ([`FILES_VERIFIED`]).
+pub(crate) fn files_verified(count: usize) -> Value {
+    let mut evidence = json!({});
+    evidence[FILES_VERIFIED] = json!(count);
+    evidence
+}
+
+/// DEPLOY-READ (the coordinator's ruling of 12-20): the `verified` of an update or rollback: the
+/// files the last verification of the live tree in `journal` verified, as its step journalled them
+/// ([`FILES_VERIFIED`]): an automatic rollback's `reverse_files` (the previous build verified in
+/// place) when one ran, else `verify_tree`; the tree is not hashed again for it. A step that
+/// journalled no count (an operation a build before 0.12.182 began, finished by this one) counts
+/// the entries of the live `runtime\` and `tools\` manifests, hashing no file. A manifest that
+/// cannot be read is the refusal `live_build_invalid` of `command` naming it, its read's failure as
+/// the cause, which the answer notes beside `verified` 0: never a silent 0.
+fn verified_count(
+    journal: &journal::Journal,
+    paths: &Paths,
+    command: InstallLocation,
+) -> Result<usize, Outcome> {
+    let recorded = journal
+        .steps
+        .iter()
+        .rev()
+        .find(|step| {
+            matches!(step.kind, StepKind::VerifyTree | StepKind::ReverseFiles)
+                && step.state == StepState::Done
+        })
+        .and_then(|step| step.evidence.as_ref())
+        .and_then(|evidence| evidence.get(FILES_VERIFIED))
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok());
+    if let Some(count) = recorded {
+        return Ok(count);
+    }
+    let mut count = 0;
+    for half in [Half::Runtime, Half::Tools] {
+        let dir = paths.root.join(half.dir());
+        let listed = manifest::read_manifest(&dir).map_err(|cause| {
+            super::refusal(command, InstallRefusal::LiveBuildInvalid)
+                .path(dir.join(manifest::MANIFEST_FILE))
+                .caused_by(cause)
+        })?;
+        count += listed.files.len();
+    }
+    Ok(count)
+}
+
 /// The evidence of every step of `kind` that ran, in order: the operation's own steps, or with
 /// `rollback` an automatic rollback's.
 fn evidence_of(journal: &journal::Journal, kind: StepKind, rollback: bool) -> Vec<Value> {
@@ -1960,9 +2016,15 @@ pub(crate) fn finish(
     insert("operation_id", json!(operation_id));
     let outcome = match journal.kind {
         OperationKind::Update | OperationKind::Rollback => {
-            let verified = manifest::verify_build(&paths.root)
-                .map(|build| build.runtime.files.len() + build.tools.files.len())
-                .unwrap_or(0);
+            // DEPLOY-READ (the coordinator's ruling of 12-20): the count its verification
+            // journalled ([`verified_count`]); one that cannot be read is 0 and noted.
+            let verified = match verified_count(&journal, &paths, command) {
+                Ok(count) => count,
+                Err(unread) => {
+                    notes.push(unread);
+                    0
+                }
+            };
             insert("from_commit", json!(journal.previous.live));
             insert("to_commit", json!(target));
             insert("replaced", json!(counts.replaced));

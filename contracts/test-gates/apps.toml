@@ -2998,6 +2998,18 @@ tests = [
 ]
 incident = ["#503 INST-KEEP"]
 
+# DEPLOY-READ (0.12.182; the coordinator's ruling of 12-20 after a deploy hashed the same two trees a dozen times; contracts/install-cli.md, "Update and rollback": the result's verified, and Status), the installer on the fake host of fixture.rs, whose files hashed a test-only counter counts: a live file damaged right after verify_tree (the host's step hook) leaves the update done with verified the count the step journalled (files_verified), every listed file, the tree no longer verifying (t1); an update stopped right after verify_tree, a live file damaged meanwhile, resumes with that count and hashes no file (t2); a journal whose verify_tree journalled no count (a build before 0.12.182) counts the two live manifests' entries and hashes no file (t3); with the live Runtime manifest unreadable as well verified is 0 and the update's answer notes live_build_invalid naming it, caused by its read's failure (t4); install status with a live file damaged gives the rollback window's row as the manifests say and hashes no file (t5). No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t1_a_file_damaged_after_verify_tree_leaves_the_count_it_journalled",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t2_a_resumed_update_answers_the_count_its_verify_tree_journalled",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t3_a_journal_without_the_count_counts_the_live_manifests_hashing_no_file",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t4_live_manifests_that_cannot_be_read_answer_zero_and_note_why",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t5_status_gives_the_rollback_window_from_the_manifests_alone",
+]
+incident = ["DEPLOY-READ"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"
