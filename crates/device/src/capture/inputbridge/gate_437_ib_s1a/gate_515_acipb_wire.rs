@@ -4,7 +4,8 @@
 // (`super`): each child keeps its own time, moved only by the Runtime's waits for a line and its
 // pauses, so no clock is read and nothing sleeps; its lines are the samples of protocol version 2
 // with their identifiers replaced (`super::samples`). No device is reached; the serial is a neutral
-// fake and no phone is named.
+// fake and no phone is named. Workflow #515 ACIPB-KEEP: the touch keeps its open's session, so a
+// gesture's lines follow the open's on the fourth child, and the kept session answers them.
 
 use super::super::acipb::{
     AcipbTouchOpened, acipb_capture_backend, acipb_gesture_refusal, open_acipb_touch,
@@ -14,8 +15,7 @@ use super::super::frame::INPUTBRIDGE_FRAME_MAGIC;
 use super::super::gesture::InputBridgeGesture;
 use super::{
     ALIAS, HELLO_AT, Reply, SERIAL, Script, ScriptedLauncher, Start, busy_session,
-    capabilities_line, down_line, gesture_session, marker, ping_line, samples, serial, source,
-    up_line,
+    capabilities_line, down_line, frame_line, marker, ping_line, samples, serial, source, up_line,
 };
 use crate::{
     AcipbLanding, AcipbProblem, AdbConfig, CaptureBackend, CaptureBackendName, CaptureExtent,
@@ -38,11 +38,19 @@ fn self_check() -> Vec<Script> {
 }
 
 /// The self-check's children, then the open's session: its handshake's ping answered done, then
-/// the capabilities' sample (2412 x 1080, rotation 1).
-fn opening() -> Vec<Script> {
+/// the capabilities' sample (2412 x 1080, rotation 1), then (Workflow #515 ACIPB-KEEP) `replies`,
+/// the kept session's answers to the gestures that follow.
+fn opening_with(replies: Vec<Reply>) -> Vec<Script> {
     let mut scripts = self_check();
-    scripts.push(Script::session(vec![Reply::done(samples::CAPABILITIES)]));
+    let mut answered = vec![Reply::done(samples::CAPABILITIES)];
+    answered.extend(replies);
+    scripts.push(Script::session(answered));
     scripts
+}
+
+/// The self-check's children, then the open's session, which answers nothing after its handshake.
+fn opening() -> Vec<Script> {
+    opening_with(Vec::new())
 }
 
 /// The touch of `launcher`'s phone opened by its handshake, with its hello's idle time (Workflow
@@ -51,11 +59,9 @@ fn open(launcher: &Arc<ScriptedLauncher>) -> DeviceResult<AcipbTouchOpened> {
     open_acipb_touch(source(launcher), AdbConfig::default())
 }
 
-/// The touch opened, `then` the scripts of its inputs.
-fn opened(then: Vec<Script>) -> (Arc<ScriptedLauncher>, Box<dyn InputBackend>) {
-    let mut scripts = opening();
-    scripts.extend(then);
-    let launcher = ScriptedLauncher::with(scripts);
+/// The touch opened, Workflow #515 ACIPB-KEEP: its kept session answering `replies` to its inputs.
+fn opened(replies: Vec<Reply>) -> (Arc<ScriptedLauncher>, Box<dyn InputBackend>) {
+    let launcher = ScriptedLauncher::with(opening_with(replies));
     let Ok(touch) = open(&launcher) else {
         panic!("the handshake passes");
     };
@@ -269,52 +275,67 @@ fn acipb_wire_2_a_handshake_not_done_is_the_opens_failure_with_its_cause() {
     }
 }
 
-/// A tap and a swipe each go through one session of their own: the handshake's ping, (Workflow
-/// #515 FREE-TOUCH) the session's `capabilities` in the bind's place, then the gesture's frames
-/// (the down, the swipe's moves, the up), each on the gesture's id and no binding's generation, on
-/// the frame the input rests on.
+/// A tap and a swipe each go through one session: (Workflow #515 ACIPB-KEEP) the one the open's
+/// handshake made and the touch kept, after its ping and its capabilities. Each asks the session's
+/// `capabilities` once (Workflow #515 FREE-TOUCH: in the bind's place), then sends the gesture's
+/// frames (the down, the swipe's moves, the up), each on the gesture's id (the tap g1, the swipe
+/// g2) and no binding's generation, on the frame the input rests on. No other child starts.
 #[test]
 fn acipb_wire_3_a_tap_and_a_swipe_each_go_through_one_session() {
     let moves = crate::input::linear_swipe_events((300, 540), (800, 540), 80)
         .iter()
         .filter(|event| matches!(event, SegmentedSwipeEvent::Move { .. }))
         .count();
-    let (launcher, mut backend) = opened(vec![gesture_session(0), gesture_session(moves)]);
+    let mut replies = vec![
+        Reply::done(samples::SCREEN),
+        Reply::done(samples::DOWN_DONE),
+        Reply::done(samples::UP_DONE),
+        Reply::done(samples::SCREEN),
+        Reply::done(samples::DOWN_DONE),
+    ];
+    replies.extend((0..moves).map(|_| Reply::done(samples::MOVE_DONE)));
+    replies.push(Reply::done(samples::UP_DONE));
+    let (launcher, mut backend) = opened(replies);
     backend.rest_on(frame());
     backend.tap(&witness(), 1200, 540).expect("the tap");
     assert_eq!(
-        launcher.lines(4),
+        launcher.lines(3),
         [
             ping_line("r1"),
             capabilities_line("r2"),
-            down_line("r3", (1200, 540)),
-            up_line("r4", (1200, 540)),
+            capabilities_line("r3"),
+            down_line("r4", (1200, 540)),
+            up_line("r5", (1200, 540)),
         ]
     );
     backend.rest_on(frame());
     backend
         .swipe(&witness(), 300, 540, 800, 540, 80)
         .expect("the swipe");
-    let lines = launcher.lines(5);
-    assert_eq!(lines.len(), 4 + moves, "{lines:?}");
+    let lines = launcher.lines(3);
+    assert_eq!(lines.len(), 8 + moves, "{lines:?}");
     assert_eq!(
-        lines[..3],
+        lines[5..7],
         [
-            ping_line("r1"),
-            capabilities_line("r2"),
-            down_line("r3", (300, 540))
+            capabilities_line("r6"),
+            frame_line("r7", "down", "g2", true, (300, 540), 1),
         ]
     );
     assert_eq!(
         lines.last(),
-        Some(&up_line(&format!("r{}", 4 + moves), (800, 540)))
+        Some(&frame_line(
+            &format!("r{}", 8 + moves),
+            "up",
+            "g2",
+            true,
+            (800, 540),
+            0
+        ))
     );
-    assert!(
-        lines[3..3 + moves]
-            .iter()
-            .all(|line| line.contains("\"cmd\":\"move\""))
-    );
-    assert_eq!(launcher.launches(), 6);
+    assert!(lines[7..7 + moves].iter().all(|line| {
+        line.contains("\"cmd\":\"move\"") && line.contains("\"gesture_id\":\"g2\"")
+    }));
+    assert_eq!(launcher.launches(), 4);
 }
 
 /// Workflow #515 FREE-TOUCH: a screen the session's `capabilities` answer of another size or
@@ -322,11 +343,12 @@ fn acipb_wire_3_a_tap_and_a_swipe_each_go_through_one_session() {
 /// is written, and the cause lands where the code says (the frame no longer the screen); without a
 /// frame no session starts at all. The `capabilities` refused before the press are
 /// `capabilities_unanswered`, as at the open. Nothing of a package or a user is checked any more.
+/// Workflow #515 ACIPB-KEEP: each on the kept session, no other child started.
 #[test]
 fn acipb_wire_4_another_size_or_rotation_or_no_frame_presses_nothing() {
     let cases = [
         (
-            Script::session(vec![Reply::done(samples::SCREEN)]),
+            Reply::done(samples::SCREEN),
             Some(InputFrameShape {
                 rotation: Some(CaptureRotation::R0),
                 ..frame().expect("a frame")
@@ -334,7 +356,7 @@ fn acipb_wire_4_another_size_or_rotation_or_no_frame_presses_nothing() {
             AcipbProblem::FrameStale,
         ),
         (
-            Script::session(vec![Reply::done(samples::SCREEN)]),
+            Reply::done(samples::SCREEN),
             Some(InputFrameShape {
                 width: 1080,
                 height: 2400,
@@ -343,13 +365,13 @@ fn acipb_wire_4_another_size_or_rotation_or_no_frame_presses_nothing() {
             AcipbProblem::FrameStale,
         ),
         (
-            Script::session(vec![Reply::done(samples::UNKNOWN_COMMAND)]),
+            Reply::done(samples::UNKNOWN_COMMAND),
             frame(),
             AcipbProblem::CapabilitiesUnanswered,
         ),
     ];
-    for (session, rests_on, problem) in cases {
-        let (launcher, mut backend) = opened(vec![session]);
+    for (reply, rests_on, problem) in cases {
+        let (launcher, mut backend) = opened(vec![reply]);
         backend.rest_on(rests_on);
         let error = backend
             .tap(&witness(), 100, 100)
@@ -360,10 +382,15 @@ fn acipb_wire_4_another_size_or_rotation_or_no_frame_presses_nothing() {
             "{problem}"
         );
         assert_eq!(
-            launcher.lines(4),
-            [ping_line("r1"), capabilities_line("r2")],
+            launcher.lines(3),
+            [
+                ping_line("r1"),
+                capabilities_line("r2"),
+                capabilities_line("r3")
+            ],
             "{problem}: no down"
         );
+        assert_eq!(launcher.launches(), 4, "{problem}: on the kept session");
     }
     assert_eq!(AcipbProblem::FrameStale.landing(), AcipbLanding::FrameStale);
 
@@ -382,27 +409,28 @@ fn acipb_wire_4_another_size_or_rotation_or_no_frame_presses_nothing() {
 }
 
 /// A down whose outcome the module's client does not know (`TRANSPORT_UNKNOWN_OUTCOME`, its
-/// disposition `UNKNOWN`) is never asked again: one session, no frame after it, the input failing
-/// with its outcome not known.
+/// disposition `UNKNOWN`) is never asked again: one session (Workflow #515 ACIPB-KEEP: the kept
+/// one), no frame after it, the input failing with its outcome not known.
 #[test]
 fn acipb_wire_5_an_outcome_not_known_is_never_asked_again() {
-    let (launcher, mut backend) = opened(vec![Script::session(vec![
+    let (launcher, mut backend) = opened(vec![
         Reply::done(samples::SCREEN),
         Reply::closing(&samples::closing("TRANSPORT_UNKNOWN_OUTCOME"), 4),
-    ])]);
+    ]);
     backend.rest_on(frame());
     let error = backend.tap(&witness(), 1200, 540).expect_err("not known");
     assert_eq!(
         cause(&error).map(|(problem, _)| problem),
         Some(AcipbProblem::OutcomeUnknown)
     );
-    assert_eq!(launcher.launches(), 5, "one session, never asked again");
+    assert_eq!(launcher.launches(), 4, "one session, never asked again");
     assert_eq!(
-        launcher.lines(4),
+        launcher.lines(3),
         [
             ping_line("r1"),
             capabilities_line("r2"),
-            down_line("r3", (1200, 540))
+            capabilities_line("r3"),
+            down_line("r4", (1200, 540))
         ]
     );
     assert_eq!(AcipbProblem::OutcomeUnknown.landing(), AcipbLanding::Kept);
@@ -437,9 +465,10 @@ fn acipb_wire_6_the_back_key_alone_no_text_and_a_reset_that_sends_nothing() {
 }
 
 /// A plan whose longest gap between two frames is not under the hello's idle time less one second
-/// (10 s less 1 s: a long tap held 9.5 s) presses nothing, its session closed after its
-/// `capabilities` (Workflow #515 FREE-TOUCH; the bind before) (`plan_unusable`); one held 8 s
-/// presses. Fix round 1: the admission's judgement, before any
+/// (10 s less 1 s: a long tap held 9.5 s) presses nothing after its session's `capabilities`
+/// (Workflow #515 FREE-TOUCH; the bind before) (`plan_unusable`; Workflow #515 ACIPB-KEEP: the
+/// session kept); one held 8 s presses, on the same session. Fix round 1: the admission's
+/// judgement, before any
 /// session, on the idle time the open handed back, refuses the same plan (`plan_unusable`) and a
 /// point outside the frame (`point_outside`), each of the code of an input this touch does not
 /// perform; without an idle time it leaves the gap to the session.
@@ -470,8 +499,10 @@ fn acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing() {
     }
 
     let (launcher, mut backend) = opened(vec![
-        Script::session(vec![Reply::done(samples::SCREEN)]),
-        gesture_session(0),
+        Reply::done(samples::SCREEN),
+        Reply::done(samples::SCREEN),
+        Reply::done(samples::DOWN_DONE),
+        Reply::done(samples::UP_DONE),
     ]);
     backend.rest_on(frame());
     let error = backend
@@ -482,14 +513,19 @@ fn acipb_wire_7_a_gap_past_the_idle_time_less_a_second_presses_nothing() {
         Some(AcipbProblem::PlanUnusable)
     );
     assert_eq!(
-        launcher.lines(4),
-        [ping_line("r1"), capabilities_line("r2")]
+        launcher.lines(3),
+        [
+            ping_line("r1"),
+            capabilities_line("r2"),
+            capabilities_line("r3")
+        ]
     );
     backend.rest_on(frame());
     backend
         .long_tap(&witness(), 1200, 540, 8_000)
         .expect("within the idle time");
-    assert_eq!(launcher.lines(5).len(), 4);
+    assert_eq!(launcher.lines(3).len(), 6);
+    assert_eq!(launcher.launches(), 4);
 }
 
 /// A frame of `width` x `height` turned `rotation`, its PNG picture `png`, as the single-frame

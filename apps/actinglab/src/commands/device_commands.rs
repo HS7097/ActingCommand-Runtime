@@ -1,10 +1,11 @@
 use crate::flag_args::reads::{FlagReads, ReadPart};
 use crate::{
-    CliError, CliOutcome, DeviceRuntimeConfig, FlagArgs, GlobalOptions, device_config,
+    CliError, CliOutcome, DeviceRuntimeConfig, ErrorKind, FlagArgs, GlobalOptions, device_config,
     parse_optional_duration_ms, parse_touch_backend_override, read_user_config,
     resolve_instance_id, runtime_capture_backend, runtime_input_backend, runtime_state_root,
     stream_input_relay_action,
 };
+use actingcommand_contract::outcome::Detail;
 use actingcommand_contract::{
     EmulatorCapability, EmulatorCapabilityImplementation, InputAction, InputFrameReference,
     RuntimeInstanceStatus, RuntimeReceipt, RuntimeReceiptState, RuntimeResult,
@@ -20,6 +21,7 @@ use actingcommand_lab::{
     record_attach_frame_judged, record_frame_preflight, record_press,
     record_press_frame_unavailable, record_press_input, record_stored_png,
 };
+use actingcommand_lab_ops::cli_line;
 use actingcommand_runtime_client::{
     RuntimeClient, RuntimeClientError, RuntimeClientErrorClass, RuntimeInputProxy,
 };
@@ -57,10 +59,72 @@ pub(crate) fn run_touch_probe(global: &GlobalOptions, args: &[String]) -> CliOut
         Value::Null,
     )?;
     let config = read_user_config()?;
-    let (mut backend, instance_alias) = open_cli_runtime_input_proxy(global, &config)?;
-    backend
-        .close()
+    let instance_alias = resolve_instance_id(global, &config)?;
+    let client = RuntimeClient::connect(crate::lab_client_config(runtime_state_root()?))
         .map_err(|error| CliError::device(error.to_string()))?;
+    // The lease's failure is answered as `open_cli_runtime_input_proxy` answers it.
+    let mut lease = RuntimeInputProxy::connect(client, &instance_alias).map_err(|error| {
+        CliError::device(runtime_input_backend::device_error(error).to_string())
+    })?;
+    touch_probe_answer(&instance_alias, &mut lease)
+}
+
+/// The coordinator's rulings of 12-20 on the kept session, item 7 (0.12.183): the lease
+/// `touch-probe` takes, the one input it sends under it and its release. The Runtime's input proxy
+/// in the command; a test's own in its gate.
+pub(crate) trait ProbeLease {
+    /// Sends `action` under the lease.
+    fn send(&mut self, action: InputAction) -> Result<RuntimeReceipt, RuntimeClientError>;
+    /// Releases the lease.
+    fn release(&mut self) -> Result<(), RuntimeClientError>;
+}
+
+impl ProbeLease for RuntimeInputProxy {
+    fn send(&mut self, action: InputAction) -> Result<RuntimeReceipt, RuntimeClientError> {
+        self.input(action)
+    }
+
+    fn release(&mut self) -> Result<(), RuntimeClientError> {
+        self.close()
+    }
+}
+
+/// The words of the one action `touch-probe` sends, in its answer.
+fn touch_probe_action() -> Value {
+    json!({"type": "reset"})
+}
+
+/// The coordinator's rulings of 12-20 on the kept session, item 7 (0.12.183): `touch-probe` on
+/// `instance_alias` under `lease`, a lease of its own. It sends one reset, which presses nothing
+/// and passes no foreground gate; the Runtime opens the instance's touch for it when it is not
+/// open. The lease is released after it, whatever the reset answered. A reset the Runtime
+/// committed answers `available`, `action` the reset and `input_outcome` its receipt; a release
+/// that failed after it fails the line as before. A reset that failed fails the line with the
+/// receipt's own code, its values in `details.outcome` (`touch_probe_refused`); nothing then says
+/// `available`.
+pub(crate) fn touch_probe_answer(
+    instance_alias: &str,
+    lease: &mut impl ProbeLease,
+) -> CliOutcome<Value> {
+    let reset = lease.send(InputAction::Reset);
+    let released = lease.release();
+    let receipt = match reset {
+        Ok(receipt) => receipt,
+        Err(error) => return Err(touch_probe_refused(instance_alias, &error, released.err())),
+    };
+    let input_outcome = finish_direct_input(
+        Ok(receipt),
+        released.map_err(runtime_input_backend::device_error),
+    )
+    .map_err(|error| {
+        let mut details = match error.details.clone() {
+            Some(Value::Object(details)) => details,
+            _ => serde_json::Map::new(),
+        };
+        details.insert("instance".to_owned(), json!(instance_alias));
+        details.insert("action".to_owned(), touch_probe_action());
+        error.with_details(Value::Object(details))
+    })?;
     Ok(json!({
         "status": "available",
         "mode": "touch_probe",
@@ -69,9 +133,45 @@ pub(crate) fn run_touch_probe(global: &GlobalOptions, args: &[String]) -> CliOut
         "instance": instance_alias,
         "adb_source": "runtime_owned",
         "adb_warning": Value::Null,
-        "action_executed": false,
+        "action_executed": true,
+        "action": touch_probe_action(),
+        "input_outcome": input_outcome,
         "touch_backend_attempts": [],
         "touch_backend_warnings": []
+    }))
+}
+
+/// The coordinator's rulings of 12-20 on the kept session, item 7 (0.12.183): the failure of
+/// `touch-probe` whose reset failed with `error`: the code of the receipt's outcome (the client's
+/// own when no receipt came), the outcome whole in `details.outcome` (its values say why: the
+/// open's cause, the device's label), the reset and its input outcome beside it, with the release's
+/// failure when it failed too (`released`).
+fn touch_probe_refused(
+    instance_alias: &str,
+    error: &RuntimeClientError,
+    released: Option<RuntimeClientError>,
+) -> CliError {
+    let outcome = error.outcome();
+    let mut input_outcome = json!({
+        "input_stage": "receipt_unavailable",
+        "input_receipt": Value::Null,
+        "close_stage": if released.is_none() { "succeeded" } else { "failed" },
+        "input_error": error.to_string(),
+    });
+    if let Some(released) = &released {
+        input_outcome["close_error"] = json!(released.to_string());
+    }
+    CliError::new(
+        ErrorKind::DeviceInstance,
+        outcome.code().as_str(),
+        format!("the Runtime did not reset the touch of {instance_alias}: {outcome}"),
+        &["device"],
+    )
+    .with_details(json!({
+        "instance": instance_alias,
+        "action": touch_probe_action(),
+        "input_outcome": input_outcome,
+        "outcome": cli_line::outcome_value(&outcome, Detail::Full),
     }))
 }
 

@@ -3022,6 +3022,18 @@ tests = [
 ]
 incident = ["DEPLOY-READ"]
 
+# DEPLOY-READ slice 3 (0.12.183; the coordinator's ruling of 12-20; contracts/install-cli.md, "The composites"), the rescue module's deploy on the fake host of fixture.rs, no Runtime running, the files hashed noted by the test-only files::hashed and the installer commands it hands on by the test-only rescue::installed: on a root that keeps C2, deploy C2 --dir <the folder it was staged from> answers its stage step as deploy C2 does (the kept build) with dir_read false, hands no release stage on and opens no stage, hashes up to the plan's first check-config only the plan's own files (each listed file of the live tree and of the kept build once, four manifests), and from the plan on hashes in every step what deploy C2 hashes on a twin root, item by item (t11); with an archive of that folder broken it installs the kept build all the same, says it did not read --dir and hashes no file of the folder (t12); with the kept build damaged the plan refuses it (build_invalid, install_update_plan), the stage step saying it did not read --dir, the root byte for byte as it was (t13); a target not kept is staged by release stage from --dir as before, each archive and SHA256SUMS hashed once, and the deploy hashes as many files as release stage and then deploy C2 on a twin root (t14); C2 in state.json but its kept folder taken away, the deploy hands the stage to release stage from --dir as before, which stages it anew, and installs it, its stage step without dir_read, and with one manifest taken away instead release stage refuses the folder (build_invalid, install_release_stage) as before, the live build still C1 (t15; kept means the record matches and the folder with both manifests is there, looked at for presence only). No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t11_a_deploy_with_dir_of_a_kept_build_hashes_as_one_without_dir",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t12_a_broken_archive_in_dir_is_not_read_and_the_kept_build_is_installed",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t13_a_damaged_kept_build_is_refused_by_the_plan_and_nothing_changes",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t14_a_deploy_with_dir_of_a_build_not_kept_stages_it_as_before",
+    "actingcommand-lab-rescue::lib::install::gate_deploy_read::deploy_read_t15_a_kept_build_whose_folder_or_manifest_is_gone_is_staged_from_dir_as_before",
+]
+incident = ["DEPLOY-READ"]
+
 # #479 TPL-OFFLINE (0.12.120; brief rd-1123/brief-479-tpl-offline.md; contracts/runtime-config.md, "Template allowance", "Offline"; contracts/lab-operations.json, the parameter template_allowance_milli), actinglab on a synthetic neutral package and saved frame, no Runtime: every offline reading of a saved frame that judges templates takes --template-allowance-milli (MCP template_allowance_milli), an instance's template allowance, and judges by the evaluator's own rule a run takes. One frame and one template whose threshold is 0.024 above its score there: recognize and is-visible fail without it, with 0 and with 20 (reached neither) and pass with 30 (reached allowance, the declared threshold kept); detect-page, current-page and observe see the page that forbids the template without it and the page that requires it with 30; layout probe probes under it. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_allowance_milli only when given, recognize otherwise the same; 81 is validation_failed out_of_range with range_min 0 and range_max 80 (the instance key's range), a word wrong_type, 80 taken, and the --capture forms refuse it conflicting; without it recognize keeps its members and no reader's answer mentions an allowance; the MCP face takes the member and refuses 81.
 [[gate]]
 coverage = "Y"
@@ -3612,6 +3624,19 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_task_lift::task_lift_t4_the_runtimes_refusal_fails_the_row_with_its_code",
 ]
 incident = ["TASK-LIFT"]
+
+# The coordinator's rulings of 12-20 on the kept session, items 7 and 8 (0.12.183; contracts/device-binding.md, "The ACIPB backends", "Keys and text"; contracts/lab-operations.json, the rows touch-probe and frame): on a scripted Runtime, touch-probe sends exactly one input, the reset, under the lease granted, then releases it; a committed reset answers available with action the reset and input_outcome its receipt (p1); a reset the Runtime failed (device_in_use, acipb_problem writer_busy) fails with that code and its values in details.outcome, its line exit 1 with that code and no status available, the lease still released after the one reset (p2). actinglab's frame --out <file> writes the frame to that file, its folder made, nothing left beside it, a file of that name replaced, answering {path, sha256, size} (t1); into a directory the frame goes as <hex>.png, byte for byte as the directory writer gives it (t2); a caller without a budget (actinglab) writes a file and one with a budget (MCP) its export directory, the row hands observe --export <out> as before, and a refused line is the same line either way, its developer text naming a file or a directory (t3); the change of 12-20: a caller without a budget whose out is a folder that exists gets the frame in it as <hex>.png, name, bytes and answer those of the directory writer, as before (t4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_probe_reset::probe_s0_p1_a_committed_reset_under_its_own_lease_answers_available",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_probe_reset::probe_s0_p2_a_failed_reset_fails_with_the_receipts_code_and_releases_the_lease",
+    "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t1_the_command_line_writes_the_file_it_names",
+    "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t2_a_directory_takes_the_frame_as_before",
+    "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t3_the_caller_decides_and_the_words_are_unchanged",
+    "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t4_an_existing_folder_takes_the_frame_as_before",
+]
+incident = ["ACIPB-S0"]
 
 # Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"; contracts/device-group.md, "The configuration form"; actingd-config 54): an Android handset's entry takes android_user_id and launch_component and its registration carries the user (0 when it names none); a launch component of another form is instance_config_invalid; an emulator or an iOS handset that names either is device_config_invalid android_handset_member, a fixture fixture_device_fields_forbidden; in one device group two members of one package under two Android users assemble and under one user (named or not) are application_shared on application_id. The Lab's instance add writes both beside --handset android, after the device, and names them in added; beside an emulator's three parameters or --handset ios either is conflicting, nothing written
 [[gate]]

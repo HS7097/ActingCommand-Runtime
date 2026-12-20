@@ -185,6 +185,10 @@ mod gate_434_lab5g1b;
 // (`core_reads`): each held equal to its row, the command lines held to their parsers.
 #[cfg(test)]
 mod gate_434_lab5b1;
+// Test-only: the coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): actinglab's
+// `frame --out <file>` writes that file; `observe --export <dir>` and MCP's directory as before.
+#[cfg(test)]
+mod gate_frame_out;
 // Test-only: Workflow #438 HELD-1, the diagnose half of `held_t9` (the instance's held rows and
 // the mark on its `not_run` rows).
 #[cfg(test)]
