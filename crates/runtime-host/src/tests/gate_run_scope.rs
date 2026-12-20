@@ -1584,9 +1584,13 @@ fn rec_content_8_a_draft_the_clock_gave_no_time_stays_the_runtimes() {
     assert!(host.close().is_err(), "the Runtime stopped");
 }
 
-/// The ruling's test 9, the tripwire of the content check's family: `SanitizationCode` has the 232
-/// codes it had when the table of what is not a record's own content
-/// (`crate::events::NOT_RECORD_CONTENT`) was drawn, and the table is that one. A code joining or
+/// The ruling's test 9, the tripwire of the content check's family: `SanitizationCode` has the 228
+/// codes it has had since Workflow #378 (the coordinator's ruling of 12-20) retired four in
+/// 0.12.180, and the table of what is not a record's own content
+/// (`crate::events::NOT_RECORD_CONTENT`) is the one drawn when it had 232. The four
+/// (`invalid_diagnostic_detail_message`, `unsafe_diagnostic_detail_message`,
+/// `invalid_diagnostic_detail_sensitivity`, `invalid_policy_text`) were not in the table, and
+/// nothing emitted them since ledger revision 3. A code joining or
 /// leaving the family fails here until someone says whether it is a record's content. Every code of
 /// the family a run's exit meets in a draft's refusal is the record's content (a breach of the run)
 /// unless the table names it, and none is once the draft was written (the writer's or the fact
@@ -1600,7 +1604,7 @@ fn rec_content_8_a_draft_the_clock_gave_no_time_stays_the_runtimes() {
 fn rec_content_9_the_content_check_family_and_what_is_not_a_records_content() {
     assert_eq!(
         SanitizationCode::ALL.len(),
-        232,
+        228,
         "the content check's family changed: say in NOT_RECORD_CONTENT whether each new code is a \
          record's own content"
     );
