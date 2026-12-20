@@ -1896,25 +1896,20 @@ fn rpt1_the_tables_row_report_export() {
     assert!(!row.writes);
     assert!(!row.irreversible);
     assert!(!row.disruptive);
-    // Workflow #468 S5 (adapted): its run listing asks the run index (`QueryRuns`), which is not
-    // on the UI list, so the row is the `lab` entry's alone; the console runs the Lab's program for
-    // it, which binds that entry. Every other kind it sends is on the UI list.
-    assert_eq!(row.entries, [Entry::Lab]);
+    assert_eq!(row.entries, [Entry::Lab, Entry::Ui]);
     assert_eq!(
         row.requests,
         [
             RuntimeOperationKind::Status,
             RuntimeOperationKind::QueryEvents,
             RuntimeOperationKind::ReadMaterial,
+            // Workflow #468 S5 (adapted): each instance's run listing asks the run index.
             RuntimeOperationKind::QueryRuns,
         ]
     );
+    // Every kind it sends is on the UI list (the console will run the Lab's program for it).
     for kind in &row.requests {
-        assert_eq!(
-            table.ui_kinds.iter().any(|ui| ui.kind == *kind),
-            *kind != RuntimeOperationKind::QueryRuns,
-            "{kind:?}"
-        );
+        assert!(table.ui_kinds.iter().any(|ui| ui.kind == *kind), "{kind:?}");
     }
     // Its parameters are those its code reads, in order.
     let reads = READ_HERE

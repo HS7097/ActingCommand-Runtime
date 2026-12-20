@@ -447,7 +447,7 @@ in the window that the filters keep, and that its own rows of the index leave a
 match for `task_prefix`), where the run list asked for a task prefix reads every
 listed run's intents first. `complete` means every run of the window is listed
 but these.
-**The Lab's readers** (Workflow #468 S5, since 0.12.180; the coordinator's ruling
+**The Lab's readers** (Workflow #468 S5, since 0.12.181; the coordinator's ruling
 of 12-20; no interface revision moves): the Lab's `runs`, the run sections of
 `diagnose` and each instance's run listing of `report export` ask a question's
 first `QueryRuns` page and read the question one way. Under `complete` its rows
@@ -463,8 +463,9 @@ request's `package_prefix`; read run by run, the Lab keeps the rows whose main
 package starts with it. A scheduled run with two dispatch intents refuses the
 index's page with the ledger's code, where the run-by-run read refused with
 runtime-client's (`run_status_identity_ambiguous`) only when it read that run's
-intents. `QueryRuns` is not on the UI list, so the three rows are the `lab`
-entry's alone.
+intents. `QueryRuns` is on the UI list since this slice (the coordinator's ruling
+of 12-20; [lab-two-entries.md](lab-two-entries.md) §3), so that the three rows,
+whose entries are `lab` and `ui`, stay whole on the console's entry.
 Workflow #469 F1 (since 0.12.62): the fold's terminal also keeps `failure_values`,
 what codes mode keeps of the terminal outcome's own values (the values whose type
 is a registered name), taken from the terminal fact it takes `failure_code` from

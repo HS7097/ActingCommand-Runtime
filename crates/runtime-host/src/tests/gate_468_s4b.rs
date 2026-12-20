@@ -18,8 +18,9 @@
 //   last row, short of the window's rows left, and the pages, from the snapshot of the page read
 //   without a budget, join to that page.
 // - (d) A request the contract refuses is not sent (`runtime_request_invalid`), and the Runtime
-//   denies it `invalid_query_runs`; a connection bound to the console is denied
-//   `channel_request_refused`, the kind not on the UI list.
+//   denies it `invalid_query_runs`; Workflow #468 S5 (adapted; the coordinator's ruling of 12-20),
+//   the kind on the UI list since 0.12.181: a connection bound to the console is answered, on
+//   `ui`, the page the Lab's connection is answered at the same snapshot.
 // - (e) A scheduled run with two dispatch intents denies the page `ledger_run_inconsistent`, the
 //   ledger's code as S4a gives it (runtime-client's run list reports another code for it today;
 //   Workflow #468 S5 decides).
@@ -49,7 +50,6 @@ use actingcommand_runtime_client::{
     ContainedRunStatus, RunListFilter, RunListPosition, RuntimeClient, RuntimeClientConfig,
 };
 use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, RuntimeDatabase};
-use serde_json::json;
 
 // The fixture's times: the window is `SINCE..UNTIL`; a run before it starts at `T`; the run with
 // two dispatch intents is recorded from `TWICE_SINCE` on.
@@ -768,7 +768,7 @@ fn s4b_c_a_spent_budget_ends_each_page_with_next_and_the_pages_join_to_the_whole
 }
 
 #[test]
-fn s4b_d_a_wrong_request_and_a_connection_bound_to_the_console_are_refused() {
+fn s4b_d_a_wrong_request_is_refused_and_a_connection_bound_to_the_console_answered() {
     let fixture = seeded_root();
     let host = start(&fixture.root, |config| config);
     let client = connect_lab(&fixture.root);
@@ -809,7 +809,24 @@ fn s4b_d_a_wrong_request_and_a_connection_bound_to_the_console_are_refused() {
         "{receipt:?}"
     );
 
-    // A connection bound to the console: the kind is not on the UI list.
+    // The Lab's connection is answered.
+    let page = client
+        .query_runs(request(SINCE, Some(UNTIL)))
+        .expect("the Lab's page");
+    assert_eq!(page.rows.len(), fixture.runs.len(), "{page:?}");
+
+    // Workflow #468 S5 (adapted; the coordinator's ruling of 12-20): the kind is on the UI list
+    // since 0.12.181, and a connection bound to the console is answered the page the Lab's is. Both
+    // read at the Lab page's snapshot, before it: every run of the window is ordered before the
+    // records the host appended at its start.
+    let snapshot = page.snapshot_ledger_position;
+    let at_snapshot = QueryRunsRequest {
+        cursor: Some(QueryRunsCursor {
+            snapshot_ledger_position: snapshot,
+            before_sequence: snapshot,
+        }),
+        ..request(SINCE, Some(UNTIL))
+    };
     let mut console = TestClient::connect(&host);
     let bind = console.request(RuntimeOperation::BindChannel {
         channel: RuntimeChannel::Ui,
@@ -817,31 +834,22 @@ fn s4b_d_a_wrong_request_and_a_connection_bound_to_the_console_are_refused() {
         initiator: None,
     });
     assert_eq!(console.send(&bind).state(), RuntimeReceiptState::Completed);
-    let refused = console.send(&console.request(RuntimeOperation::QueryRuns {
-        request: Box::new(request(SINCE, Some(UNTIL))),
+    let answered = console.send(&console.request(RuntimeOperation::QueryRuns {
+        request: Box::new(at_snapshot.clone()),
     }));
-    assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
     assert_eq!(
-        refused.outcome().code().as_str(),
-        "channel_request_refused",
-        "{refused:?}"
+        (answered.state(), answered.channel()),
+        (RuntimeReceiptState::Completed, Some(RuntimeChannel::Ui)),
+        "{answered:?}"
     );
-    assert_eq!(
-        refused.outcome().value("operation"),
-        Some(&json!("query_runtime_runs")),
-        "{refused:?}"
-    );
-    assert_eq!(
-        refused.outcome().value("channel"),
-        Some(&json!("ui")),
-        "{refused:?}"
-    );
-
-    // The Lab's connection is answered.
-    let page = client
-        .query_runs(request(SINCE, Some(UNTIL)))
-        .expect("the Lab's page");
-    assert_eq!(page.rows.len(), fixture.runs.len(), "{page:?}");
+    let Some(RuntimeResult::RunsQueried { page: on_ui }) = answered.result() else {
+        panic!("the console's page: {answered:?}");
+    };
+    let on_lab = client
+        .query_runs(at_snapshot)
+        .expect("the Lab's page at that snapshot");
+    assert_eq!(on_lab.rows, page.rows, "{on_lab:?}");
+    assert_eq!(**on_ui, on_lab);
     drop(client);
     host.close().expect("close the Runtime host");
 }

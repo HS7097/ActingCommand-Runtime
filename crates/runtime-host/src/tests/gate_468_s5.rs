@@ -6,7 +6,8 @@
 // instances' runs, interleaved (S4b's fixture without its run of two dispatch intents), each reader
 // called as the Lab calls it (`runs`' read, `diagnose`'s read, `report export`'s Runtime source):
 // - (a) Under a complete coverage the three readers answer from the index: `runs` with no warning,
-//   its rows those of runtime-client's run list at the page's snapshot and its cursor `r2`;
+//   its rows those of runtime-client's run list at the page's snapshot and its cursor `r2`, and
+//   the same on a client bound to the console's entry (`QueryRuns` on the UI list);
 //   `diagnose`'s `runs` and `runs_grouped`, and each instance's listing of `report export`, without
 //   the warning. With the index then covering nothing (its fill held), the same questions are read
 //   run by run with `run_index_not_covering`, and the three answers are the index's: the same rows
@@ -542,6 +543,17 @@ fn connect_lab(root: &TempDir) -> RuntimeClient {
     .expect("a Lab client")
 }
 
+/// A client of the Runtime on `root` bound to the console's entry, `ui`.
+fn connect_ui(root: &TempDir) -> RuntimeClient {
+    RuntimeClient::connect(RuntimeClientConfig::new(
+        root.path(),
+        RuntimeChannel::Ui,
+        EventActor::Ui,
+        EventSource::Ui,
+    ))
+    .expect("a client bound to ui")
+}
+
 /// `runs` of the window on every instance, at most `limit` rows, nothing else asked.
 fn asked(limit: u64) -> RunsRequest {
     RunsRequest {
@@ -752,6 +764,17 @@ fn s5_a_complete_coverage_answers_from_the_index_as_the_run_by_run_read_answers(
     assert_eq!(listed(&first), fixture.requests(&[R6, R5]));
     let cursor = next_cursor(&first).expect("a cursor to the next page");
     assert!(cursor.starts_with("r2."), "{cursor}");
+
+    // The console's entry (the coordinator's ruling of 12-20: `QueryRuns` on the UI list): `runs`
+    // on a client bound to `ui` reads the index too, the same rows, no warning, its cursor `r2`.
+    let console = connect_ui(&fixture.root);
+    let on_ui = answered(&console, &asked(100));
+    assert!(on_ui.warnings().is_empty(), "{:?}", on_ui.warnings());
+    assert_eq!(whole(&on_ui)["runs"], page["runs"]);
+    let first_on_ui = answered(&console, &asked(2));
+    let cursor = next_cursor(&first_on_ui).expect("a cursor to the next page");
+    assert!(cursor.starts_with("r2."), "{cursor}");
+    drop(console);
 
     // `diagnose`: its failed and open runs among the 10 most recent, and their groups, without the
     // warning.

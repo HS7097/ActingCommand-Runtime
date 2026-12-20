@@ -33,8 +33,8 @@ before it is written, a report while the Runtime is stopped: RPT-3); an MCP tool
 
 `writes` is false (nothing of the Runtime or the installation changes; one archive is written
 into `out`, as `material` with `out` writes its file), `irreversible` false, `runtime`
-`required`, `entries` `["lab"]` (it sends `Status`, `QueryEvents` and `ReadMaterial`, on the UI
-list, and since Workflow #468 S5 `QueryRuns`, which is not), MCP tool `ac_report_export` on
+`required`, `entries` `["lab", "ui"]` (it sends `Status`, `QueryEvents`, `ReadMaterial` and,
+since Workflow #468 S5, `QueryRuns`, all on the UI list), MCP tool `ac_report_export` on
 `actinglab-mcp`. A Runtime that does not answer
 gives the line the Runtime client gives (the part that needs none comes with RPT-3).
 
