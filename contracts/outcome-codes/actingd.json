@@ -290,12 +290,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a startup package path is not absolute.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The startup package path is still not absolute after resolution against the configuration file's parent directory.",
+      "common_causes": "An absolute package path is accepted as given. A relative package remains relative when joined to a relative configuration directory, including the fallback directory \".\".",
+      "handling": "Check both paths. Supply an absolute configuration file path with the correct relative package, or specify the startup package by its absolute path."
     },
     "startup_package_invalid": {
       "category": "error",
@@ -304,12 +304,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a startup package request is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The resolved startup package failed the remaining startup request checks.",
+      "common_causes": "The contained-task request or its startup-specific options could not be constructed.",
+      "handling": "Inspect the resolved package path and startup request fields. Passing the absolute-path check alone is insufficient."
     },
     "resource_package_missing": {
       "category": "error",
@@ -352,12 +352,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: the procedure manifest is empty or too large.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The procedure manifest's size is not valid for the selected catalog mode.",
+      "common_causes": "Composer mode was given explicit bindings, or the configured-catalog path has an empty manifest or more bindings than the implementation allows.",
+      "handling": "Use no explicit bindings in composer mode. With an explicit catalog, supply a nonempty manifest within the build's task limit."
     },
     "procedure_task_duplicate": {
       "category": "error",
@@ -366,12 +366,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a scheduled procedure is bound twice.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Two scheduled entries bind the same procedure reference.",
+      "common_causes": "Inserting the scheduled task would replace a request already associated with that reference.",
+      "handling": "Keep one scheduled binding per procedure reference and verify the intended package."
     },
     "procedure_manifest_invalid": {
       "category": "error",
@@ -380,12 +380,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: the procedure manifest is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The procedure manifest could not be assembled from its bindings.",
+      "common_causes": "ProcedureManifest rejected the collected bindings after the initial size checks.",
+      "handling": "Validate the binding identities and relationships as a set before enabling the catalog."
     },
     "procedure_binding_size_invalid": {
       "category": "error",
@@ -394,12 +394,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a procedure binding names too many yield points.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A procedure binding exceeds its yield-point allowance.",
+      "common_causes": "The yield-point list is longer than MAX_REFERENCES_PER_TASK.",
+      "handling": "Reduce the declared yield-point count to the supported bound without dropping required recovery behavior."
     },
     "procedure_binding_invalid": {
       "category": "error",
@@ -408,12 +408,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a procedure binding is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The procedure binding did not satisfy the binding constructor.",
+      "common_causes": "The reference, operation ID or yield-point declaration was not valid for a binding.",
+      "handling": "Check the procedure reference, operation and yield-point declarations together."
     },
     "procedure_package_path_missing": {
       "category": "error",
@@ -422,12 +422,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a scheduled procedure names no package path.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduled procedure requires a package path but none was supplied.",
+      "common_causes": "The binding omitted the package locator needed to construct its contained request.",
+      "handling": "Supply the package path in the scheduled execution binding."
     },
     "procedure_package_unavailable": {
       "category": "error",
@@ -436,12 +436,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a procedure package path is unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not resolve or inspect the scheduled package path.",
+      "common_causes": "Resolving the working directory or reading the package metadata failed.",
+      "handling": "Check the resolved path, working directory and access permissions for this binding."
     },
     "procedure_package_not_regular": {
       "category": "error",
@@ -450,12 +450,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a procedure package is not of the kind its reference names.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduled package path resolves to neither a file nor a directory.",
+      "common_causes": "The locator names an unsupported filesystem object.",
+      "handling": "Use the intended package directory or a supported regular container file."
     },
     "procedure_package_container_unsupported": {
       "category": "error",
@@ -464,12 +464,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a procedure package container file is not supported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduled package points to an unsupported container file.",
+      "common_causes": "The locator resolves to a regular file without a supported JSON or ZIP extension.",
+      "handling": "Select the intended JSON or ZIP container or the package directory. Confirm the contents rather than merely renaming the file."
     },
     "procedure_task_request_invalid": {
       "category": "error",
@@ -478,12 +478,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a scheduled procedure request is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not construct a contained request for the scheduled procedure.",
+      "common_causes": "The resolved package path did not satisfy the task request contract.",
+      "handling": "Check the final package locator used by the scheduled binding and the request's required fields."
     },
     "policy_catalog_approval_mismatch": {
       "category": "error",
@@ -590,12 +590,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: a scheduled task has no execution binding.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduled procedure has no execution binding in the assembled registry.",
+      "common_causes": "The procedure reference did not resolve to a scheduled task request.",
+      "handling": "Match every scheduled procedure reference to an execution binding in the selected catalog."
     },
     "scheduled_execution_instance_unknown": {
       "category": "error",
@@ -604,12 +604,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused a scheduled execution: its instance is not configured.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduled execution references an unconfigured instance.",
+      "common_causes": "The registry cannot supply a mode for the named alias.",
+      "handling": "Check the alias and the instances loaded for this installation."
     },
     "scheduled_execution_backend_mode_mismatch": {
       "category": "error",
@@ -618,12 +618,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused a scheduled execution: the instance's backend mode differs from the binding's.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The configured instance uses a different backend mode from the scheduled execution.",
+      "common_causes": "The registry's actual mode differs from the mode required by the binding or scope.",
+      "handling": "Align the intended instance and execution mode, then revalidate the binding."
     },
     "scheduled_execution_backend_mode_unavailable": {
       "category": "error",
@@ -632,12 +632,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: no instance offers a scheduled binding's backend mode.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "No configured instance offers the backend mode required for this scheduled execution.",
+      "common_causes": "The registry contains no mode matching this binding.",
+      "handling": "Select a supported backend mode or provide an instance that offers the required one."
     },
     "instance_binding_key_invalid": {
       "category": "error",
@@ -1056,12 +1056,12 @@
         "limit_count": "required",
         "retry_after_ms": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A startup discovery attempt found instance discovery unavailable (its failure is the caused_by link: instance_discovery_unavailable over the device failure), and the start tries again after retry_after_ms, startup_discovery.retry_interval_ms (Workflow #390 DISC-1). attempts is the number of the attempt that failed, limit_count is startup_discovery.attempts. Recorded as a provider startup observation (phase discovery_retried) before the wait; the start goes on. When the last attempt fails the start fails with instance_discovery_unavailable as before.",
-      "common_causes": "The Runtime started before the emulator after a boot (an autostart that runs first), or MuMuManager failing or timing out for a short while.",
-      "handling": "None while the attempts last. If the start still fails, check that MuMu is installed and starts, or raise startup_discovery.attempts or startup_discovery.retry_interval_ms in the configuration and commit it again with acsetup --commit-config."
+      "description": "The startup sequence scheduled another instance discovery attempt after a failure.",
+      "common_causes": "Discovery was unavailable and the startup retry policy still allowed another attempt.",
+      "handling": "Read the linked discovery failure, attempt count and retry interval. Wait for the final startup result before considering any further action."
     },
     "host_process_priority_applied": {
       "category": "info",
@@ -1075,12 +1075,12 @@
         "memory_priority_read": "optional",
         "io_priority_read": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "At start, right after the configuration is read and before the ledger opens, actingd set its own memory priority and I/O priority to the levels of host.process_memory_priority and host.process_io_priority and read both back unchanged (RB-2, Alice's ruling of 2026-10-29). The CPU priority class is left as the process was started. memory_priority_read and io_priority_read are absent on an operating system without these priorities, where nothing is set. One daemon line per start.",
-      "common_causes": "Every start.",
-      "handling": "None."
+      "description": "The daemon reported that the requested process priority settings were applied without a detected error or readback mismatch.",
+      "common_causes": "The supported priority-setting path recorded no failed calls and no known difference from the requested levels.",
+      "handling": "No corrective action follows from this result alone. Check the separate readiness result before reporting the service as started."
     },
     "host_process_priority_failed": {
       "category": "warning",
@@ -1094,12 +1094,12 @@
         "memory_priority_read": "optional",
         "io_priority_read": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "At start a call setting or reading back actingd's own memory or I/O priority failed, or a level read back is not the one asked for (RB-2). Each failed call is a caused_by foreign_os_error link whose operation names it (process_memory_priority_set, process_memory_priority_read, process_io_priority_set, process_io_priority_read; a native call's NTSTATUS is its raw_code). The read values are present where the read succeeded. The start goes on with whatever priorities the process has.",
-      "common_causes": "A Windows that refuses the native I/O priority class, or a process the operating system will not raise.",
-      "handling": "The Runtime runs on at the priorities it has. Check them (for example with Process Explorer); until the cause is fixed, start the Runtime from a process that itself runs at normal memory and I/O priority."
+      "description": "Setting or reading back the daemon's memory or I/O priority encountered an error or a mismatch.",
+      "common_causes": "A platform call failed or a known effective priority differed from the requested priority.",
+      "handling": "Inspect the reported calls and actual process priorities. Do not assume the Runtime was stopped or that every requested priority was applied."
     },
     "host_stdio_inheritance_failed": {
       "category": "warning",
@@ -1108,12 +1108,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "At start, before any child process is started, actingd could not make its own standard output or standard error handle not inheritable (WD-MT, Workflow #421). Each failed call is a caused_by foreign_os_error link whose operation names it (process_stdout_inheritance_clear, process_stderr_inheritance_clear). Child processes started from then on may inherit actingd's log, and a long-lived one (the adb server) keeps it open. The start goes on. Nothing is written when both handles were cleared or are absent. Since 0.12.59 actingd discover clears them the same way before it starts anything (Workflow #453 S10): there a failure is the warning's developer line on stderr, the report line is unchanged, and the discovery goes on, its children possibly holding the caller's pipes.",
-      "common_causes": "A standard handle Windows will not change, for example a console handle of an old Windows.",
-      "handling": "The Runtime runs on, and the watchdog reads each log's own modification time, so a log held open does not change its decision. Report the os_error of the link; a log held open is released when the process holding it ends. Under actingd discover the report line is still printed, but a caller that reads actingd's output to its end (the rescue row emulators) can wait after actingd has exited until a descendant of the vendor tool or of PowerShell that inherited the pipe ends, so end that descendant when such a caller does not answer."
+      "description": "The daemon could not clear inheritance on a standard output or error handle during startup.",
+      "common_causes": "A handle operation failed while preparing standard streams for child-process creation.",
+      "handling": "Inspect the affected stream and operating-system cause. A descendant may keep the handle open; verify the actual log and daemon state separately."
     },
     "vision_provider_unavailable": {
       "category": "error",
@@ -1471,12 +1471,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd unlock-owner recorded the operator's confirmation (Workflow #378 A6a).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon recorded the operator's unlock-owner confirmation.",
+      "common_causes": "The command returned a successful confirmation receipt.",
+      "handling": "Keep the receipt and inspect the current owner state before taking any further action."
     },
     "suspended_reported": {
       "category": "success",
@@ -1485,12 +1485,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended produced its report (Workflow #378 A6a).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon produced its suspended-work report.",
+      "common_causes": "The report was assembled for the requested configuration.",
+      "handling": "Read the reported suspension state. The command does not resume the listed work."
     },
     "unlock_owner_usage_invalid": {
       "category": "error",
@@ -1499,12 +1499,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd unlock-owner was given too many arguments.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The unlock-owner invocation exceeds the argument allowance.",
+      "common_causes": "The subcommand received more than five arguments in its parser's input.",
+      "handling": "Use the supported unlock-owner syntax with a single configuration and actor option."
     },
     "unlock_owner_option_invalid": {
       "category": "error",
@@ -1513,12 +1513,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd unlock-owner was given an unknown, repeated or empty option.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The unlock-owner parser rejected an option or its value.",
+      "common_causes": "An option was unknown, repeated or missing a usable argument.",
+      "handling": "Supply each required option once with a nonempty value."
     },
     "unlock_owner_config_missing": {
       "category": "error",
@@ -1527,12 +1527,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd unlock-owner was given no --config.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The unlock-owner command has no configuration argument.",
+      "common_causes": "Parsing completed without a --config value.",
+      "handling": "Specify the configuration for the intended owner before requesting confirmation."
     },
     "unlock_owner_actor_missing": {
       "category": "error",
@@ -1541,12 +1541,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd unlock-owner was given no --actor.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The unlock-owner command has no actor argument.",
+      "common_causes": "Parsing completed without a --actor value.",
+      "handling": "Identify the authorized operator with the required actor argument."
     },
     "unlock_owner_actor_invalid": {
       "category": "error",
@@ -1555,12 +1555,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd unlock-owner was given an invalid --actor.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The unlock-owner actor did not pass validation.",
+      "common_causes": "The supplied actor value does not satisfy the command's actor contract.",
+      "handling": "Correct the actor value without substituting another operator's identity."
     },
     "unlock_owner_report_encode_failed": {
       "category": "error",
@@ -1569,12 +1569,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd unlock-owner could not encode its report.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not encode the unlock-owner report.",
+      "common_causes": "The output serializer failed while formatting the command report.",
+      "handling": "Check the recorded confirmation before considering another invocation. A missing report is not proof of non-execution."
     },
     "suspended_usage_invalid": {
       "category": "error",
@@ -1583,12 +1583,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended was given too many arguments.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The suspended command has an invalid argument count.",
+      "common_causes": "The parser received too many words or an incomplete option pair.",
+      "handling": "Use the documented configuration argument and correctly paired optional deadline."
     },
     "suspended_option_invalid": {
       "category": "error",
@@ -1597,12 +1597,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended was given an unknown, repeated or empty option.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The suspended command rejected an option or its value.",
+      "common_causes": "An option was unrecognized or duplicated, or the deadline could not be parsed as an accepted millisecond value.",
+      "handling": "Check the option names and the deadline's numeric representation."
     },
     "suspended_config_missing": {
       "category": "error",
@@ -1611,12 +1611,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended was given no --config.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The suspended command has no configuration argument.",
+      "common_causes": "The parser did not obtain a configuration path.",
+      "handling": "Supply --config for the intended state root before reading the report."
     },
     "suspended_report_encode_failed": {
       "category": "error",
@@ -1625,12 +1625,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended could not encode its report.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not encode the suspended-work report.",
+      "common_causes": "The report could not be represented by the output serializer.",
+      "handling": "Check the reporting failure and read the state again using a compatible build. Do not interpret the missing report as an empty list."
     },
     "install_held_input_invalid": {
       "category": "error",
@@ -1668,12 +1668,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd's policy bootstrap and its first cycle disagree.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After reporting readiness, actingd detected an inconsistent policy and initial-cycle pair and entered the failure and host-close path.",
+      "common_causes": "An internal startup invariant was violated: exactly one of the policy and its derived initial cycle was present.",
+      "handling": "Preserve the readiness log, lifecycle failure and close result. Report an internal defect. Confirm that the previous owner has closed before a controlled restart; there is no running policy driver to resume on this path."
     },
     "policy_catalog_plan_changed": {
       "category": "error",
@@ -1682,12 +1682,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The activated catalog generation differs from the planned one.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The activated policy catalog is not the generation that was planned.",
+      "common_causes": "The generation returned by activation differs from the planned generation.",
+      "handling": "Reconcile the activation result with the selected catalog before allowing dispatch."
     },
     "policy_pending_dispatch_budget_exceeded": {
       "category": "error",
@@ -1696,12 +1696,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A policy cycle holds more pending dispatch intents than its bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A policy cycle retained more pending dispatch intents than allowed.",
+      "common_causes": "The pending intent list exceeds MAX_TASKS.",
+      "handling": "Inspect the evaluation and pending intents for repeated or excess tasks. Do not silently truncate the list."
     },
     "policy_pending_dispatch_without_evaluation": {
       "category": "error",
@@ -1710,12 +1710,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A policy cycle holds pending dispatch intents but no evaluation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A policy cycle contains pending dispatch intents without their evaluation.",
+      "common_causes": "The driver could not find the evaluation needed to interpret pending work.",
+      "handling": "Preserve the cycle and reconstruct its evaluation context before allowing further dispatch."
     },
     "policy_cycle_yield_report_failed": {
       "category": "error",
@@ -1724,12 +1724,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd could not write the line of a policy cycle that reached its budget.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not report that a policy cycle yielded at its budget.",
+      "common_causes": "Writing the cycle's attempted and remaining counts to the output stream failed.",
+      "handling": "Restore the reporting sink and verify the actual dispatch records before deciding whether work remains."
     },
     "policy_recompute_wake_budget_exceeded": {
       "category": "error",
@@ -1738,12 +1738,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A policy cycle produced more recompute wakes than its bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy driver exceeded its recompute-wake allowance.",
+      "common_causes": "Another recompute would exceed the bound for the current cycle or the combined active and pending queues.",
+      "handling": "Inspect the wake keys and queue sizes; retain the trigger identities when reconciling pending work."
     },
     "policy_recompute_terminal_missing": {
       "category": "error",
@@ -1752,12 +1752,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scheduled run's receipt carries no terminal event for its recompute wake.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not locate a required terminal for a recompute wake.",
+      "common_causes": "The scheduled run's receipt did not provide a terminal reference.",
+      "handling": "Compare the receipt with the recorded run before attempting recomputation."
     },
     "policy_recompute_wake_identity_conflict": {
       "category": "error",
@@ -1766,12 +1766,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A recompute wake's identity differs from its run's.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recompute wake or its recorded execution conflicts with the identity or ledger position expected for this work.",
+      "common_causes": "The projection precedes the terminal or the decision, task, instance or pending wake identities are inconsistent.",
+      "handling": "Reconcile the affected dispatch identity, terminal and pending work before relying on the wake. Do not apply evidence to another task-instance pair."
     },
     "policy_subscription_cursor_invalid": {
       "category": "error",
@@ -1794,12 +1794,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd could not start its policy driver thread.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not start the policy driver thread.",
+      "common_causes": "Creating the driver worker returned an error.",
+      "handling": "Check the host's thread resources and startup failure before attempting a controlled start."
     },
     "policy_driver_stopped": {
       "category": "error",
@@ -1808,12 +1808,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd's policy driver thread ended while the monitor ran.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy driver finished while its monitor was still running.",
+      "common_causes": "The monitor detected that the driver thread had already ended.",
+      "handling": "Read the driver result and its terminal log before starting another driver."
     },
     "policy_subscription_request_invalid": {
       "category": "error",
@@ -1836,12 +1836,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd's policy driver thread panicked.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy driver thread panicked.",
+      "common_causes": "Joining the worker returned a panic payload instead of a normal result.",
+      "handling": "Preserve the first panic and inspect driver state before restart."
     },
     "policy_driver_reference_leaked": {
       "category": "error",
@@ -1850,12 +1850,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A reference to the Runtime host outlived the policy driver at close.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The daemon could not recover sole ownership of the Runtime host at policy shutdown.",
+      "common_causes": "Another reference remained after the driver finished.",
+      "handling": "Trace outstanding host references and the driver close sequence before reopening the host."
     },
     "policy_driver_signal_poisoned": {
       "category": "error",
@@ -1864,12 +1864,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The policy driver's signal lock is poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy driver's synchronization state was poisoned.",
+      "common_causes": "A lock or condition wait detected a prior panic while the signal state was held.",
+      "handling": "Inspect the earlier panic and the pending driver work before any restart."
     },
     "policy_driver_wake_missing": {
       "category": "error",
@@ -1878,12 +1878,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The policy driver woke without work.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy driver woke without work and without a timeout.",
+      "common_causes": "The wait returned, but neither shutdown nor a pending trigger explained the wake.",
+      "handling": "Inspect the signal and trigger transitions before assuming a cycle was dispatched."
     },
     "policy_recompute_trigger_missing": {
       "category": "error",
@@ -1892,12 +1892,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The policy driver took recompute work without its trigger.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The driver had recompute work but no associated trigger.",
+      "common_causes": "Taking the pending trigger returned no value for the recompute set.",
+      "handling": "Check the path that queued the recompute and its trigger as one operation."
     },
     "policy_driver_time_overflow": {
       "category": "error",
@@ -1906,12 +1906,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A policy driver deadline overflowed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy driver could not represent a deadline as Unix milliseconds.",
+      "common_causes": "Adding the supplied delay to the wall-clock timestamp exceeded the supported integer range.",
+      "handling": "Check the source of the timestamp and delay in milliseconds. Correct an invalid time or calculation rather than assuming that an expired deadline is the problem."
     },
     "policy_monitor_request_retried": {
       "category": "warning",
@@ -1927,13 +1927,13 @@
         "os_error": "optional",
         "retry_after_ms": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.130",
-      "description": "Retired (Workflow #513 A2): the policy monitor's retry of its own request went with policy.monitor; since Workflow #383 AO-7 the monitor sends no request to its Runtime, so nothing ran the retry outside its tests. Was: a request of actingd's policy monitor to its own Runtime got no receipt header within policy.monitor.io_timeout_ms (io_kind timed_out, or would_block); the monitor sent it again on a fresh connection after retry_after_ms. attempts counted the failures in a row, limit_count was policy.monitor.retry_limit.",
-      "common_causes": "Before Workflow #383 AO-7: the host overloaded (CPU near 100 %) or the Runtime's ledger writer stalling longer than the monitor's I/O timeout.",
-      "handling": "None in 0.12.130 and later: the code is no longer emitted."
+      "description": "Retired in 0.12.130. The former policy monitor retry logic reported another attempt after a request failed to obtain a receipt.",
+      "common_causes": "A historical self-request met the retry predicate while attempts remained. The retry path stopped being used by the production monitor before this code was retired.",
+      "handling": "Read this against its historical build. Do not restart the current policy driver to repeat a removed self-request."
     },
     "policy_monitor_retries_exhausted": {
       "category": "error",
@@ -1948,13 +1948,13 @@
         "operation": "required",
         "os_error": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.130",
-      "description": "Retired (Workflow #513 A2): the policy monitor's retry of its own request went with policy.monitor; since Workflow #383 AO-7 the monitor sends no request to its Runtime, so nothing ran the retry outside its tests. Was: actingd's policy monitor gave up: after limit_count retries in a row (policy.monitor.retry_limit), one more request to its own Runtime got no receipt header in time, and actingd stopped with that request's failure.",
-      "common_causes": "Before Workflow #383 AO-7: the Runtime not answering its local IPC for longer than the retries covered, a sustained host overload or a Runtime that hung.",
-      "handling": "None in 0.12.130 and later: the code is no longer emitted."
+      "description": "Retired in 0.12.130. The earlier policy monitor retry logic reached its last allowed attempt without obtaining the required answer.",
+      "common_causes": "The old monitor request met its failure condition with no retry remaining. The code persisted after the production self-request path was removed.",
+      "handling": "Check the historical request and receipt evidence. There is no current self-request retry setting to adjust."
     },
     "policy_monitor_runtime_identity_changed": {
       "category": "error",
@@ -1963,13 +1963,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.130",
-      "description": "Retired (Workflow #513 A2) with policy.monitor and the policy monitor's retry; its producer, the monitor's check of the Runtime its request reached, went with the monitor's requests in Workflow #383 AO-7. Was: the policy monitor's connection reached a Runtime other than the one actingd hosts (the Runtime info file named another owner epoch or process id), and actingd stopped.",
-      "common_causes": "None since Workflow #383 AO-7: nothing emits it.",
-      "handling": "None in 0.12.130 and later: the code is no longer emitted."
+      "description": "Retired in 0.12.130. The former policy monitor could not associate the answering Runtime with the Runtime it was expected to monitor.",
+      "common_causes": "The earlier monitor's owner identity check found a different Runtime. The issuing check had already been removed before this spelling was retired.",
+      "handling": "Use the original owner and process evidence when reading an old log. The current daemon does not use this check."
     },
     "policy_monitor_config_invalid": {
       "category": "error",
@@ -2010,12 +2010,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configuration manifest reports a subsystem the configuration file configures: its flag is on or its section is present.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The configuration manifest reports the subsystem as configured.",
+      "common_causes": "The subsystem's controlling flag is enabled or its required section is present.",
+      "handling": "Use the manifest to identify the effective configuration. Check actual service health separately."
     },
     "config_subsystem_configured_off": {
       "category": "info",
@@ -2024,12 +2024,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configuration manifest reports a subsystem the configuration file turns off with its flag; an env_overrides subsystem carries each ignored ACTINGCOMMAND_* variable as a note link of env_override_ignored.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest reports an explicitly disabled subsystem.",
+      "common_causes": "The controlling flag is present and false.",
+      "handling": "Check the explicit setting if the subsystem was expected to run."
     },
     "config_subsystem_flag_absent": {
       "category": "info",
@@ -2038,12 +2038,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configuration manifest reports a subsystem whose flag the configuration file does not name, so its default applies; an env_overrides subsystem carries each ignored ACTINGCOMMAND_* variable as a note link of env_override_ignored.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest reports that the subsystem's controlling flag is absent.",
+      "common_causes": "The configuration did not specify a value for that flag.",
+      "handling": "Check the documented default before deciding whether to set the flag."
     },
     "config_subsystem_section_absent": {
       "category": "info",
@@ -2052,12 +2052,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configuration manifest reports a subsystem off because the configuration file has no section for it.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest reports the subsystem as off because its configuration section is absent.",
+      "common_causes": "The controlling section was not supplied.",
+      "handling": "Inspect the intended configuration if the subsystem was expected to be present."
     },
     "config_subsystem_always_on": {
       "category": "info",
@@ -2068,12 +2068,12 @@
       "values": {
         "count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configuration manifest reports a subsystem the Runtime always runs; count is the number of allowed client identities when the governance subsystem restricts them.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest identifies a subsystem that the Runtime always provides.",
+      "common_causes": "This subsystem is not enabled by an optional section or flag.",
+      "handling": "No enablement change is required. Investigate its own operating evidence if health is in question."
     },
     "config_subsystem_discovery_bound": {
       "category": "info",
@@ -2084,12 +2084,12 @@
       "values": {
         "count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configuration manifest reports a discovery subsystem on: count instances are bound by instance_index or instance_name.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest reports configured instance bindings for discovery.",
+      "common_causes": "At least one instance is bound by instance index or name.",
+      "handling": "Use the count to review configuration coverage. Device availability requires an actual discovery result."
     },
     "config_subsystem_discovery_unbound": {
       "category": "info",
@@ -2098,12 +2098,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configuration manifest reports a discovery subsystem off: no instance is bound by instance_index or instance_name.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest reports no configured instance discovery binding.",
+      "common_causes": "No configured instance names an instance index or instance name for discovery.",
+      "handling": "Review the bindings if discovery was intended. This is not proof that no devices exist."
     },
     "device_config_invalid": {
       "category": "error",
@@ -2181,12 +2181,12 @@
         "alias": "required",
         "device_binding_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "At a start, the private binding file's row of the handset alias names is of another device system than its configuration names (device_binding_problem system_mismatch: an Android row for an iOS handset, or the reverse), so it binds nothing: that handset alone is registered unbound and every other instance starts. One warning daemon line per such row, naming the alias and the word and no identifier of a device; check-config refuses the file (device_binding_file_invalid). Workflow #479 F-2 fix round 1, contracts/device-binding.md \"An iOS handset\".",
-      "common_causes": "A handset's device.system changed in the configuration while its old binding stayed, or a binding written for another instance of the same alias.",
-      "handling": "Unbind the handset and bind it again with the Lab (devices unbind, devices bind), then restart."
+      "description": "The startup configuration and a handset's saved private binding name different device systems. The conflicting binding is ignored for that handset.",
+      "common_causes": "An Android binding was paired with an iOS declaration or an iOS binding with an Android declaration.",
+      "handling": "Verify the alias and intended device system. Correct the private binding with the supported binding workflow before expecting the handset to be available."
     },
     "device_acib_missing": {
       "category": "warning",
@@ -2198,12 +2198,12 @@
         "aliases": "required",
         "program": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.75",
-      "description": "check-config's note that the configuration names an iOS handset (aliases, in configuration order) and acib, the project's iOS device bridge, is not where those handsets' captures run it from: the install root's tools\\acib.exe (program, when the check knows an install root; none when it is judged from no install root). A note, never a refusal: the configuration passes and a start goes on, and those handsets' captures answer capture_ios_failed acib_missing. Workflow #479 F-3a, contracts/device-binding.md \"An iOS handset\".",
-      "common_causes": "A release that does not carry acib yet, or an install root whose tools folder lost it.",
-      "handling": "Lay acib at the install root's tools\\acib.exe; nothing else is configured. Until then the iOS handsets are configured and bound, and their captures fail."
+      "description": "Configuration checking could not find the required iOS bridge program for the declared handset configuration.",
+      "common_causes": "The installation context did not establish the expected tools/acib.exe for one or more configured iOS handsets.",
+      "handling": "Check the tools distribution and installation root for this build. The note does not establish either connection or execution on a handset."
     },
     "start_emulator_requires_discovery_binding": {
       "category": "error",
@@ -2230,12 +2230,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "actingd check-config --install-root (and, since 0.12.59, actingd discover --install-root, Workflow #453 S10) named a directory that is not an install root: it does not exist or has no runtime\\BUILD-MANIFEST.json. path is the given root.",
-      "common_causes": "A typo in the root, or a root that was never installed.",
-      "handling": "Name the root that holds runtime\\BUILD-MANIFEST.json."
+      "description": "The installation root supplied to check-config or discovery could not be verified as an installation.",
+      "common_causes": "The path could not be resolved or lacked the required runtime/BUILD-MANIFEST.json marker.",
+      "handling": "Use the intended installation directory and verify its build manifest. Do not substitute the state root for the installation root."
     },
     "check_config_instructions_invalid": {
       "category": "error",
@@ -2246,12 +2246,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.117",
-      "description": "actingd check-config --instructions (Workflow #479 INST-H fix round 1, contracts/actingd-check-config.md, Invocation) named a file that cannot be read (the read's failure as the cause), that is not {schema: actingcommand.actingd.check-config.instructions.v1, rows: [...]} with each row's fields as fact scalars, or that holds a row of host.config_overrides a start would refuse to restore (not the shape this build writes, or a key twice). path is the file. No value of the file is printed.",
-      "common_causes": "The Lab's instance add or instance device handed a file a build of another shape wrote, or the file was changed after it was written.",
-      "handling": "Run the Lab command again, which reads the running Runtime's instructions anew."
+      "description": "The daemon could not use the instruction snapshot supplied to check-config.",
+      "common_causes": "The instruction file could not be read or decoded in the required form, or its rows could not be restored as a valid instruction set.",
+      "handling": "Check the producing build, instructions schema and recorded rows privately. Validate a fresh snapshot against the intended configuration."
     },
     "device_group_config_invalid": {
       "category": "error",
@@ -2264,12 +2264,12 @@
         "config_key": "required",
         "device_group_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.56",
-      "description": "The instances[] entries that share one device break a rule of device groups (Workflow #437 MAPP-1, contracts/device-group.md, \"The configuration form\"). device_group_problem says which rule: an entry's device_group is not a name of 1 to 64 bytes under the alias rules (name_invalid, checked first, on the entry's alias and config_key device_group); the members of a group of several name the device by different keys or values (device_mismatch; since Workflow #479 G1, 0.12.115, a handset member names its device by the private binding file's row), include a fixture (fixture_member), share an application_id (application_shared), lack a startup_package (startup_package_missing) or turn on a device-level action the first slice refuses (device_action_unsupported: start_emulator true, an idle.action in effect other than none, or a ladder profile in effect whose rungs hold emulator_restart); two entries outside one group name the same device (undeclared_shared_device), at assembly or after the start's discovery; or the group has several members and the build carries no order within one device yet (several_members_unsupported, checked after every other rule; since Workflow #479 G7, 0.12.116, a group whose members are all handsets bound to one iOS device is accepted). aliases are the entries concerned and config_key the entry's member that breaks the rule. check-config refuses at stage config_assemble; a start refuses before the ledger opens, or after its discovery as a provider startup failure.",
-      "common_causes": "An empty device_group, one longer than 64 bytes or one with a control character; two entries written for one emulator (the same instance_index, instance_name or host and port) without a common device_group; a device_group given to entries of different emulators; a member that keeps a default the group refuses (idle.action close_app, a ladder that climbs to emulator_restart) or names start_emulator; any group of several but one of handsets bound to one iOS device on a build before the slice that orders the applications of one device.",
-      "handling": "Correct the entries the refusal names: write device_group as a name of 1 to 64 bytes without control characters; give the entries of one device one device_group, or keep one entry per device; for a group, name the device by one key with one value on every member, give each member its own application_id and a startup_package, idle.action none and a recovery_ladder_profile without emulator_restart (the defaults file's without_emulator_restart or handset), and no start_emulator. A group of several is refused by every build before the order within one device ships, but one of handsets bound to one iOS device (since 0.12.116); keep one entry per device until then. Fix the configuration and commit it again with acsetup --commit-config; run actingd check-config to confirm before restarting the daemon."
+      "description": "The configuration violates a device-group declaration or sharing rule.",
+      "common_causes": "The declared group name, device identity, membership or sharing constraints failed group validation.",
+      "handling": "Check the group problem and the named instances together before starting work. Do not treat the refusal as a live device health result."
     },
     "device_group_assembled": {
       "category": "info",
@@ -2281,12 +2281,12 @@
         "aliases": "required",
         "device_label": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.56",
-      "description": "actingd's daemon line at a start, one per device group of several, written once the provider startup has registered the instances (Workflow #437 MAPP-1, contracts/device-group.md, \"What check-config and the start print\"): aliases are the group's members in alias order and device_label the HOST:PORT its first member is bound to, absent while that endpoint is pending (the emulator is stopped at the start) and for a group of handsets, whose endpoint is a stand-in that names no device (Workflow #479 G7). It goes to the daemon log only; nothing is recorded in the ledger, where each member records its own runtime.instance_bound. A group of one prints nothing, and a build that refuses every group of several at load (before the slice \"order within one device\") prints it only for a group of handsets bound to one iOS device (Workflow #479 G7, 0.12.116).",
-      "common_causes": "A configuration with several instances on one device, on a build that accepts a group of several.",
-      "handling": "None."
+      "description": "Provider startup reported a device group containing multiple registered aliases.",
+      "common_causes": "The assembled registry associates several instances with the reported group.",
+      "handling": "Review the member aliases and any supplied device label. This informational line is not an independent connection test."
     },
     "actingd_discover_completed": {
       "category": "success",
@@ -2295,12 +2295,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.59",
-      "description": "actingd discover listed this machine's emulator instances without a Runtime (Workflow #453 S10, contracts/emulator-control.md, \"Offline instance discovery\"): it resolved the emulator installation as check-config does and ran only the vendor tool's version and info -v all, writing nothing and touching no state root. report holds mumu_root {path, source}, provider_version and instances in the shape of an answered DiscoverInstances, each with the bound_alias of the configuration entry whose instance_index or instance_name names it (absent without --config). Exit 0.",
-      "common_causes": "A person, an installer or the Lab's rescue row emulators asked which emulator instances this machine has.",
-      "handling": "None; read the report."
+      "description": "The daemon completed its offline emulator discovery command and produced the discovery report.",
+      "common_causes": "The discovery workflow returned the current inventory under the selected installation context.",
+      "handling": "Read the returned rows and binding information. No task execution or device self-check follows from the listing alone."
     },
     "vision_manifest_reported": {
       "category": "success",
@@ -2309,12 +2309,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "actingd vision manifest --provider cpu|directml answered what a vision root of that provider must hold (Workflow #453 S7, contracts/vision-model-folders.md, \"The manifest\"), from the tool registry and the DirectML runtime pin compiled into this build; it read no file and wrote nothing. report holds provider, files (each vision_root_path, size, sha256, component, archive_path, license, pinned, in byte order of vision_root_path) and models (each model_ref, family, files and model_sha256, the identity computed from the files' pins as the engine computes it). It names no address. Exit 0.",
-      "common_causes": "An installer or the Lab's rescue row vision manifest asked which files a vision root needs.",
-      "handling": "None; read the report."
+      "description": "The vision manifest command returned the expected file requirements for the selected provider.",
+      "common_causes": "The requested manifest could be produced for the chosen provider.",
+      "handling": "Use the manifest as the expected file set. Run the separate check when actual installed files must be verified."
     },
     "vision_check_completed": {
       "category": "success",
@@ -2323,12 +2323,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "actingd vision check --config <file> [--install-root <root>] [--model <model_ref>]... compared the configured vision root with the manifest of its execution provider (Workflow #453 S7, contracts/vision-model-folders.md, \"The manifest\"): it resolved the root as a start does, compared each manifest file first by its size and then by its SHA-256, reading no more than the pinned size, listed models\\ as a start lists it and computed the identity of only the folders the manifest or a --model names, each of their files hashed only within 256 MiB, and everything within 512 MiB in all; it wrote nothing and touched no state root. report holds provider, vision_root, files (each manifest entry with its state: ok, missing, sha256_mismatch or unreadable, the OS failure as cause), folders (each model_ref with its family, layout and asked, and when asked its identity, null with the OS failure as cause or with over_bound for a file over a bound, which is not read; or invalid with the reason) and models (each manifest model with present, identity and identity_matches). Whether the root is complete is the report's to say: the code is a success either way. Exit 0.",
-      "common_causes": "An installer or the Lab's rescue row vision check asked whether a vision root holds what it must.",
-      "handling": "Read the report: a file that is not ok or a model whose identity does not match is to be placed again from its pinned source."
+      "description": "The daemon completed its vision check and returned the comparison report.",
+      "common_causes": "The configured vision content could be checked against the selected provider's manifest and requested model identities.",
+      "handling": "Inspect each reported file and model result. Completion of the check does not mean every file or model matched."
     }
   },
   "locations": {
@@ -2375,10 +2375,10 @@
     "resource_package": {
       "owner": "actingd",
       "layer": "config",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
-      "description": "Retired (Workflow #378 A6a): renamed config_resource_package, as resource_package is the check-config report's member name.",
+      "description": "Retired. This was the package check now identified by config_resource_package.",
       "retired_in": "0.12.0",
       "replaced_by": "config_resource_package"
     },
@@ -2401,10 +2401,10 @@
     "config_state_root": {
       "owner": "actingd",
       "layer": "config",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "The stage of a check-config refusal that arose while reading the state root's record of the installation that claimed it, as the start reads it (Workflow #453 S11, contracts/state-root-installation.md): state_root_installation_mismatch or state_root_installation_record_invalid."
+      "description": "Checking the installation record associated with the state root during configuration validation."
     },
     "policy_state": {
       "owner": "actingd",
@@ -2417,58 +2417,58 @@
     "policy_initialization": {
       "owner": "actingd",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd stage: activating the configured catalog and running the first policy cycle."
+      "description": "Identifying a failure while initializing policy work and obtaining the initial cycle before readiness."
     },
     "policy_bootstrap": {
       "owner": "actingd",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd stage: choosing between the policy driver and the plain monitor."
+      "description": "Identifying an inconsistent policy and initial-cycle pair at the handoff to monitoring after the readiness report."
     },
     "policy_monitor_setup": {
       "owner": "actingd",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd stage: connecting the policy monitor and starting the policy driver."
+      "description": "Identifying a failure while preparing policy monitoring, including driver startup."
     },
     "policy_closeout_driver": {
       "owner": "actingd",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd stage of the policy closeout: the policy driver's result (FATAL token driver)."
+      "description": "Fallback stage for the policy driver's result. An existing stage is preserved."
     },
     "policy_closeout_monitor": {
       "owner": "actingd",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd stage of the policy closeout: the policy monitor's result (FATAL token monitor)."
+      "description": "Fallback stage for the main monitor result, which can include policy monitoring, a plain monitor's fatal host error or a late startup failure such as emulator autostart or watch setup before readiness. An existing stage is preserved."
     },
     "policy_closeout_shutdown": {
       "owner": "actingd",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd stage of the policy closeout: the policy driver's shutdown (FATAL token shutdown)."
+      "description": "Fallback stage for the shutdown of the policy driver. An existing stage is preserved."
     },
     "policy_closeout_host_close": {
       "owner": "actingd",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd stage of the policy closeout: closing the Runtime host (FATAL token close)."
+      "description": "Fallback stage for the Runtime host close result, including close after startup failure or plain monitoring as well as policy monitoring. An existing stage is preserved."
     }
   }
 }
