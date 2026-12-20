@@ -95,7 +95,7 @@
       "since": "0.12.0",
       "description": "The receipt declared a zero length or a length above the effective reply limit. The client did not accept the receipt.",
       "common_causes": "The length prefix was invalid or exceeded the lower of the connection limit and the operation's reply limit.",
-      "handling": "Check the negotiated limit and any per-request reply bound. Discard the invalid frame and verify the operation's effect on a fresh connection."
+      "handling": "Check the client's configured maximum_frame_bytes and, for ReadMaterial, max_reply_bytes. The smaller bound applies. Discard the invalid frame and reconcile the original operation before another state change."
     },
     "runtime_receipt_read_failed": {
       "category": "error",
@@ -365,9 +365,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The client could not confirm the shutdown request sent to the owner selected at connection time.",
-      "common_causes": "The exchange failed without a definitive refusal from the Runtime.",
-      "handling": "Check the original owner's lifecycle and terminal record. Acceptance is not proof of exit; never direct a repeated shutdown at a replacement owner."
+      "description": "The client could not confirm delivery or acceptance of a shutdown addressed to the owner selected at connection time. The request may not have been sent.",
+      "common_causes": "The shutdown call failed without a Runtime error projection. A latched connection, a request construction or framing failure, or a socket setup error can prevent a write. A receipt can also be lost after a write.",
+      "handling": "Inspect the underlying failure and the original owner's lifecycle. Do not assume a stop, replay the shutdown automatically or send it to a replacement owner. Acceptance itself is not proof of exit."
     },
     "install_transition_receipt_unconfirmed": {
       "category": "error",
@@ -446,9 +446,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The client reached the contained task's response deadline. This code alone does not establish the task's final effect.",
-      "common_causes": "The direct run timed out while awaiting its receipt, or its cancellation reported the response deadline as the reason.",
-      "handling": "Check the original task record and any linked recovery outcome. Do not start another run until the task and the instance have reached a known state."
+      "description": "The client timed out waiting for a run_contained_task receipt, or the Runtime returned a receipt cancelling a task at its deadline.",
+      "common_causes": "A run_contained_task receipt timeout was translated to this code, or a cancellation receipt for run_contained_task or run_instance_task reported DeadlineExceeded. A missing run_instance_task receipt stays runtime_receipt_timeout.",
+      "handling": "Distinguish a received cancellation from a lost receipt. Check the original task and linked recovery outcome before further action. Do not repeat the run to determine what happened."
     },
     "runtime_client_config_invalid": {
       "category": "error",
@@ -526,9 +526,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime identified by the new handshake is not the owner epoch to which the session was bound.",
-      "common_causes": "The Runtime restarted or ownership changed between the original session and the handshake.",
-      "handling": "Discard the old session's assumptions. Verify the current owner and reconcile any outstanding operations before establishing new work."
+      "description": "The client detected an owner epoch different from the one bound to its session. The difference can be observed during a handshake or in the published Runtime information while reconciling a player hold.",
+      "common_causes": "The owner generation no longer matches the bound epoch. A player hold status check can detect this before any reconnect handshake, or the epoch can change during reconnection.",
+      "handling": "Read the current owner identity. Reconcile any outstanding request using its original identity before starting new work. Do not assume that this attempt sent a request or that the original owner is still running."
     },
     "runtime_project_interface_invalid": {
       "category": "error",
@@ -544,7 +544,7 @@
       "since": "0.12.0",
       "description": "The client could not convert the project interface response into a snapshot.",
       "common_causes": "The returned data did not satisfy the snapshot conversion contract.",
-      "handling": "Compare the response with the negotiated interface and inspect the failed snapshot fields."
+      "handling": "Compare the returned interface and snapshot data with the requested project contract. Do not combine fields from incompatible versions."
     },
     "runtime_receipt_timeout_overflow": {
       "category": "error",
@@ -558,9 +558,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The client could not represent the receipt wait for this operation.",
-      "common_causes": "A duration conversion or checked addition overflowed while deriving the operation's response window.",
-      "handling": "Check the declared waits and the I/O margin in their original units; correct the bounds before recomputing the deadline."
+      "description": "The client could not represent the duration or deadline needed to wait for a receipt.",
+      "common_causes": "Converting a wait or combining duration components exceeded a checked numeric bound before the receipt wait could be set up.",
+      "handling": "Check the operation's wait parameters and units. This calculation failure does not establish whether a previously submitted request ran."
     },
     "runtime_operation_unsupported": {
       "category": "error",
@@ -607,9 +607,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A prepared contained-task request was submitted on the wrong client handle.",
+      "description": "The client rejected a prepared contained task before writing it because the submitting handle or correlation did not match.",
       "common_causes": "The shared session or the selected correlation differs from the handle that prepared the request.",
-      "handling": "Submit only through the original handle or prepare a new request after reconciling the old one."
+      "handling": "Use the handle and correlation that prepared the task. This local rejection does not submit the task."
     },
     "runtime_contained_task_cancel_failed": {
       "category": "error",
@@ -703,8 +703,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The cancellation check reported that the contained task still requires recovery.",
-      "common_causes": "The task was in the recovery-required state rather than a terminal state when cancellation was checked.",
+      "description": "CancelContainedTask returned RecoveryRequired while the client was cancelling a contained task and checking whether a reset was needed.",
+      "common_causes": "The Runtime found no active control and no terminal record establishing completion for the requested run.",
       "handling": "Resolve the outstanding recovery through the owning Runtime and verify the terminal result. Do not launch a replacement run while recovery is outstanding."
     },
     "runtime_contained_task_cancellation_identity_mismatch": {
@@ -1968,7 +1968,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The client rejected a resource authoring event before sending it.",
+      "description": "The local client rejected the authoring event during validation, before this append attempted a request.",
       "common_causes": "The event failed its own structural or value checks.",
       "handling": "Check the authoring event against its schema and the selected session before submission."
     },
@@ -2915,7 +2915,7 @@
       "since": "0.12.0",
       "description": "The client rejected the observation receipt during validation.",
       "common_causes": "The envelope did not satisfy the receipt contract.",
-      "handling": "Verify the receipt's structure against the negotiated Runtime revision before using its observation."
+      "handling": "Check the received envelope against the receipt contract supported by this build before relying on its observation."
     },
     "runtime_observation_result_unexpected": {
       "category": "error",
@@ -3313,7 +3313,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The client continued without a bound channel after the Runtime dropped BindChannel and the client reconnected to the same owner.",
+      "description": "The client classified BindChannel as dropped and reconnected to the same owner without a channel binding.",
       "common_causes": "An older peer may close an unsupported channel-binding request without a receipt.",
       "handling": "Check channel support and use a compatible Runtime if binding is required. Do not interpret the fallback as proof of a bound channel."
     },
@@ -3378,9 +3378,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "A player hold request's receipt never arrived, and Status confirmed its final state or that it was not performed (contracts/player-hold.md, the settlement table). A carrier code: word it by the value settlement_outcome, and read the whole by player_hold_settlement(); never by the class's general wording (its disposition is runtime although it may be completed). Listed among the codes that settle a request without its receipt. Workflow #429 R-7a (register section 1.233).",
-      "common_causes": "The connection ended before the receipt, or the receipt-read deadline passed.",
-      "handling": "Report settlement_outcome from the settlement record, including a confirmed non-execution. Do not resend the operation; a settled receipt loss is not the same as an unconfirmed hold."
+      "description": "The client obtained no usable player hold receipt but status established a settled outcome. It may confirm completion, failure, non-execution or that the hold already ended.",
+      "common_causes": "The request lost its receipt and the status evidence matched a settled row of the player hold decision table.",
+      "handling": "Use settlement_outcome and the full settlement record to distinguish the effects. Do not resubmit the request. A settled result differs from an unconfirmed row marked final."
     },
     "runtime_player_hold_unconfirmed": {
       "category": "error",
@@ -3426,9 +3426,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The player hold receipt was lost and status did not establish the effect of this attempt.",
-      "common_causes": "The attempt or another release may be in progress, status may be unavailable, or the observed owner or operation may no longer match.",
-      "handling": "Read settlement_observed and settlement_final when supplied. If not final, check status again for the same attempt; if final, stop the settlement loop. With neither field available, obtain the full settlement record. Never resend to discover the outcome."
+      "description": "The player hold request has no conclusive receipt and the status check did not determine its effect. Inspect settlement_rule and settlement_observed, not just the error category.",
+      "common_causes": "The operation may still be running or arrive late. The status may be unavailable or show another operation, an inconsistent hold or a changed owner.",
+      "handling": "When settlement_final is false, recheck status for the same attempt. If the field was omitted, consult the full settlement decision. Keep the original attempt for A9, A10 and R6 even when marked final. Settle it again if later status in the same epoch shows its request record or, for acquisition, a hold with that request ID. Never resend the request to check its effect. Under R6 a release can still take effect."
     },
     "runtime_player_hold_prepared_client_mismatch": {
       "category": "error",

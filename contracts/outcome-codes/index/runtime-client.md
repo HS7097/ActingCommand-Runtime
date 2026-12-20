@@ -8,7 +8,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 |---|---|---|---|---|---|---|---|
 | `agent_response_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.137. |
 | `client_channel_refused` | error | none | 0.12.0 | active | pending | written | From #389 U-6 on, the runtime client's own check for a Lab-only session (resource authoring, runtime debug) refused a client whose channel is not lab; channel… |
-| `client_channel_unsupported` | warning | none | 0.12.0 | active | settled | written | The client continued without a bound channel after the Runtime dropped BindChannel and the client reconnected to the same owner. |
+| `client_channel_unsupported` | warning | none | 0.12.0 | active | settled | written | The client classified BindChannel as dropped and reconnected to the same owner without a channel binding. |
 | `forward_projection_config_invalid` | error | none | 0.12.0 | active | settled | written | The client rejected the forward-projection configuration. |
 | `forward_projection_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct the forward-projection request. |
 | `install_transition_receipt_unconfirmed` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.63. |
@@ -60,7 +60,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `run_summary_simulation_effect_invalid` | error | none | 0.12.0 | active | settled | written | The simulated effects do not account for the recorded inputs. |
 | `run_summary_simulation_provenance_invalid` | error | none | 0.12.0 | active | settled | written | The simulation summary could not verify the provenance of its capture or input evidence. |
 | `run_summary_snapshot_changed` | error | none | 0.12.0 | active | settled | written | The event snapshot changed while the run summary was being assembled. |
-| `runtime_authoring_event_invalid` | error | none | 0.12.0 | active | settled | written | The client rejected a resource authoring event before sending it. |
+| `runtime_authoring_event_invalid` | error | none | 0.12.0 | active | settled | written | The local client rejected the authoring event during validation, before this append attempted a request. |
 | `runtime_authoring_origin_invalid` | error | none | 0.12.0 | active | settled | written | The client refused to open a resource authoring session on this connection. |
 | `runtime_capture_sequence_invalid` | error | none | 0.12.0 | active | settled | written | The client rejected the capture sequence before it could use the plan. |
 | `runtime_capture_sequence_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The response wait for a capture sequence could not be represented. |
@@ -75,11 +75,11 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_contained_task_cancellation_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The cancellation answer refers to another task request. |
 | `runtime_contained_task_cancelled` | error | none | 0.12.0 | active | settled | written | The client classified the contained task's cancellation as cancelled. |
 | `runtime_contained_task_paused` | error | none | 0.12.0 | active | settled | written | The contained task was reported as paused by the operator. |
-| `runtime_contained_task_prepared_client_mismatch` | error | none | 0.12.0 | active | settled | written | A prepared contained-task request was submitted on the wrong client handle. |
+| `runtime_contained_task_prepared_client_mismatch` | error | none | 0.12.0 | active | settled | written | The client rejected a prepared contained task before writing it because the submitting handle or correlation did not match. |
 | `runtime_contained_task_recovery_failed` | error | none | 0.12.0 | active | settled | written | The client could not finish recovery after a contained task timed out. |
-| `runtime_contained_task_recovery_required` | error | none | 0.12.0 | active | settled | written | The cancellation check reported that the contained task still requires recovery. |
+| `runtime_contained_task_recovery_required` | error | none | 0.12.0 | active | settled | written | CancelContainedTask returned RecoveryRequired while the client was cancelling a contained task and checking whether a reset was needed. |
 | `runtime_contained_task_recovery_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The recovery wait could not be represented as a deadline on the client's monotonic clock. |
-| `runtime_contained_task_response_timeout` | error | none | 0.12.0 | active | settled | written | The client reached the contained task's response deadline. |
+| `runtime_contained_task_response_timeout` | error | none | 0.12.0 | active | settled | written | The client timed out waiting for a run_contained_task receipt, or the Runtime returned a receipt cancelling a task at its deadline. |
 | `runtime_contained_task_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The client could not construct the contained-task response wait. |
 | `runtime_debug_origin_invalid` | error | none | 0.12.0 | active | settled | written | The client refused to open a debugging session on this connection. |
 | `runtime_debug_package_invalid` | error | none | 0.12.0 | active | settled | written | The local debugging package request failed validation. |
@@ -179,12 +179,12 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_official_ocr_terminal_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The official OCR projection could not identify the terminal evidence for this receipt. |
 | `runtime_official_ocr_terminal_payload_invalid` | error | none | 0.12.0 | active | settled | written | The terminal event cannot support the expected OCR projection. |
 | `runtime_operation_unsupported` | error | none | 0.12.0 | active | settled | written | The client could not use this operation on the connected Runtime. |
-| `runtime_owner_epoch_changed` | error | none | 0.12.0 | active | settled | written | The Runtime identified by the new handshake is not the owner epoch to which the session was bound. |
+| `runtime_owner_epoch_changed` | error | none | 0.12.0 | active | settled | written | The client detected an owner epoch different from the one bound to its session. |
 | `runtime_planning_document_decode_failed` | error | none | 0.12.0 | active | settled | written | The client could not decode the requested planning document. |
 | `runtime_planning_document_encode_failed` | error | none | 0.12.0 | active | settled | written | The client could not encode a planning document for the selected operation. |
 | `runtime_player_hold_prepared_client_mismatch` | error | none | 0.12.35 | active | settled | written | A player hold was prepared on another handle or correlation. |
-| `runtime_player_hold_settled` | warning | none | 0.12.35 | active | settled | written | A player hold request's receipt never arrived, and Status confirmed its final state or that it was not performed (contracts/player-hold.md, the settlement… |
-| `runtime_player_hold_unconfirmed` | error | none | 0.12.35 | active | settled | written | The player hold receipt was lost and status did not establish the effect of this attempt. |
+| `runtime_player_hold_settled` | warning | none | 0.12.35 | active | settled | written | The client obtained no usable player hold receipt but status established a settled outcome. |
+| `runtime_player_hold_unconfirmed` | error | none | 0.12.35 | active | settled | written | The player hold request has no conclusive receipt and the status check did not determine its effect. |
 | `runtime_project_interface_invalid` | error | none | 0.12.0 | active | settled | written | The client could not convert the project interface response into a snapshot. |
 | `runtime_project_page_invalid` | error | none | 0.12.0 | active | settled | written | The client could not form a project decision page request. |
 | `runtime_project_versions_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct a project interface request with the offered versions. |
@@ -198,7 +198,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_receipt_invalid` | error | none | 0.12.0 | active | settled | written | The decoded receipt failed RuntimeReceipt validation. |
 | `runtime_receipt_read_failed` | error | none | 0.12.0 | active | settled | written | The client could not obtain a complete receipt body or recover a readable response. |
 | `runtime_receipt_timeout` | error | none | 0.12.0 | active | settled | written | The operation's receipt deadline elapsed before the client obtained a complete reply. |
-| `runtime_receipt_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The client could not represent the receipt wait for this operation. |
+| `runtime_receipt_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The client could not represent the duration or deadline needed to wait for a receipt. |
 | `runtime_request_encode_failed` | error | none | 0.12.0 | active | settled | written | The client could not serialize the request as JSON. |
 | `runtime_request_flush_failed` | error | none | 0.12.0 | active | settled | written | The client wrote the request frame but could not flush the stream. |
 | `runtime_request_frame_invalid` | error | none | 0.12.0 | active | settled | written | The encoded request was empty or exceeded the frame limit. |
@@ -208,7 +208,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_result_missing` | error | none | 0.12.0 | active | settled | written | A receipt reached the success path without the result required for the operation. |
 | `runtime_result_unexpected` | error | none | 0.12.0 | active | settled | written | The client received a result that does not match the submitted operation or the response shape that operation requires. |
 | `runtime_scheduling_resume_unconfirmed` | error | none | 0.12.0 | active | settled | written | The resume receipt was lost and the subsequent status check did not establish the result of this resume attempt. |
-| `runtime_shutdown_receipt_unconfirmed` | error | none | 0.12.0 | active | settled | written | The client could not confirm the shutdown request sent to the owner selected at connection time. |
+| `runtime_shutdown_receipt_unconfirmed` | error | none | 0.12.0 | active | settled | written | The client could not confirm delivery or acceptance of a shutdown addressed to the owner selected at connection time. |
 | `runtime_subscription_request_invalid` | error | none | 0.12.0 | active | settled | written | The client refused an invalid event subscription request. |
 | `runtime_subscription_timeout_invalid` | error | none | 0.12.0 | active | settled | written | The subscription's response wait could not be represented. |
 | `runtime_tcp_nodelay_failed` | error | none | 0.12.0 | active | settled | written | The client could not configure TCP_NODELAY on the connection. |

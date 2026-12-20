@@ -49,7 +49,7 @@ column means. 211 codes.
 | `install_caveat_noted` | warning | none | 0.12.12 | active | settled | written | An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation… |
 | `install_command_done` | success | none | 0.12.12 | active | settled | written | An installer command (a rescue row of the Lab) did what was asked (contracts/install-cli.md); operation names the command. |
 | `install_command_refused` | error | none | 0.12.12 | active | settled | written | An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says… |
-| `install_operation_interrupted` | fatal | none | 0.12.12 | active | settled | written | A step of the installer operation install_operation_id failed after it had changed the disk, or the operation could not end (its end journalled,… |
+| `install_operation_interrupted` | fatal | none | 0.12.12 | active | settled | written | The journalled installation operation did not finish cleanly. |
 | `install_process_root_mismatch` | error | none | 0.12.0 | active | settled | written | The installation root requested by the caller differs from the root of the running program. |
 | `install_process_state_root_mismatch` | error | none | 0.12.0 | active | settled | written | The requested state root differs from the one selected by the installation configuration. |
 | `install_root_unresolved` | error | none | 0.12.0 | active | settled | written | actinglab does not run from an install root. |
@@ -172,7 +172,7 @@ column means. 211 codes.
 | `watchdog_install_refused` | error | none | 0.12.0 | active | settled | written | actinglab watchdog install refused; the condition that refused it (installer busy, a tick in progress) is the caused_by link. |
 | `watchdog_installed` | success | none | 0.12.0 | active | settled | written | The watchdog task was registered and its definition was verified. |
 | `watchdog_installer_busy` | info | none | 0.12.0 | active | settled | written | Watchdog decision: the installer holds the writer lock. |
-| `watchdog_installer_unfinished` | warning | none | 0.12.12 | active | settled | written | Watchdog decision (row 7a''): a start would be considered, but install\current.json names the unfinished installer update or rollback (or its undo)… |
+| `watchdog_installer_unfinished` | warning | none | 0.12.12 | active | settled | written | The unfinished-operation check prevented the watchdog from starting the Runtime. |
 | `watchdog_journal_unreadable` | error | none | 0.12.0 | active | settled | written | The watchdog cannot read the owner journal. |
 | `watchdog_journal_unrecognised` | error | none | 0.12.0 | active | settled | written | The watchdog does not recognise the owner journal's records. |
 | `watchdog_last_start_failed` | warning | none | 0.12.0 | active | settled | written | Watchdog status attention: the last watchdog start (at_unix_ms) failed; its start result is the caused_by link. |
