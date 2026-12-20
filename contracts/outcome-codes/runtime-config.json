@@ -42,9 +42,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A blackout entry of a configuration list (scheduling.blackout.host, or from Workflow #386 SR-4a1 an instance's own instance.<instance id>.scheduling.blackout) breaks a rule; field points at the member, blackout_id names the entry when it has one, blackout_source names the list (host or instance). check-config and startup refuse the configuration. From Workflow #386 SR-4a3 the Runtime also records it once per active catalog generation for a catalog maintenance event it cannot judge as a blackout (a duration and no V2 validity; blackout_source catalog, field the event's validity in the timeline document, blackout_id the event's id): the event is left out of the blackouts the Runtime's own entries read.",
-      "common_causes": "A duplicate id in one list, a weekday outside 1 to 7, a minute of day outside 0 to 1439, an offset outside the allowed range, a once entry whose until_unix_ms is not after its from_unix_ms, an unknown kind, or more than 64 entries in one list.",
-      "handling": "Fix the entry and commit the configuration again."
+      "description": "A blackout entry or one of its schedule constraints failed validation.",
+      "common_causes": "A host, instance or catalog blackout has an invalid day, time, identity or relationship to another entry.",
+      "handling": "Check the source layer, field and blackout ID if present. Correct the offending declaration; an instruction can carry this problem under config_value_invalid."
     },
     "config_key_not_settable": {
       "category": "error",
@@ -63,9 +63,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A ConfigureSettings change names a key the Runtime reads only at start; it cannot change while the Runtime runs, and the whole request is refused.",
-      "common_causes": "The key is read before the ledger opens or once by the start-up assembly.",
-      "handling": "Change the key in the configuration file, commit it with acsetup and restart the daemon."
+      "description": "A settings instruction targeted a key that is known but not settable through this path.",
+      "common_causes": "The setting must be supplied at a different configuration boundary, such as startup.",
+      "handling": "Check the key's mutability and change the appropriate configuration source. Validate the candidate before an authorized restart if one is required."
     },
     "config_key_unknown": {
       "category": "error",
@@ -84,9 +84,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A ConfigureSettings change names a key the configuration key table does not have, or a per-instance key of an instance that is not configured; the whole request is refused and nothing changes.",
-      "common_causes": "A misspelt key, a key of a later Runtime, or an instance id that is not in the configuration.",
-      "handling": "Read the keys in effect with actinglab config and send the change again with an existing key."
+      "description": "The configuration lookup could not resolve a key in the applicable manifest, settings table or instance scope.",
+      "common_causes": "The spelling or instance is unknown to this build or a required row could not be matched to the available keys.",
+      "handling": "Check the exact key, instance and manifest revision in the failing operation. Distinguish an absent key from a known key that cannot be changed live."
     },
     "config_override_base_changed": {
       "category": "warning",
@@ -105,9 +105,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start an instruction value was kept although the default it overrode changed in this Runtime release; the file still does not name the key.",
-      "common_causes": "A new Runtime release changed the key's default.",
-      "handling": "Check whether the instruction value is still wanted; clear it to take the new default."
+      "description": "Restoration retained an instruction over an implicit default that differs from the default recorded with that instruction.",
+      "common_causes": "The file still does not specify the key, but the current default differs from the saved base. This note does not by itself classify the instruction as lost.",
+      "handling": "Compare the effective setting and file source. Keep or change the instruction deliberately; a validation pass alone does not modify the running configuration."
     },
     "config_override_dropped": {
       "category": "warning",
@@ -126,9 +126,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start an instruction value was dropped because its key no longer exists, can no longer change while the Runtime runs, or its value no longer fits the key.",
-      "common_causes": "The instance was removed from the configuration, or a Runtime release changed the key.",
-      "handling": "Set the key again by instruction if it still applies."
+      "description": "The instruction does not survive restoration against this configuration. Startup drops it; a check-config preflight can predict the drop without changing live settings.",
+      "common_causes": "The key disappeared, is no longer settable, has an incompatible value or backend combination, or fails an applicable binding or section check.",
+      "handling": "Check the key and effective settings. A predicted drop can block config replace, instance add or instance device. Reconcile the instruction before that change. After startup, verify the active setting before replacing it."
     },
     "config_override_superseded": {
       "category": "info",
@@ -147,9 +147,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start an instruction value was dropped: the configuration file changed or removed the value it overrode, or now names a key whose default it overrode. The later change wins.",
-      "common_causes": "The configuration file was edited and committed after the setting was changed by instruction.",
-      "handling": "Nothing to repair; set the key by instruction again if the file value is not wanted."
+      "description": "A more recent file-layer choice supersedes the saved instruction. A start omits it; check-config can report what a start would do without dropping the live instruction.",
+      "common_causes": "The file changed or removed the explicit base value, or supplied a key previously governed by an implicit default.",
+      "handling": "Compare the saved base, instruction and proposed file. A predicted conflict can block config replace, instance add or instance device. Reconcile the intended value before that change. After startup, inspect the effective setting before reapplying anything."
     },
     "config_value_invalid": {
       "category": "error",
@@ -173,9 +173,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A ConfigureSettings change carries a value of the wrong type or outside the key's range, names the same key twice, or leaves its section failing the section's whole-section check (config_value_problem says which); the whole request is refused and nothing changes. At a start and in check-config a malformed external_runners section (Workflow #501 S2, since 0.12.165) is refused with it too, naming the runner (external_runner; not for runner_id_invalid) and, for a mistake of its program or of an entry of its files, the file by its place (external_runner_file: 0 the program, n the n-th entry of files), never its path.",
-      "common_causes": "A value of another JSON type, a number outside range_min..range_max, or a combination the section does not allow.",
-      "handling": "Send the change again with a value of the key's type and range."
+      "description": "A value, key combination or derived setting failed a configuration check.",
+      "common_causes": "An instruction or configuration assembly check found an invalid type, range, repeated change, missing value or section-level inconsistency.",
+      "handling": "Check the operation and the reported key and problem where present. Correct the relevant input or combination before submitting a change or validating the configuration again."
     },
     "external_runner_unavailable": {
       "category": "warning",
@@ -196,9 +196,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S2 fix round 2 (contracts/runtime-config.md, \"External runners\"): the result: a start or check-config found a file of an external runner the configuration's external_runners declares not as the section names it and set the runner aside as unavailable; external_runner names the runner, external_runner_file the file by its place (0 the program, n the n-th entry of its files), never by its path, and state says how (missing, unreadable with the operating system's failure as its caused_by, or sha256_mismatch). The operation: the assembly's read of each runner's program and files, in identifier order, one warning per runner (its first file that does not pass): the start writes it as a daemon line and goes on, check-config passes with it as a note, and the external_runners row of config.subsystems carries it as a note link. The Runtime starts and every other runner stays as it was; the host's check before each start of the program decides whether it runs (external_runner_hash_mismatch while the file stays so).",
-      "common_causes": "The program or a script or profile it reads was updated, moved or deleted after the configuration named it, or a digest was copied wrong.",
-      "handling": "Put the file back at that place, or write the right SHA-256 into external_runners (or leave it out), commit the configuration and restart the Runtime; nothing needs restarting for a file that is back as it was."
+      "description": "A declared external runner did not pass its file availability or integrity check.",
+      "common_causes": "A referenced program, script or profile could not be found, read or matched to its expected identity.",
+      "handling": "Verify the declared runner and the trusted distribution for each dependency. Use a fresh check after repair; do not remove a digest simply to make a file acceptable."
     },
     "perf_config_invalid": {
       "category": "error",
@@ -218,9 +218,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The performance section breaks a rule at start or in check-config (Workflow #385 P-c, PERF section 11): a curve that does not fall from 10000 to 0, a factor or share outside its range or moving the wrong way, a stage stepping back, a full share dropping straight to none, calibration tolerances not rising, a stage boundary inverted, a pressure-only stage beyond S2, or another rule of the section; config_key names the key and config_value_problem the rule. The start is refused before the ledger opens.",
-      "common_causes": "A hand-edited performance key whose value breaks the section's rules.",
-      "handling": "Fix the key named by config_key, commit the configuration again and restart."
+      "description": "The performance settings failed validation of the complete section.",
+      "common_causes": "A performance curve, stage, factor or share violates the allowed relationships or bounds.",
+      "handling": "Review the reported configuration key and the dependent values. Validate the entire section; a live settings refusal can report the underlying problem as config_value_invalid."
     },
     "recovery_ladder_code_unclassified": {
       "category": "warning",
@@ -239,9 +239,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The recovery ladder met a code the embedded catalog does not list and read it as ladder class none (raw_code is its spelling); recorded once per process and code. No trigger item matches it by class.",
-      "common_causes": "A code a newer component emits that this build's catalog does not list yet.",
-      "handling": "Update the Runtime; to start a ladder on the code, list it in a trigger item's codes once the catalog has it."
+      "description": "The recovery ladder encountered a spelling it could not classify from the embedded outcome catalog.",
+      "common_causes": "The producer and reader do not share a registration for this spelling. The lookup treats it as unclassified rather than inventing a recovery class.",
+      "handling": "Keep the original spelling and identify the producer and reader revisions. Confirm the intended classification before changing any recovery rules."
     },
     "recovery_ladder_config_invalid": {
       "category": "error",
@@ -261,9 +261,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The recovery_ladder section breaks a rule of its whole-section check (config_key names the key, config_value_problem the rule); startup and check-config refuse the configuration. The same values sent by a ConfigureSettings instruction are refused as config_value_invalid with the same key and problem, and the Runtime keeps its configuration.",
-      "common_causes": "Two trigger items with one id, a stage no item may name, a code or class the catalog does not list, count and window_ms on the wrong item, a start rung beyond the rungs, a rung bound below the device layer's, or a claim TTL or bound beyond the longest renewal.",
-      "handling": "Fix the key config_key names as config_value_problem says, then commit the configuration again."
+      "description": "The recovery ladder configuration failed its whole-section checks.",
+      "common_causes": "A trigger, stage, referenced code or class, threshold or rung definition violates the configuration contract.",
+      "handling": "Use the key and specific problem to correct the declaration and rerun validation. A settings instruction can carry the refusal under config_value_invalid."
     }
   }
 }

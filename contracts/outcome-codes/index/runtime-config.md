@@ -7,14 +7,14 @@ by hand. The [summary](README.md) says what each column means. 12 codes.
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
 | `agent_wake_config_invalid` | error | none | 0.12.37 | active | settled | written | The agent_wake section breaks a rule at start or in check-config (Workflow #432 AGT-1a; contracts/agent-wake.md): a key left out of the section, a rule's kind,… |
-| `blackout_config_invalid` | error | none | 0.12.0 | active | settled | written | A blackout entry of a configuration list (scheduling.blackout.host, or from Workflow #386 SR-4a1 an instance's own instance.\<instance id>.scheduling.blackout)… |
-| `config_key_not_settable` | error | none | 0.12.0 | active | settled | written | A ConfigureSettings change names a key the Runtime reads only at start; it cannot change while the Runtime runs, and the whole request is refused. |
-| `config_key_unknown` | error | none | 0.12.0 | active | settled | written | A ConfigureSettings change names a key the configuration key table does not have, or a per-instance key of an instance that is not configured; the whole request… |
-| `config_override_base_changed` | warning | none | 0.12.0 | active | settled | written | At start an instruction value was kept although the default it overrode changed in this Runtime release; the file still does not name the key. |
-| `config_override_dropped` | warning | none | 0.12.0 | active | settled | written | At start an instruction value was dropped because its key no longer exists, can no longer change while the Runtime runs, or its value no longer fits the key. |
-| `config_override_superseded` | info | none | 0.12.0 | active | settled | written | At start an instruction value was dropped: the configuration file changed or removed the value it overrode, or now names a key whose default it overrode. |
-| `config_value_invalid` | error | none | 0.12.0 | active | settled | written | A ConfigureSettings change carries a value of the wrong type or outside the key's range, names the same key twice, or leaves its section failing the section's… |
-| `external_runner_unavailable` | warning | none | 0.12.165 | active | settled | written | Workflow #501 S2 fix round 2 (contracts/runtime-config.md, "External runners"): the result: a start or check-config found a file of an external runner the… |
-| `perf_config_invalid` | error | none | 0.12.0 | active | settled | written | The performance section breaks a rule at start or in check-config (Workflow #385 P-c, PERF section 11): a curve that does not fall from 10000 to 0, a factor or… |
-| `recovery_ladder_code_unclassified` | warning | none | 0.12.0 | active | settled | written | The recovery ladder met a code the embedded catalog does not list and read it as ladder class none (raw_code is its spelling); recorded once per process and… |
-| `recovery_ladder_config_invalid` | error | none | 0.12.0 | active | settled | written | The recovery_ladder section breaks a rule of its whole-section check (config_key names the key, config_value_problem the rule); startup and check-config refuse… |
+| `blackout_config_invalid` | error | none | 0.12.0 | active | settled | written | A blackout entry or one of its schedule constraints failed validation. |
+| `config_key_not_settable` | error | none | 0.12.0 | active | settled | written | A settings instruction targeted a key that is known but not settable through this path. |
+| `config_key_unknown` | error | none | 0.12.0 | active | settled | written | The configuration lookup could not resolve a key in the applicable manifest, settings table or instance scope. |
+| `config_override_base_changed` | warning | none | 0.12.0 | active | settled | written | Restoration retained an instruction over an implicit default that differs from the default recorded with that instruction. |
+| `config_override_dropped` | warning | none | 0.12.0 | active | settled | written | The instruction does not survive restoration against this configuration. |
+| `config_override_superseded` | info | none | 0.12.0 | active | settled | written | A more recent file-layer choice supersedes the saved instruction. |
+| `config_value_invalid` | error | none | 0.12.0 | active | settled | written | A value, key combination or derived setting failed a configuration check. |
+| `external_runner_unavailable` | warning | none | 0.12.165 | active | settled | written | A declared external runner did not pass its file availability or integrity check. |
+| `perf_config_invalid` | error | none | 0.12.0 | active | settled | written | The performance settings failed validation of the complete section. |
+| `recovery_ladder_code_unclassified` | warning | none | 0.12.0 | active | settled | written | The recovery ladder encountered a spelling it could not classify from the embedded outcome catalog. |
+| `recovery_ladder_config_invalid` | error | none | 0.12.0 | active | settled | written | The recovery ladder configuration failed its whole-section checks. |

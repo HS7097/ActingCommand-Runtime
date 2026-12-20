@@ -30,7 +30,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `run_status_lease_terminal_inconsistent` | error | none | 0.12.0 | active | settled | written | The lease and terminal evidence disagree in the run-status view. |
 | `run_status_origin_inconsistent` | error | none | 0.12.0 | active | settled | written | The run-status evidence has inconsistent origins. |
 | `run_status_package_fact_count_invalid` | error | none | 0.12.0 | active | settled | written | The number of package facts is invalid for the selected run status. |
-| `run_status_page_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The run-status reader needed more pages than permitted. |
+| `run_status_page_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The client still needed another page after reaching its fixed run-listing or run-status page cap. |
 | `run_status_page_request_invalid` | error | none | 0.12.0 | active | settled | written | The run-status reader could not build an event-page request. |
 | `run_status_pagination_invalid` | error | none | 0.12.0 | active | settled | written | The run-status page sequence violates its traversal contract. |
 | `run_status_read_incomplete` | error | none | 0.12.0 | active | settled | written | The client could not obtain a complete status read for the requested run. |
@@ -69,7 +69,7 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_clock_overflow` | error | none | 0.12.0 | active | settled | written | The client's Unix timestamp did not fit the millisecond field. |
 | `runtime_connect_failed` | error | none | 0.12.0 | active | settled | written | The client could not establish a TCP connection to the selected Runtime. |
 | `runtime_connection_poisoned` | error | none | 0.12.0 | active | settled | written | The client could not lock its shared Runtime connection. |
-| `runtime_contained_task_busy` | error | none | 0.12.0 | active | settled | written | The contained task remained busy during cancellation or recovery. |
+| `runtime_contained_task_busy` | error | none | 0.12.0 | active | settled | written | On recovery from a contained-task timeout, cancellation was still pending at the recovery deadline. |
 | `runtime_contained_task_cancel_failed` | error | none | 0.12.0 | active | settled | written | The client failed to shut down the old connection while beginning timeout cancellation. |
 | `runtime_contained_task_cancel_wait_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct the cancellation wait deadline. |
 | `runtime_contained_task_cancellation_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The cancellation answer refers to another task request. |

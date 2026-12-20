@@ -50,7 +50,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab could not read a bounded fact observation file, or it is invalid.",
+      "description": "The Lab could not load a fact observation within its input and record constraints.",
       "common_causes": "The observation file is unreadable, exceeds the input bound or does not decode as a valid fact record.",
       "handling": "Check the selected file's readability, byte count and fact schema before publishing."
     },
@@ -82,7 +82,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Lab could not load the supplied resource-target policy as a bounded UTF-8 document.",
+      "description": "The resource-target policy could not be read within the file reader's size and UTF-8 requirements.",
       "common_causes": "The policy document is missing, empty, too large or not UTF-8.",
       "handling": "Check the resource-target document's format and byte size before applying it."
     },
@@ -96,7 +96,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The offset command could not infer exactly one configured game without an explicit instance.",
+      "description": "Without an explicit instance, the Lab could not resolve the offset request to a single configured game.",
       "common_causes": "Without --instance, the configured instances identify either no game or more than one game.",
       "handling": "Select the intended configured instance explicitly before changing its task offset."
     },
@@ -110,9 +110,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The system clock is before the Unix epoch or out of range.",
-      "common_causes": "The client could not represent the wall clock as a Unix timestamp.",
-      "handling": "Check the host clock and its supported time range before recording another event."
+      "description": "The operation could not obtain or calculate a representable time from the system clock.",
+      "common_causes": "A wall-clock read, conversion or derived time calculation was outside its supported range.",
+      "handling": "Check the host time, the requested interval and the time unit at this operation. A failure to calculate time does not establish an expired request."
     },
     "config_facts_missing": {
       "category": "error",
@@ -124,9 +124,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record. The Lab's takeover and handback (#517 TAKEOVER, since 0.12.170): the snapshot of the instances' configuration facts they read to learn the members of the application's device holds no record of the application named, or, when that one names a device group, of another application of the status (since Workflow #515 INSTANCE-FACTS each instance's own config.parameters.instance.<instance id>); nothing was sent.",
-      "common_causes": "The selected snapshot does not contain the configuration facts needed by this view.",
-      "handling": "Check the Runtime revision and fact publication state before interpreting the subsystem list."
+      "description": "A Lab view or command could not find the configuration facts it needs in the Runtime snapshot.",
+      "common_causes": "A required subsystem, parameter or configuration row was unavailable for this view, preset, scheduling diagnostic or device-group operation.",
+      "handling": "Check which configuration facts the operation requires and whether the selected snapshot includes them. Absence is not a disabled setting."
     },
     "shutdown_wait_timeout": {
       "category": "error",
@@ -183,9 +183,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An MCP tool was called with arguments its input schema refuses. Workflow #411 B27: argument_value is the value an event type argument of ac_events was given that names no event type (for event_types and exclude_event_types, the element). Workflow #411 A27 (since 0.12.28): when ac_lab_do refuses its arguments before actinglab runs, req_id is a request id this server issued for the refusal, in actinglab's form; no Lab request exists under it and nothing is recorded.",
-      "common_causes": "A required argument was absent or a supplied value failed the tool's schema.",
-      "handling": "Inspect the advertised input schema and correct the rejected argument before calling the tool."
+      "description": "The tool rejected its arguments during input validation.",
+      "common_causes": "An argument is missing or does not satisfy the accepted type, format or combination.",
+      "handling": "Use the input schema advertised for the selected tool. Check the named field before making a corrected call."
     },
     "tier_not_enabled": {
       "category": "error",
@@ -202,7 +202,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
-      "description": "Retired (Workflow #434 LAB-7, 0.12.168): the first MCP server (actingctl mcp-serve) and its tiers are deleted; the Lab's MCP server has no tiers, so nothing emits this code. Was: An MCP tool of a tier this server was not started with was called. U-3 retires this code when the tiers go.",
+      "description": "Retired in 0.12.168. The first-generation MCP server refused a tool because its enabled tier did not include it.",
       "common_causes": "An old client invoked a tool outside the first-generation server's enabled tier.",
       "handling": "Interpret the historical tier restriction using that build's configuration. Do not enable a retired tier on the current server."
     },
@@ -219,9 +219,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An MCP tool result takes more bytes as sent than the tool output budget: actual_bytes is the bytes the tools/call result takes as sent in the session's protocol version (text content and structuredContent together), limit_bytes the budget (24 KiB). As the call's error, nothing of the answer was sent; as a warning beside a successful ac_overview, the answer was cut to fit (truncated lists what was cut) and actual_bytes is the whole answer's size.",
-      "common_causes": "The serialized answer would exceed the tool's response byte allowance.",
-      "handling": "Request a smaller view or page. For an action, check its original result before requesting any new work."
+      "description": "The tool response would exceed its byte allowance in the serialized reply.",
+      "common_causes": "The answer did not fit within the applicable response budget after accounting for its transmitted representation.",
+      "handling": "Read a smaller page or view when available. Confirm any action independently before sending new work; response overflow does not undo it."
     },
     "job_capacity_exhausted": {
       "category": "error",
@@ -235,9 +235,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server holds as many jobs as it may.",
-      "common_causes": "All job slots available to this server are occupied.",
-      "handling": "Inspect outstanding job handles and let a slot become available before submitting more work."
+      "description": "The MCP service had no free capacity for the requested job or child worker.",
+      "common_causes": "The running-job limit was reached, or all live children were busy and no additional child could be opened.",
+      "handling": "Check the indicated limit and outstanding work. Allow a slot to become available; do not repeat an operation whose effects are unknown."
     },
     "job_start_failed": {
       "category": "error",
@@ -249,9 +249,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server could not start a job thread.",
-      "common_causes": "The operating system did not start the worker for the job.",
-      "handling": "Check thread and process resources before submitting a new job."
+      "description": "The MCP service could not create a thread for a job or for retiring a child.",
+      "common_causes": "A thread spawn failed while starting job work or arranging cleanup of a worker.",
+      "handling": "Identify which thread could not start and check resource pressure. A cleanup failure is not evidence that an earlier job did not run."
     },
     "call_budget_exhausted": {
       "category": "warning",
@@ -266,9 +266,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An MCP call reached the end of its time budget. In an overview, alias names the instance whose run was not read, and member the block that was not read (performance, fact_refresh or not_running). In a diagnosis (#422 QR-2b), member names the section whose reads the deadline cut (runs, errors_page, runs_grouped, failures_grouped or not_run). A warning (#469 D4a, since 0.12.62): it is only ever written beside a result (a warning of an overview, a diagnosis or a run list page whose read budget ended it early) or as the cause of report_part_missing, never as the top of an answer: the answer keeps its own success code, exits 0 and is no MCP error.",
-      "common_causes": "The synchronous tool budget ended before all requested work could be reported.",
-      "handling": "Check the partial result and any job handle. Continue reading the existing work rather than issuing it again."
+      "description": "The caller received a partial result or warning because a bounded read could not finish all requested work.",
+      "common_causes": "An overview, run listing, diagnosis or evidence read ran out of its available time, leaving a member unread or incomplete.",
+      "handling": "Use the named section or instance and inspect the partial result. Read only the missing evidence where possible; do not repeat completed actions."
     },
     "handle_unknown": {
       "category": "error",
@@ -280,7 +280,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No job of this MCP server process has the handle.",
+      "description": "This MCP server cannot resolve the supplied job handle.",
       "common_causes": "The handle is stale, mistyped or belongs to a different server process.",
       "handling": "Use the originating server and the exact handle. For runs, reconcile the Runtime request ID separately."
     },
@@ -296,9 +296,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_diagnose: since_unix_ms is further back than the window allows.",
-      "common_causes": "The supplied starting time precedes the supported diagnostic window.",
-      "handling": "Move since_unix_ms forward into the permitted interval and retain millisecond units."
+      "description": "The requested start time is outside the time window supported by this report or run listing.",
+      "common_causes": "The requested history starts earlier than the reader permits.",
+      "handling": "Check since_unix_ms against the permitted window for the selected operation. Narrow the read without changing the unit."
     },
     "errors_query_invalid": {
       "category": "error",
@@ -310,7 +310,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_diagnose could not form its errors view query.",
+      "description": "The Lab could not construct the errors query needed for the requested diagnosis.",
       "common_causes": "The requested range or filter could not be represented as an errors-view query.",
       "handling": "Validate the time range and selection before reading diagnostics."
     },
@@ -324,9 +324,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An MCP cursor belongs to another query, Runtime connection or server process.",
-      "common_causes": "The continuation does not match the selected query, connection or server session.",
-      "handling": "Restart the same read from its first page when the selection or session has changed."
+      "description": "The submitted continuation is not valid for this Lab read.",
+      "common_causes": "Its contents or binding do not match the requested traversal, Runtime or client session.",
+      "handling": "Use a cursor returned for the same selection and session. Restart the read from the beginning if the binding changed."
     },
     "cursor_encode_failed": {
       "category": "error",
@@ -338,9 +338,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server could not encode a cursor.",
-      "common_causes": "The server failed while serializing the next continuation.",
-      "handling": "Preserve the last valid boundary and check the server's cursor encoder. Do not invent a continuation."
+      "description": "The Lab could not produce the continuation for an events or diagnosis page. This can affect the CLI or its MCP tools.",
+      "common_causes": "Constructing the event cursor failed, or the cursor needed for a continuation lacked its query fingerprint.",
+      "handling": "Check the last retained sequence, snapshot and query fingerprint. Start a fresh read if a valid continuation is unavailable; never fabricate one."
     },
     "instance_ambiguous": {
       "category": "error",
@@ -354,7 +354,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An instance selector names more than one configured instance.",
+      "description": "The instance selector resolves to more than one candidate.",
       "common_causes": "More than one registered instance matches the supplied selector.",
       "handling": "Choose the intended instance by a unique configured identifier."
     },
@@ -370,9 +370,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab status or ac_overview could not read the install's build manifest.",
-      "common_causes": "<root>\\runtime\\BUILD-MANIFEST.json exists, but it could not be read within its size bound or is not JSON; the caused_by link says which.",
-      "handling": "The overview leaves build (commit_sha, source_artifact_name) out of its install block and reads the rest as usual. Check the file at path, which belongs to the deployed runtime folder."
+      "description": "A Lab operation could not obtain the installation's build manifest.",
+      "common_causes": "The selected build manifest could not be read or interpreted for the installation view, report or Runtime facts.",
+      "handling": "Inspect the selected installation and manifest and keep unavailable version information distinct from a known version mismatch."
     },
     "install_state_root_unresolved": {
       "category": "error",
@@ -388,7 +388,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server cannot tell the Runtime state root.",
+      "description": "The Lab could not determine the state root to use for the selected installation.",
       "common_causes": "The process could not determine the state root selected for the installation.",
       "handling": "Check the installation's effective configuration before accessing state."
     },
@@ -405,9 +405,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The installation root requested by the caller differs from the root of the running program.",
-      "common_causes": "The supplied root and the process's own installation root resolve to different installations.",
-      "handling": "Verify the launcher and selected root before continuing. Do not combine files from two installations."
+      "description": "The supplied installation root could not be confirmed as the installation used by this process.",
+      "common_causes": "The resolved roots differ, or the overview could not canonicalize the supplied root to compare it.",
+      "handling": "Inspect the path and any linked canonicalization error. Verify the process's selected installation before using that root."
     },
     "install_process_state_root_mismatch": {
       "category": "error",
@@ -423,9 +423,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The requested state root differs from the one selected by the installation configuration.",
-      "common_causes": "The requested state root does not identify the state selected by the installation.",
-      "handling": "Check the selected installation and its effective state_root before reconnecting."
+      "description": "The state root requested for a Runtime start does not match the installation's configured state root.",
+      "common_causes": "The requested root and the installation's effective root do not identify the same location.",
+      "handling": "Check the selected configuration and resolved roots before starting the Runtime. Do not substitute another installation's state."
     },
     "install_root_unresolved": {
       "category": "error",
@@ -439,9 +439,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab does not run from an install root.",
-      "common_causes": "The Lab process could not identify its installation root.",
-      "handling": "Verify that the executable is running from the intended installation layout."
+      "description": "The Lab or its rescue operation could not locate a usable installation root.",
+      "common_causes": "The selected path, program layout or configuration location did not establish the required installation context.",
+      "handling": "Inspect the operation and path involved. Confirm the selected root and its expected layout rather than assuming every failure concerns the running process's directory."
     },
     "material_ref_invalid": {
       "category": "error",
@@ -453,7 +453,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_material: ref is not a materials[].ref of ac_events.",
+      "description": "The supplied material reference does not have the structure required for an event material lookup.",
       "common_causes": "The supplied reference does not conform to the material-reference format returned with an event.",
       "handling": "Copy the complete ref from the original event's materials list."
     },
@@ -470,9 +470,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_material: the ledger holds no such event and material at this sequence.",
-      "common_causes": "The ledger position does not identify the requested event and material together.",
-      "handling": "Check the original event, sequence and material reference against retained history."
+      "description": "The requested material or recorded frame could not be found in the selected evidence.",
+      "common_causes": "The event and material reference did not resolve together, or an exported observation lacked the recorded frame required by that path.",
+      "handling": "Check the exact event position, reference and frame retention. Do not substitute a new capture for missing recorded evidence."
     },
     "material_query_invalid": {
       "category": "error",
@@ -484,7 +484,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_material could not form its event query.",
+      "description": "The Lab could not construct the event query for a material lookup.",
       "common_causes": "The server could not construct the event selection for this material.",
       "handling": "Check the reference's event identity and selection limits before reading it."
     },
@@ -502,9 +502,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_material: the material is not text at this offset.",
-      "common_causes": "The requested bytes cannot be interpreted as text at this boundary.",
-      "handling": "Check the content type and offset. Use a supported binary read when the material is not text."
+      "description": "The requested material cannot be returned as text at the selected offset.",
+      "common_causes": "The media type is not a supported text representation or the bytes at the requested position do not supply a usable UTF-8 prefix.",
+      "handling": "Check the media type and text boundary. Request an appropriate bounded read or supported export rather than decoding arbitrary bytes as text."
     },
     "material_too_large": {
       "category": "error",
@@ -519,9 +519,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_material: the material is larger than an export may be. A whole read of a committed material refuses a material above its bound before reading it: ac_material's export (the MCP server), the Lab's material read whole into a file and the frame the Lab's frame row exports (until Workflow #434 LAB-7 also actingctl observe --export's and the first MCP server's ac_observe's), each bounded at 32 MiB (the export bound); report export's diagnostic stream (8 MiB) and frames (32 MiB each), where it is the cause of report_part_missing with report_part_reason too_large (contracts/problem-report.md); and the unresolved readings of run show and of a standard-pack trial (a diagnostic stream above 8 MiB), answered in unresolved_readings_unread and passed_over_unread. actual_bytes is the material's size and limit_bytes the bound it passed. Nothing is read or written, and the material stays in the ledger.",
-      "common_causes": "A long run whose task diagnostic stream grew past 8 MiB; a frame or another material past 32 MiB.",
-      "handling": "Nothing in the Runtime is wrong. A JSON or text material can still be read in ranges: ac_material's text mode (the Lab's material with an offset) reads at most 8192 bytes from offset and names next_offset. A report export goes on without that part; a run's end and records are unchanged by readings left unread."
+      "description": "The material exceeds the size allowed by this read or export path.",
+      "common_causes": "The selected object would not fit the whole-material allowance, an export bound or a bounded evidence read.",
+      "handling": "Check the recorded size and operation limit. Use a supported smaller range or projection if available; the refusal does not by itself indicate corruption."
     },
     "material_export_failed": {
       "category": "error",
@@ -536,9 +536,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server could not write an export file.",
-      "common_causes": "The export directory or destination file could not be created or written.",
-      "handling": "Check the selected export path, free space and permissions before requesting another export."
+      "description": "The Lab or MCP service could not prepare or write the selected export destination.",
+      "common_causes": "The export directory could not be determined, or creating or writing the export failed.",
+      "handling": "Check destination availability, the recorded failure and any existing output before attempting another export."
     },
     "run_unknown": {
       "category": "error",
@@ -553,9 +553,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_stop_run: no run of this server has the handle; actinglab run evidence and ac_run_evidence: no contained run has the request_id (request_id) or the run_id given (run_state not_found).",
-      "common_causes": "The server cannot associate the handle or request ID with a run in the requested scope.",
-      "handling": "Check the server process and the original run ID before attempting to stop or read it."
+      "description": "The caller could not resolve a run in the required scope.",
+      "common_causes": "A job handle, request ID or corresponding live instance or run record could not be resolved for stop, evidence or diagnostic work.",
+      "handling": "Verify the originating server, request ID and selected history. Do not infer a successful stop or repeat the run from this lookup failure."
     },
     "resource_targets_document_too_large": {
       "category": "error",
@@ -570,9 +570,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "ac_targets_set: the policy document is larger than its bound.",
-      "common_causes": "The resource-target document exceeds the input byte limit.",
-      "handling": "Reduce the policy document within the supported schema and measure its encoded size before submitting it."
+      "description": "The resource-target policy passed to the Lab targets operation exceeds the document bound.",
+      "common_causes": "The command or MCP call supplied more policy bytes than the targets reader accepts.",
+      "handling": "Measure the encoded target policy used by actinglab targets set or ac_targets_set. Reduce it within the supported schema before submitting it again."
     },
     "lab_tool_unavailable": {
       "category": "error",
@@ -587,7 +587,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The install's actinglab cannot be found.",
+      "description": "The draft operation could not locate the required Lab program in the selected installation.",
       "common_causes": "The selected installation does not expose a usable actinglab program.",
       "handling": "Verify the installation selection and the matching Lab tools package."
     },
@@ -604,9 +604,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab could not run, or answered without a usable envelope.",
-      "common_causes": "The Lab child failed to launch or returned no valid operation envelope.",
-      "handling": "Inspect the child launch error, exit status and response format. Reconcile any effects before another attempt."
+      "description": "The Lab child could not be used to complete the call or supply a valid answer.",
+      "common_causes": "Process creation, child communication, output collection or validation of the answer failed.",
+      "handling": "Inspect the child error, exit status and available response. Do not infer that an action was never executed from a missing envelope."
     },
     "lab_process_timeout": {
       "category": "error",
@@ -618,9 +618,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab was still running at the end of the call budget.",
-      "common_causes": "The Lab process was still running when its caller's wait expired.",
-      "handling": "Check the original operation and any retained result before deciding on further work."
+      "description": "The caller did not obtain the Lab child's answer within the allowed wait.",
+      "common_causes": "The child reached its deadline and was either left running or ended by the applicable child-control path.",
+      "handling": "Check the child policy and the original operation's recorded effects. Do not assume either that the child is still running or that its work was rolled back."
     },
     "answer_exported": {
       "category": "warning",
@@ -637,9 +637,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An answer larger than the output budget was written whole to an export file.",
-      "common_causes": "An answer of the Lab's MCP server (a read such as ac_facts, ac_packs or ac_events, or a Lab job's result) did not fit the call's output budget, so the server wrote it whole as <sha256>.json to its export directory and answered its header with export. A caller without a budget, such as the CLI, gets the whole answer instead.",
-      "handling": "Nothing is lost: read the whole answer from the file the value path names (actual_sha256 and actual_bytes describe it where given; count is the number of warnings an exported packs answer holds)."
+      "description": "The Lab or MCP service exported answer data instead of returning all of it inline.",
+      "common_causes": "The response or an included payload needed an export to stay within the output budget.",
+      "handling": "Read the returned export reference and verify its size and digest where supplied. Preserve the separate outcome of the original operation."
     },
     "client_action_without_req_id": {
       "category": "warning",
@@ -651,9 +651,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab's answer carried no req_id for the call's client.action.",
-      "common_causes": "actinglab ran to its end for an ac_lab_observe or ac_lab_do call with capture, but its envelope held no req_id (in data on success, in the error's details on failure), or its stdout held no envelope.",
-      "handling": "Nothing to redo: the client.action is still recorded, without the req_id, so the record does not name the Lab request it belongs to."
+      "description": "The client-action recorder did not receive the request ID it expected in the Lab answer.",
+      "common_causes": "The answer lacks req_id for the associated client action.",
+      "handling": "Inspect the original answer and any available operation identity. Do not issue the action again just to supply an ID."
     },
     "client_action_not_recorded": {
       "category": "warning",
@@ -665,9 +665,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Recording the call's client.action in the Runtime failed after actinglab answered.",
-      "common_causes": "After actinglab answered an ac_lab_observe or ac_lab_do call with capture, connecting to the Runtime of the state root or recording the call's client.action there failed: the state root is not known, the Runtime is not running or not reachable, or it refused the interaction or the record. The failure is the caused_by link.",
-      "handling": "The Lab command ran, its answer stands and it is not run again; only the ledger lacks this call's client.action. Read the caused_by link for why."
+      "description": "Recording the client action failed after the Lab had produced an answer.",
+      "common_causes": "The follow-up write to the Runtime did not complete as required.",
+      "handling": "Use the original Lab result to check the operation and inspect the separate recording failure. Do not replay the action to restore its audit entry."
     },
     "binding_requires_unavailable": {
       "category": "warning",
@@ -679,9 +679,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "record draft and ac_binding_draft: the answer carries no binding_requires.",
-      "common_causes": "The record_stop handed to record draft or ac_binding_draft holds no binding_requires in its lab parts (absent or null): only the ac_record_stop answer of the stop that generated the package carries it.",
-      "handling": "The draft's binding_requires is null and its manual_steps hold only the fixed manual step, so what the binding needs is not listed: pass the ac_record_stop answer of the stop that generated the package, or work out the requirements by hand before binding it."
+      "description": "The binding draft could not provide the expected binding requirements.",
+      "common_causes": "The draft path did not obtain binding_requires for its answer.",
+      "handling": "Check the draft and its associated warnings before selecting a binding. Do not equate unavailable requirements with an empty list."
     },
     "preflight_failed": {
       "category": "warning",
@@ -695,9 +695,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "record draft and ac_binding_draft: actinglab package preflight did not pass the recorded package.",
-      "common_causes": "actinglab package preflight did not pass the package that the record_stop's binding_example names (its scheduled_execution.package_path): the preflight refused it, or actinglab failed or gave no answer.",
-      "handling": "The draft's admission holds preflight_error with actinglab's failure. Fix the package or its path and ask for the draft again before binding it."
+      "description": "The recorded package did not pass the preflight used for the binding draft.",
+      "common_causes": "The draft operation encountered a package preflight error.",
+      "handling": "Inspect the package preflight result and correct its reported cause before relying on the draft."
     },
     "check_config_unavailable": {
       "category": "warning",
@@ -711,9 +711,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "record draft and ac_binding_draft: actingd check-config gave no report.",
-      "common_causes": "record draft or ac_binding_draft ran <root>\\runtime\\actingcommand-actingd.exe check-config on the configuration in force (path) and got no report: the program could not be started or waited for, its stdout could not be exported, or its stdout was not JSON.",
-      "handling": "The draft's check_config member holds the error (check_config_failed with its cause, exit code and actingd's stderr where there were any, or the export's failure); fix what it names and ask for the draft again. The draft's other parts are complete."
+      "description": "The binding draft could not obtain a configuration report from actingd.",
+      "common_causes": "The check-config subprocess did not supply the required report to this draft.",
+      "handling": "Check the configuration checker and its diagnostics. Missing validation does not establish that the configuration is valid."
     },
     "check_config_failed": {
       "category": "error",
@@ -728,9 +728,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd check-config could not run or printed no JSON report. Workflow #515 CONFIG-PREFLIGHT fix round 1: also the cause of the Lab's rollback gate's failed part config toward a build whose runtime-client ends below 29 when that build's check-config passed with a report that holds no config_manifest, so the rows of its one fact config.parameters.instance could not be counted (path that build's actingd; the gate row's instance_rows count and file null). Operation: run that build's check-config of the configuration and read its report.",
-      "common_causes": "The configuration checker failed to start or returned no usable JSON report.",
-      "handling": "Check the selected actingd executable and its report stream before validating the configuration again."
+      "description": "The caller could not obtain a usable actingd check-config result for this operation.",
+      "common_causes": "The checker failed to run, timed out or returned an unusable report, or a rollback check had no usable configuration evidence.",
+      "handling": "Inspect the specific check and any linked cause. Verify the candidate configuration before proceeding with installation or relying on the draft."
     },
     "suspended_report_reader_panicked": {
       "category": "error",
@@ -742,7 +742,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The reader of actingd's suspended report panicked.",
+      "description": "The thread collecting the suspended-work report panicked.",
       "common_causes": "The worker reading the suspended-work report unwound.",
       "handling": "Inspect the reader panic and preserve any diagnostics from the child process."
     },
@@ -756,7 +756,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended could not be started.",
+      "description": "The suspended-work reader could not launch the actingd reporting process.",
       "common_causes": "The process used to request the suspended-work report could not be launched.",
       "handling": "Verify the selected actingd path and process launch error before another query."
     },
@@ -770,7 +770,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading actingd suspended's output failed.",
+      "description": "An I/O error prevented collection of the suspended-work report.",
       "common_causes": "The report reader encountered an I/O error on the child output stream.",
       "handling": "Inspect the output stream and linked I/O failure before relying on the report."
     },
@@ -784,7 +784,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended was still running at the end of the call budget.",
+      "description": "The actingd suspended-work command did not complete within the caller's wait.",
       "common_causes": "The child had not completed by the report deadline.",
       "handling": "Check the child status and the ledger read window before requesting a new report."
     },
@@ -801,7 +801,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended read another state root than this server.",
+      "description": "The suspended-work report belongs to a different state root from the one selected for this read.",
       "common_causes": "The child report identifies a state root different from the server's selected root.",
       "handling": "Align the installation and state-root selection. Do not combine the two reports."
     },
@@ -815,7 +815,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended printed no JSON report.",
+      "description": "The suspended-work command's output did not contain a usable JSON report.",
       "common_causes": "The completed output did not decode as a suspended-work report.",
       "handling": "Check the child build and recorded JSON output before reading the suspension state."
     },
@@ -829,7 +829,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server has no worker thread for the call.",
+      "description": "The MCP server could not provide a worker for this tool invocation.",
       "common_causes": "The server could not assign a tool worker to this call.",
       "handling": "Check the worker pool and pending calls before submitting additional work."
     },
@@ -845,7 +845,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An MCP tool call panicked; the server goes on.",
+      "description": "A tool handler panicked inside the MCP call boundary. This error does not establish the effect of the requested operation.",
       "common_causes": "The tool handler unwound inside the server's panic boundary.",
       "handling": "Preserve the panic evidence and reconcile any side effects before a new invocation. The server itself may still be available."
     },
@@ -862,9 +862,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the Runtime owner answers. Workflow #469 V0: the rescue's alive reads it, by this code's name, as the Runtime being alive: it reads the watchdog's status again every 500 ms until the decision is this one or its wait ends (alive --wait then refuses runtime_not_running).",
-      "common_causes": "The current Runtime owner responded to the watchdog's probe.",
-      "handling": "No restart is indicated by this probe. Check the requested service separately if work is still failing."
+      "description": "The watchdog received an answer from the Runtime owner.",
+      "common_causes": "The current owner responded during the watchdog probe.",
+      "handling": "Check any separate attention items or operation-specific failures. A live owner alone is not a reason to start another Runtime."
     },
     "watchdog_formal_close": {
       "category": "info",
@@ -878,7 +878,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the last owner closed formally.",
+      "description": "The watchdog found a formal close in the previous owner's history.",
       "common_causes": "The owner journal records a formal close of the previous Runtime.",
       "handling": "Respect the recorded shutdown. Check its reason before considering a deliberate start."
     },
@@ -894,9 +894,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: a start waits out the grace after a gap.",
-      "common_causes": "The watchdog is inside the configured grace interval after a gap.",
-      "handling": "Allow the grace interval to elapse and inspect the next decision before intervening."
+      "description": "A scheduled watchdog tick deferred a start during the fixed grace period after a gap.",
+      "common_causes": "The previous task tick ended more than 90 seconds ago or before the current boot. A gap starts a 300-second grace period for task ticks.",
+      "handling": "Check the recorded tick and grace deadline. Let scheduled checks continue; do not change a configuration key to adjust these fixed intervals."
     },
     "watchdog_installer_busy": {
       "category": "info",
@@ -908,9 +908,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the installer holds the writer lock. Workflow #469 V0: although info, the rescue's start of the Runtime reads it as a refusal: start_runtime_refused, caused by it, exit 1.",
-      "common_causes": "The installation writer lock is held by the installer.",
-      "handling": "Let the installation complete and check its journal before a new start."
+      "description": "The installer's writer lock is busy. This can defer a watchdog start, refuse a manual start or block watchdog installation.",
+      "common_causes": "The writer-lock probe reported a conflicting holder.",
+      "handling": "Let the writer finish. Check for an unfinished operation before starting the Runtime or installing the watchdog. Never remove a lock to bypass the check."
     },
     "watchdog_never_started": {
       "category": "info",
@@ -922,7 +922,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the state root holds no owner record.",
+      "description": "The watchdog found no start record for an owner in this state root.",
       "common_causes": "The selected state root has no recorded owner start.",
       "handling": "Verify the selected installation and its initial start history. Do not infer a crash from an absent record."
     },
@@ -936,7 +936,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the owner lock is held by an owner that does not answer.",
+      "description": "The owner lock is held, but the watchdog did not obtain an answering owner.",
       "common_causes": "An owner still holds the lock but did not answer the probe.",
       "handling": "Check the owner and probe timing without starting a second Runtime."
     },
@@ -953,9 +953,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: another tick holds the run lock. Workflow #469 V0: although info, the rescue's start of the Runtime reads it as a refusal: start_runtime_refused, caused by it, exit 1.",
-      "common_causes": "Another watchdog tick owns the run lock.",
-      "handling": "Allow that tick to finish and read its recorded decision."
+      "description": "An existing holder of the watchdog run lock prevents this tick or lock-dependent operation from proceeding.",
+      "common_causes": "The run lock was busy at the tick check or remained busy through the waiting operation’s deadline.",
+      "handling": "Allow the current holder to finish, then check the task registration and tick state before deciding whether another operation is necessary."
     },
     "watchdog_runtime_process_present": {
       "category": "info",
@@ -969,7 +969,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: a Runtime process runs without the owner lock.",
+      "description": "The watchdog found a Runtime process without a corresponding owner lock and has not yet classified it as a prolonged mismatch.",
       "common_causes": "The process probe found a Runtime without a matching owner lock within the observation interval.",
       "handling": "Observe the process and owner transition before considering another start."
     },
@@ -983,7 +983,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the install selection changed during the tick.",
+      "description": "The installation selection changed while the watchdog was preparing its decision.",
       "common_causes": "The installation selection changed during the watchdog tick.",
       "handling": "Read the current selection afresh on the next tick. Do not start the previously selected target."
     },
@@ -1001,7 +1001,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the watchdog started the Runtime.",
+      "description": "The watchdog's start attempt reached a responding Runtime owner.",
       "common_causes": "The watchdog's selected start reached its successful start path.",
       "handling": "Check the current owner and health before sending work. No manual duplicate start is needed."
     },
@@ -1017,9 +1017,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the watchdog is misconfigured.",
-      "common_causes": "The watchdog could not use the selected configuration or installation settings.",
-      "handling": "Inspect the reported configuration failure and correct the selected root or settings before a new tick."
+      "description": "The watchdog could not use an input needed for its decision, operation or status report. This can also be an attention item alongside a different primary decision.",
+      "common_causes": "The selected root, configuration, installation or probe failed a check, or status could not obtain diagnostic evidence such as the task registration.",
+      "handling": "Follow the linked failure. Check the selected root and settings for a configuration failure or the indicated probe and its access for a status failure. Read the primary decision separately."
     },
     "watchdog_start_failed": {
       "category": "error",
@@ -1033,7 +1033,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the watchdog's start of the Runtime failed.",
+      "description": "The watchdog's attempt to start the selected Runtime did not complete successfully.",
       "common_causes": "The watchdog attempted a Runtime start and the start operation failed.",
       "handling": "Inspect the linked start failure and owner state before another attempt."
     },
@@ -1049,7 +1049,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the last owner was retained with its resources unconfirmed.",
+      "description": "The watchdog found a retained owner whose resource disposition remains unconfirmed.",
       "common_causes": "The previous owner was retained without confirmation that its resources were released.",
       "handling": "Review the owner's terminal and resource state. Do not assume the resources are free."
     },
@@ -1065,7 +1065,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: a Runtime process has run without the owner lock for too long.",
+      "description": "A Runtime process remained without its expected owner lock beyond the watchdog's observation allowance.",
       "common_causes": "A Runtime process remained without the expected owner lock beyond the observation allowance.",
       "handling": "Identify the remaining process and inspect its ownership evidence before a new start. Do not launch a duplicate."
     },
@@ -1082,9 +1082,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the restart budget is exhausted.",
-      "common_causes": "The restart allowance was exhausted and the terminal history did not meet the separate panic-unrecovered condition.",
-      "handling": "Review the restart window and terminal causes before a deliberate recovery attempt."
+      "description": "The watchdog will not start another Runtime under its exhausted restart budget.",
+      "common_causes": "The recorded budget was already exhausted or the permitted starts in the window have been consumed without a separate panic-unrecovered decision.",
+      "handling": "Check the recorded start window and terminal causes. Resolve the underlying problem before an authorized formal start."
     },
     "watchdog_fatal_hold": {
       "category": "fatal",
@@ -1112,7 +1112,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog observed a formal start of the Runtime.",
+      "description": "The watchdog observed a formal Runtime start rather than attributing that start to its own attempt.",
       "common_causes": "The watchdog observed a formal Runtime start in the owner history.",
       "handling": "Treat this as an observation of another start, not an instruction to launch a new process."
     },
@@ -1144,7 +1144,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog task was removed.",
+      "description": "The watchdog task removal operation completed for the selected installation.",
       "common_causes": "The watchdog task removal operation completed.",
       "handling": "No further removal is needed. Check Runtime shutdown separately if that was also intended."
     },
@@ -1158,9 +1158,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog set its state file aside and started a fresh state.",
-      "common_causes": "run-once or install found <root>\\watchdog\\state.json of another schema version (the version 1 of an older build included) and renamed it state.json.other-schema-<ms>; install also renames an unreadable one state.json.unreadable-<ms>.",
-      "handling": "Nothing to do: the watchdog goes on with a fresh state, so its start records and its restart budget begin anew. The file named in the log line's set_aside field stays for inspection."
+      "description": "An older or unusable watchdog state was set aside and the watchdog initialized a new state.",
+      "common_causes": "The run-once or installation path selected a fresh state rather than using the previous persisted representation.",
+      "handling": "Inspect the prior state and startup history if unexpected. A fresh watchdog state is not proof of a new Runtime owner."
     },
     "watchdog_config_unreadable": {
       "category": "error",
@@ -1175,9 +1175,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot read the selected configuration.",
-      "common_causes": "The watchdog could not obtain the selected configuration document.",
-      "handling": "Check the selected file and its read permissions before the next decision."
+      "description": "The selected Runtime configuration could not be read or used for a start or watchdog check.",
+      "common_causes": "The selected configuration was unavailable, unreadable, too large, or not usable by the configuration reader.",
+      "handling": "Check the selected file, the applicable size limit and any attached cause before interpreting the start decision."
     },
     "watchdog_directory_unavailable": {
       "category": "error",
@@ -1191,9 +1191,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot create its directory.",
-      "common_causes": "The watchdog could not create the directory needed for its state or start artifacts.",
-      "handling": "Check parent directory access, free space and conflicting path types."
+      "description": "A start, watchdog tick or registration operation could not prepare a required working directory.",
+      "common_causes": "A required directory could not be created under the selected installation.",
+      "handling": "Identify the directory from the error context and check parent access, conflicting paths and storage capacity."
     },
     "watchdog_journal_unreadable": {
       "category": "error",
@@ -1208,9 +1208,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot read the owner journal.",
-      "common_causes": "Accessing the owner journal failed.",
-      "handling": "Check the selected state root and the journal's I/O error. Do not infer that no owner exists."
+      "description": "The watchdog could not obtain the owner journal needed to assess the installation.",
+      "common_causes": "The journal read or its bounded input check failed.",
+      "handling": "Inspect the journal path and read failure. Do not treat an unreadable journal as an empty owner history."
     },
     "watchdog_journal_unrecognised": {
       "category": "error",
@@ -1225,7 +1225,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog does not recognise the owner journal's records.",
+      "description": "The owner journal was read but its record format could not be recognized.",
       "common_causes": "The owner records did not match the journal format understood by this build.",
       "handling": "Check the producing Runtime version and preserve the journal for diagnosis."
     },
@@ -1241,7 +1241,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's launcher or entry program is not a file.",
+      "description": "The watchdog installer did not find a required launch or entry program as a regular file.",
       "common_causes": "The expected launcher or entry path is missing or does not identify a file.",
       "handling": "Verify the installed launcher and selected entry before registering the watchdog task."
     },
@@ -1257,9 +1257,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The root is neither an A/B installation nor a single-location root with runtime\\BUILD-MANIFEST.json: it has no install selection (the process's own or install\\active.json) and no file runtime\\BUILD-MANIFEST.json. path names the root. The watchdog's status and run-once answer watchdog_misconfigured caused by it, watchdog install refuses with it; the manual start (the Lab's restart, and up on an A/B root) refuses with it when it is given no configuration on a root without a selection (the Lab's restart gives a single-location root's own). Exit 1.",
-      "common_causes": "--root names a directory that is not an installation root (a slot directory, the state root, a mistyped path); a single-location root whose runtime directory was not deployed or is being replaced; a manual start without a configuration on a single-location root.",
-      "handling": "Pass the installation root itself; deploy the Runtime into <root>\\runtime of a single-location root, or install the root with acsetup."
+      "description": "The start or watchdog probe could not identify a supported installation layout.",
+      "common_causes": "The selected root does not present the layout markers required by this build.",
+      "handling": "Check that the root and selected executable belong to the same supported installation. A different release may use a different layout."
     },
     "watchdog_log_directory_unreadable": {
       "category": "error",
@@ -1273,7 +1273,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot read a log directory.",
+      "description": "The watchdog could not enumerate a log directory while selecting startup evidence.",
       "common_causes": "The watchdog could not enumerate the directory containing candidate logs.",
       "handling": "Check access to the selected log directory before relying on the search results."
     },
@@ -1289,7 +1289,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot read a Runtime log.",
+      "description": "The watchdog could not inspect or read a candidate Runtime log.",
       "common_causes": "A candidate Runtime log could not be read.",
       "handling": "Inspect the file-specific I/O error and the log's availability before interpreting the terminal state."
     },
@@ -1305,7 +1305,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot write its log.",
+      "description": "The watchdog failed to open or write its own log.",
       "common_causes": "The watchdog could not append or write its diagnostic log.",
       "handling": "Restore access to the log destination and verify free space. Check the owner independently of the log failure."
     },
@@ -1322,7 +1322,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's root is not the install root the selection names.",
+      "description": "The selected installation does not match the watchdog root being checked.",
       "common_causes": "The selected installation and the watchdog's resolved root are different.",
       "handling": "Align the launcher, configuration and installation selection before another start."
     },
@@ -1338,9 +1338,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's root cannot be resolved.",
-      "common_causes": "The filesystem could not resolve the watchdog's installation root.",
-      "handling": "Verify the root location and its accessibility before invoking the watchdog again."
+      "description": "The operation could not resolve a usable installation root for the watchdog.",
+      "common_causes": "Resolving the root or locating its watchdog area failed.",
+      "handling": "Check the installation path and the root recorded for the operation; do not infer a missing Runtime owner from a path failure."
     },
     "watchdog_run_lock_failed": {
       "category": "error",
@@ -1354,9 +1354,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot take its run lock.",
-      "common_causes": "The watchdog could not complete the run-lock operation.",
-      "handling": "Check the lock path and the recorded system error. Do not delete a lock file to force a tick."
+      "description": "The watchdog could not complete the lock operation required for its run or maintenance action.",
+      "common_causes": "Opening or operating on the run lock returned an I/O error.",
+      "handling": "Verify the run-lock path and the reported I/O failure. Do not remove a lock file or start another tick to bypass the check."
     },
     "watchdog_state_root_invalid": {
       "category": "error",
@@ -1370,7 +1370,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The selected configuration names no usable state root.",
+      "description": "The watchdog could not extract a valid state root from the selected configuration.",
       "common_causes": "The selected configuration does not yield a valid Runtime state root.",
       "handling": "Verify the configured state location for the intended installation."
     },
@@ -1387,9 +1387,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot read its state file.",
-      "common_causes": "The watchdog could not load its persisted state.",
-      "handling": "Inspect the state file and linked read failure. Do not assume the restart budget is unused."
+      "description": "The watchdog could not read or decode its persisted state within the supported bounds.",
+      "common_causes": "The state file could not be read, exceeded the reader's byte limit or did not decode as expected.",
+      "handling": "Preserve the state file and inspect the underlying failure. Do not infer that there were no earlier starts."
     },
     "watchdog_state_unwritable": {
       "category": "error",
@@ -1404,9 +1404,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot write its state file.",
-      "common_causes": "The watchdog could not persist its updated state.",
-      "handling": "Check filesystem access and free space. Reconcile actual starts before relying on the persisted budget."
+      "description": "The watchdog could not save or move aside the state needed to track its work.",
+      "common_causes": "An update, rename or other persistence operation for the watchdog state failed.",
+      "handling": "Check the recorded destination and actual file state. Reconcile the last known start before relying on the saved budget."
     },
     "watchdog_task_delete_failed": {
       "category": "error",
@@ -1420,7 +1420,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Removing the watchdog task failed.",
+      "description": "The watchdog task could not be removed through the scheduling service.",
       "common_causes": "Task Scheduler rejected or could not complete task removal.",
       "handling": "Check the reported scheduler error and verify whether the task still exists before another removal."
     },
@@ -1437,9 +1437,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Task Scheduler holds another definition than the watchdog's.",
-      "common_causes": "The task was absent where expected or its registered definition differs from the expected one.",
-      "handling": "Compare the registered task, user and installation with the requested definition before changing registration."
+      "description": "The registered watchdog task did not match the expected definition, or a required verification found no task.",
+      "common_causes": "The installed task differs from the expected action or account, or the post-registration lookup found it absent.",
+      "handling": "Check the definition and the verification stage before making another change. An ordinary status check can instead report a missing task as an attention item."
     },
     "watchdog_task_query_failed": {
       "category": "error",
@@ -1453,7 +1453,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading the watchdog task from Task Scheduler failed.",
+      "description": "The watchdog could not query or interpret the task registration.",
       "common_causes": "The watchdog could not query the task definition from Task Scheduler.",
       "handling": "Check the scheduler service and query diagnostics before interpreting task presence."
     },
@@ -1470,7 +1470,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Registering the watchdog task failed.",
+      "description": "The watchdog could not complete its task registration with the scheduling service.",
       "common_causes": "Task Scheduler did not complete the watchdog registration request.",
       "handling": "Inspect the registration failure and selected account, then verify the resulting task state."
     },
@@ -1484,7 +1484,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot tell the current user.",
+      "description": "The watchdog could not obtain the current account identity required for registration.",
       "common_causes": "The launcher could not identify the user for task registration.",
       "handling": "Verify the intended account context and user identity lookup before registering a task."
     },
@@ -1500,9 +1500,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A start path holds a character the WMI start cannot carry safely.",
-      "common_causes": "A launch path contains characters that cannot be represented safely by the WMI start command.",
-      "handling": "Use a supported installation path. Do not bypass the argument-safety check."
+      "description": "A path or argument cannot safely be represented by the WMI launch path for a Runtime or detached installation command.",
+      "common_causes": "A value checked during launch preparation contains unsupported command characters.",
+      "handling": "Identify the offending path or argument and use a supported representation. Do not bypass the quoting and path checks."
     },
     "watchdog_writer_lock_failed": {
       "category": "error",
@@ -1516,9 +1516,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog cannot probe the installer's writer lock.",
-      "common_causes": "The watchdog could not determine the state of the installer writer lock.",
-      "handling": "Check the lock path and access error before considering a start."
+      "description": "The watchdog or start path could not determine the installer writer-lock state.",
+      "common_causes": "The writer-lock probe failed before it could establish whether another installation operation was active.",
+      "handling": "Inspect the lock path and I/O error. An inconclusive probe is not evidence that the writer lock is available."
     },
     "entry_missing": {
       "category": "error",
@@ -1532,9 +1532,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's start found no Runtime entry program.",
-      "common_causes": "The selected installation has no usable Runtime entry program at the expected location.",
-      "handling": "Verify the installation's selected entry and repair the selected release through the supported installer."
+      "description": "The Runtime entry program required by a start could not be found at its expected location.",
+      "common_causes": "The selected build lacks a usable entry file at preflight or launch.",
+      "handling": "Check the active build and its entry path in the selected installation before a new start."
     },
     "log_create_failed": {
       "category": "error",
@@ -1548,9 +1548,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's start could not create the Runtime log.",
-      "common_causes": "The launcher could not create the Runtime's startup log.",
-      "handling": "Check the intended log directory, free space and path access before retrying startup."
+      "description": "The caller could not create the Runtime log required for this launch.",
+      "common_causes": "The watchdog start path, a manual start using that path or an installation launch could not open the startup log for writing.",
+      "handling": "Inspect the named log path, parent directory, access and free space. Check the launch result separately; this does not describe a watchdog-log append."
     },
     "spawn_failed": {
       "category": "error",
@@ -1564,9 +1564,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's start could not spawn the Runtime.",
-      "common_causes": "The launcher's process creation call failed.",
-      "handling": "Inspect the selected executable and the linked operating-system error before starting again."
+      "description": "A launcher could not start the requested process or complete the child-process setup and collection path.",
+      "common_causes": "A Runtime process spawn failed, or an installation helper failed to run or collect output without a more specific I/O cause.",
+      "handling": "Identify the executable and caller first. Inspect the linked failure and existing processes before repeating work; a collection error does not prove that no child ran."
     },
     "wmi_start_failed": {
       "category": "error",
@@ -1582,9 +1582,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's WMI start of the Runtime failed.",
-      "common_causes": "The WMI start operation did not complete successfully.",
-      "handling": "Inspect the WMI start result and check whether a Runtime process exists before making a new request."
+      "description": "The WMI launch path could not confirm successful process creation for a Runtime start or a detached installer or Lab command.",
+      "common_causes": "The PowerShell call failed or timed out, Win32_Process.Create refused the start, or the returned status or process ID was unusable.",
+      "handling": "Identify the intended child. For a Runtime start, check owner and process state. For --detach, inspect the installation operation and detached log. A timed-out PowerShell helper may have been ended after creating the target; do not submit a duplicate."
     },
     "exited_during_startup": {
       "category": "error",
@@ -1600,9 +1600,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime the watchdog started exited before it answered.",
-      "common_causes": "The launched Runtime exited before the owner answered.",
-      "handling": "Read the startup log and terminal outcome for that process before another attempt."
+      "description": "A Runtime launch ended without confirming readiness because the process exited, disappeared or could no longer be tracked as starting.",
+      "common_causes": "The watchdog, manual start path or installer observed an early exit or loss of usable process state, or the installer had no more specific launch failure.",
+      "handling": "Check the start log, any exit code and the linked process probe error. Verify whether an owner is running before deciding on another start."
     },
     "start_timeout": {
       "category": "error",
@@ -1617,9 +1617,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime the watchdog started did not answer in time.",
-      "common_causes": "The Runtime did not answer within the launcher's start window.",
-      "handling": "Check the current process and owner before deciding on another start. Timeout does not prove that the process exited."
+      "description": "A Runtime launched by a watchdog tick, a manual start or restart, or an installer step did not answer within the readiness window.",
+      "common_causes": "The launch path reached its readiness deadline without a qualifying owner response.",
+      "handling": "Inspect the current owner, launch log and any installer operation or retained hold. The process can remain running; do not start a second one solely because this wait ended."
     },
     "process_probe_failed": {
       "category": "error",
@@ -1634,9 +1634,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's process probe failed.",
-      "common_causes": "The process enumeration or process-status query failed.",
-      "handling": "Check the probe's operating-system error and permissions. Preserve the unknown state rather than assuming no process exists."
+      "description": "A process or host probe could not establish the information needed by this operation.",
+      "common_causes": "The probe could not enumerate or identify processes, read host capacity, or obtain or parse the required system result.",
+      "handling": "Check the specific probe and its recorded cause. An unavailable process list is not an empty list, and unavailable capacity is not zero."
     },
     "lab_tool_option_disabled": {
       "category": "error",
@@ -1686,9 +1686,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab packs or ac_packs found a package binding of the selected configuration whose path does not exist or cannot be read (a package folder bound as a startup package also needs a control.json naming its package_id); the row says readable false and the rest of the answer is read as usual. alias names the instance of a per-instance binding. Workflow #429 R-11 (since 0.12.36): also a composed package's control.json that cannot be read, is larger than 1 MiB or does not decode (path the control file; the row has no irreversible), and a game root's ui.json that exists but cannot be read (path the file; the root is listed as without it), each with the failure beneath it as its cause where there is one.",
-      "common_causes": "A path the selected configuration binds does not exist or cannot be read: an instance's startup or resource package (alias names the instance), a procedure's scheduled package_path, a composed procedure's folder or the standard-pack root; or a startup package folder has no control.json that names its package_id. Also a bound package's control.json that cannot be read, is larger than 1 MiB or does not decode, and a file of a game root (its bundle, pages, interrupts, navigation, display layout or ui.json) that exists but cannot be read.",
-      "handling": "Correct the path in actingd.config.json, or restore the package or file at path; the caused_by link, where there is one, gives the read failure. The row reads readable false and the rest of the answer is read as usual."
+      "description": "The Lab could not read a package binding or required package metadata for the selected configuration.",
+      "common_causes": "The bound location or a file needed to describe that binding is missing, unreadable or unusable.",
+      "handling": "Inspect the affected binding, its package path and the linked file evidence. Do not assume all listed bindings were usable."
     },
     "config_generation_mismatch": {
       "category": "warning",
@@ -1702,9 +1702,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab status or ac_overview found that the configuration generation actingd runs is not the one the installation selects now, or that the selected configuration file's sha256 is not the one actingd read at its start (also on an installation without generations); path is the selected configuration, which takes effect only when actingd is restarted. The rest of the overview is read as usual.",
-      "common_causes": "The selected configuration changed after actingd started: the installation now selects another configuration generation than the one actingd runs, or actingd.config.json was edited, so its sha256 is not the config_sha256 actingd recorded in config.selection at its start.",
-      "handling": "The running Runtime keeps what it read at its start. Restart it (for example actinglab restart) when the selected configuration (path) should take effect, or undo the edit if it was not meant."
+      "description": "The selected installation and the answering Runtime report different configuration generations.",
+      "common_causes": "The generation loaded by the Runtime differs from the installation's current selection.",
+      "handling": "Compare both generation identifiers and the effective configuration before acting on the overview."
     },
     "outcome_codes_reported": {
       "category": "success",
@@ -1730,7 +1730,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab run evidence: one page of a contained run's steps (page, recognised targets, input, frame refs), its final page and frame and its overlay ref was printed, read from the run's ledger events, as ac_run_evidence answers it (Workflow #389 MCP-6).",
+      "description": "The Lab returned one page of evidence from the selected contained run.",
       "common_causes": "The Lab returned a page of evidence for the selected run.",
       "handling": "Use the continuation when supplied. A page is not proof that the entire run history was returned."
     },
@@ -1744,9 +1744,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices: the devices the install's adb lists now were printed, one row each with its handle, transport, state, model, the alias the state root's private binding file binds it to and a loopback endpoint, never a device serial, as ac_devices answers them (Workflow #398 RD-1c).",
-      "common_causes": "The selected device listing completed.",
-      "handling": "Use the current inventory to select the intended device. A listed device is not necessarily ready to execute a task."
+      "description": "The Lab returned the device listing it obtained for the selected installation.",
+      "common_causes": "The listing path completed for the selected inventory and binding context.",
+      "handling": "Use the returned row types and current identifiers. A listed or bound device need not be ready for a run."
     },
     "device_binding_changed": {
       "category": "success",
@@ -1758,9 +1758,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices bind or unbind: the state root's private binding file now binds the device of the handle to the handset alias, or no longer binds one to it; the change takes effect at the next start (Workflow #398 RD-1c).",
-      "common_causes": "The private binding update completed for the requested bind or unbind action.",
-      "handling": "Verify the resulting alias mapping without exposing private identifiers. This is not a device self-check."
+      "description": "The Lab completed the requested device bind or unbind operation.",
+      "common_causes": "The selected binding path returned a successful update or removal result.",
+      "handling": "Check the resulting mapping and when it takes effect. A stored change is not evidence that an already running session switched devices."
     },
     "device_handle_unknown": {
       "category": "error",
@@ -1774,9 +1774,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices bind or ac_device_bind: adb does not list a device with this handle now; handles are the adb server's session numbers and change when a device is replugged or the server restarts (Workflow #398 RD-1c).",
-      "common_causes": "The supplied handle no longer identifies a device in the current listing.",
-      "handling": "Refresh the device listing and choose the intended row again."
+      "description": "The requested handle was not present in the current ADB device listing.",
+      "common_causes": "The supplied handle no longer identifies an ADB row, including when the requested alias uses another device system.",
+      "handling": "Refresh the authorized device listing and select the intended row using an identifier accepted for that device system."
     },
     "device_list_failed": {
       "category": "error",
@@ -1790,7 +1790,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices or an ac_device tool could not read adb's device list: the install's adb (adb_path) did not start or ended with a failure, linked as foreign_os_error or foreign_adb_error with adb's text, bound device serials replaced by their labels (Workflow #398 RD-1c).",
+      "description": "The Lab could not obtain a usable Android device listing from the installation's ADB program.",
       "common_causes": "The installation could not retrieve a usable device listing from ADB.",
       "handling": "Check the selected ADB installation and its diagnostic result. Do not substitute a different device silently."
     },
@@ -1806,9 +1806,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices bind or ac_device_bind: the alias is an instance of the selected configuration, or of the candidate configuration --config names (#398 DB-1), that is not a handset (device.kind handset); only a handset is bound to a device. actingd reports the same condition of a configuration as device_config_invalid (Workflow #398 RD-1c).",
-      "common_causes": "The configured alias does not support the requested kind of device binding.",
-      "handling": "Check the alias's configured device kind against the intended binding."
+      "description": "The alias or binding target does not support the requested device kind.",
+      "common_causes": "The selected or candidate configuration and requested device type are incompatible.",
+      "handling": "Check the configured alias type and selected device system before binding. A rejected binding does not change the alias type."
     },
     "device_bindings_invalid": {
       "category": "error",
@@ -1823,9 +1823,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as device_binding_problem says: for example the device is already bound to another alias (since Workflow #479 G1, 0.12.115, to an alias that does not name, in the selected or candidate configuration, the device group of the alias bound). Nothing was written (Workflow #398 RD-1c).",
-      "common_causes": "The private device binding file did not pass parsing or validation.",
-      "handling": "Check the binding file through the supported device configuration tools. Preserve the original privately for diagnosis."
+      "description": "The existing or proposed private device bindings violate a binding constraint.",
+      "common_causes": "The binding file could not be validated or the proposed mapping conflicts with another device or group constraint.",
+      "handling": "Inspect device_binding_problem and the relevant alias or group in the authorized view. Do not discard other bindings to force this one."
     },
     "device_bindings_write_failed": {
       "category": "error",
@@ -1839,9 +1839,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab devices bind or unbind could not write the state root's private binding file (path); the failure is linked (Workflow #398 RD-1c).",
-      "common_causes": "The updated private binding file could not be persisted.",
-      "handling": "Check the state root and file access, then read the effective binding before attempting another change."
+      "description": "The binding update could not prepare, verify, stage or persist the private bindings file.",
+      "common_causes": "A required read, encoding or file operation failed while preparing or publishing the update.",
+      "handling": "Check the linked failure and the actual effective mapping before another attempt. Do not infer that the previous mapping survived or was replaced."
     },
     "device_key_unknown": {
       "category": "error",
@@ -1853,9 +1853,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.72",
-      "description": "devices bind --device-key (the Lab's row devices bind with device_key): no device adb lists now carries this device key under the salt given (--key-salt or --key-salt-env) or, without one, under the installation's own secret; nothing was written (#398 DB-2).",
-      "common_causes": "No currently listed device matches this device key under the selected salt.",
-      "handling": "Refresh the listing for the same installation and use its current key. Keep the salt private."
+      "description": "The specified device key did not resolve to a current device on the applicable listing path.",
+      "common_causes": "No listed device matched the supplied key under the applicable installation or lookup context.",
+      "handling": "Refresh the matching Android or iOS inventory, verify the intended alias and use its current key. Keep the key source and secret private."
     },
     "device_ios_list_failed": {
       "category": "error",
@@ -1870,7 +1870,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "devices bind of an iOS handset alias (device.system ios): acib, the install root's tools\\acib.exe, gave no list of iOS phones, as ios_list_problem says: not installed, not started, an answer the Lab does not read, (fix round 1) no answer within the Lab's wait or more output than its cap (the child ended) or a child that could not be ended, (fix round 2) a state of the child that could not be read (the child ended), or one of acib's own words for devices (usbmuxd_unreachable when Apple's device service does not answer). Nothing was written (Workflow #479 F-2, contracts/device-binding.md \"An iOS handset\").",
+      "description": "The Lab could not obtain the required iOS device listing through the installation's bridge.",
       "common_causes": "The installation could not obtain the iOS device listing from its bridge.",
       "handling": "Check the selected bridge program and local device-discovery diagnostics."
     },
@@ -1886,7 +1886,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "devices bind of an iOS handset alias: the configuration provides no installation secret (secret_fingerprint_salt of 16 to 1024 bytes), so no key of the phone under it can be written; the private file's iOS row holds that key and no identifier of the phone. Nothing was written (Workflow #479 F-2).",
+      "description": "The installation secret required for an iOS binding is missing or unusable.",
       "common_causes": "The configuration did not supply the installation secret required for this iOS binding.",
       "handling": "Check installation provisioning using the supported configuration path. Do not paste secrets into diagnostics."
     },
@@ -1905,9 +1905,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.72",
-      "description": "devices bind (by handle or by device key): the device row named cannot be the device of the handset alias, as device_row_problem says: adb reports it in another state than device, or its transport is not the one the handset declares; handle is the row's when it has one; with state_not_device, device_link_state is the row's state as its word (unauthorized, offline, no_permissions, other), never the row's text. Nothing was written (#398 DB-2, fix round 1).",
-      "common_causes": "The selected row cannot serve as the requested alias's device.",
-      "handling": "Check the alias type and row eligibility. Choose a compatible device rather than overriding the binding check."
+      "description": "The selected device row is not eligible for the requested binding.",
+      "common_causes": "The row's connection state, device kind or other binding requirement does not permit the selection.",
+      "handling": "Inspect the row problem and alias type. Resolve the actual device state before requesting a binding."
     },
     "start_runtime_already_running": {
       "category": "error",
@@ -1923,7 +1923,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab up or restart: a live process holds the owner lock of the state root (path), so nothing was started and nothing was changed.",
+      "description": "The start path found a live holder of the selected state root's owner lock.",
       "common_causes": "The selected state root already has a live owner.",
       "handling": "Check that owner's status. Do not start a second process against the same root."
     },
@@ -1940,9 +1940,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab restart (which waits 0 ms for idle; actingctl restart --wait-idle waited longer until Workflow #434 LAB-7): after the wait (timeout_ms) the instances named in aliases still held a lease or queued requests, so nothing was stopped.",
-      "common_causes": "The installation was not idle when the restart's allowed wait ended.",
-      "handling": "Check the outstanding work and wait for an appropriate idle window before requesting restart."
+      "description": "The restart's idle wait ended while instances still had leases or queued work.",
+      "common_causes": "One or more selected instances were not idle at the restart check.",
+      "handling": "Inspect the named instances and outstanding work. Wait for an authorized idle window before requesting another restart."
     },
     "agent_facts_published": {
       "category": "success",
@@ -1954,7 +1954,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab facts publish: the Runtime recorded the fact observation.",
+      "description": "The Lab received confirmation of the submitted fact publication.",
       "common_causes": "The Runtime accepted and recorded the fact observation.",
       "handling": "Verify the intended fact and its observation time before relying on it for scheduling."
     },
@@ -1968,7 +1968,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab targets set: the Runtime applied the resource target policy.",
+      "description": "The resource-target application returned a successful result for the submitted policy.",
       "common_causes": "The Runtime applied the submitted resource-target policy.",
       "handling": "Read the effective targets for the selected scope if confirmation is needed. Package valuations are separate."
     },
@@ -1982,7 +1982,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab offset: the Runtime recorded the manual priority offset.",
+      "description": "The manual task-priority offset was recorded for the selected scope.",
       "common_causes": "The Runtime recorded the requested priority offset.",
       "handling": "Check the affected task and instance scope. A recorded offset is not a dispatch guarantee."
     },
@@ -2078,7 +2078,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab reset: the Runtime reset the instance.",
+      "description": "The Runtime returned a successful reset result for the selected instance.",
       "common_causes": "The requested instance reset completed.",
       "handling": "Check the instance's current readiness before requesting a new run."
     },
@@ -2092,7 +2092,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab frame: the Runtime took one read-only frame of the instance.",
+      "description": "The Lab obtained the requested read-only observation of the selected instance.",
       "common_causes": "The Runtime returned a read-only frame observation.",
       "handling": "Use the returned frame and its identity. Check the export result separately if a file was requested."
     },
@@ -2121,7 +2121,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab config: the config.* records of the runtime fact snapshot were printed.",
+      "description": "The Lab produced the selected configuration view from Runtime facts.",
       "common_causes": "The selected configuration facts were returned from the Runtime snapshot.",
       "handling": "Review the reported effective configuration. This read does not commit changes."
     },
@@ -2135,7 +2135,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab config set|clear: the Runtime applied every change.",
+      "description": "The Runtime accepted and applied the submitted settings operation.",
       "common_causes": "The Runtime applied the full accepted settings change.",
       "handling": "Inspect the effective values and reported revision before making another change."
     },
@@ -2149,7 +2149,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab facts --program: the runtime fact snapshot was printed.",
+      "description": "The requested program-level Runtime facts were returned to the caller.",
       "common_causes": "The Lab returned the program-level Runtime fact snapshot.",
       "handling": "Use the snapshot's own scope and time when interpreting the facts."
     },
@@ -2164,7 +2164,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
-      "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl monitor-status is deleted; the Lab's status carries the monitors, so nothing emits this code. Was: actingctl monitor-status: the Runtime reported its monitor registry.",
+      "description": "Retired in 0.12.168. The old monitor-status command returned its monitor report.",
       "common_causes": "The former monitor-status command returned its report.",
       "handling": "Use this record only for historical monitor status. Use the current monitoring view for new checks."
     },
@@ -2178,7 +2178,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab monitor set: the Runtime took the instance's monitor policy.",
+      "description": "The Runtime accepted the selected instance's monitoring policy.",
       "common_causes": "The instance's monitor policy was accepted.",
       "handling": "Review the resulting monitor settings. This does not imply a new sample has been collected."
     },
@@ -2192,7 +2192,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab monitor clear: the Runtime cleared the instance's monitor policy.",
+      "description": "The Runtime completed the request to clear the selected instance's monitoring policy.",
       "common_causes": "The Runtime cleared the selected instance's monitor policy.",
       "handling": "Check the effective monitor state if another policy is expected."
     },
@@ -2207,7 +2207,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
-      "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl emulator status is deleted; the Lab's status carries each instance, so nothing emits this code. Was: actingctl emulator status: the instance's row of the Runtime status was printed.",
+      "description": "Retired in 0.12.168. The former emulator status command returned an instance report.",
       "common_causes": "The former emulator status command returned its selected instance view.",
       "handling": "Read this as a historical status response rather than invoking the retired command."
     },
@@ -2221,7 +2221,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab emu start|stop|restart: the Runtime completed the emulator control.",
+      "description": "The Runtime returned a successful result for the requested emulator control operation.",
       "common_causes": "The requested emulator control operation completed.",
       "handling": "Read the returned instance state. Do not repeat a start or restart merely to obtain status."
     },
@@ -2251,9 +2251,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab pause: the Runtime paused scheduling (globally or for the instance).",
-      "common_causes": "The Runtime established the requested scheduling pause.",
-      "handling": "Retain the exact scope and revision and check quietness separately where required."
+      "description": "The Runtime returned the pause result for the requested scheduling scope. Check its attached cause before assuming the instance is quiet.",
+      "common_causes": "The pause request reached its reporting path. A completed answer can carry a standing pause or a pause ended by shutdown or resume.",
+      "handling": "Inspect the current pause scope, revision, stage and any receipt cause. A completed response alone does not establish a continuing quiet hold."
     },
     "runtime_scheduling_resumed": {
       "category": "success",
@@ -2265,7 +2265,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab resume: the Runtime lifted the scheduling pause.",
+      "description": "The Runtime reported a successful resume for the selected pause scope.",
       "common_causes": "The Runtime lifted the applicable scheduling pause.",
       "handling": "Check any remaining pause scopes and instance readiness before expecting dispatch."
     },
@@ -2279,7 +2279,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab emu selfcheck: the instance reconnected and its self-check passed.",
+      "description": "The Runtime reported a successful instance reconnect and self-check.",
       "common_causes": "The requested reconnect and self-check produced a successful result.",
       "handling": "Use the returned check evidence for that instance and time. No new run is implied."
     },
@@ -2293,7 +2293,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab emu selfcheck: the instance's reconnect or self-check failed; its failure code, when the result gives one, is the caused_by link.",
+      "description": "The requested instance reconnect or self-check did not pass.",
       "common_causes": "The reconnect or instance self-check failed.",
       "handling": "Inspect the reported backend failure and check the selected instance before submitting work."
     },
@@ -2307,7 +2307,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab frames: the Runtime captured the frame sequence.",
+      "description": "The requested series of captured frames was returned.",
       "common_causes": "The Runtime completed the requested capture sequence.",
       "handling": "Use the frame order and capture identities in the result."
     },
@@ -2321,9 +2321,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab run start: the contained run completed.",
-      "common_causes": "The contained run completed and the Lab produced its run result.",
-      "handling": "Inspect the recorded terminal result and any linked evidence before attempting additional work."
+      "description": "The Lab received a Completed receipt for the submitted contained run.",
+      "common_causes": "The run answer reached the Completed branch of the Lab's response mapping.",
+      "handling": "Inspect the task result and linked evidence. Do not interpret an operation-level completion as a particular game outcome."
     },
     "runtime_events_reported": {
       "category": "success",
@@ -2335,7 +2335,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab events: one page of ledger events was printed.",
+      "description": "The Lab returned a page of events from the requested ledger selection.",
       "common_causes": "The selected event page was returned.",
       "handling": "Follow the returned cursor within the same selection for additional evidence."
     },
@@ -2349,7 +2349,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab frame with an export folder: the observed frame was read back verified and written to the export folder.",
+      "description": "The selected observation frame was read back and exported successfully.",
       "common_causes": "The observed frame was read back and exported to the requested destination.",
       "handling": "Use the named export for this observation and retain the original frame identity."
     },
@@ -2363,7 +2363,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab runs: one page of the run list was printed.",
+      "description": "The Lab produced one page of the requested run listing.",
       "common_causes": "The requested run-list page was returned.",
       "handling": "Check coverage and any continuation before treating the result as a complete listing."
     },
@@ -2377,7 +2377,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab facts: one instance's facts were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4): snapshot is the instance's view (InstanceFactView: instance_alias, server_id and game_id when the configuration binds them, records), which carries no snapshot id and no ledger position.",
+      "description": "The Lab returned facts for the selected instance rather than the program-wide view.",
       "common_causes": "The requested instance's facts were returned.",
       "handling": "Use the specified instance scope and snapshot when comparing facts."
     },
@@ -2391,9 +2391,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.105",
-      "description": "Workflow #503 FACT-P fix round 1 (contracts/instance-fact-store.md, \"Pages\"): the facts of an instance were answered from the pages of the instance fact read, because the read without pages was refused past one frame, and the instance's view changed while the pages were read (a page's view count or records_total differs from the first page's, or a record was observed after the first page was read). Result: the answer holds once every record that stayed in the store throughout, but it mixes the store of more than one instant: a record added at a place already read is missing, and a record changed meanwhile is given as its page read it. Nothing was changed.",
-      "common_causes": "Facts published, replaced, invalidated or expired while the facts of an instance larger than one frame were read page by page.",
-      "handling": "For the view of one instant, read without pages: narrow the read with key_prefix until its answer fits one frame, which is then answered in one read; or read again when the instance's facts are not changing."
+      "description": "The instance facts read reports that its paged view changed during traversal.",
+      "common_causes": "The assembled view reported a change while obtaining the facts rather than a single stable traversal.",
+      "handling": "Use the reported scope and page information and obtain a stable read before comparing values across pages."
     },
     "runtime_diagnosis_reported": {
       "category": "success",
@@ -2405,7 +2405,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab diagnose: the diagnosis of the window was printed.",
+      "description": "The Lab produced the requested diagnostic view for the selected interval.",
       "common_causes": "The diagnostics reader finished producing its report for the selected interval.",
       "handling": "Check coverage, timestamps and individual findings before drawing conclusions."
     },
@@ -2419,7 +2419,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab status: the overview was printed, as ac_overview answers it (Workflow #389 MCP-8).",
+      "description": "The Lab returned the available overview, including any separate limitations on its sections.",
       "common_causes": "The Runtime overview was returned.",
       "handling": "Read the status of each subsystem separately. Producing the overview does not certify that every instance is healthy."
     },
@@ -2433,7 +2433,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab packs: the bound packages of the selected configuration were printed.",
+      "description": "The Lab returned the package-binding view for the selected configuration.",
       "common_causes": "The Lab listed package bindings from the selected configuration.",
       "handling": "Compare the returned bindings with the intended configuration and review any unreadable entries."
     },
@@ -2451,7 +2451,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab up: the Runtime was started and its owner answers; log is the start's log file.",
+      "description": "The manual start returned an answering Runtime owner.",
       "common_causes": "The start operation reached a responding Runtime owner.",
       "handling": "Use the current owner's status and its startup log. Do not issue another start for confirmation."
     },
@@ -2469,7 +2469,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab restart: the Runtime was stopped and started again and its owner answers; log is the start's log file.",
+      "description": "The restart path returned a successful Runtime start and an answering owner.",
       "common_causes": "The restart completed and a Runtime owner answered.",
       "handling": "Check the new owner identity and inspect the restart report for details."
     },
@@ -2483,9 +2483,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab up or restart refused to start the Runtime; the watchdog condition that refused it (installer busy, a tick in progress) is the caused_by link.",
-      "common_causes": "The selected installation failed a required start precondition.",
-      "handling": "Inspect the linked watchdog decision and resolve its specific refusal before requesting a new start."
+      "description": "The manual Runtime start path refused to proceed on a watchdog decision or another guard condition.",
+      "common_causes": "An applicable start guard reported that the requested start should not proceed.",
+      "handling": "Read the linked condition and inspect the owner and installation state. Do not force a second start to bypass the refusal."
     },
     "material_unavailable": {
       "category": "error",
@@ -2500,9 +2500,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime answered a material read without the material: material_state is the read state and material_limit why it stopped short; the Runtime's typed failure code, when it gave one, is the caused_by link.",
-      "common_causes": "The Runtime returned a material state without usable requested bytes.",
-      "handling": "Read the reported material state and reason before requesting another read or export."
+      "description": "The requested material or export source was not available for this read.",
+      "common_causes": "The selected material was unavailable or the underlying reader returned a limiting or failure state.",
+      "handling": "Inspect the material state, any limit reason and the original reference before requesting another read."
     },
     "suspended_report_failed": {
       "category": "error",
@@ -2514,7 +2514,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd suspended exited with its own failure report; that report's outcome is the caused_by link and its stderr tail a related foreign_other_error link.",
+      "description": "The suspended-work reader received a failure report from actingd.",
       "common_causes": "The suspended-work command returned its own failure envelope.",
       "handling": "Inspect the linked command outcome and selected state root."
     },
@@ -2531,9 +2531,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab answered an error envelope; exit_code is its exit code, its code is the first caused_by link and, when the error has details, a foreign_other_error link (raw_source process) holds those details' JSON as raw_text; when it has a message, a last foreign_other_error link holds actinglab's message verbatim as raw_text (Workflow #433 LABDO-1). req_id is the details' req_id: for lab_operation_check_failed (exit 5) the Lab operation the Runtime answered, whose effect the details carry.",
-      "common_causes": "The Lab child supplied a valid error envelope for the tool operation.",
-      "handling": "Read the nested Lab outcome and exit status; reconcile any action already performed."
+      "description": "The Lab child returned an error envelope for the requested tool operation.",
+      "common_causes": "The child reported an operation error with an exit class and outcome spelling. Exit 6 uses not_implemented as the first cause rather than relaying the spelling directly.",
+      "handling": "Inspect exit_code, the actual cause and the operation result. Verify any prior effects before requesting further work."
     },
     "mcp_params_invalid": {
       "category": "error",
@@ -2548,7 +2548,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32602: a params or _meta member of an MCP request is missing, of the wrong type or not recognised (argument names it).",
+      "description": "The MCP endpoint rejected request parameters or metadata as invalid JSON-RPC parameters (-32602).",
       "common_causes": "The method's parameters or metadata were missing or invalid.",
       "handling": "Correct the JSON-RPC parameters against the selected method's contract."
     },
@@ -2562,7 +2562,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32700: an MCP message line is not JSON; the parser's error is the caused_by link.",
+      "description": "The MCP reader could not parse an input line as JSON (-32700).",
       "common_causes": "The input line could not be parsed as JSON.",
       "handling": "Check the message framing and JSON encoding before resubmitting a corrected message."
     },
@@ -2578,7 +2578,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32700: an MCP message line is longer than limit_bytes and was skipped.",
+      "description": "An input message exceeded the MCP reader's byte limit and was rejected before normal processing (-32700).",
       "common_causes": "The incoming line exceeded the server's message byte limit.",
       "handling": "Reduce the encoded message to the supported size. Do not split a single JSON object into invalid fragments."
     },
@@ -2592,9 +2592,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32600: an MCP batch array was empty.",
+      "description": "The server rejected an empty JSON-RPC batch (-32600).",
       "common_causes": "A JSON-RPC batch contained no members.",
-      "handling": "Submit a valid request or a nonempty batch where the negotiated protocol supports it."
+      "handling": "Send a single request instead of an empty array. Only the 2025-03-26 session path accepts nonempty batches."
     },
     "mcp_batch_unsupported": {
       "category": "error",
@@ -2606,7 +2606,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32600: a batch array arrived outside a session initialized with protocol 2025-03-26.",
+      "description": "The server received a batch outside a session initialized with protocol 2025-03-26 (-32600).",
       "common_causes": "The client sent a batch without the session mode that permits batches.",
       "handling": "Use individual requests unless the initialized protocol supports a batch."
     },
@@ -2620,7 +2620,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32600: an MCP message is not a JSON-RPC 2.0 request or notification.",
+      "description": "The decoded message does not have the structure of a supported JSON-RPC request or notification (-32600).",
       "common_causes": "The decoded value did not form a valid JSON-RPC request or notification.",
       "handling": "Check the JSON-RPC version, method and request structure."
     },
@@ -2634,9 +2634,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server does not recognize the requested JSON-RPC method (-32601).",
-      "common_causes": "The supplied method name is not served by this endpoint.",
-      "handling": "Use a method supported by the connected server and negotiated version."
+      "description": "The MCP endpoint does not serve the requested JSON-RPC method (-32601).",
+      "common_causes": "The method name is not in the connected endpoint's supported method set.",
+      "handling": "Check the method list and the protocol revision in use. A tool name is not a JSON-RPC method name."
     },
     "mcp_protocol_version_unsupported": {
       "category": "error",
@@ -2648,7 +2648,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server rejected a protocol version supplied through request metadata (-32022).",
+      "description": "The request metadata names a protocol version unsupported on this MCP request path (-32022).",
       "common_causes": "The request selected a protocol revision not supported in this metadata path.",
       "handling": "Choose a supported protocol version from the server's advertised set."
     },
@@ -2662,7 +2662,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32602: a request neither follows a legacy initialize nor carries the _meta protocol version and client capabilities.",
+      "description": "The MCP request omitted required protocol context and did not qualify for the legacy initialization path (-32602).",
       "common_causes": "The request lacked a required protocol version and had no compatible initialized session.",
       "handling": "Complete the expected initialization or supply the required supported version metadata."
     },
@@ -2676,7 +2676,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32600: a tools/call request with this id is still in flight.",
+      "description": "A tools/call request with the same JSON-RPC ID is still in flight.",
       "common_causes": "An earlier tools/call with the same request ID was still pending.",
       "handling": "Track the original call to completion and use distinct IDs for independent work. Do not repeat a mutation just to change its ID."
     },
@@ -2692,7 +2692,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server failed to start a required thread.",
+      "description": "The MCP process could not create a thread needed for server startup or worker management.",
       "common_causes": "The server could not start a required thread.",
       "handling": "Inspect the named thread and system cause and check startup resources."
     },
@@ -2706,7 +2706,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The MCP server ended after a failure reading its input stream.",
+      "description": "The MCP server encountered a read failure on its input stream and ended the serving loop.",
       "common_causes": "The server failed while reading its input stream.",
       "handling": "Inspect the stream and the peer process before reconnecting. Reconcile outstanding calls separately."
     },
@@ -2723,7 +2723,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A file read for the MCP service or the Lab status view exceeded its byte limit.",
+      "description": "The Lab reader encountered a file larger than the byte limit for the requested operation.",
       "common_causes": "The selected file exceeded the operation's byte bound.",
       "handling": "Check the file identity and size limit. Use a supported bounded representation rather than truncating the file."
     },
@@ -2742,7 +2742,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
-      "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this code. Was: actingctl mcp-config cannot name the program a client registers: the executable or the installation selection cannot be read, or a slot's fixed entry is missing.",
+      "description": "Retired in 0.12.168. The old MCP configuration command could not resolve the selected program.",
       "common_causes": "The legacy installer selection or program path could not be resolved for the MCP snippet.",
       "handling": "Interpret the failure under the old installation layout. Use the current Lab registration mechanism for a new setup."
     },
@@ -2759,7 +2759,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
-      "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this code. Was: actingctl mcp-config cannot write the client configuration for this program path (not Unicode, or a double quote for claude).",
+      "description": "Retired in 0.12.168. The legacy MCP configuration command could not represent the program path for the selected client.",
       "common_causes": "The historical client snippet could not represent the selected program path safely.",
       "handling": "Use the current installation's supported registration output. Do not reconstruct obsolete command lines from an unsafe path."
     },
@@ -2776,7 +2776,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.63",
-      "description": "Retired (Workflow #434 LAB-6S4a): The identity card actingctl mcp-serve declared before a write went with DeclareGovernanceIdentity (the coordinator's ruling N8 on board #434: the initiator Lab-MCP its binding carries names where the write came from), so nothing emits this code. Was: The Runtime refused mcp-serve's governance identity card (governance.allowed_clients); the write went ahead without it and the refusal is the caused_by link.",
+      "description": "Retired in 0.12.63. The first-generation MCP identity declaration was refused separately from the write it accompanied.",
       "common_causes": "actingd's governance.allowed_clients does not admit actingctl-mcp, so the Runtime refused mcp-serve's governance identity card as a client not allowed when the server recorded a tool call's client.action.",
       "handling": "Inspect the original write result separately. Do not repeat the write or edit current access rules to suppress a warning from the retired identity declaration."
     },
@@ -2790,7 +2790,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision (status): run-once would start the Runtime now.",
+      "description": "The watchdog status check predicts that a normal run-once decision would start the Runtime; this is not a recorded start.",
       "common_causes": "The status check found that a run-once tick would currently consider starting the Runtime.",
       "handling": "Read this as a decision preview. Verify the actual tick and owner before reporting a start."
     },
@@ -2804,7 +2804,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog state: a start whose result is not known yet.",
+      "description": "The watchdog holds an unresolved start record without a confirmed final launch result.",
       "common_causes": "The watchdog has initiated a start but has not yet established its result.",
       "handling": "Observe the existing attempt and owner before deciding on another start."
     },
@@ -2820,9 +2820,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog status attention: the owner lock has been held for elapsed_ms (10 minutes or more) without an answering owner.",
-      "common_causes": "The owner lock in the state root has been held for 10 minutes or more (elapsed_ms) while no owner answers a health request: an actingd held by an error-report dialog, a start that never publishes runtime-info, or a long maintenance owner.",
-      "handling": "The watchdog starts nothing while the lock is held. Find the process that holds <state root>\\owner.lock and what keeps it from answering; the next tick decides again once the lock is released."
+      "description": "The watchdog status check has observed an unanswered owner lock for at least the attention interval.",
+      "common_causes": "A lock holder has continued not to answer across the watchdog's ten-minute observation threshold.",
+      "handling": "Identify the lock holder and check its logs and responsiveness. Do not start a second owner."
     },
     "watchdog_formal_close_unlogged": {
       "category": "warning",
@@ -2836,9 +2836,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog status attention: no Runtime log covers the formally closed owner epoch, so a fatal stop of an unlogged start may be hidden.",
-      "common_causes": "The watchdog's status decided a formal close, but no candidate actingd-*.log (in the root, in <root>\\watchdog or in %LOCALAPPDATA%\\ActingCommand\\logs) was modified between the closed epoch's start and its close plus 2 s: the Runtime was started by hand in a terminal or by another starter that writes no such log.",
-      "handling": "Nothing restarts the Runtime, as is right for a formal close, but a fatal stop of that run would not show. Start the Runtime through a starter that writes an actingd-*.log (for example actinglab up) so that its end is visible."
+      "description": "The watchdog could not find a covering Runtime log for a formally closed owner.",
+      "common_causes": "A formal close is recorded but the corresponding log could not be identified.",
+      "handling": "Use the owner journal as the known close evidence and investigate log coverage before attributing the shutdown."
     },
     "watchdog_last_start_failed": {
       "category": "warning",
@@ -2852,9 +2852,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog status attention: the last watchdog start (at_unix_ms) failed; its start result is the caused_by link.",
-      "common_causes": "No owner answers, and the last start the watchdog made since the last formal start ended other than started: it timed out (start_timeout), the process exited during startup, or the spawn or a probe failed. Its start result is the caused_by link.",
-      "handling": "Read the caused_by link and that start's log under <root>\\watchdog (actingd-<ms>.log) for why the Runtime did not come up, and fix it; further starts count against the watchdog's budget of 3 starts in 30 minutes."
+      "description": "The watchdog reports a previous unsuccessful start while no live answer supersedes that finding.",
+      "common_causes": "The last recorded start result is neither successful nor pending on this status path.",
+      "handling": "Inspect the attached start failure and the current owner before deciding on a new launch."
     },
     "watchdog_restarts_repeated": {
       "category": "warning",
@@ -2868,9 +2868,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog status attention: the watchdog started the Runtime count times (2 or more) within a day.",
-      "common_causes": "The watchdog started, or tried to start, the Runtime count times (2 or more) within 24 hours and since the last formal start: the Runtime keeps going away without a formal close (a crash, a closed console window, an ended process, a reboot), or its starts end in errors.",
-      "handling": "Read watchdog.log and the start logs under <root>\\watchdog for why the Runtime goes away, and fix that cause. The count covers only the starts since the last formal start."
+      "description": "The watchdog reports repeated starts in the last 24 hours after the latest formal start.",
+      "common_causes": "At least two qualifying watchdog starts are present in that bounded history.",
+      "handling": "Review their timestamps, terminal outcomes and the last formal start. This warning by itself does not mean the shorter restart budget is exhausted."
     },
     "watchdog_task_missing": {
       "category": "warning",
@@ -2884,9 +2884,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog status attention: no watchdog task (name) is registered for this root.",
-      "common_causes": "The watchdog's status found no Task Scheduler task registered for this root (name, ActingCommand Runtime watchdog <fp12>): watchdog install was never run for this root, or the task was removed.",
-      "handling": "If the Runtime of this root should be supervised, run actinglab watchdog install (or <root>\\tools\\actingwatch.exe install); without the task nothing starts the Runtime again after it goes away."
+      "description": "The watchdog status query found no registered task for the selected root.",
+      "common_causes": "The scheduling service reported that the expected task was absent.",
+      "handling": "Check whether automatic monitoring is intended for this installation and account. Verify registration separately from Runtime health."
     },
     "watchdog_shutdown_line_unrecognised": {
       "category": "warning",
@@ -2901,9 +2901,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.166",
-      "description": "Watchdog status attention: with a formal close, the last runtime_shutdown_accepted line of the closed owner's log (log) lacks the value name or holds there no word of that value's vocabulary, so the report has no last_shutdown (contracts/runtime-watchdog.md, \"Exit codes\").",
-      "common_causes": "The line in log was written by hand or damaged, or by a Runtime whose words for that value differ from this build's.",
-      "handling": "Nothing restarts the Runtime and the decision stands. Who asked for the shutdown is still in the ledger: the request's runtime.lifecycle_observed record (shutdown_request, decision accepted). Read the line in log for the value name."
+      "description": "The watchdog could not interpret the shutdown acceptance line needed to explain a formal close.",
+      "common_causes": "The last applicable shutdown line lacks a recognized or required value.",
+      "handling": "Preserve the close record and the associated log. Do not infer the initiating actor or reason from an unrecognized line."
     },
     "watchdog_install_refused": {
       "category": "error",
@@ -2915,7 +2915,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab watchdog install refused; the condition that refused it (installer busy, a tick in progress) is the caused_by link.",
+      "description": "The requested watchdog installation was refused on a separate recorded condition.",
       "common_causes": "A watchdog condition prevented installation of the scheduled task.",
       "handling": "Check the linked refusal and the intended root before requesting registration again."
     },
@@ -2929,7 +2929,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingwatch is not <root>\\tools\\actingwatch.exe, so it knows no installation root.",
+      "description": "The actingwatch launcher cannot identify a valid installation from its executable location.",
       "common_causes": "The launcher is running outside the required tools location of the selected installation.",
       "handling": "Use the launcher from the matching installed tools directory; verify the root it selects."
     },
@@ -2943,7 +2943,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingwatch cannot open <root>\\watchdog\\watchdog.log.",
+      "description": "The actingwatch launcher could not open the watchdog log for the selected installation.",
       "common_causes": "The launcher could not open its watchdog log under the selected root.",
       "handling": "Check the log directory, permissions and competing file handles before another tick."
     },
@@ -2957,7 +2957,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingwatch cannot probe the installation writer lock.",
+      "description": "The actingwatch launcher could not determine the state of the installation writer lock.",
       "common_causes": "The launcher could not determine whether the installer owns the writer lock.",
       "handling": "Inspect access to the installation lock and verify the current installation state."
     },
@@ -2972,7 +2972,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.47",
-      "description": "Retired (Workflow #434 LAB-4): actingwatch runs the watchdog's tick in its own process and starts no fixed entry, so nothing can fail to run and nothing emits this code. Was: actingwatch cannot run the watchdog tick (<root>\\runtime\\actingctl.exe).",
+      "description": "Retired in 0.12.47. The prior watchdog launcher could not start its separate entry program.",
       "common_causes": "The former launcher failed to start its separate watchdog child.",
       "handling": "Use historical launcher logs for diagnosis. The current in-process tick does not need this child."
     },
@@ -2987,7 +2987,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
-      "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl perf-status is deleted; the Lab's status carries the performance block, so nothing emits this code. Was: actingctl perf-status: the shadow measurement's status (PerformanceStatus) was printed, as ac_overview answers its performance block (Workflow #385 P-m).",
+      "description": "Retired in 0.12.168. The previous performance-status command returned its report.",
       "common_causes": "The old performance-status command returned its report.",
       "handling": "Use the record only for the original reporting window. Consult the current performance view for new observations."
     },
@@ -3001,7 +3001,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab drill: the Runtime admitted a drill of the instance's stuck-recovery ladder and queued its claim; the line carries the drill {instance_alias, mode, ladder_request_id}, as ac_ladder_drill answers it (Workflow #390 DRILL-1).",
+      "description": "The Runtime accepted a recovery drill for the instance and placed it in the queue.",
       "common_causes": "The Runtime admitted the requested recovery ladder drill to its queue.",
       "handling": "Observe the drill's own result. Do not queue another drill to check whether the first one ran."
     },
@@ -3015,9 +3015,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "actinglab wake-test: the test wake is queued for the worker; the line carries {wake_id, channel, quiet?} (Workflow #432 AGT-1b).",
-      "common_causes": "The request succeeded.",
-      "handling": "Read the row in host.agent_wake: delivered, or deferred with its reason. A build with no transport answers deferred."
+      "description": "An agent wake test was queued for a worker. This does not confirm delivery.",
+      "common_causes": "The Runtime accepted the test for the selected registered channel.",
+      "handling": "Use the recorded wake identity and channel to check actual delivery rather than submitting another test."
     },
     "runtime_fact_refresh_reported": {
       "category": "success",
@@ -3030,7 +3030,7 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
-      "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl fact-refresh is deleted; the Lab's status carries the fact refresh block, so nothing emits this code. Was: actingctl fact-refresh: what the scheduler's fact refresh waits for (FactRefreshStatus) was printed, as ac_overview answers its fact_refresh block (Workflow #384 D2-S5).",
+      "description": "Retired in 0.12.168. The old fact-refresh status command returned its view.",
       "common_causes": "The former fact-refresh status command completed its read.",
       "handling": "Use this record only to explain the historical status request. A current refresh needs current evidence."
     },
@@ -3044,9 +3044,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.5",
-      "description": "actinglab schedule: the latest policy evaluation's explanation (ScheduleExplanation) was printed: per instance its not-running row, its selected task and every candidate that did not run with its why, its reason codes and its next wake, as ac_schedule answers it (Workflow #386 SR-6b, MCP-19).",
-      "common_causes": "The command succeeded.",
-      "handling": "Nothing to do."
+      "description": "The Lab returned the scheduling explanation for the selected evaluation.",
+      "common_causes": "The scheduling explanation request completed and supplied its view.",
+      "handling": "Inspect the reasons and evaluation time for the intended scope. A returned explanation is not a dispatch result."
     },
     "actingctl_capability_gap_recorded": {
       "category": "success",
@@ -3058,9 +3058,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab gap: one capability gap (capability, why) was appended as one line to this user's local log %LOCALAPPDATA%\\ActingCommand\\actingctl\\capability-gaps.jsonl, as ac_capability_gap records it; the line and the log's path were printed. Nothing is sent anywhere and nothing goes to the Runtime or its ledger (Workflow #410 item 6).",
-      "common_causes": "The capability-gap report was appended to the selected log.",
-      "handling": "Keep the recorded entry for review. An appended report is not a capability change."
+      "description": "The Lab appended a capability-gap entry to this user's local log.",
+      "common_causes": "The local log accepted the entry under LOCALAPPDATA, or APPDATA when the former location was unavailable.",
+      "handling": "Use the returned log location to review the entry. Recording a gap does not install the missing capability or confirm a Runtime change."
     },
     "agent_channel_reported": {
       "category": "success",
@@ -3072,7 +3072,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "The Lab's agent rows did their work on the channel registry or a session's live record: a channel added, removed or listed, or a running session registered; the result line holds what changed or the channels. Nothing goes to the Runtime or its ledger (Workflow #432 AGT-T1; contracts/agent-forward.md).",
+      "description": "An agent-channel operation returned a successful registry or session result.",
       "common_causes": "The requested agent channel registry or session operation completed.",
       "handling": "Inspect the operation-specific result for the channel or session involved. Check message delivery separately when applicable."
     },
@@ -3086,7 +3086,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "The Lab's agent rows did not do their work: the registry or a record could not be read or written, a channel was refused, or a registered session's hook or registration lacked what it needs. The developer line says which, and never holds a credential. A registered session's failed hook prints only that line and exits 2 (Workflow #432 AGT-T1; contracts/agent-forward.md).",
+      "description": "The requested agent-channel operation could not complete against its registry, registration or session hook.",
       "common_causes": "The requested channel operation could not complete against its registry or session record.",
       "handling": "Inspect the specific record and failure details before changing a registration or repeating delivery."
     },
@@ -3102,7 +3102,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab gap or ac_capability_gap could not append the gap to the user's local log (path); the failure is linked. Without path, neither LOCALAPPDATA nor APPDATA names a folder for the log (Workflow #410 item 6).",
+      "description": "The client could not locate or append to its local capability-gap log.",
       "common_causes": "The client could not resolve or append to the capability-gap log.",
       "handling": "Check the destination and file access before attempting another append. Verify whether the entry already exists."
     },
@@ -3130,9 +3130,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "An installer command (a rescue row of the Lab) did what was asked (contracts/install-cli.md); operation names the command. A mutating command sets installation_changed: false when there was nothing to do (a build already kept and verified, a root already adopted, a live build already equal to the target; the result's unchanged is true), true when it changed the root, with install_operation_id naming its journal. By command: commit_sha (and tag) of the build verified, staged, adopted, planned or applied; plan_id of a plan; count of the instances a release-hold resumed or of the kept leftovers; game of a pack command; alias of an instance command; path of the configuration candidate; pid, owner_epoch and log of a start. resume answers it with the resumed operation's own result as its related link. A caveat of the work is an install_caveat_noted note link. Read-only commands (release verify, every plan, status, guards, config show and diff, leftovers) write nothing. Exit 0.",
-      "common_causes": "The command succeeded.",
-      "handling": "None. A plan's plan_id is what its apply takes; an operation's install_operation_id is what actinglab op status, op resume and undo take."
+      "description": "An installation or rescue command completed. The operation identifies the command; check installation_changed where available to distinguish a change from a no-op.",
+      "common_causes": "The operation returned its successful result, which can include an already-satisfied request.",
+      "handling": "Check the reported operation, actual change indicator and any caveats before proceeding. Do not repeat the command to test whether it changed files."
     },
     "install_caveat_noted": {
       "category": "warning",
@@ -3156,9 +3156,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation names the command. As a note link under install_command_done it qualifies a success: mcp_clients_on_previous_build (count) after an update or rollback, pack_declaration_unknown (game) in a plan, restart_required after a configuration commit while the Runtime runs, post_check_mismatch (count) after a start, config_overridden_by_instruction (config_key), pack_restart_needed (package_id), pack_full_check_skipped (path), open_time_from_other_build (commit_sha, path) when the rollback gate judged another build's ledger open, check_config_without_install_root (commit_sha, path) when the target build's check-config ran without --install-root, and (Workflow #434 LAB-3, since 0.12.48) guard_failed (install_guards) when the Lab's rescue module went on past guards that failed or were not evaluated, and (Workflow #434 LAB-3 fix 3) hold_ownership_unconfirmed (operation install_release_hold, hold_reason when the reason parses, the read failure as its cause) when the rescue module left a release-hold out of next because it could not read whether the hold is its own, and (Workflow #463 S3-18, since 0.12.69) undo_enters_scheduling (game, names the packages) when the rescue module's undo of a pack_place operation, done or planned, lets packages enter scheduling again, and undo_scheduling_unknown (game, the failure as its cause) when what it changes of scheduling cannot be known, and (#503 INST-KEEP, since 0.12.133) after the step prune that ends an update that succeeded build_folder_missing (count, names the commits) for entries of the listing of kept builds whose folder is gone, dropped, prune_item_held (path, commit_sha of a build) for an item a running process holds, prune_item_failed (path, the OS failure as its cause) for one whose removal or a read it needed failed, prune_build_linked (path, commit_sha of a build) for a build folder that is or holds a reparse point, or install\\, install\\builds\\ or a program folder that is one, and prune_unprobed (count, the probe's failure as its cause) when nothing was removed because the running processes could not be read, and (C2 fix round 1, since 0.12.145) check_not_evaluated (game, count, names the rows) when the rescue module's place --check found rows of its checks not_evaluated, done or post_check_failed. As the top it is the command's own result and carries install_command_done's values: release verify without a release-facts file (release_unconfirmed, commit_sha), and (Workflow #453 S7, since 0.12.60) the rescue module's vision check of a vision root that does not hold what it must (vision_incomplete, count the manifest files that are not ok and the models of the manifest and of the installed packs, each pair of model_ref and model_sha256 once, whose folder is missing or of another identity). Exit 0.",
-      "common_causes": "MCP servers running during an update; an adopted root whose packs declare no interfaces; a release folder checked without its facts; a configuration committed while the Runtime runs; a post-check after a start that did not match.",
-      "handling": "Act on install_caveat when it matters: reconnect the MCP clients, check the release against its published facts, restart the Runtime when the person chooses, or read the post-check. The command itself needs nothing more."
+      "description": "An installation or rescue operation reported a caveat alongside its primary result.",
+      "common_causes": "A step or associated check reported a limitation identified by install_caveat.",
+      "handling": "Read the caveat and the enclosing operation's result together. Do not convert a caveat alone into an instruction to repeat a completed change."
     },
     "watchdog_installer_unfinished": {
       "category": "warning",
@@ -3172,9 +3172,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The unfinished-operation check prevented the watchdog from starting the Runtime. A normal start or restart is also refused at this check. With the writer lock free, update, rollback, config_replace, new and vision_place block both watchdog and normal starts at the unfinished-operation check. So does pack_place unless its journal proves only hold release remains. An unfinished release_stage, adopt, stop, start or release_hold does not by itself block this check. An existing current marker that cannot be decoded also blocks the check; the operation ID may be absent.",
-      "common_causes": "The installation writer is no longer holding the writer lock, but current.json identifies a blocking operation or cannot be read as a valid current record.",
-      "handling": "Inspect the current marker and journal. If an operation is identified, resolve its outstanding steps using its supported resume or undo path. If identity is unavailable, recover the installation evidence before intervening. Do not delete the marker to force a start."
+      "description": "An unfinished installation can block the start check. Watchdog status and overview can also flag it for attention independently of the primary decision, even while the Runtime is alive or an installer holds the writer lock. An unfinished update, rollback, config_replace, new or vision_place blocks this check. So does pack_place unless the journal shows that only hold release remains. A release_stage, adopt, stop, start or release_hold marker alone does not block this check.",
+      "common_causes": "A blocking operation is still recorded, or an existing current.json cannot be decoded. The operation ID need not be available. The status and overview paths can report this independently of the primary decision.",
+      "handling": "Read the primary decision, attention list, lock and journal together. If an installer still holds the writer lock, wait for it to finish. Otherwise identify the operation and its outstanding step before a supported resume or undo. Do not remove the marker to force a start."
     },
     "install_command_refused": {
       "category": "error",
@@ -3211,9 +3211,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says why, with that reason's values: release_checks (release_check_failed: every failed check; the result's failures name each with its file and digests), rollback_gate_parts and ledger_sequence (rollback_gate_failed: the failed parts, and the first sequence the target's reader refused, as precisely as the reader allows), install_guards (guard_failed), plan_id (plan_changed), install_operation_id (operation_unfinished), count and files (live_build_modified), path and pid (running_image_blocks; path also for foreign_part, layout_ab_unsupported and the file a reason concerns), commit_sha (a build), game, package_id, alias, aliases and config_key (the configuration, pack and instance reasons), and (Workflow #434 LAB-3 fix 1, since 0.12.48) hold_reason with count and aliases (hold_not_owned, which only the Lab's rescue module answers), and (Workflow #421 INST-5, since 0.12.52) server and instance_index (instance_invalid of the rescue module's instance add: a server no pack of the game's bundle names, an emulator index an instance of the configuration binds), and (#503 INST-DISK, since 0.12.132) free_bytes and limit_bytes (state_disk_low: the bytes free on the state root's volume and the configuration's soft line; state_disk_unreadable has limit_bytes, the read's failure as its cause; path the state root), and (INSTALL-BUSY) of a release of a hold, alias (hold_release_refused, and runtime_not_running of a resume no Runtime answered) and hold_reason with count and aliases (instances_not_idle), every other pause not handed back a related link. The cause is the caused_by link: check-config's outcome, the start path's code, a child process's failure, an OS error. A child still running at its install.child.* deadline is left running and is no cause: pid names it and config_key the key (check_config_unanswered, ledger_head_unreadable, rollback_gate_failed, ledger_verify_failed). The one child ended at its bound instead (Workflow #453 S10 fix 1, since 0.12.59) is the read-only actingd discover of the rescue module's emulators: emulator_discovery_failed with timeout_ms the bound and no cause. So are (Workflow #453 S7, since 0.12.60) the read-only children of the rescue module's vision manifest and vision check: actingd vision (vision_report_unanswered with timeout_ms the bound) and each game root's Tools standard-pack check (pack_invalid with game, path the game root and timeout_ms); vision check also has a limit in all (fix 1: 160 s plus 300 s per game root, at most 900 s), and a child it ends or does not start because that ran out has timeout_ms 900000. So is (Workflow #453 S9, since 0.12.60) the actingd vision check the rescue module's vision place runs before anything is written (vision_report_unanswered with timeout_ms 160000); its vision_source_invalid names the file with path. Nothing was changed but what the reason says: instances_not_idle keeps the instances paused, and runtime_start_failed after a timeout leaves the process running. A journalled operation whose own checks refuse (a staged release's extracted files, an adopt's copy) is finished with this refusal and keeps its part folder as .abandoned-<ms>. Exit 1.",
-      "common_causes": "A release folder that does not verify; a root that is not adopted, not single-location or an A/B installation; another installer operation unfinished; a running Runtime or image; a changed live file; a configuration the target build refuses; a failed rollback gate or guard; a plan that changed since it was made.",
-      "handling": "Read install_refusal and its values, fix the cause and run the command again. For operation_unfinished run actinglab op resume <id> or actinglab undo <id> first; after rollback_gate_failed only a forward fix remains."
+      "description": "The installation command was refused or ended with a failure result. Files may already have changed, a hold may remain, or the Runtime may be down.",
+      "common_causes": "A guard refused the operation or a later step failed, including a failed start after file swaps or a configuration replacement that returned to the previous file.",
+      "handling": "Read operation, install_refusal, the returned members and next. Check retained holds, rollback evidence, the actual files and the answering owner. Reconcile any unfinished operation before further changes. A timeout can leave a process running."
     },
     "install_operation_interrupted": {
       "category": "fatal",
@@ -3242,9 +3242,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.47",
-      "description": "Workflow #434 LAB-2: an operation of actinglab's CLI module (or of actinglab serve --stdio) whose source has no success code of its own ran to its end: an operation whose only source was an MCP tool (run show, material, targets, run stop), and since Workflow #434 LAB-2b every one of actinglab's own commands (resource validate, package preflight, observe, do and the rest) that succeeded. The line carries the answer beside this outcome, its members flat at the top level (a result that is no JSON object under result; the two results whose top level has a member named outcome whole, resource verify's under report and run summary's under summary); warnings a result carries stay its member warnings in their own shape {code, values}, the category stays success; exit 0. A command line with --via (MCP's actinglab child) still answers the envelope, not this code, until LAB-5.",
-      "common_causes": "The operation succeeded.",
-      "handling": "None."
+      "description": "The Lab command completed on a path that reports the common operation success outcome.",
+      "common_causes": "The CLI or service produced a successful operation answer without a more specific result code for this path.",
+      "handling": "Use the operation's actual answer to establish what completed. Separate any queued work or warnings from the top-level result."
     },
     "report_exported": {
       "category": "success",
@@ -3258,9 +3258,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #467 RPT-1: report export wrote one problem report archive of the errors view (the newest failed and unfinished runs of the window with their steps, scores, frames and display map, the newest rows of the ledger's errors view of each instance, the versions) into the directory it was given; path is the archive. The line names its sha256 and size, whether it is within its size bound (within_bound), the instances, the window, the runs, the frames and what was left out; warnings name the parts that could not be read. Nothing was sent anywhere. Exit 0.",
-      "common_causes": "The report was written.",
-      "handling": "Send the archive to whoever asked for it; its first entry, report/SUMMARY.md, is the page to read first."
+      "description": "The diagnostic report writer produced an archive for the selected evidence window.",
+      "common_causes": "Archive publication completed, possibly with separate warnings about unavailable or trimmed parts.",
+      "handling": "Check the returned archive identity, coverage and warnings before relying on its contents. Keep private evidence within the intended audience."
     },
     "report_output_refused": {
       "category": "error",
@@ -3277,9 +3277,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #467 RPT-1: report export refused its output directory path because it lies inside the installation root or the Runtime's state root, junctions and letter case resolved; report_output_root says which, and install_root or state_root is that root. Nothing was read and nothing was written. Exit 1.",
-      "common_causes": "An output directory chosen inside the installation, such as its tools or state folder.",
-      "handling": "Name a directory outside the installation root and the state root, for example a folder in the user's documents."
+      "description": "The proposed problem-report destination is inside a protected installation or state root.",
+      "common_causes": "The resolved destination falls within a root excluded from report output.",
+      "handling": "Choose a permitted output directory outside the protected roots. Do not work around the check with a link."
     },
     "report_write_failed": {
       "category": "error",
@@ -3296,9 +3296,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #467 RPT-1: report export could not write its archive; report_write_step says at which step: pack (the archive packed in memory; path the output directory), create_directory (path the directory), name_exists (path the archive, which is never replaced), write_partial (path the partial file), rename (path the archive, from_path the partial file). A partial file the export created and could not finish or move is left behind and named in retained. The operating system's failure is the caused_by link. Exit 1.",
-      "common_causes": "A directory that cannot be written, a full disk, or a file of the same name.",
-      "handling": "Fix the cause, or name another directory, and run the export again."
+      "description": "The problem-report writer could not complete an archive preparation or publication step.",
+      "common_causes": "Packing, preparing the directory, reserving a name, writing the partial file or publishing it failed.",
+      "handling": "Inspect report_write_step and the affected path. Verify the destination and any partial output before requesting another export."
     },
     "report_part_missing": {
       "category": "warning",
@@ -3316,9 +3316,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #467 RPT-1: a part of the problem report could not be read, or not to its end, and is missing from the archive or incomplete in it: report_part names the part (an instance's run listing or its errors view with alias, a run's status, steps, geometry, scores, excerpt or frame with request_id and the archive entry file, the versions), report_part_reason why (not_read_to_end, budget_spent, runtime_refused, read_failed, not_recorded, too_large, unreadable, and for an errors view whose search read its largest window without reaching the window's start search_windows_spent). The read's own failure is the caused_by link when there is one (material_too_large, call_budget_exhausted, the Runtime's or the client's outcome); a run without a diagnostic stream and a listing cut short have none. The rest of the report was written; a listing that was not read to its end never says that the window holds no run.",
-      "common_causes": "A frame the Runtime's cleaner already removed, a long run's large diagnostic stream, a run whose stream was abandoned, or a slow Runtime.",
-      "handling": "Read the rest of the report; export again soon after a failure to keep its frames."
+      "description": "Some requested report evidence is missing or incomplete.",
+      "common_causes": "A required part could not be read fully within the available coverage or budget.",
+      "handling": "Use the part and reason to identify the gap. An incomplete listing cannot establish that a run was absent."
     },
     "report_trimmed": {
       "category": "warning",
@@ -3334,9 +3334,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #467 RPT-1: the problem report's size bound limit_bytes, measured on the archive's packed bytes, left count parts out, in order: frames of the older runs, then the newest run's, then stream excerpts, then errors view files; the summary, the manifest, the versions and the runs' statuses, steps, scores and geometry are never left out. report_fit says whether the archive fits the bound after that (fits) or is still over it with everything left out that may be (still_over; count may then be 0). The manifest's left_out names each part, and the manifest, the summary and the answer say whether the archive is within its bound.",
-      "common_causes": "Many large frames; still over: very many long runs, or a bound that is too small.",
-      "handling": "Raise max_mib, or name fewer runs, and export again when the parts left out are needed."
+      "description": "Report sizing omitted one or more parts or the remaining archive was still above its byte limit.",
+      "common_causes": "The packed archive reached the report byte allowance and the output fit check reported reductions or a remaining excess.",
+      "handling": "Inspect the omitted parts, byte limit and reported fit. A trimming warning does not guarantee the resulting archive fits."
     },
     "scheduling_hold_not_quiet": {
       "category": "error",
@@ -3352,9 +3352,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.73",
-      "description": "#480 PG-2c fix round 2 (contracts/scheduling-pause.md, \"Two modes\"): a tool's hold (pause_mode quiet_or_lift: the Lab's rescue module's holds, a recording's hold) had its instance pause answered Completed with a cause under the success code, which a Runtime gives only a person's pause that did not end quiet (scheduling_pause_standing, scheduling_pause_kept_at_shutdown, scheduling_pause_lifted_by_resume): the hold did not get a quiet instance, and the pause the Runtime answered may still stand. A Runtime answers a quiet_or_lift pause all or nothing, so this cannot happen with it; met, it is refused loudly. Its values are what the receipt said, as the receipt's cause carried them: receipt_cause that cause's code, pause_stage the stage the pause had reached, in_the_way what was still in the way; nothing else. The connection stays usable. In the rescue module it is the cause of the hold's step refusal (install_command_refused, install_refusal runtime_stop_failed), and the step does not send the pause again (a second pause of a paused instance answers scheduling_already_paused); in the Lab's record start it fails the start as the hold's other failures do (exit 5); in the Lab's takeover (#517 TAKEOVER, since 0.12.170) it fails the call, which then resumes every pause it made by the takeover's reason.",
-      "common_causes": "None in a build of the Runtime that knows pause_mode (one that does not cannot decode the request and answers nothing); a defect of the Runtime.",
-      "handling": "Read the instance's pause in the status; the hold's own release (release-hold, record stop) lifts a pause with the hold's reason."
+      "description": "The tool's scheduling hold could not be treated as quiet from the returned pause receipt.",
+      "common_causes": "The pause response carried a cause indicating that quietness was not established or the pause was already lifted or retained during shutdown.",
+      "handling": "Check the instance's current pause, stage, cause and ownership. Do not repeat a pause or release an unrelated hold; use the owning operation's release path when applicable."
     }
   },
   "locations": {

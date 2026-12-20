@@ -255,7 +255,7 @@
       "since": "0.12.0",
       "description": "The client could not lock the input proxy state.",
       "common_causes": "The mutex protecting the proxy state was poisoned.",
-      "handling": "Inspect the first panic and re-establish authority before using another proxy."
+      "handling": "Inspect the preceding unwind and reconstruct the affected proxy state. Check the lease before attempting further input."
     },
     "runtime_receipt_timeout": {
       "category": "error",
@@ -577,7 +577,7 @@
       "since": "0.12.0",
       "description": "The client could not use this operation on the connected Runtime.",
       "common_causes": "The operation's compatibility or lost-receipt settlement path found no supported way to perform the request under this protocol.",
-      "handling": "Check the peer revision and the operation-specific settlement evidence. Preserve a known non-execution instead of retrying a mutation automatically."
+      "handling": "Inspect the operation-specific compatibility evidence. Do not infer a write failed merely from a missing answer, and do not repeat a mutation to test support."
     },
     "runtime_capture_sequence_invalid": {
       "category": "error",
@@ -592,8 +592,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client rejected the capture sequence before it could use the plan.",
-      "common_causes": "The sequence specification or its derived limits failed the client's validation.",
-      "handling": "Validate the frame count and timing plan before requesting capture."
+      "common_causes": "The sequence specification failed validation or its planned wait could not be calculated.",
+      "handling": "Check the count, spacing and representability of the planned wait. Verify actual state separately if this error came from a previous exchange."
     },
     "runtime_contained_task_prepared_client_mismatch": {
       "category": "error",
@@ -671,9 +671,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The contained task remained busy during cancellation or recovery.",
-      "common_causes": "Cancellation was still pending at the recovery deadline, or the recovery result reported that the task remained busy.",
-      "handling": "Wait for a terminal status on the original task before admitting replacement work."
+      "description": "On recovery from a contained-task timeout, cancellation was still pending at the recovery deadline.",
+      "common_causes": "The cancellation status remained Pending until the client reached its recovery deadline.",
+      "handling": "Check the status of the original task and the linked timeout before admitting other work. Do not assume that cancellation completed."
     },
     "runtime_contained_task_cancel_wait_invalid": {
       "category": "error",
@@ -689,7 +689,7 @@
       "since": "0.12.0",
       "description": "The client could not construct the cancellation wait deadline.",
       "common_causes": "Adding the requested wait to the current monotonic instant failed.",
-      "handling": "Check the wait's units and range before requesting cancellation status."
+      "handling": "Check the wait duration and units before asking the Runtime to cancel the task. The cancellation call itself can stop work."
     },
     "runtime_contained_task_recovery_required": {
       "category": "error",
@@ -753,8 +753,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client could not construct a strategic report request.",
-      "common_causes": "The report and its evidence failed the request constructor's checks.",
-      "handling": "Verify that the report and its supporting evidence belong together and meet the contract."
+      "common_causes": "After the report was prepared, constructing the request failed its document or evidence-reference checks.",
+      "handling": "Check the report document kind and verify that the evidence list is nonempty, within the allowed count and contains valid references."
     },
     "forward_projection_config_invalid": {
       "category": "error",
@@ -801,8 +801,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client could not establish the deadline for a complete event query.",
-      "common_causes": "Adding the maximum query duration to the current monotonic instant overflowed.",
-      "handling": "Check the clock and the configured duration bound before starting another query."
+      "common_causes": "Adding the fixed 60-second complete-query allowance to the current monotonic instant overflowed.",
+      "handling": "Check the clock and deadline calculation in this build. The complete-query allowance is fixed, not an operator setting."
     },
     "runtime_event_query_time_limit_exceeded": {
       "category": "error",
@@ -817,8 +817,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client could not finish the event query within its time budget.",
-      "common_causes": "The total query deadline expired while the client was fetching or processing pages.",
-      "handling": "Limit the event range or use a supported paged read; do not present a partial read as the entire selection."
+      "common_causes": "The complete query ran out of its fixed time allowance, or a paged visitor reached its supplied deadline.",
+      "handling": "Check the traversal and the actual deadline. Request less history where supported. Do not present the partial result as a complete event set."
     },
     "runtime_event_query_page_request_invalid": {
       "category": "error",
@@ -833,8 +833,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client could not construct an event page request.",
-      "common_causes": "A page limit or cursor failed validation in the page request constructor.",
-      "handling": "Check the limit and use the cursor belonging to the same query and snapshot."
+      "common_causes": "The client could not construct a page with its fixed request bound and the selected cursor.",
+      "handling": "Verify the continuation against the original selection and snapshot. Do not edit a returned cursor."
     },
     "runtime_event_query_pagination_invalid": {
       "category": "error",
@@ -897,8 +897,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client could not build the next event page for a run summary.",
-      "common_causes": "The summary's page size or continuation was not valid for the event request.",
-      "handling": "Inspect the cursor and page parameters for the same run before rebuilding the summary."
+      "common_causes": "The next page could not be constructed with the fixed page size and the available continuation.",
+      "handling": "Check the returned cursor against the run selection and snapshot. The page-size constant is not a runtime setting."
     },
     "run_summary_snapshot_changed": {
       "category": "error",
@@ -1218,7 +1218,7 @@
       "since": "0.12.0",
       "description": "The client could not lock its shared Runtime connection.",
       "common_causes": "Another operation panicked while holding the connection mutex.",
-      "handling": "Inspect the preceding panic and reconstruct the connection state before reusing the session."
+      "handling": "Inspect the preceding unwind and the original request evidence. In a post-receipt check this lock failure can follow an executed operation; resolve its effects before reconnecting."
     },
     "runtime_official_ocr_terminal_identity_mismatch": {
       "category": "error",
@@ -1777,8 +1777,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The recorded OCR region evidence violates its region contract.",
-      "common_causes": "A region or a relationship between regions failed validation.",
-      "handling": "Check each region against its declared frame and the relationship being evaluated."
+      "common_causes": "The region failed its geometry or evidence checks, including when the region is defined between two template anchors.",
+      "handling": "Check the recorded region and frame bounds and, for a between-region, the left and right anchor evidence."
     },
     "runtime_official_ocr_provider_evidence_missing": {
       "category": "error",
@@ -2675,7 +2675,7 @@
       "since": "0.12.0",
       "description": "The run-status read exceeded the allowed event count.",
       "common_causes": "Another required event would take the result beyond its event bound.",
-      "handling": "Reduce the selection or inspect bounded evidence for the specific run."
+      "handling": "Inspect the original run through bounded event reads. Do not treat an event prefix as a complete run status."
     },
     "run_status_event_encode_failed": {
       "category": "error",
@@ -2707,7 +2707,7 @@
       "since": "0.12.0",
       "description": "The run-status traversal exceeded a resident-data bound.",
       "common_causes": "The client reached the retained-run cap or could not add another encoded event within its byte allowance.",
-      "handling": "Read a smaller selection. Do not return an incomplete listing as complete."
+      "handling": "Identify whether the listing count or the per-run byte allowance was exhausted. Narrow a listing where possible; for a single run inspect bounded event pages separately."
     },
     "run_status_page_limit_exceeded": {
       "category": "error",
@@ -2721,9 +2721,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The run-status reader needed more pages than permitted.",
-      "common_causes": "The traversal had not completed at the configured page boundary.",
-      "handling": "Select a narrower range and check the snapshot and continuation behavior."
+      "description": "The client still needed another page after reaching its fixed run-listing or run-status page cap.",
+      "common_causes": "A listing exhausted 1,024 pages, or one of the per-run reads exhausted its 64-page bound, with more work remaining.",
+      "handling": "Check the snapshot and continuation. Narrow the selection for a listing. For a single run, inspect the event volume and page sequence; this limit is not a configuration setting."
     },
     "runtime_lab_operation_request_invalid": {
       "category": "error",
@@ -2738,8 +2738,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client could not submit the selected Lab operation as declared.",
-      "common_causes": "The Lab operation request or selected operation failed its pre-dispatch checks.",
-      "handling": "Validate the Lab operation selection and parameters before dispatch."
+      "common_causes": "The request failed validation, or the presence of the task timeout did not match selection of a declared operation.",
+      "handling": "Check the request and whether the selected operation requires a task timeout before making the call."
     },
     "runtime_lab_operation_instance_unknown": {
       "category": "error",
@@ -2882,7 +2882,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The client could not prepare the read-only page observation.",
-      "common_causes": "The observation request failed validation or its response wait could not be derived.",
+      "common_causes": "The request failed validation or the operation-specific response wait could not be derived.",
       "handling": "Check the observation selection, limits and timeout inputs before requesting a sample."
     },
     "runtime_observation_instance_unknown": {
@@ -3138,7 +3138,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The terminal recognition payload does not justify the reported page status.",
-      "common_causes": "The full terminal payload, its event kind or its verdict did not match the reported observation status.",
+      "common_causes": "The terminal payload was not full or did not supply the event and verdict required by the recorded observation status.",
       "handling": "Check the recognition verdict against the observed status before presenting a match or a miss."
     },
     "runtime_observation_artifact_verification_failed": {
@@ -3791,7 +3791,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking the Lab result against its prepared request and projection."
+      "description": "Acquiring the client connection to latch a verification failure after a contained Lab operation returned a receipt. This location can identify a poisoned connection lock."
     },
     "verify_contained_lab_operation": {
       "owner": "runtime-client",
@@ -3799,7 +3799,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Verifying the contained Lab operation's receipt, terminal record and evidence."
+      "description": "Classifying a contained Lab operation request or answer error through the Lab client error mapper, including preparation and receipt or evidence checks."
     },
     "observe_contained_page": {
       "owner": "runtime-client",
@@ -3991,7 +3991,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.131",
-      "description": "Submitting a requested instance change to the Runtime."
+      "description": "Checking a proposed one-instance configuration change in dry-run mode or submitting the change for application."
     },
     "runtime_display_rule_view": {
       "owner": "runtime-client",
