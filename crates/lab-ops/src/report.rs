@@ -746,6 +746,14 @@ fn select(mut candidates: Vec<RunRow>, max_runs: usize) -> Vec<RunRow> {
     taken
 }
 
+/// Workflow #468 S5: `warning` among the report's warnings, once: an instance's two listings (its
+/// runs and the run before the newest) read the old way say so once.
+fn warn_once(warnings: &mut Vec<Outcome>, warning: Outcome) {
+    if !warnings.contains(&warning) {
+        warnings.push(warning);
+    }
+}
+
 /// The run first recorded on the newest run's instance just before it in the window, when it
 /// ended normally. A listing that failed, or was not read to its end, is `report_part_missing`
 /// (`run_before`) naming the instance.
@@ -772,6 +780,9 @@ fn run_before(
     let alias = instance.alias.as_str();
     match source.runs(instance, before, Which::Any, 1) {
         Ok(listed) => {
+            if let Some(warning) = listed.warning {
+                warn_once(warnings, warning);
+            }
             let found = listed.runs.into_iter().next();
             if found.is_none()
                 && let Some(why) = listed.cut
@@ -808,6 +819,9 @@ fn list_runs(
         let place = |warning: Outcome| warning.alias(alias);
         let cut = match source.runs(instance, window, Which::Unfinished, CANDIDATES_PER_INSTANCE) {
             Ok(listed) => {
+                if let Some(warning) = listed.warning {
+                    warn_once(warnings, warning);
+                }
                 candidates.extend(listed.runs);
                 if let Some(why) = listed.cut {
                     let miss = Missed { why, cause: None };

@@ -10,17 +10,29 @@
 //! LAB-5D: `RunsAnswer::within_budget`; MCP passes its output budget). At most one status read per
 //! call names the instance and the rows' aliases (§2.5); the run reads are event queries, which
 //! record nothing.
+//!
+//! Workflow #468 S5 (the coordinator's ruling of 12-20; the module `run_index`): a question asks
+//! the Runtime's run index first (`QueryRuns`, which records nothing either); where the index
+//! covers the window the page is the index's and its cursor `r2`, else the whole question is read
+//! run by run as before, its cursor `r1`, with the warning `run_index_not_covering`. `package`
+//! keeps the runs whose main package starts with it, byte for byte: the request's
+//! `package_prefix` on the index, the rows' own main package on the old way.
 
 use crate::budget::{self, Budget};
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem};
 use crate::front::Connection;
 use crate::instance_selector::{self, SelectorMiss};
+use crate::run_index::{self, First, Later};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{InstanceId, RuntimeControlPlaneStatus};
+use actingcommand_contract::{
+    InstanceId, MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES, MAX_QUERY_RUNS_ROWS,
+    MAX_QUERY_RUNS_TASK_PREFIX_BYTES, QueryRunsCursor, QueryRunsPage, QueryRunsRequest,
+    RuntimeControlPlaneStatus,
+};
 use actingcommand_runtime_client::{
-    ContainedRunState, ListedContainedRun, RunDispatch, RunListFilter, RunListPosition,
-    RuntimeClient, RuntimeClientError,
+    ContainedRunPage, ContainedRunState, ListedContainedRun, RunDispatch, RunListFilter,
+    RunListPosition, RuntimeClient, RuntimeClientError,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -29,7 +41,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: actinglab runs [<instance>] [--since <duration> | --since-unix-ms <ms>] [--until-unix-ms <ms>] [--task-prefix <text>] [--dispatch manual|scheduled] [--state open|succeeded|failed|cancelled|interrupted_unterminated] [--limit <1-100>] [--cursor <next_cursor>]";
+const USAGE: &str = "usage: actinglab runs [<instance>] [--since <duration> | --since-unix-ms <ms>] [--until-unix-ms <ms>] [--task-prefix <text>] [--package <prefix>] [--dispatch manual|scheduled] [--state open|succeeded|failed|cancelled|interrupted_unterminated] [--limit <1-100>] [--cursor <next_cursor>]";
 pub const DEFAULT_LIMIT: u64 = 20;
 pub const MAX_LIMIT: u64 = 100;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -40,10 +52,34 @@ const MAX_WINDOW_MS: u64 = 7 * DAY_MS;
 /// How long the CLI reads one page: MCP's 25 s call budget less the second it keeps back to
 /// answer, so that both sides end a long read alike.
 const CLI_READ_BUDGET: Duration = Duration::from_secs(24);
-/// `r1.<snapshot>.<before>.<since>.<until or ->.<filters>`.
-const CURSOR_VERSION: &str = "r1";
 /// The hex digits of the filters' SHA-256 a cursor carries.
 const CURSOR_FINGERPRINT_DIGITS: usize = 16;
+
+/// Workflow #468 S5: the way a question is read, which its cursor names as its first part
+/// (`<way>.<snapshot>.<before>.<since>.<until or ->.<filters>`), so that every page of one question
+/// is read the one way its first page was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// `r1`: run by run from the window's listing facts (`list_contained_runs`), as before.
+    Listing,
+    /// `r2`: by the Runtime's run index (`QueryRuns`).
+    Index,
+}
+
+impl Way {
+    const fn version(self) -> &'static str {
+        match self {
+            Self::Listing => "r1",
+            Self::Index => "r2",
+        }
+    }
+
+    fn of_version(text: &str) -> Option<Self> {
+        [Self::Listing, Self::Index]
+            .into_iter()
+            .find(|way| way.version() == text)
+    }
+}
 
 /// `--state` / `state`: `open` is admitted or running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +147,8 @@ pub struct RunsRequest {
     pub since_unix_ms: Option<u64>,
     pub until_unix_ms: Option<u64>,
     pub task_prefix: Option<String>,
+    /// Workflow #468 S5: the runs whose main package (`package_label`) starts with it.
+    pub package_prefix: Option<String>,
     pub dispatch: Option<RunDispatch>,
     pub state: Option<StateFilter>,
     pub limit: u64,
@@ -136,6 +174,9 @@ pub enum Failure {
     },
     Clock,
     Runtime(RuntimeClientError),
+    /// Workflow #468 S5: an `r2` cursor's page, which the run index no longer covers:
+    /// `run_index_coverage_changed`.
+    IndexCoverageChanged(Outcome),
 }
 
 impl Failure {
@@ -144,6 +185,14 @@ impl Failure {
             argument: argument.as_ref().to_string_lossy().into_owned(),
             problem,
             range: None,
+        }
+    }
+
+    /// Workflow #468 S5: a later page of the run index that was not answered.
+    fn later(later: Later) -> Self {
+        match later {
+            Later::Runtime(error) => Self::Runtime(error),
+            Later::CoverageChanged(outcome) => Self::IndexCoverageChanged(outcome),
         }
     }
 
@@ -174,6 +223,7 @@ impl Failure {
             Self::Selector { miss, selector } => miss.outcome(selector),
             Self::Clock => Outcome::new(ActingctlCode::ClockUnavailable),
             Self::Runtime(error) => error.outcome(),
+            Self::IndexCoverageChanged(outcome) => outcome.clone(),
         }
     }
 }
@@ -187,9 +237,11 @@ pub fn now_unix_ms() -> Result<u64, Failure> {
         .ok_or(Failure::Clock)
 }
 
-/// A position in one run list: where the next page starts, the window it lists and the
-/// fingerprint of its filters. It stays valid across processes and Runtime restarts.
+/// A position in one run list: the way its question is read, where the next page starts, the
+/// window it lists and the fingerprint of its filters. It stays valid across processes and Runtime
+/// restarts.
 struct Cursor {
+    way: Way,
     position: RunListPosition,
     since_unix_ms: u64,
     until_unix_ms: Option<u64>,
@@ -199,7 +251,8 @@ struct Cursor {
 impl Cursor {
     fn encode(&self) -> String {
         format!(
-            "{CURSOR_VERSION}.{}.{}.{}.{}.{}",
+            "{}.{}.{}.{}.{}.{}",
+            self.way.version(),
             self.position.snapshot_ledger_position,
             self.position.before_sequence,
             self.since_unix_ms,
@@ -215,19 +268,26 @@ impl Cursor {
             return Err(Failure::CursorInvalid);
         };
         let number = |part: &str| part.parse::<u64>().map_err(|_| Failure::CursorInvalid);
-        if *version != CURSOR_VERSION
-            || fingerprint.len() != CURSOR_FINGERPRINT_DIGITS
+        let way = Way::of_version(version).ok_or(Failure::CursorInvalid)?;
+        if fingerprint.len() != CURSOR_FINGERPRINT_DIGITS
             || !fingerprint
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
         {
             return Err(Failure::CursorInvalid);
         }
+        let position = RunListPosition {
+            snapshot_ledger_position: number(snapshot)?,
+            before_sequence: number(before)?,
+        };
+        // Workflow #468 S5: the run index's cursor is at a snapshot, before a sequence at or before
+        // it (`QueryRunsCursor`); an `r2` cursor that is not is none of this Lab's.
+        if way == Way::Index && index_cursor(position).is_none() {
+            return Err(Failure::CursorInvalid);
+        }
         Ok(Self {
-            position: RunListPosition {
-                snapshot_ledger_position: number(snapshot)?,
-                before_sequence: number(before)?,
-            },
+            way,
+            position,
             since_unix_ms: number(since)?,
             until_unix_ms: match *until {
                 "-" => None,
@@ -238,22 +298,46 @@ impl Cursor {
     }
 }
 
-/// The filters and the window of a run list, as a cursor carries them.
+/// Workflow #468 S5: `position` as the run index's cursor; `None` for one the index cannot take (a
+/// snapshot or a sequence of 0, a sequence past the snapshot).
+fn index_cursor(position: RunListPosition) -> Option<QueryRunsCursor> {
+    (position.snapshot_ledger_position != 0
+        && position.before_sequence != 0
+        && position.before_sequence <= position.snapshot_ledger_position)
+        .then_some(QueryRunsCursor {
+            snapshot_ledger_position: position.snapshot_ledger_position,
+            before_sequence: position.before_sequence,
+        })
+}
+
+/// Workflow #468 S5: the run index's `cursor` as a run list position.
+const fn listed_position(cursor: QueryRunsCursor) -> RunListPosition {
+    RunListPosition {
+        snapshot_ledger_position: cursor.snapshot_ledger_position,
+        before_sequence: cursor.before_sequence,
+    }
+}
+
+/// The filters and the window of a run list, as a cursor carries them. Workflow #468 S5: `package`
+/// after them, when it is given, so that a run list without it keeps its fingerprint.
 fn fingerprint(
     instance_id: Option<InstanceId>,
     request: &RunsRequest,
     since_unix_ms: u64,
     until_unix_ms: Option<u64>,
 ) -> String {
-    let canonical = json!([
+    let mut canonical = json!([
         instance_id,
         request.task_prefix,
         request.dispatch.map(dispatch_name),
         request.state.map(StateFilter::as_str),
         since_unix_ms,
         until_unix_ms,
-    ])
-    .to_string();
+    ]);
+    if let (Some(package), Value::Array(parts)) = (&request.package_prefix, &mut canonical) {
+        parts.push(json!(package));
+    }
+    let canonical = canonical.to_string();
     Sha256::digest(canonical.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -272,6 +356,11 @@ pub struct RunsAnswer {
     incomplete: bool,
     snapshot: u64,
     fingerprint: String,
+    /// Workflow #468 S5: the way the page was read, which its cursor names.
+    way: Way,
+    /// Workflow #468 S5: `run_index_not_covering` when the question was read the old way because
+    /// the run index does not answer it, or a page of such a question kept by `package`.
+    not_covering: Option<Outcome>,
 }
 
 impl RunsAnswer {
@@ -310,8 +399,14 @@ impl RunsAnswer {
             ),
         );
         result.insert("window".to_owned(), Value::Object(window));
-        if let Some(position) = next {
+        // Workflow #468 S5: the run index is asked only at or before its snapshot. A page of the
+        // index cut to nothing whose newest row is the snapshot's own record has no such place
+        // above that row, and gives no cursor (`truncated` still says it was cut).
+        if let Some(position) =
+            next.filter(|position| self.way == Way::Listing || index_cursor(*position).is_some())
+        {
             let cursor = Cursor {
+                way: self.way,
                 position,
                 since_unix_ms: self.since_unix_ms,
                 until_unix_ms: self.until_unix_ms,
@@ -366,22 +461,44 @@ impl RunsAnswer {
             incomplete: false,
             snapshot,
             fingerprint: "0123456789abcdef".to_owned(),
+            way: Way::Listing,
+            not_covering: None,
         }
     }
 
     /// `call_budget_exhausted` when the read budget ended the page before every listed run of
     /// it was read (next_cursor continues after the last one read). Each side renders it as its
-    /// warning `{outcome}` (Workflow #378 A5, D3).
+    /// warning `{outcome}` (Workflow #378 A5, D3). Workflow #468 S5: before it,
+    /// `run_index_not_covering` when the page was read the old way because the run index does not
+    /// answer its question (on its first page, with the coverage the index gave), or kept by
+    /// `package` on that way.
     pub fn warnings(&self) -> Vec<Outcome> {
-        if self.incomplete {
-            vec![Outcome::new(ActingctlCode::CallBudgetExhausted)]
-        } else {
-            Vec::new()
+        let mut warnings = Vec::new();
+        if let Some(not_covering) = &self.not_covering {
+            warnings.push(not_covering.clone());
         }
+        if self.incomplete {
+            warnings.push(Outcome::new(ActingctlCode::CallBudgetExhausted));
+        }
+        warnings
     }
 }
 
-/// One page of the run list `request` asks for, read by `client` before `deadline`.
+/// Workflow #468 S5: the way one page goes, chosen before it is read.
+enum Read {
+    /// By the run index, from this page on.
+    Index(QueryRunsPage),
+    /// Run by run, with the warning the first page gave.
+    Listing(Option<Outcome>),
+}
+
+/// One page of the run list `request` asks for, read by `client` before `deadline`. Workflow #468
+/// S5 (the coordinator's ruling of 12-20, `run_index`): a question without a cursor asks the run
+/// index first; where the index covers its window the page is the index's (cursor `r2`), else it is
+/// read run by run as before (cursor `r1`) with `run_index_not_covering`, and `package` keeps the
+/// rows whose main package starts with it. A cursor goes on the way that gave it: `r1` run by run,
+/// `r2` by the index, refused `run_index_coverage_changed` where the index no longer covers the
+/// window. A refusal of the index's page, `query_runs_window_too_wide` among them, is the answer.
 pub fn read(
     client: &RuntimeClient,
     request: &RunsRequest,
@@ -441,16 +558,73 @@ pub fn read(
         dispatch: request.dispatch,
         states: request.state.map_or_else(Vec::new, StateFilter::states),
     };
-    let page = client
-        .list_contained_runs(
-            since_unix_ms,
-            until_unix_ms,
-            &filter,
-            resumed.as_ref().map(|cursor| cursor.position),
-            limit,
-            deadline,
-        )
-        .map_err(Failure::Runtime)?;
+    // Workflow #468 S5: the same question asked of the run index.
+    let asked = QueryRunsRequest {
+        instance_id,
+        since_unix_ms,
+        until_unix_ms,
+        cursor: None,
+        limit: u16::try_from(limit).unwrap_or(MAX_QUERY_RUNS_ROWS),
+        states: filter.states.clone(),
+        dispatch: request.dispatch,
+        task_prefix: request.task_prefix.clone(),
+        package_prefix: request.package_prefix.clone(),
+    };
+    let reading = match &resumed {
+        None => match run_index::first_page(client, asked.clone()).map_err(Failure::Runtime)? {
+            First::Covered(page) => Read::Index(page),
+            First::NotCovering(warning) => Read::Listing(Some(warning)),
+        },
+        Some(cursor) => match (cursor.way, index_cursor(cursor.position)) {
+            (Way::Listing, _) => Read::Listing(None),
+            (Way::Index, Some(position)) => Read::Index(
+                run_index::later_page(
+                    client,
+                    QueryRunsRequest {
+                        cursor: Some(position),
+                        ..asked.clone()
+                    },
+                )
+                .map_err(Failure::later)?,
+            ),
+            // `Cursor::decode` takes no `r2` cursor the index cannot take.
+            (Way::Index, None) => return Err(Failure::CursorInvalid),
+        },
+    };
+    let (page, way, not_covering) = match reading {
+        Read::Index(first) => (
+            indexed_page(client, &asked, first, limit, deadline)?,
+            Way::Index,
+            None,
+        ),
+        Read::Listing(not_covering) => {
+            let mut page = client
+                .list_contained_runs(
+                    since_unix_ms,
+                    until_unix_ms,
+                    &filter,
+                    resumed.as_ref().map(|cursor| cursor.position),
+                    limit,
+                    deadline,
+                )
+                .map_err(Failure::Runtime)?;
+            // Workflow #468 S5: the old way keeps `package` here, by each row's main package;
+            // every page of such a question says that it was read without the index.
+            let not_covering = match &request.package_prefix {
+                Some(prefix) => {
+                    page.runs.retain(|run| {
+                        run.status
+                            .package_label
+                            .as_deref()
+                            .is_some_and(|label| label.starts_with(prefix.as_str()))
+                    });
+                    not_covering.or_else(|| Some(run_index::not_covering(None, None)))
+                }
+                None => not_covering,
+            };
+            (page, Way::Listing, not_covering)
+        }
+    };
     // The rows name their instance by alias: one status read, and only when a row needs it.
     if status.is_none() && !page.runs.is_empty() {
         status = Some(client.status().map_err(Failure::Runtime)?);
@@ -460,21 +634,79 @@ pub fn read(
         .iter()
         .map(|run| (row(run, status.as_ref()), run.order_sequence))
         .collect();
+    // Where this page started. Workflow #468 S5: the index's first page from just above its newest
+    // row, the place a cursor of the index can name that lists that row first.
+    let before_sequence = match (&resumed, way) {
+        (Some(cursor), _) => cursor.position.before_sequence,
+        (None, Way::Index) => page
+            .runs
+            .first()
+            .map_or(u64::MAX, |run| run.order_sequence.saturating_add(1)),
+        (None, Way::Listing) => u64::MAX,
+    };
     Ok(RunsAnswer {
         rows,
         since_unix_ms,
         until_unix_ms,
         from: RunListPosition {
             snapshot_ledger_position: page.snapshot_ledger_position,
-            before_sequence: resumed
-                .as_ref()
-                .map_or(u64::MAX, |cursor| cursor.position.before_sequence),
+            before_sequence,
         },
         next: page.next,
         incomplete: page.incomplete,
         snapshot: page.snapshot_ledger_position,
         fingerprint,
+        way,
+        not_covering,
     })
+}
+
+/// Workflow #468 S5: one page of the run list read by the run index from `first` on, at `first`'s
+/// snapshot: its rows, then the index's next pages, each asked for the rows still wanted, until
+/// the page holds `limit` rows or the window's runs are all examined; `deadline`, checked between
+/// the index's pages, ends it `incomplete` with `next` where the index would go on. A later page
+/// the index no longer covers is refused (`run_index_coverage_changed`), as is any of its pages the
+/// Runtime refuses.
+fn indexed_page(
+    client: &RuntimeClient,
+    asked: &QueryRunsRequest,
+    first: QueryRunsPage,
+    limit: usize,
+    deadline: Instant,
+) -> Result<ContainedRunPage, Failure> {
+    let snapshot = first.snapshot_ledger_position;
+    let mut runs = Vec::new();
+    let mut page = first;
+    loop {
+        let QueryRunsPage { rows, next, .. } = page;
+        runs.extend(rows.into_iter().map(ListedContainedRun::from));
+        let Some(cursor) = next.filter(|_| runs.len() < limit) else {
+            return Ok(ContainedRunPage {
+                runs,
+                next: next.map(listed_position),
+                incomplete: false,
+                snapshot_ledger_position: snapshot,
+            });
+        };
+        if Instant::now() >= deadline {
+            return Ok(ContainedRunPage {
+                runs,
+                next: Some(listed_position(cursor)),
+                incomplete: true,
+                snapshot_ledger_position: snapshot,
+            });
+        }
+        let wanted = u16::try_from(limit - runs.len()).unwrap_or(MAX_QUERY_RUNS_ROWS);
+        page = run_index::later_page(
+            client,
+            QueryRunsRequest {
+                cursor: Some(cursor),
+                limit: wanted,
+                ..asked.clone()
+            },
+        )
+        .map_err(Failure::later)?;
+    }
 }
 
 /// One row of §4.3: the run's identity, the policy task id of a scheduled run, its alias when its
@@ -609,13 +841,14 @@ fn run(
 }
 
 /// Workflow #434 LAB-5B1: the flags `runs` takes, each with a value; [`parse`] refuses any other
-/// as `unknown`.
-pub const FLAGS: [&str; 9] = [
+/// as `unknown`. Workflow #468 S5: `--package`.
+pub const FLAGS: [&str; 10] = [
     "--state-root",
     "--instance",
     "--since-unix-ms",
     "--until-unix-ms",
     "--task-prefix",
+    "--package",
     "--dispatch",
     "--state",
     "--limit",
@@ -624,13 +857,15 @@ pub const FLAGS: [&str; 9] = [
 
 /// `--state-root` and the flags of §4.3, each at most once and with a value; any other flag, a
 /// repeated one or a malformed value is `actingctl_usage_invalid` with the flag (`argument`) and
-/// what is wrong with it (`argument_problem`).
+/// what is wrong with it (`argument_problem`). Workflow #468 S5: `--task-prefix` and `--package`
+/// take 1 to 256 bytes, as the run index does; a longer one is `out_of_range` with that range.
 fn parse(arguments: &[OsString]) -> Result<(PathBuf, RunsRequest), Failure> {
     let mut state_root = None;
     let mut instance = None;
     let mut since = None;
     let mut until = None;
     let mut task_prefix = None;
+    let mut package = None;
     let mut dispatch = None;
     let mut state = None;
     let mut limit = None;
@@ -647,6 +882,7 @@ fn parse(arguments: &[OsString]) -> Result<(PathBuf, RunsRequest), Failure> {
             Some(name @ "--since-unix-ms") => (name, &mut since),
             Some(name @ "--until-unix-ms") => (name, &mut until),
             Some(name @ "--task-prefix") => (name, &mut task_prefix),
+            Some(name @ "--package") => (name, &mut package),
             Some(name @ "--dispatch") => (name, &mut dispatch),
             Some(name @ "--state") => (name, &mut state),
             Some(name @ "--limit") => (name, &mut limit),
@@ -685,11 +921,27 @@ fn parse(arguments: &[OsString]) -> Result<(PathBuf, RunsRequest), Failure> {
             });
         }
     };
+    // Workflow #468 S5: a prefix the run index takes, of at most `longest` bytes.
+    let prefix = |given: Option<(&str, String)>, longest: usize| {
+        given
+            .map(|(name, text)| {
+                if text.len() > longest {
+                    return Err(Failure::Argument {
+                        argument: name.to_owned(),
+                        problem: ArgumentProblem::OutOfRange,
+                        range: Some((1, u64::try_from(longest).unwrap_or(u64::MAX))),
+                    });
+                }
+                Ok(text)
+            })
+            .transpose()
+    };
     let request = RunsRequest {
         instance: instance.map(|(_, text)| text),
         since_unix_ms: number(since)?,
         until_unix_ms: number(until)?,
-        task_prefix: task_prefix.map(|(_, text)| text),
+        task_prefix: prefix(task_prefix, MAX_QUERY_RUNS_TASK_PREFIX_BYTES)?,
+        package_prefix: prefix(package, MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES)?,
         dispatch: dispatch
             .map(|(name, text)| {
                 parse_dispatch(&text)

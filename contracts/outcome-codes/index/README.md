@@ -21,9 +21,9 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4066 |
+| active | 4068 |
 | retired | 149 |
-| all | 4215 |
+| all | 4217 |
 
 ## Active codes by category
 
@@ -31,26 +31,26 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 |---|---:|
 | success | 121 |
 | info | 268 |
-| warning | 236 |
-| error | 3426 |
+| warning | 237 |
+| error | 3427 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 1056 |
+| `common_causes` and `handling` both written | 1058 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 3006 |
 | `settled` | 188 |
-| `pending` | 3878 |
-| all active codes | 4066 |
+| `pending` | 3880 |
+| all active codes | 4068 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 211 | 198 | 46 | 12 |
+| [actingctl](actingctl.md) | 213 | 200 | 48 | 12 |
 | [actingd](actingd.md) | 157 | 151 | 98 | 85 |
 | [actinglab](actinglab.md) | 48 | 47 | 47 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
@@ -79,4 +79,4 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4215 | 4066 | 1056 | 188 |
+| all | 4217 | 4068 | 1058 | 188 |

@@ -881,6 +881,10 @@ mod gate_526_rest;
 // its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
 // them; the console's connection is refused, and a window past the bound refused whole.
 mod gate_468_s4b;
+// Workflow #468 S5: the Lab's run readers (`runs`, `diagnose`, `report export`) on a real host read
+// a question by the run index where it covers the window and run by run with a warning where it
+// does not, answering the same; a cursor goes on its own way, and the Runtime's refusals pass.
+mod gate_468_s5;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

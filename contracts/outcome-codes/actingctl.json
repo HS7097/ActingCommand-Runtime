@@ -3355,6 +3355,39 @@
       "description": "#480 PG-2c fix round 2 (contracts/scheduling-pause.md, \"Two modes\"): a tool's hold (pause_mode quiet_or_lift: the Lab's rescue module's holds, a recording's hold) had its instance pause answered Completed with a cause under the success code, which a Runtime gives only a person's pause that did not end quiet (scheduling_pause_standing, scheduling_pause_kept_at_shutdown, scheduling_pause_lifted_by_resume): the hold did not get a quiet instance, and the pause the Runtime answered may still stand. A Runtime answers a quiet_or_lift pause all or nothing, so this cannot happen with it; met, it is refused loudly. Its values are what the receipt said, as the receipt's cause carried them: receipt_cause that cause's code, pause_stage the stage the pause had reached, in_the_way what was still in the way; nothing else. The connection stays usable. In the rescue module it is the cause of the hold's step refusal (install_command_refused, install_refusal runtime_stop_failed), and the step does not send the pause again (a second pause of a paused instance answers scheduling_already_paused); in the Lab's record start it fails the start as the hold's other failures do (exit 5); in the Lab's takeover (#517 TAKEOVER, since 0.12.170) it fails the call, which then resumes every pause it made by the takeover's reason.",
       "common_causes": "None in a build of the Runtime that knows pause_mode (one that does not cannot decode the request and answers nothing); a defect of the Runtime.",
       "handling": "Read the instance's pause in the status; the hold's own release (release-hold, record stop) lifts a pause with the hold's reason."
+    },
+    "run_index_not_covering": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "ledger_sequence": "optional",
+        "alias": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.180",
+      "description": "Workflow #468 S5 (the coordinator's ruling of 12-20; contracts/global-ledger-query.md, \"The Lab's readers\"). The result: the answer beside this warning (a page of runs, the run sections of diagnose, an instance's run listing in report export) was read the old way, run by run from the window's listing facts, because the Runtime's run index did not answer its question; it holds the runs that way holds, and it is slower, the more so the longer the window. ledger_sequence is the first ledger sequence the index covers when it covers the window from there on only (its coverage partial); without it the index covers none of the window (unavailable: missing, untrusted, or not reaching the read's snapshot), or the Runtime does not know QueryRuns, which is then the caused_by link (runtime_operation_unsupported). On a later page of runs read the old way it comes without values when the page was kept by package, which that way filters by each run's main package in the Lab. In report export alias names the instance, once an instance. The operation: the Lab's first QueryRuns page of the question, sent before any other run read; nothing was changed, and every later page of the question is read the old way too (its next_cursor starts r1).",
+      "common_causes": "A run index still being filled after an update or a ledger restore, a window that starts before the index's first sequence, a window whose index was set aside as untrusted until it is rebuilt, or a Runtime older than the Lab.",
+      "handling": "Nothing to do for the answer, which is whole. For a faster read ask again later, once the index covers the window, or ask a window that starts at or after ledger_sequence; with an older Runtime, update the Runtime to the Lab's release."
+    },
+    "run_index_coverage_changed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "ledger_sequence": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.180",
+      "description": "Workflow #468 S5 (the coordinator's ruling of 12-20; contracts/global-ledger-query.md, \"The Lab's readers\"). The result: a later page of a question the Runtime's run index answered (a runs cursor starting r2, or a later QueryRuns page of diagnose's or report export's run reads) was refused, because the index no longer covers the question's window whole: ledger_sequence is the first sequence it covers now when it covers the window in part, absent when it covers none of it, and a Runtime that no longer knows QueryRuns is the caused_by link (runtime_operation_unsupported). No row of that page is answered: the rest of the window is neither answered short nor read run by run, whose order may repeat or skip a run of the pages already given. In diagnose the run sections it was read for are incomplete with it as their warning; in report export the instance's listing is missing (read_failed) caused by it. The operation: the Lab's QueryRuns read of that page, at the question's snapshot; nothing was changed. Exit 1 for runs.",
+      "common_causes": "The run index was rebuilt or set aside between two pages (a restart of the Runtime that found it untrusted, a ledger restored), or the Runtime was rolled back to a release that does not know QueryRuns.",
+      "handling": "Ask the question again from its first page, without the cursor: it is then read by the index again where it covers the window, or the old way with run_index_not_covering."
     }
   },
   "locations": {

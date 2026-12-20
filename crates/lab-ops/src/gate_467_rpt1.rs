@@ -338,6 +338,7 @@ impl Source for Fake {
             return Ok(Listed {
                 runs: Vec::new(),
                 cut: Some(ReportPartReason::NotReadToEnd),
+                warning: None,
             });
         }
         let unfinished = self.runs.iter().map(|run| &run.row);
@@ -351,6 +352,7 @@ impl Source for Fake {
         Ok(Listed {
             runs: rows,
             cut: None,
+            warning: None,
         })
     }
 
@@ -1894,18 +1896,25 @@ fn rpt1_the_tables_row_report_export() {
     assert!(!row.writes);
     assert!(!row.irreversible);
     assert!(!row.disruptive);
-    assert_eq!(row.entries, [Entry::Lab, Entry::Ui]);
+    // Workflow #468 S5 (adapted): its run listing asks the run index (`QueryRuns`), which is not
+    // on the UI list, so the row is the `lab` entry's alone; the console runs the Lab's program for
+    // it, which binds that entry. Every other kind it sends is on the UI list.
+    assert_eq!(row.entries, [Entry::Lab]);
     assert_eq!(
         row.requests,
         [
             RuntimeOperationKind::Status,
             RuntimeOperationKind::QueryEvents,
             RuntimeOperationKind::ReadMaterial,
+            RuntimeOperationKind::QueryRuns,
         ]
     );
-    // Every kind it sends is on the UI list (the console will run the Lab's program for it).
     for kind in &row.requests {
-        assert!(table.ui_kinds.iter().any(|ui| ui.kind == *kind), "{kind:?}");
+        assert_eq!(
+            table.ui_kinds.iter().any(|ui| ui.kind == *kind),
+            *kind != RuntimeOperationKind::QueryRuns,
+            "{kind:?}"
+        );
     }
     // Its parameters are those its code reads, in order.
     let reads = READ_HERE

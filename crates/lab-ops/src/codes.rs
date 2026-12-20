@@ -283,6 +283,12 @@ actingcommand_contract::outcome_codes! {
         // (`scheduling::hold_not_quiet`).
         SchedulingHoldNotQuiet => "scheduling_hold_not_quiet": error / none,
         // ---- end of PG-2c fix round 2
+        // ---- Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): a run reader's
+        // question read the old way because the Runtime's run index does not answer it, and a
+        // later page of a question the index answered that it no longer covers.
+        RunIndexNotCovering => "run_index_not_covering": warning / none,
+        RunIndexCoverageChanged => "run_index_coverage_changed": error / none,
+        // ---- end of #468 S5
     }
 }
 
