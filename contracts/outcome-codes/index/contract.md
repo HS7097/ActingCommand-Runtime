@@ -46,7 +46,7 @@ column means. 954 codes.
 | `capture_summary_bound_exceeded` | error | none | 0.12.0 | active | settled | written | A capture summary exceeds a supported representation bound. |
 | `capture_summary_completeness_mismatch` | error | none | 0.12.0 | active | settled | written | The declared capture evidence completeness disagrees with the counts or pins. |
 | `capture_summary_count_mismatch` | error | none | 0.12.0 | active | settled | written | The capture summary's frame and accounting counts disagree. |
-| `capture_summary_count_overflow` | error | none | 0.12.0 | active | settled | written | Capture accounting could not represent a count or combined total for this run. |
+| `capture_summary_count_overflow` | error | none | 0.12.0 | active | settled | written | A checked capture counter or summary total overflowed. |
 | `capture_summary_frame_conflict` | error | none | 0.12.0 | active | settled | written | A persisted frame entry violates the capture summary's index or uniqueness rules. |
 | `capture_summary_pin_artifact_mismatch` | error | none | 0.12.0 | active | settled | written | A pinned capture artifact differs from the persisted evidence at that frame. |
 | `capture_summary_pin_conflict` | error | none | 0.12.0 | active | settled | written | A capture pin violates its index, ordering or consistency rules. |
@@ -78,7 +78,7 @@ column means. 954 codes.
 | `current_page_unknown` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The Lab could not identify the current page for detection, ensure or navigation. |
 | `dangling_reference` | error | none | 0.12.0 | active | settled | written | A policy or selection document references a missing declaration. |
 | `device_diagnostic_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The device diagnostic budget and lifecycle event name different owners. |
-| `device_error` | error | environment_fault | 0.12.0 | active | settled | written | The Lab reported a device-side problem for an instance operation. |
+| `device_error` | error | environment_fault | 0.12.0 | active | settled | written | The Lab could not complete an operation or process its output. |
 | `document_too_large` | error | none | 0.12.0 | active | settled | written | A policy or selection document exceeds its input size limit. |
 | `due_task_missing` | info | none | 0.12.0 | active | settled | written | No task is due for this instance in the reported scheduling evaluation. |
 | `duplicate_bundle_maintenance_role` | error | none | 0.12.0 | active | settled | written | The same server and maintenance purpose are assigned more than once. |
@@ -99,7 +99,7 @@ column means. 954 codes.
 | `execution_backend_registry_incomplete` | error | none | 0.12.0 | active | settled | written | The execution backend registry cannot supply a consistent instance entry. |
 | `external_proxy_backend_unsupported` | error | declaration_error | 0.12.169 | active | settled | written | The selected instance does not support the external step's proxy access mode. |
 | `external_proxy_input_frame_stale` | error | declaration_error | 0.12.169 | active | settled | written | The external runner asked for input without a current matching frame. |
-| `external_proxy_protocol_invalid` | error | declaration_error | 0.12.165 | active | settled | written | The external runner's stream does not meet the proxy protocol. |
+| `external_proxy_protocol_invalid` | error | declaration_error | 0.12.165 | active | settled | written | The external step reported a proxy protocol violation after the ready reply, or a defensive check failed while the host encoded a protocol message. |
 | `external_proxy_request_unsupported` | warning | none | 0.12.165 | active | settled | written | The external step encountered unsupported proxy requests. |
 | `external_runner_hash_mismatch` | error | declaration_error | 0.12.165 | active | settled | written | A declared external runner file could not be verified against its configured identity. |
 | `external_runner_unknown` | error | declaration_error | 0.12.165 | active | settled | written | The requested external runner is not available under its declared name. |
@@ -137,8 +137,8 @@ column means. 954 codes.
 | `holder_mismatch` | error | none | 0.12.0 | active | settled | written | The holder identified by the request does not match the current authority. |
 | `identifier_clock_invalid` | error | none | 0.12.0 | active | settled | written | The identifier issuer could not establish elapsed time since the Unix epoch. |
 | `identifier_contract_invalid` | error | none | 0.12.0 | active | settled | written | A defensive error in IdentifierIssuer::issue_agent_wake for invalid agent wake data. |
-| `identifier_issuer_exhausted` | error | none | 0.12.0 | active | settled | written | No further issuer nonce can be allocated from this process counter. |
-| `identifier_sequence_exhausted` | error | none | 0.12.0 | active | settled | written | Identifier generation exhausted its sequence space. |
+| `identifier_issuer_exhausted` | error | none | 0.12.0 | active | settled | written | A defensive check prevented the process-wide issuer nonce from wrapping. |
+| `identifier_sequence_exhausted` | error | none | 0.12.0 | active | settled | written | A defensive check prevented an identifier sequence from wrapping. |
 | `incomplete_lab_operation_success` | error | none | 0.12.0 | active | settled | written | A non-declared Lab operation reports success without the required success evidence. |
 | `incomplete_resource_close_context` | error | none | 0.12.0 | active | settled | written | A lifecycle cause supplies only part of the resource close context. |
 | `inconsistent_fact_observation` | error | none | 0.12.0 | active | settled | written | A fact observation exceeds the record limit, repeats a key or mixes records with different observation metadata. |
@@ -178,7 +178,7 @@ column means. 954 codes.
 | `install_slot_unlock_failed` | error | none | 0.12.0 | active | settled | written | Releasing a held slot lock explicitly failed; the handle closes anyway, so the slot is free once the process exits. |
 | `instance_discovery_unavailable` | error | environment_fault | 0.12.0 | active | settled | written | The Runtime could not obtain a usable instance discovery result. |
 | `instance_mismatch` | error | none | 0.12.0 | active | settled | written | The operation's instance does not match its authority or recorded context. |
-| `instance_not_found` | error | none | 0.12.0 | active | settled | written | The Lab cannot identify the requested instance for this operation. |
+| `instance_not_found` | error | none | 0.12.0 | active | settled | written | The Lab could not select an instance or find the chosen instance in the Runtime registry. |
 | `instance_unknown` | error | none | 0.12.0 | active | settled | written | The instance cannot be resolved in the applicable Runtime scope or its device has been retired. |
 | `invalid_adb_host` | error | none | 0.12.0 | active | settled | written | An ADB port is supplied without a usable host. |
 | `invalid_adb_port` | error | none | 0.12.0 | active | settled | written | An explicitly supplied ADB port is zero. |
@@ -208,7 +208,7 @@ column means. 954 codes.
 | `invalid_artifact_failure_causes` | error | none | 0.12.0 | active | settled | written | The artifact failure carries too many secondary causes. |
 | `invalid_artifact_failure_owner` | error | none | 0.12.0 | active | settled | written | Artifact failure detail appears on an unrelated event. |
 | `invalid_artifact_failure_stage` | error | none | 0.12.0 | active | settled | written | Artifact failure stage and event type disagree. |
-| `invalid_artifact_ocr_receipt` | error | none | 0.12.0 | active | settled | written | The saved-artifact OCR receipt does not establish a valid completed result. |
+| `invalid_artifact_ocr_receipt` | error | none | 0.12.0 | active | settled | written | The contract rejected the saved-artifact OCR receipt. |
 | `invalid_artifact_reference` | error | none | 0.12.0 | active | settled | written | The artifact reference failed a contract check or could not serve its required record or verification role. |
 | `invalid_artifact_retention` | error | none | 0.12.0 | active | settled | written | Artifact retention evidence failed validation. |
 | `invalid_artifact_timestamp` | error | none | 0.12.0 | active | settled | written | An artifact timestamp does not meet the creation-time contract. |
@@ -222,7 +222,7 @@ column means. 954 codes.
 | `invalid_bundle_pack` | error | none | 0.12.0 | active | settled | written | The bundle contains an invalid package entry. |
 | `invalid_bundle_pack_path` | error | none | 0.12.0 | active | settled | written | The bundle's package identifier and directory mapping are not valid together. |
 | `invalid_bundle_source` | error | none | 0.12.0 | active | settled | written | The bundle source does not identify a valid repository commit. |
-| `invalid_candidate_id` | error | none | 0.12.0 | active | settled | written | A candidate identifier cannot be built or parsed. |
+| `invalid_candidate_id` | error | none | 0.12.0 | active | settled | written | A defensive check on construction or parsing of a candidate ID. |
 | `invalid_candidate_projection` | error | none | 0.12.0 | active | settled | written | A candidate projection or its source layout cannot be represented consistently. |
 | `invalid_capacity_decision` | error | none | 0.12.0 | active | settled | written | The capacity decision has inconsistent timing, result, reason, target volume or supporting evidence. |
 | `invalid_capacity_sample` | error | none | 0.12.0 | active | settled | written | Storage capacity evidence cannot be used as a valid sample. |
@@ -232,7 +232,7 @@ column means. 954 codes.
 | `invalid_capture_policy` | error | none | 0.12.0 | active | settled | written | The capture policy does not provide a valid sampling interval. |
 | `invalid_capture_pressure` | error | none | 0.12.0 | active | settled | written | The capture pressure observation has no usable memory budget. |
 | `invalid_capture_sequence_artifact_identity` | error | none | 0.12.0 | active | settled | written | A defensive capture sequence check requires each observation to identify its frame. |
-| `invalid_capture_sequence_observation_count` | error | none | 0.12.0 | active | settled | written | The returned sequence contains the wrong number of observations. |
+| `invalid_capture_sequence_observation_count` | error | none | 0.12.0 | active | settled | written | A capture sequence does not contain the requested number of observations. |
 | `invalid_capture_sequence_spec` | error | none | 0.12.0 | active | settled | written | The capture sequence has an invalid frame count, frame interval or total planned wait. |
 | `invalid_capture_summary` | error | none | 0.12.0 | active | settled | written | The committed capture summary does not pass record validation. |
 | `invalid_capture_summary_artifact` | error | none | 0.12.0 | active | settled | written | Persisted capture evidence does not identify a valid capture-frame artifact. |
@@ -295,7 +295,7 @@ column means. 954 codes.
 | `invalid_fact_snapshot_set_skipped` | error | none | 0.12.0 | active | settled | written | A skipped fact snapshot set does not describe a partially found set. |
 | `invalid_fact_text` | error | none | 0.12.0 | active | settled | written | A fact text field cannot be stored in this form. |
 | `invalid_fact_token` | error | none | 0.12.0 | active | settled | written | A fact identifier or token fails its representation checks. |
-| `invalid_failed_material_read` | error | none | 0.12.0 | active | settled | written | The failed material read has inconsistent fields. |
+| `invalid_failed_material_read` | error | none | 0.12.0 | active | settled | written | A failed material result has inconsistent fields. |
 | `invalid_failed_run_retention_policy` | error | none | 0.12.0 | retired | settled | written | Retired. |
 | `invalid_fingerprint` | error | none | 0.12.0 | active | settled | written | The supplied fingerprint is malformed or exposes the original value. |
 | `invalid_frame_dimensions` | error | none | 0.12.0 | active | settled | written | The required frame dimensions or the optional base dimensions are invalid. |
@@ -328,7 +328,7 @@ column means. 954 codes.
 | `invalid_instance_binding_device` | error | none | 0.12.0 | active | settled | written | The device description conflicts with the configured binding. |
 | `invalid_instance_binding_discovery` | error | none | 0.12.0 | active | settled | written | Discovery metadata does not match the instance binding source. |
 | `invalid_instance_discovery` | error | none | 0.12.0 | active | settled | written | The discovered instance list has an invalid name or index order. |
-| `invalid_instance_selfcheck_receipt` | error | none | 0.12.0 | active | settled | written | The instance self-check result has an invalid receipt state. |
+| `invalid_instance_selfcheck_receipt` | error | none | 0.12.0 | active | settled | written | The contract rejected the self-check receipt state. |
 | `invalid_interaction_identifier` | error | none | 0.12.0 | active | settled | written | An interaction identifier is invalid for this context. |
 | `invalid_json` | error | none | 0.12.0 | active | settled | written | A policy or selection document cannot be decoded as JSON. |
 | `invalid_key` | error | none | 0.12.0 | active | settled | written | The requested key identifier fails the bounded-text check. |
@@ -339,14 +339,14 @@ column means. 954 codes.
 | `invalid_lab_evidence_reference` | error | none | 0.12.0 | active | settled | written | The Lab evidence reference does not describe a verified artifact of the required kind. |
 | `invalid_lab_operation_frame` | error | none | 0.12.0 | active | settled | written | A Lab frame does not satisfy the operation's frame contract. |
 | `invalid_lab_operation_projection` | error | none | 0.12.0 | active | settled | written | The Lab projection does not correspond to the expected frame or prepared context. |
-| `invalid_lab_operation_receipt` | error | none | 0.12.0 | active | settled | written | The Lab operation result is inconsistent with its receipt. |
+| `invalid_lab_operation_receipt` | error | none | 0.12.0 | active | settled | written | A Lab result failed the receipt consistency check. |
 | `invalid_lab_operation_record` | error | none | 0.12.0 | active | settled | written | A Lab operation record is inconsistent with its schema or execution history. |
 | `invalid_lab_operation_selection` | error | none | 0.12.0 | active | settled | written | The Lab selection is invalid for the operation being requested. |
-| `invalid_lab_pin_release_receipt` | error | none | 0.12.0 | active | settled | written | The pin release result cannot be reconciled with its receipt. |
+| `invalid_lab_pin_release_receipt` | error | none | 0.12.0 | active | settled | written | The contract could not reconcile the pin release with its receipt. |
 | `invalid_lab_pin_release_target` | error | none | 0.12.0 | active | settled | written | A Lab pin release target failed validation. |
 | `invalid_lab_projection_hint` | error | none | 0.12.0 | active | settled | written | A Lab projection hint has an invalid position. |
 | `invalid_lease_expiry` | error | none | 0.12.0 | active | settled | written | The lease does not specify a valid expiry. |
-| `invalid_lease_queue_status` | error | none | 0.12.0 | active | settled | written | The reported lease queue status lacks a valid position or deadline. |
+| `invalid_lease_queue_status` | error | none | 0.12.0 | active | settled | written | A direct queue-status check found a zero position or deadline. |
 | `invalid_lease_queue_timeout` | error | none | 0.12.0 | active | settled | written | The requested lease queue wait is outside its allowed interval. |
 | `invalid_lease_transfer` | error | none | 0.12.0 | active | settled | written | A lease transfer has identical source and destination leases. |
 | `invalid_ledger_migration` | error | none | 0.12.0 | active | settled | written | Ledger migration evidence is inconsistent with recovery or cutover. |
@@ -354,16 +354,16 @@ column means. 954 codes.
 | `invalid_lifecycle_native_detail` | error | none | 0.12.0 | active | settled | written | Native detail on a lifecycle failure does not meet the protected-text contract. |
 | `invalid_machine_path` | error | none | 0.12.0 | active | settled | written | A machine path cannot be reduced to an acceptable stored basename. |
 | `invalid_maintenance_query` | error | none | 0.12.0 | active | settled | written | The maintenance query is not valid for the selected scope. |
-| `invalid_material_read_failure` | error | none | 0.12.0 | active | settled | written | A material read failure contains a malformed diagnostic token. |
-| `invalid_material_read_limit` | error | none | 0.12.0 | active | settled | written | A material read has an invalid limit or limit-result shape. |
-| `invalid_material_read_receipt` | error | none | 0.12.0 | active | settled | written | The material result and the receipt disagree on the read outcome. |
-| `invalid_material_read_reference` | error | none | 0.12.0 | active | settled | written | The material read contains an invalid artifact reference. |
+| `invalid_material_read_failure` | error | none | 0.12.0 | active | settled | written | A material failure code or operation is not a valid token. |
+| `invalid_material_read_limit` | error | none | 0.12.0 | active | settled | written | The complete-read allowance or the shape of a NotProvided result is invalid. |
+| `invalid_material_read_receipt` | error | none | 0.12.0 | active | settled | written | The read state or failure projection disagrees with the receipt. |
+| `invalid_material_read_reference` | error | none | 0.12.0 | active | settled | written | A material source contains an invalid projected artifact reference. |
 | `invalid_material_read_request` | error | none | 0.12.0 | active | settled | written | The material read selection or requested range is invalid. |
-| `invalid_material_read_retention` | error | none | 0.12.0 | active | settled | written | The material's retention evidence is malformed. |
-| `invalid_monitor_decision` | error | none | 0.12.0 | active | settled | written | The monitor decision is incompatible with its diagnosis. |
-| `invalid_monitor_observation` | error | none | 0.12.0 | active | settled | written | The current page observation contradicts the monitor diagnosis. |
+| `invalid_material_read_retention` | error | none | 0.12.0 | active | settled | written | The eviction evidence failed its own validation. |
+| `invalid_monitor_decision` | error | none | 0.12.0 | active | settled | written | A monitor decision does not fit the diagnosis. |
+| `invalid_monitor_observation` | error | none | 0.12.0 | active | settled | written | A direct monitor observation check found a page inconsistent with the diagnosis. |
 | `invalid_monitor_outcome` | error | none | 0.12.0 | active | settled | written | A monitor result is internally inconsistent. |
-| `invalid_monitor_page` | error | none | 0.12.0 | active | settled | written | A monitor page name is invalid. |
+| `invalid_monitor_page` | error | none | 0.12.0 | active | settled | written | A monitor page name failed text validation. |
 | `invalid_monitor_recovery_coordination` | error | none | 0.12.0 | active | settled | written | The monitor recovery coordination record conflicts with its admission decision. |
 | `invalid_monitor_state_event` | error | none | 0.12.0 | active | settled | written | A monitor draft cannot carry Runtime state at this stage. |
 | `invalid_observation_artifact` | error | none | 0.12.0 | active | settled | written | The observation does not carry a usable capture artifact. |
@@ -371,7 +371,7 @@ column means. 954 codes.
 | `invalid_observation_facts` | error | none | 0.12.0 | active | settled | written | The observation fact set has inconsistent accounting or exceeds a bound. |
 | `invalid_observation_failure_context` | error | none | 0.12.0 | active | settled | written | The observation failure stage and captured-frame context disagree. |
 | `invalid_observation_package_path` | error | none | 0.12.0 | active | settled | written | The observation package path is invalid. |
-| `invalid_observation_receipt` | error | none | 0.12.0 | active | settled | written | The observed receipt does not contain an observation result allowed for that state. |
+| `invalid_observation_receipt` | error | none | 0.12.0 | active | settled | written | The receipt validator found a result that cannot accompany Observed. |
 | `invalid_observation_targets` | error | none | 0.12.0 | active | settled | written | The observation target selection is invalid. |
 | `invalid_owner_close_evidence` | error | none | 0.12.0 | active | settled | written | The journal evidence cannot prove a previous owner's close in the supplied form. |
 | `invalid_owner_close_observation` | error | none | 0.12.0 | active | settled | written | The unproven owner observation has an invalid shape. |
@@ -383,7 +383,7 @@ column means. 954 codes.
 | `invalid_performance_context` | error | none | 0.12.0 | active | settled | written | A performance context has invalid window bounds, oversized lists or an out-of-range utilization peak. |
 | `invalid_performance_context_health` | error | none | 0.12.0 | active | settled | written | Performance context health or collection uniqueness is inconsistent. |
 | `invalid_performance_control` | error | none | 0.12.0 | active | settled | written | A performance control observation contains invalid fields. |
-| `invalid_performance_control_transition` | error | none | 0.12.0 | active | settled | written | The requested performance control transition violates the state rules. |
+| `invalid_performance_control_transition` | error | none | 0.12.0 | active | settled | written | A recorded performance-control transition has an inconsistent level, reason, recovery flag or deadline disposition. |
 | `invalid_performance_ledger_window` | error | none | 0.12.0 | active | settled | written | The performance sample's ledger window is inconsistent. |
 | `invalid_performance_monitor_state` | error | none | 0.12.0 | active | settled | written | A performance monitor state violates its observation, metric or health contract. |
 | `invalid_performance_payload` | error | none | 0.12.0 | active | settled | written | Performance evidence is inconsistent with its event or pacing rules. |
@@ -391,12 +391,12 @@ column means. 954 codes.
 | `invalid_performance_pressure_value` | error | none | 0.12.0 | active | settled | written | The performance pressure value does not match its metric contract. |
 | `invalid_performance_process` | error | none | 0.12.0 | active | settled | written | A process performance sample violates its identity, utilization or memory checks. |
 | `invalid_performance_process_count` | error | none | 0.12.0 | active | settled | written | The performance record exceeds a process summary count bound. |
-| `invalid_performance_status` | error | none | 0.12.0 | active | settled | written | The performance view or its enclosing receipt is inconsistent. |
+| `invalid_performance_status` | error | none | 0.12.0 | active | settled | written | Performance status data or the enclosing receipt failed a contract check. |
 | `invalid_performance_stutter` | error | none | 0.12.0 | active | settled | written | The stutter measurement fails its identity or timing checks. |
 | `invalid_player_hold_drain_timeout` | error | none | 0.12.35 | active | settled | written | The requested player hold drain timeout is outside the supported range. |
 | `invalid_player_hold_expectation` | error | none | 0.12.35 | active | settled | written | The player hold release expectation has a zero revision. |
 | `invalid_player_hold_origin` | error | none | 0.12.35 | retired | settled | written | Retired after 0.12.57. |
-| `invalid_player_hold_receipt` | error | none | 0.12.35 | active | settled | written | The player hold result or its receipt is not a valid completed acquire or release response. |
+| `invalid_player_hold_receipt` | error | none | 0.12.35 | active | settled | written | The contract rejected an acquire or release result for a player hold. |
 | `invalid_player_hold_state` | error | none | 0.12.35 | active | settled | written | The recorded player hold or operation state violates its phase contract. |
 | `invalid_policy_activity_sample` | error | none | 0.12.0 | active | settled | written | The activity sample's admission and eligibility times disagree. |
 | `invalid_policy_approval_facts` | error | none | 0.12.0 | active | settled | written | The dispatch names too many approval facts. |
@@ -417,7 +417,7 @@ column means. 954 codes.
 | `invalid_prior_epoch_close` | error | none | 0.12.0 | active | settled | written | The prior-epoch close record does not relate writer, subject, proof and scope consistently. |
 | `invalid_prior_epoch_close_phase` | error | none | 0.12.0 | active | settled | written | Prior-owner close evidence and the lifecycle phase disagree. |
 | `invalid_project_interface_request` | error | none | 0.12.0 | active | settled | written | The Runtime rejected the embedded ProjectInterface request during validation. |
-| `invalid_project_interface_response` | error | none | 0.12.0 | active | settled | written | The Runtime receipt contains an invalid project interface response. |
+| `invalid_project_interface_response` | error | none | 0.12.0 | active | settled | written | The project interface response failed a nested receipt check. |
 | `invalid_projected_artifact_reference` | error | none | 0.12.0 | active | settled | written | A projected artifact reference fails its metadata checks. |
 | `invalid_proposal_approval_facts` | error | none | 0.12.0 | active | settled | written | The proposal's approval fact identifiers are invalid. |
 | `invalid_proposal_authorization` | error | none | 0.12.0 | active | settled | written | The proposal authorization does not meet its class or evidence requirements. |
@@ -428,20 +428,20 @@ column means. 954 codes.
 | `invalid_proposal_patch_operation` | error | none | 0.12.0 | active | settled | written | The proposal patch operation and the presence of value_json disagree. |
 | `invalid_proposal_patch_path` | error | none | 0.12.0 | active | settled | written | The proposal patch path is not supported. |
 | `invalid_proposal_patch_value` | error | none | 0.12.0 | active | settled | written | A supplied proposal patch value is invalid. |
-| `invalid_proposal_preview` | error | none | 0.12.0 | active | settled | written | The proposal preview does not satisfy its version or disposition contract. |
-| `invalid_proposal_promotion` | error | none | 0.12.0 | active | settled | written | A proposal promotion failed validation or its receipt could not represent a valid promotion. |
+| `invalid_proposal_preview` | error | none | 0.12.0 | active | settled | written | The proposal preview failed a contract check. |
+| `invalid_proposal_promotion` | error | none | 0.12.0 | active | settled | written | The promotion result or its embedded preview failed validation. |
 | `invalid_proposal_report` | error | none | 0.12.0 | active | settled | written | A report reference is not suitable evidence for this proposal. |
 | `invalid_proposal_report_facts` | error | none | 0.12.0 | active | settled | written | The report facts are not in the required canonical order. |
 | `invalid_provider_startup_record` | error | none | 0.12.0 | active | settled | written | Provider startup evidence does not match its observation kind. |
 | `invalid_query_runs` | error | none | 0.12.27 | active | settled | written | The run query or its page data failed contract checks. |
 | `invalid_realtime_control` | error | none | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33): a RealtimeControl request or answer of the wrong shape: a step whose run_ms is outside 1 to 10000 (MAX_REALTIME_STEP_MS), or an… |
-| `invalid_receipt_outcome` | error | none | 0.12.0 | active | settled | written | The receipt's outcome is invalid for the request, state or result it accompanies. |
+| `invalid_receipt_outcome` | error | none | 0.12.0 | active | settled | written | The receipt outcome conflicts with the request, state or result. |
 | `invalid_recovery_ladder_phase` | error | none | 0.12.0 | active | settled | written | The recovery ladder phase or drill annotation is inconsistent. |
 | `invalid_release_resource_count` | error | none | 0.12.0 | active | settled | written | The release set contains an invalid number of resources. |
 | `invalid_release_stage_lifecycle` | error | none | 0.12.0 | active | settled | written | The release staging event is inconsistent with a performed stage. |
 | `invalid_release_transition` | error | none | 0.12.0 | active | settled | written | The recorded release transition does not describe a valid pointer change. |
 | `invalid_release_transition_lifecycle` | error | none | 0.12.0 | active | settled | written | Release transition fields do not agree on the stage or result. |
-| `invalid_request` | error | none | 0.12.0 | active | settled | written | The Runtime or a reader of its results could not accept this request or represent the requested result under the applicable constraints. |
+| `invalid_request` | error | none | 0.12.0 | active | settled | written | A Runtime error projection for a refused request, a result constraint or an operation that could not be completed as requested. |
 | `invalid_request_timestamp` | error | none | 0.12.0 | active | settled | written | The request has no valid submission timestamp. |
 | `invalid_resource_authoring_event` | error | none | 0.12.0 | active | settled | written | A resource authoring event failed its field or failure-token checks. |
 | `invalid_resource_authoring_fingerprint` | error | none | 0.12.0 | active | settled | written | The authoring target fingerprint has the wrong format. |
@@ -452,17 +452,17 @@ column means. 954 codes.
 | `invalid_resource_declaration_diagnostic` | error | none | 0.12.0 | active | settled | written | The declaration diagnostic itself cannot be represented safely. |
 | `invalid_resource_declaration_identity` | error | none | 0.12.0 | active | settled | written | A resource declaration diagnostic names an invalid package label. |
 | `invalid_resource_declaration_owner` | error | none | 0.12.0 | active | settled | written | Resource declaration failure detail is attached to an incompatible event or effect. |
-| `invalid_resource_declaration_receipt` | error | none | 0.12.0 | active | settled | written | The resource declaration rejection is inconsistent with its receipt. |
+| `invalid_resource_declaration_receipt` | error | none | 0.12.0 | active | settled | written | The rejection of a resource declaration conflicts with its receipt. |
 | `invalid_resource_disposition_scopes` | error | none | 0.12.0 | active | settled | written | Resource disposition groups do not identify distinct permitted scopes. |
-| `invalid_resource_target_view` | error | none | 0.12.0 | active | settled | written | The resource target view is inconsistent with its evaluation or active target state. |
-| `invalid_resource_target_view_receipt` | error | none | 0.12.0 | active | settled | written | The resource target view was returned with an invalid receipt shape. |
-| `invalid_resource_targets_applied` | error | none | 0.12.0 | active | settled | written | The reported resource target update does not satisfy its result contract. |
-| `invalid_resource_targets_receipt` | error | none | 0.12.0 | active | settled | written | The receipt does not have the form required for its resource-target rejection or applied result. |
+| `invalid_resource_target_view` | error | none | 0.12.0 | active | settled | written | A direct ResourceTargetView check found an inconsistent evaluation or active target state. |
+| `invalid_resource_target_view_receipt` | error | none | 0.12.0 | active | settled | written | A resource target view was returned in an invalid receipt envelope. |
+| `invalid_resource_targets_applied` | error | none | 0.12.0 | active | settled | written | The applied resource-target update failed a contract check. |
+| `invalid_resource_targets_receipt` | error | none | 0.12.0 | active | settled | written | A resource-target rejection or applied result does not fit its receipt. |
 | `invalid_resource_targets_rejection` | error | none | 0.12.0 | active | settled | written | The resource-target rejection details are invalid. |
 | `invalid_runtime_artifact_eviction_observation` | error | none | 0.12.0 | active | settled | written | An event page's artifact eviction observation is invalid, duplicated or out of bounds. |
 | `invalid_runtime_debug_event` | error | none | 0.12.0 | active | settled | written | The Runtime debug event has an invalid phase, operation or payload combination. |
 | `invalid_runtime_debug_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_runtime_event_batch` | error | none | 0.12.0 | active | settled | written | The subscription event batch violates count, timeout or sequence rules. |
+| `invalid_runtime_event_batch` | error | none | 0.12.0 | active | settled | written | An event subscription batch violates its count, timeout or sequence rules. |
 | `invalid_runtime_event_query_cursor` | error | none | 0.12.0 | active | settled | written | An event query cursor fails its position or fingerprint check. |
 | `invalid_runtime_event_query_page` | error | none | 0.12.0 | active | settled | written | The requested event page limit or a returned event page violates the page contract. |
 | `invalid_runtime_event_query_snapshot` | error | none | 0.12.0 | active | settled | written | The requested event snapshot is inconsistent with the traversal or ledger. |
@@ -478,23 +478,23 @@ column means. 954 codes.
 | `invalid_runtime_info` | error | none | 0.12.0 | active | settled | written | The published Runtime endpoint or process metadata is invalid. |
 | `invalid_runtime_instance_binding_action` | error | none | 0.12.0 | active | settled | written | An instance binding record has the wrong Runtime action. |
 | `invalid_runtime_instance_control` | error | none | 0.12.35 | active | settled | written | The reported instance control does not follow from the same status's gates. |
-| `invalid_runtime_instance_status` | error | none | 0.12.0 | active | settled | written | The reported instance state contains incompatible lease or execution flags. |
+| `invalid_runtime_instance_status` | error | none | 0.12.0 | active | settled | written | The lease, preemption or cooldown flags in an instance status conflict. |
 | `invalid_runtime_lifecycle_action` | error | none | 0.12.0 | active | settled | written | A Runtime lifecycle observation has the wrong action. |
-| `invalid_runtime_monitor_instance_status` | error | none | 0.12.0 | active | settled | written | An instance monitor status supplies only half of its configuration and state. |
-| `invalid_runtime_monitor_interval` | error | none | 0.12.0 | active | settled | written | The configured monitor interval is out of range. |
+| `invalid_runtime_monitor_instance_status` | error | none | 0.12.0 | active | settled | written | A monitor instance has a policy without its state or a state without its policy. |
+| `invalid_runtime_monitor_interval` | error | none | 0.12.0 | active | settled | written | A direct monitor policy check rejected the interval. |
 | `invalid_runtime_monitor_policy` | error | none | 0.12.0 | active | settled | written | The monitor policy in the Runtime request failed validation. |
-| `invalid_runtime_monitor_registry` | error | none | 0.12.0 | active | settled | written | The monitor registry has duplicate or unordered aliases. |
-| `invalid_runtime_monitor_state` | error | none | 0.12.0 | active | settled | written | The monitor history or proposed state advance is inconsistent. |
-| `invalid_runtime_monitor_status` | error | none | 0.12.0 | active | settled | written | A returned monitor status failed validation. |
+| `invalid_runtime_monitor_registry` | error | none | 0.12.0 | active | settled | written | Monitor registry aliases are repeated or out of order. |
+| `invalid_runtime_monitor_state` | error | none | 0.12.0 | active | settled | written | The monitor history or proposed update violates the state contract. |
+| `invalid_runtime_monitor_status` | error | none | 0.12.0 | active | settled | written | A monitor status failed validation inside a receipt. |
 | `invalid_runtime_state_fact` | error | none | 0.12.0 | active | settled | written | A Runtime state fact violates its record contract. |
 | `invalid_runtime_state_owner` | error | none | 0.12.0 | active | settled | written | Runtime state evidence is attached to the wrong action or event. |
 | `invalid_runtime_state_source` | error | none | 0.12.0 | active | settled | written | The reported Runtime state source is invalid. |
 | `invalid_runtime_status_game` | error | none | 0.12.0 | active | settled | written | The optional game identity in Runtime status is invalid. |
-| `invalid_runtime_status_registry` | error | none | 0.12.0 | active | settled | written | The Runtime status instance list is not unique and strictly ordered by alias. |
+| `invalid_runtime_status_registry` | error | none | 0.12.0 | active | settled | written | The control-plane status repeats an instance ID or has unordered or repeated aliases. |
 | `invalid_runtime_subscription_request` | error | none | 0.12.0 | active | settled | written | An event subscription includes a forbidden filter or invalid polling bounds. |
 | `invalid_sanitized_payload` | error | none | 0.12.0 | active | settled | written | A payload presented for sanitization or storage violates a field or context invariant. |
 | `invalid_saved_artifact_ocr_request` | error | none | 0.12.0 | active | settled | written | The saved-frame OCR request cannot establish a valid package, target and source capture. |
-| `invalid_saved_artifact_ocr_result` | error | none | 0.12.0 | active | settled | written | The saved-frame OCR result does not meet the diagnostic artifact contract. |
+| `invalid_saved_artifact_ocr_result` | error | none | 0.12.0 | active | settled | written | A saved-frame OCR result violates the diagnostic artifact contract. |
 | `invalid_schedule_explanation` | error | none | 0.12.5 | active | settled | written | The schedule explanation or its receipt violates the response contract. |
 | `invalid_scheduler_queue` | error | none | 0.12.0 | active | settled | written | A scheduler queue observation has no usable position or deadline. |
 | `invalid_scheduling_outcome_declaration` | error | none | 0.12.0 | active | settled | written | The scheduling outcome declaration or designated-effect evidence is inconsistent. |
@@ -506,26 +506,26 @@ column means. 954 codes.
 | `invalid_scheduling_pause_expiry_scope` | error | none | 0.12.169 | active | settled | written | A deadline was supplied for a global scheduling pause. |
 | `invalid_scheduling_pause_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
 | `invalid_scheduling_pause_reason` | error | none | 0.12.0 | active | settled | written | The pause reason violates its text constraints. |
-| `invalid_scheduling_pause_receipt` | error | none | 0.12.0 | active | settled | written | The scheduling pause or resume receipt violates its scope or state contract. |
+| `invalid_scheduling_pause_receipt` | error | none | 0.12.0 | active | settled | written | A pause or resume result did not fit its receipt. |
 | `invalid_scheduling_pause_state` | error | none | 0.12.0 | active | settled | written | The scheduling pause record has invalid timing, revision or obstacle evidence. |
-| `invalid_scheduling_resume_selfcheck` | error | none | 0.12.0 | active | settled | written | The scheduling resume self-check contains inconsistent capture, touch or failure details. |
+| `invalid_scheduling_resume_selfcheck` | error | none | 0.12.0 | active | settled | written | The self-check embedded in a scheduling resume result is malformed. |
 | `invalid_segmented_swipe_contract` | error | none | 0.12.0 | active | settled | written | The requested path or segmented swipe violates its gesture contract. |
 | `invalid_sha256` | error | none | 0.12.0 | active | settled | written | A digest field is not in its required SHA-256 form. |
 | `invalid_shutdown_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_shutdown_receipt` | error | none | 0.12.0 | active | settled | written | A shutdown acceptance has an invalid receipt state or terminal. |
+| `invalid_shutdown_receipt` | error | none | 0.12.0 | active | settled | written | The shutdown acknowledgment failed a receipt check. |
 | `invalid_shutdown_target` | error | none | 0.12.0 | active | settled | written | A shutdown target is malformed or an accepted shutdown observation names the wrong owner epoch. |
 | `invalid_signature_definition` | error | none | 0.12.0 | active | settled | written | The diagnostic signature definition failed validation at registration. |
 | `invalid_signature_match_request` | error | none | 0.12.0 | active | settled | written | The Runtime rejected the embedded diagnostic signature match request. |
 | `invalid_signature_origin` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. |
-| `invalid_signature_receipt` | error | none | 0.12.0 | active | settled | written | The signature result or its receipt is inconsistent. |
+| `invalid_signature_receipt` | error | none | 0.12.0 | active | settled | written | A signature result or its terminal evidence failed a receipt check. |
 | `invalid_signature_registration` | error | none | 0.12.0 | active | settled | written | The signature registration reference failed validation. |
-| `invalid_start_report` | error | none | 0.12.19 | active | settled | written | The startup report or its enclosing receipt is inconsistent. |
+| `invalid_start_report` | error | none | 0.12.19 | active | settled | written | A startup report or its receipt violates the contract. |
 | `invalid_state_hash` | error | none | 0.12.0 | active | settled | written | A persisted state hash has an invalid representation. |
 | `invalid_state_identifier` | error | none | 0.12.0 | active | settled | written | A state key or release resource identifier failed the identifier check. |
 | `invalid_state_migration_lifecycle` | error | none | 0.12.0 | active | settled | written | A state migration record carries an incompatible action. |
 | `invalid_state_version` | error | none | 0.12.0 | active | settled | written | A state version string is invalid. |
 | `invalid_strategic_evidence` | error | none | 0.12.0 | active | settled | written | The strategy request lacks a valid evidence set. |
-| `invalid_strategic_plan_result` | error | none | 0.12.0 | active | settled | written | The strategy result violates the planning contract. |
+| `invalid_strategic_plan_result` | error | none | 0.12.0 | active | settled | written | A strategy result violates its report, document or proposal contract. |
 | `invalid_stuck_recovery_cooldown` | error | none | 0.12.0 | active | settled | written | The stuck-recovery cooldown is outside its allowed range. |
 | `invalid_task_candidate_pages` | error | none | 0.12.0 | active | settled | written | A candidate or required entry page list is invalid. |
 | `invalid_task_effect` | error | none | 0.12.0 | active | settled | written | The action or refusal history does not support this task effect record. |
@@ -549,7 +549,7 @@ column means. 954 codes.
 | `invalid_task_terminal` | error | none | 0.12.0 | active | settled | written | The task terminal fields disagree with the outcome. |
 | `invalid_task_timing_observations` | error | none | 0.12.0 | active | settled | written | Task timing observations do not form a consistent measurement record. |
 | `invalid_template_instantiation` | error | none | 0.12.0 | active | settled | written | The task template instantiation is invalid. |
-| `invalid_terminal_event` | error | none | 0.12.0 | active | settled | written | The receipt names a terminal event with an invalid sequence. |
+| `invalid_terminal_event` | error | none | 0.12.0 | active | settled | written | A receipt names a terminal event with a zero sequence. |
 | `invalid_timestamp` | error | none | 0.12.0 | active | settled | written | The required event timestamp is not valid. |
 | `invalid_touch_response_scope` | error | none | 0.12.0 | active | settled | written | Touch response timing appears outside committed input. |
 | `invalid_vendor_stdio_cause` | error | none | 0.12.0 | active | settled | written | A vendor standard-stream cause is attached outside its allowed resource close context. |
@@ -563,9 +563,9 @@ column means. 954 codes.
 | `lab_target_type_mismatch` | error | none | 0.12.9 | active | settled | written | A Lab element selection names a recognition target instead of a projected element. |
 | `lease_busy` | error | none | 0.12.0 | active | settled | written | Lease admission or a related operation is blocked. |
 | `lease_cooldown` | error | none | 0.12.0 | active | settled | written | A cooldown is delaying a lease or a recovery drill. |
-| `lease_expired` | error | none | 0.11.6 | active | settled | written | A lease or Runtime-held claim expired before use, renewal or release. |
+| `lease_expired` | error | none | 0.11.6 | active | settled | written | A lease expired. |
 | `lease_fencing_denied` | error | none | 0.12.0 | active | settled | written | A lease-fencing diagnostic was selected for a refusal. |
-| `lease_mismatch` | error | none | 0.12.0 | active | settled | written | The submitted lease differs from the active grant, or an expiry operation was requested before the lease expired. |
+| `lease_mismatch` | error | none | 0.12.0 | active | settled | written | The lease does not match the active grant. |
 | `lease_missing` | error | none | 0.11.6 | active | settled | written | The requested lease or Runtime-held claim is no longer present for the instance. |
 | `lease_queue_cancelled` | error | none | 0.12.0 | active | settled | written | The ledger records withdrawal of a queued lease request before its grant. |
 | `lease_queue_connection_mismatch` | error | none | 0.12.0 | active | settled | written | The caller's connection does not own the queued lease request. |
@@ -576,18 +576,18 @@ column means. 954 codes.
 | `limit_exceeded` | error | none | 0.12.0 | active | settled | written | A policy or selection value exceeds a schema bound. |
 | `matched_template_rect_unavailable` | error | none | 0.12.0 | active | settled | written | Projection needs the matched template rectangle but cannot obtain it. |
 | `material_read_budget_exceeded` | error | none | 0.12.0 | active | settled | written | The material reader exhausted its allowed read budget. |
-| `material_read_chunk_missing` | error | none | 0.12.0 | active | settled | written | The material read result lacks the required chunk. |
-| `material_read_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The material reader could not represent a phase deadline. |
-| `material_read_failure_already_recorded` | error | none | 0.12.0 | active | settled | written | The material read already has a recorded failure. |
-| `material_read_length_overflow` | error | none | 0.12.0 | active | settled | written | The material read cannot account for the selected length. |
-| `material_read_limit_mismatch` | error | none | 0.12.0 | active | settled | written | The material read's limit reason is inconsistent with the returned evidence. |
+| `material_read_chunk_missing` | error | none | 0.12.0 | active | settled | written | A Verified material result lacks a chunk. |
+| `material_read_deadline_overflow` | error | none | 0.12.0 | active | settled | written | A defensive deadline calculation in the forensic material reader failed. |
+| `material_read_failure_already_recorded` | error | none | 0.12.0 | active | settled | written | A defensive contract check prevents adding a second failure to a material read receipt. |
+| `material_read_length_overflow` | error | none | 0.12.0 | active | settled | written | The forensic reader found a byte-count mismatch on a complete read or could not represent a chunk length. |
+| `material_read_limit_mismatch` | error | none | 0.12.0 | active | settled | written | A material limit conflicts with its supporting evidence. |
 | `material_read_reference_changed` | error | none | 0.12.0 | active | settled | written | The material identity changed during the read. |
 | `material_read_reply_limit` | error | none | 0.12.0 | active | settled | written | The material response would exceed the permitted reply size. |
-| `material_read_request_mismatch` | error | none | 0.12.0 | active | settled | written | The material result does not identify the submitted read request. |
-| `material_read_result_missing` | error | none | 0.12.0 | active | settled | written | A material-read result was required but was not present in the receipt. |
-| `material_read_retention_mismatch` | error | none | 0.12.0 | active | settled | written | The retention evidence cannot apply to this material read. |
-| `material_read_source_mismatch` | error | none | 0.12.0 | active | settled | written | The selected material source does not match its request or required public representation. |
-| `material_read_source_missing` | error | none | 0.12.0 | active | settled | written | The material read result lacks its required source. |
+| `material_read_request_mismatch` | error | none | 0.12.0 | active | settled | written | The receipt builder was given the wrong operation or a material result for a different request. |
+| `material_read_result_missing` | error | none | 0.12.0 | active | settled | written | A defensive contract check found no MaterialRead result to update with a failure. |
+| `material_read_retention_mismatch` | error | none | 0.12.0 | active | settled | written | Eviction evidence does not apply to the selected source. |
+| `material_read_source_mismatch` | error | none | 0.12.0 | active | settled | written | A material source conflicts with the requested identity or public projection. |
+| `material_read_source_missing` | error | none | 0.12.0 | active | settled | written | A Verified material result lacks its required source. |
 | `material_read_verification_mismatch` | error | none | 0.12.0 | active | settled | written | Verified material does not match the selected projection. |
 | `max_steps_reached` | info | none | 0.12.0 | active | settled | written | The stability termination record identifies the declared step ceiling as its stop reason. |
 | `missing_required_field` | error | none | 0.12.0 | active | settled | written | A policy or selection document lacks a required field. |
@@ -623,7 +623,7 @@ column means. 954 codes.
 | `owner_compaction_unrecoverable` | error | none | 0.12.0 | active | settled | written | The owner journal could not be recovered safely after compaction. |
 | `owner_conflict` | error | none | 0.12.0 | active | settled | written | The Runtime detected conflicting ownership of the requested resource or state. |
 | `owner_seek_failed` | error | none | 0.12.0 | active | settled | written | The owner journal reader could not position the file cursor. |
-| `package_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A package-related operation failed its admission, validation or context checks. |
+| `package_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A package-related check or operation failed in the Runtime or Lab. |
 | `package_read_failed` | error | declaration_error | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
 | `package_reference_invalid` | error | declaration_error | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
 | `page_recognition_conflict` | error | none | 0.12.4 | active | settled | written | The same frame satisfies conflicting package page definitions. |
@@ -631,9 +631,9 @@ column means. 954 codes.
 | `panic_caught` | warning | none | 0.12.0 | active | settled | written | A panic boundary caught an unwind and recorded its payload as a cause of the interrupted operation. |
 | `panic_unrecovered` | fatal | none | 0.12.0 | active | settled | written | The watchdog exhausted its restart budget and every start in the observed window had a runtime_restart_required terminal outcome. |
 | `performance_control_evidence_missing` | error | none | 0.12.0 | active | settled | written | The control decision lacks evidence required by its stated reason. |
-| `performance_process_count_overflow` | error | none | 0.12.0 | active | settled | written | A performance measurement cannot represent its process count. |
+| `performance_process_count_overflow` | error | none | 0.12.0 | active | settled | written | A defensive process-count calculation overflowed in Windows sampling or host performance accounting. |
 | `performance_sample_time_invalid` | error | none | 0.12.0 | active | settled | written | The performance sample time is inconsistent with the observation sequence. |
-| `planning_document_decode_failed` | error | none | 0.12.0 | active | settled | written | The planning document could not be decoded into the requested type. |
+| `planning_document_decode_failed` | error | none | 0.12.0 | active | settled | written | A validated planning document could not be decoded into the requested type. |
 | `planning_document_encode_failed` | error | none | 0.12.0 | active | settled | written | The planning document could not be encoded. |
 | `planning_document_hash_mismatch` | error | none | 0.12.0 | active | settled | written | The planning document's digest does not match its content. |
 | `planning_document_kind_mismatch` | error | none | 0.12.0 | active | settled | written | The supplied planning document is not the kind required at this position. |
@@ -641,7 +641,7 @@ column means. 954 codes.
 | `planning_document_size_invalid` | error | none | 0.12.0 | active | settled | written | The encoded planning document is outside its byte bounds. |
 | `planning_request_size_invalid` | error | none | 0.12.0 | active | settled | written | The complete planning request exceeds its byte budget. |
 | `planning_response_size_invalid` | error | none | 0.12.0 | active | settled | written | The planning reply exceeds its representable size budget. |
-| `planning_result_encode_failed` | error | none | 0.12.0 | active | settled | written | The planning result could not be serialized for the response. |
+| `planning_result_encode_failed` | error | none | 0.12.0 | active | settled | written | A defensive check failed while encoding a planning document or building a planning result. |
 | `policy_catalog_approval_invalid` | error | none | 0.12.0 | active | settled | written | A configured catalog approval could not be constructed. |
 | `policy_catalog_compile_failed` | error | none | 0.12.0 | active | settled | written | The policy catalog could not be compiled for the requested use. |
 | `policy_catalog_unavailable` | error | none | 0.12.0 | active | settled | written | The requested policy operation has no available catalog to use. |
@@ -653,7 +653,7 @@ column means. 954 codes.
 | `policy_recovery_query_mismatch` | error | none | 0.12.0 | active | settled | written | Policy recovery received a record outside the query's expected event set. |
 | `policy_rejected` | error | none | 0.12.0 | active | settled | written | A ledger diagnostic records the refusal of a policy operation. |
 | `policy_runtime_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Policy settlement replaced the run result with a budget failure because the runtime used for comparison exceeded the admitted limit. |
-| `policy_settlement_interrupted` | error | none | 0.12.0 | active | settled | written | A scheduled policy run was settled as interrupted when Runtime operation ended or the run was stopped before execution. |
+| `policy_settlement_interrupted` | error | none | 0.12.0 | active | settled | written | A scheduled run was settled as interrupted. |
 | `ppocr_diagnostic_json_bound_overflow` | error | none | 0.12.0 | active | settled | written | Defensive guard on the arithmetic for the PPOCR JSON size bound. |
 | `ppocr_diagnostic_model_repeated` | error | none | 0.12.0 | active | settled | written | A PPOCR call repeats a model role in its placement reports. |
 | `ppocr_diagnostic_node_detail_invalid` | error | none | 0.12.0 | active | settled | written | A PPOCR CPU fallback node failed detail validation. |
@@ -803,7 +803,7 @@ column means. 954 codes.
 | `resource_adjustment_operation_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The adjustment cannot be linked to a valid operation of this task. |
 | `resource_adjustment_target_id_invalid` | error | declaration_error | 0.12.0 | active | settled | written | An adjustment amount has an invalid target ID. |
 | `resource_adjustments_count_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The resource adjustment list has an invalid size. |
-| `resource_count_overflow` | error | none | 0.12.0 | active | settled | written | The combined resource count cannot be represented. |
+| `resource_count_overflow` | error | none | 0.12.0 | active | settled | written | A defensive sum of resource counts exceeded the 16-bit total allowed in a disposition record. |
 | `resource_declaration_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A resource declaration check failed during preparation, admission or Lab verification. |
 | `resource_disposition_summary_mismatch` | error | none | 0.12.0 | active | settled | written | Resource disposition groups disagree with their summary. |
 | `resource_reading_capacity_fact_key_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The capacity key is not valid for this resource reading. |
@@ -820,7 +820,7 @@ column means. 954 codes.
 | `resource_readings_count_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task's reading list has an invalid size. |
 | `resource_targets_document_invalid` | error | none | 0.12.0 | active | settled | written | The resource-target document cannot be accepted as supplied. |
 | `runtime_busy` | error | none | 0.12.0 | active | settled | written | The Runtime could not admit the operation under current activity or admission rules. |
-| `runtime_capabilities_provenance_missing` | error | none | 0.12.0 | active | settled | written | The instance reports capabilities without their required backend provenance. |
+| `runtime_capabilities_provenance_missing` | error | none | 0.12.0 | active | settled | written | An instance status has capabilities without the backend provenance they require. |
 | `runtime_debug_event_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime client rejected a debug event during local validation, or a defensive host check found an inconsistent reason or phase. |
 | `runtime_diagnostic` | error | none | 0.12.0 | active | settled | written | A general Runtime diagnostic for a task terminal, failure or warning. |
 | `runtime_event_query_fingerprint_failed` | error | none | 0.12.0 | active | settled | written | The Runtime could not derive the query fingerprint. |
@@ -878,16 +878,16 @@ column means. 954 codes.
 | `runtime_lab_unleased_frame` | error | none | 0.12.0 | active | settled | written | An operation with no declared lease carries lease or frame evidence. |
 | `runtime_lab_unreported_input` | error | none | 0.12.0 | active | settled | written | The Lab record and the evidence of input or post-input observation disagree. |
 | `runtime_lab_unreported_input_intent` | error | none | 0.12.0 | active | settled | written | The evidence shows an input intent that the Lab operation did not report. |
-| `runtime_monitor_count_overflow` | error | none | 0.12.0 | active | settled | written | The monitor run counter cannot advance. |
-| `runtime_monitor_time_overflow` | error | none | 0.12.0 | active | settled | written | The monitor's next due time cannot be represented. |
-| `runtime_not_running` | error | none | 0.12.0 | active | settled | written | The Lab operation requires a running Runtime that is not available to it. |
+| `runtime_monitor_count_overflow` | error | none | 0.12.0 | active | settled | written | A defensive overflow check stopped the monitor run count from advancing. |
+| `runtime_monitor_time_overflow` | error | none | 0.12.0 | active | settled | written | A defensive overflow check stopped the monitor next due time from advancing. |
+| `runtime_not_running` | error | none | 0.12.0 | active | settled | written | The Lab could not prepare or use the requested Runtime session. |
 | `runtime_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The operation targeted a different Runtime owner from the one serving it. |
 | `runtime_restart_required` | error | none | 0.11.6 | active | settled | written | In-process recovery failed: a unit rebuilt after a caught panic panicked again before it finished one unit of work, or actingd's main thread panicked. |
 | `runtime_unavailable` | error | none | 0.12.0 | active | settled | written | The Runtime could not serve the requested work in its current state. |
 | `scheduled_contained_task_not_client_cancellable` | error | none | 0.12.0 | active | settled | written | The requested client operation cannot stop this run. |
 | `scheduled_recovery_draft_invalid` | error | none | 0.12.0 | active | settled | written | A proposed recovery event is not valid for the scheduled operation. |
-| `scheduled_recovery_link_conflict` | error | none | 0.12.0 | active | settled | written | Scheduled recovery source links conflict. |
-| `scheduled_recovery_link_missing` | error | none | 0.12.0 | active | settled | written | Scheduled recovery lacks source links needed to identify the run or lease. |
+| `scheduled_recovery_link_conflict` | error | none | 0.12.0 | active | settled | written | The dispatch and lease-grant links conflict under the scheduled recovery contract. |
+| `scheduled_recovery_link_missing` | error | none | 0.12.0 | active | settled | written | The scheduled recovery contract lacks required dispatch or lease-grant links. |
 | `scheduling_pause_held_until_deadline` | error | none | 0.12.169 | active | settled | written | A tool cannot take over the application's existing pause with an expiry. |
 | `selection_record_too_large` | error | none | 0.12.0 | active | settled | written | The complete selection record exceeds the 64 KiB compact JSON limit checked by TaskSelectionRecord::validate_for_append. |
 | `semantic_action_requires_destructive_opt_in` | error | declaration_error | 0.12.0 | active | settled | written | The requested semantic action needs an explicit destructive-action opt-in. |
@@ -952,11 +952,11 @@ column means. 954 codes.
 | `unsupported_project_request_schema` | error | none | 0.12.0 | active | settled | written | The project request uses an unrecognized schema. |
 | `unsupported_project_response_schema` | error | none | 0.12.0 | active | settled | written | The project response uses the wrong schema for its version. |
 | `unsupported_proposal_schema` | error | none | 0.12.0 | active | settled | written | The proposal declares an unsupported schema. |
-| `unsupported_receipt_schema` | error | none | 0.12.0 | active | settled | written | The Runtime receipt uses an unsupported envelope revision. |
+| `unsupported_receipt_schema` | error | none | 0.12.0 | active | settled | written | The receipt validator rejects an unsupported schema version. |
 | `unsupported_release_set_schema` | error | none | 0.12.0 | active | settled | written | The release-set schema is not supported by this reader. |
 | `unsupported_request_schema` | error | none | 0.12.0 | active | settled | written | The Runtime request uses an unsupported envelope revision. |
 | `unsupported_runtime_info_schema` | error | none | 0.12.0 | active | settled | written | The Runtime information file declares an unsupported schema. |
 | `unsupported_schema_version` | error | none | 0.12.0 | active | settled | written | The document declares an unsupported schema version. |
-| `validation_failed` | error | none | 0.12.0 | active | settled | written | Lab validation rejected command arguments, recording data or a proposed recording change. |
+| `validation_failed` | error | none | 0.12.0 | active | settled | written | A Lab command or tool failed a usage, validation or local processing check. |
 | `vendor_stdio_residue_facts_exceeded` | error | none | 0.12.0 | active | settled | written | Vendor stream residue evidence exceeds a collection bound. |
 | `vendor_stdio_steps_exceeded` | error | none | 0.12.0 | active | settled | written | The vendor stream record contains too many steps. |
