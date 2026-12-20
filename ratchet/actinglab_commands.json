@@ -3,7 +3,7 @@
   "source": "apps/actinglab/src/**/*.rs",
   "dispatch_function": "execute",
   "denominator_kind": "top_level_dispatch_arm",
-  "dispatch_arm_count": 48,
+  "dispatch_arm_count": 49,
   "dispatch_arms": [
     "help",
     "version",
@@ -50,11 +50,12 @@
     "resource <subcommand>",
     "standard-pack <subcommand>",
     "layout <subcommand>",
+    "realtime <subcommand>",
     "runtime <subcommand>",
     "session <subcommand>",
     "run <subcommand>"
   ],
-  "command_count": 113,
+  "command_count": 116,
   "commands": [
     "help",
     "version",
@@ -147,6 +148,9 @@
     "standard-pack status",
     "standard-pack catalog",
     "layout probe",
+    "realtime pause",
+    "realtime resume",
+    "realtime step",
     "runtime reset",
     "runtime observe",
     "session status",

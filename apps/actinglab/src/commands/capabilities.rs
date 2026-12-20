@@ -97,6 +97,10 @@ pub(crate) fn command_capabilities() -> Vec<Value> {
         command_cap("long-tap", ["device"], "available"),
         // #517 LOOK-2: one frame of an instance through the Runtime, with a small JPEG of it.
         command_cap("look", ["device"], "available"),
+        // Realtime S5: a realtime takeover's pause now, its resume and a step of it.
+        command_cap("realtime pause", ["device"], "available"),
+        command_cap("realtime resume", ["device"], "available"),
+        command_cap("realtime step", ["device"], "available"),
         command_cap("key", ["device"], "available"),
         command_cap("text", ["device"], "available"),
         command_cap("session status", ["running_runtime"], "available"),

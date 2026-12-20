@@ -286,6 +286,13 @@ actingcommand_contract::outcome_codes! {
         // it holds nothing of its own to declare the mode under, so nothing is held or sent.
         LabRealtimeHoldBorrowed => "lab_realtime_hold_borrowed": error / none,
         // ---- end of Realtime S4
+        // ---- Realtime S5 (since 0.12.182; actinglab's `realtime` module): a press sent after a
+        // status read that failed, so whether its application was under a realtime takeover is
+        // not known and no judgement was asked; and a realtime row of an application whose status
+        // shows no Lab takeover's hold, so nothing was sent.
+        LabRealtimeStatusUnread => "lab_realtime_status_unread": warning / none,
+        LabRealtimeTakeoverMissing => "lab_realtime_takeover_missing": error / none,
+        // ---- end of Realtime S5
         // ---- Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): a run reader's
         // question read the old way because the Runtime's run index does not answer it, and a
         // later page of a question the index answered that it no longer covers.
