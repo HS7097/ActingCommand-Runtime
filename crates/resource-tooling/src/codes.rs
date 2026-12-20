@@ -124,13 +124,13 @@ actingcommand_contract::outcome_codes! {
         /// recognition pack). `package bundle` and `actinglab standard-pack check` list one per
         /// package, target and shared read in `warnings`; nothing is refused.
         PackageBundlePreprocessDivergent => "package_bundle_preprocess_divergent": warning / none,
-        /// Warning (Realtime S1, since 0.12.180): the `recognize_only` package a server of the
+        /// Warning (Realtime S1, since 0.12.181): the `recognize_only` package a server of the
         /// game root's `realtime.json` names takes several frames for each recognition (its target
         /// consensus; keys `package_id`, `server`, `json_pointer`, the entry's `package_id`, and
         /// `count`, the frames). `package bundle` and `actinglab standard-pack check` list one per
         /// entry in `warnings`; nothing is refused (the coordinator's rulings of 12-20, item 11).
         PackageBundleRealtimeConsensus => "package_bundle_realtime_consensus": warning / none,
-        /// Warning (Realtime S1, since 0.12.180): the `recognize_only` package a server of the
+        /// Warning (Realtime S1, since 0.12.181): the `recognize_only` package a server of the
         /// game root's `realtime.json` names reads with an OCR or NN model (keys `package_id`,
         /// `server`, `json_pointer`, the entry's `package_id`). `package bundle` and `actinglab
         /// standard-pack check` list one per entry in `warnings`; nothing is refused (the

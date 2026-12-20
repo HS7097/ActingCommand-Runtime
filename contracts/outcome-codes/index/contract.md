@@ -264,8 +264,8 @@ column means. 952 codes.
 | `invalid_device_diagnostic_config_owner` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid device diagnostic config owner. |
 | `invalid_device_diagnostic_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid device diagnostic phase. |
 | `invalid_device_self_check` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid device self check. |
-| `invalid_diagnostic_detail_message` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail message. |
-| `invalid_diagnostic_detail_sensitivity` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail sensitivity. |
+| `invalid_diagnostic_detail_message` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared… |
+| `invalid_diagnostic_detail_sensitivity` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared… |
 | `invalid_diagnostic_detail_stage` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail stage. |
 | `invalid_diagnostic_detail_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic detail token. |
 | `invalid_diagnostic_signature` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid diagnostic signature. |
@@ -412,7 +412,7 @@ column means. 952 codes.
 | `invalid_policy_payload` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy payload. |
 | `invalid_policy_planning_signal_time` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy planning signal time. |
 | `invalid_policy_reason_chain` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy reason chain. |
-| `invalid_policy_text` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy text. |
+| `invalid_policy_text` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the detail text off a policy… |
 | `invalid_policy_token` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid policy token. |
 | `invalid_prior_epoch_close` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid prior epoch close. |
 | `invalid_prior_epoch_close_phase` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: invalid prior epoch close phase. |
@@ -624,8 +624,8 @@ column means. 952 codes.
 | `owner_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): owner conflict. |
 | `owner_seek_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): owner seek failed. |
 | `package_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): package invalid. |
-| `package_read_failed` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): package read failed. |
-| `package_reference_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): package reference invalid. |
+| `package_read_failed` | error | declaration_error | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #336 PKG-S1 (packages read by path, before 0.12.0) took away its last emitters,… |
+| `package_reference_invalid` | error | declaration_error | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): since Workflow #336 PKG-S1 (packages read by path, before 0.12.0) the admission of a… |
 | `page_recognition_conflict` | error | none | 0.12.4 | active | pending | written | A frame matches two or more pages of the package's page set, so the Lab decides no page for it and refuses the command instead of taking the first match (#411… |
 | `paired_backend_open_failed` | error | environment_fault | 0.12.0 | active | pending | written | Opening an instance's paired capture and input session failed and its temporary resources were released. |
 | `panic_caught` | warning | none | 0.12.0 | active | pending | written | A panic boundary caught a panic; raw_text keeps the panic payload. |
@@ -704,7 +704,7 @@ column means. 952 codes.
 | `queue_expired` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue expired. |
 | `queue_full` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue full. |
 | `queue_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): queue missing. |
-| `readonly_capability_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): readonly capability invalid. |
+| `readonly_capability_invalid` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the host has issued the read-only capture capability itself since capture authority moved… |
 | `recognition_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): recognition failed. |
 | `record_application_indeterminate` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): record application indeterminate. |
 | `record_lock_failed` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): record lock failed. |
@@ -945,7 +945,7 @@ column means. 952 codes.
 | `transfer_not_safe` | error | none | 0.12.0 | active | pending | TBD | The Runtime's wire error code (receipt projection `code`): transfer not safe. |
 | `type_mismatch` | error | none | 0.12.0 | active | pending | TBD | A code several owners emit with one meaning (contract-owned, A2a D3): type mismatch. |
 | `unexpected_resource_authoring_failure_code` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: unexpected resource authoring failure code. |
-| `unsafe_diagnostic_detail_message` | error | none | 0.12.0 | active | pending | TBD | Event or record sanitization refused a value: unsafe diagnostic detail message. |
+| `unsafe_diagnostic_detail_message` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared… |
 | `unsupported_planning_document_schema` | error | none | 0.12.0 | active | pending | TBD | Runtime contract validation refused a value: unsupported planning document schema. |
 | `unsupported_project_request_schema` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: unsupported project request schema. |
 | `unsupported_project_response_schema` | error | none | 0.12.0 | active | pending | TBD | The project interface contract refused a value: unsupported project response schema. |

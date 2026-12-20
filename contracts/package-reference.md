@@ -450,7 +450,7 @@ Workflow #455 RR1 (since 0.12.92; [standard-pack-goal-tables.md](standard-pack-g
 `--goal-tables` names the game's tables of goals, read with `--goals` by the same check (its
 items' pools held to the root's, its tables given to the records entries of `--goals`): a refused
 file is refused the same way, after a refused `--goals`, and an accepted one is laid beside
-`bundle.json` as `goal-tables.json`. Realtime S1 (since 0.12.180): `--realtime` names the game's
+`bundle.json` as `goal-tables.json`. Realtime S1 (since 0.12.181): `--realtime` names the game's
 realtime declaration ("Standard package root" below), held to the packages it names after the
 cross-check: a refused file is refused the same way, an accepted one is laid beside `bundle.json`
 as `realtime.json`, and each entry whose package recognises over several frames or with an OCR or
@@ -1221,7 +1221,7 @@ data files beside its package directories, one directory per game below the conf
   (row 28), and `place` refuses one that declares less (`goal_tables_undeclared`). The Runtime's
   scheduler workbench reads it with `goals.json`, once per content; a refused one applies no
   records entry. Nothing is computed from it in 0.12.92.
-- **`realtime.json`** (Realtime S1, since 0.12.180; the coordinator's rulings of 12-20; the contract
+- **`realtime.json`** (Realtime S1, since 0.12.181; the coordinator's rulings of 12-20; the contract
   crate's `standard_pack_realtime` is the reader). Optional. How the game's realtime battles are
   paused while an agent holds a takeover: `{schema_version, game, servers}`, `servers` 1 to 8
   entries `{server, package_id, settle_within_ms, sets}`, each server once; `package_id` a

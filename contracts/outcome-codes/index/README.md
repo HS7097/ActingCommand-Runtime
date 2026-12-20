@@ -21,8 +21,8 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4069 |
-| retired | 154 |
+| active | 4059 |
+| retired | 164 |
 | all | 4223 |
 
 ## Active codes by category
@@ -32,19 +32,19 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | success | 122 |
 | info | 268 |
 | warning | 237 |
-| error | 3427 |
+| error | 3417 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 1445 |
+| `common_causes` and `handling` both written | 1442 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 2620 |
+| neither written (`TBD` or empty) | 2613 |
 | `settled` | 636 |
-| `pending` | 3433 |
-| all active codes | 4069 |
+| `pending` | 3423 |
+| all active codes | 4059 |
 
 ## By owner
 
@@ -52,11 +52,11 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 |---|---:|---:|---:|---:|
 | [actingctl](actingctl.md) | 211 | 196 | 196 | 196 |
 | [actingd](actingd.md) | 157 | 149 | 149 | 149 |
-| [actinglab](actinglab.md) | 48 | 47 | 47 | 0 |
+| [actinglab](actinglab.md) | 48 | 46 | 46 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
-| [contract](contract.md) | 952 | 921 | 188 | 37 |
+| [contract](contract.md) | 952 | 914 | 188 | 37 |
 | [device](device.md) | 40 | 40 | 34 | 23 |
 | [display-adapter](display-adapter.md) | 2 | 2 | 1 | 0 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
@@ -74,9 +74,9 @@ locations are not in it, and 10 of the header's 39 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1276 | 1194 | 369 | 12 |
+| [runtime-host](runtime-host.md) | 1276 | 1192 | 367 | 12 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4223 | 4069 | 1445 | 636 |
+| all | 4223 | 4059 | 1442 | 636 |

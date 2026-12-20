@@ -881,9 +881,10 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The Runtime's wire error code (receipt projection `code`): readonly capability invalid.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the host has issued the read-only capture capability itself since capture authority moved into the daemon, before 0.1.0 (a failed issue is the host's readonly_capability_issue_failed), so no request brings a capability to refuse and no release emitted this code. Was: the Runtime's wire error code (receipt projection `code`): readonly capability invalid.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -3098,9 +3099,10 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): package read failed.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #336 PKG-S1 (packages read by path, before 0.12.0) took away its last emitters, actingd's configuration read and the package containment's read; a package directory that cannot be read answers the containment's content_directory_ codes, so nothing emits this code. Was: a code several owners emit with one meaning (contract-owned, A2a D3): package read failed.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -3118,9 +3120,10 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A code several owners emit with one meaning (contract-owned, A2a D3): package reference invalid.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): since Workflow #336 PKG-S1 (packages read by path, before 0.12.0) the admission of a package compares no package reference, so nothing emits this code. Was: a code several owners emit with one meaning (contract-owned, A2a D3): package reference invalid.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -10846,9 +10849,10 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Event or record sanitization refused a value: invalid diagnostic detail message.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared sensitivity off the diagnostic detail record (a third party's text travels as a foreign link's raw_text with its raw_text_sensitivity, the Runtime's own text only in the developer log), so nothing emits this code. Was: event or record sanitization refused a value: invalid diagnostic detail message.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -10866,9 +10870,10 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Event or record sanitization refused a value: unsafe diagnostic detail message.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared sensitivity off the diagnostic detail record (a third party's text travels as a foreign link's raw_text with its raw_text_sensitivity, the Runtime's own text only in the developer log), so nothing emits this code. Was: event or record sanitization refused a value: unsafe diagnostic detail message.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -10886,9 +10891,10 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Event or record sanitization refused a value: invalid diagnostic detail sensitivity.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the message and its declared sensitivity off the diagnostic detail record (a third party's text travels as a foreign link's raw_text with its raw_text_sensitivity, the Runtime's own text only in the developer log), so nothing emits this code. Was: event or record sanitization refused a value: invalid diagnostic detail sensitivity.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -12366,9 +12372,10 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "Event or record sanitization refused a value: invalid policy text.",
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): Workflow #378 A3 (ledger revision 3, before 0.12.0) took the detail text off a policy reason, which is its outcome alone (its tokens checked as invalid_policy_token), so nothing emits this code. Was: event or record sanitization refused a value: invalid policy text.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
