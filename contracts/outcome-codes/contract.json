@@ -18961,9 +18961,10 @@
       "owner": "contract",
       "layer": "contract",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): declare governance identity."
+      "retired_in": "0.12.180",
+      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): the request kind DeclareGovernanceIdentity went in 0.12.63 (Workflow #434 LAB-6S4a; BindChannel is the handshake), and nothing names this operation since. Was: an operation several owners name with one meaning (contract-owned, A2a D3): declare governance identity."
     },
     "diagnostic_signatures": {
       "owner": "contract",

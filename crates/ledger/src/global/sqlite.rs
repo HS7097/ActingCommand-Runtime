@@ -2239,14 +2239,16 @@ pub(super) fn view_page_at_point(
 /// Workflow #468 S4a: one `QueryRuns` page on a reader-pool thread's own read-only `connection`,
 /// in one read transaction at the point the writer published: the medium checked against the
 /// point as a view page checks it ([`verify_published_extent`]), then the page read at the
-/// point's head (`query_runs::read_runs`). `read.0`'s statement bound is installed while the read
-/// holds the connection; the check, the coverage, the candidates and the page's first examined
+/// point's head (`query_runs::read_runs_within`). `read.0`'s statement bound is installed while the
+/// read holds the connection; the check, the coverage, the candidates and the page's first examined
 /// run read past it, and once it is spent the page ends with `next` (fewer rows, no error); a
 /// statement it interrupts before that is `ledger_read_budget_exceeded` of `query_ledger_runs`.
 /// `read.1` is `ledger_observer.history_page_rows`, the rows of one statement. Workflow #468 S4b:
 /// with `max_window_rows`, the window's rows of the run index are counted first, in the same
 /// transaction and past the bound too, and more than it refuses the page whole
-/// (`query_runs::check_window_rows`).
+/// (`query_runs::check_window_rows`). Workflow #468 S4c: with a prefix on an index that starts at
+/// 1, the key rows of the prefix are counted too, and only a page with both counts past the bound
+/// is refused (`query_runs::read_runs_within`).
 pub(super) fn query_runs_at_point(
     database: &RuntimeDatabase,
     connection: &mut Connection,
@@ -2267,13 +2269,16 @@ pub(super) fn query_runs_at_point(
             (point.head, point.head_hash.as_deref()),
             point.marker_state,
         )
-        .and_then(|()| match max_window_rows {
-            Some(max_window_rows) => {
-                query_runs::check_window_rows(&transaction, request, point.head, max_window_rows)
-            }
-            None => Ok(()),
-        })
-        .and_then(|()| query_runs::read_runs(database, &transaction, request, point.head, read));
+        .and_then(|()| {
+            query_runs::read_runs_within(
+                database,
+                &transaction,
+                request,
+                point.head,
+                read,
+                max_window_rows,
+            )
+        });
         guard.remove(operation).and(page)
     });
     read.0.exempt(false);
@@ -6267,3 +6272,10 @@ mod gate_468_s2b;
 #[cfg(test)]
 #[path = "sqlite/gate_468_s4a.rs"]
 mod gate_468_s4a;
+
+// Workflow #468 S4c: a `QueryRuns` page with a prefix found by the key index (the same rows paged
+// to the end, the reads with ten times the runs it does not match, the bound, the walks, an index
+// that does not start at 1) and the plans of the statements it adds.
+#[cfg(test)]
+#[path = "sqlite/gate_468_s4c.rs"]
+mod gate_468_s4c;

@@ -1389,7 +1389,8 @@ crate::outcome_locations! {
         ControlEmulatorInstance => "control_emulator_instance",
         ControlInstance => "control_instance",
         DebugPackage => "debug_package",
-        DeclareGovernanceIdentity => "declare_governance_identity",
+        // `declare_governance_identity` is retired in 0.12.180 (Workflow #378, the coordinator's
+        // ruling of 12-20): its request kind went in 0.12.63 (Workflow #434 LAB-6S4a).
         DiagnosticSignatures => "diagnostic_signatures",
         DiscoverInstances => "discover_instances",
         ExportEvidence => "export_evidence",

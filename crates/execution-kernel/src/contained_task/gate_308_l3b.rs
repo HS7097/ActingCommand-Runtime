@@ -13,7 +13,7 @@
 
 use super::scan::{
     ScanBrake, ScanDeclaration, ScanDrag, ScanDragMotion, ScanDryRun, ScanEnd, ScanInput,
-    ScanReadInstance, ScanReading, ScanSession, ScanSource,
+    ScanPause, ScanReadInstance, ScanReading, ScanSession, ScanSource,
 };
 use super::{ClickRect, ContainedTaskError, ContainedTaskRunError};
 use actingcommand_contract::{
@@ -546,14 +546,14 @@ fn l3b_a_drag_with_a_pause_and_a_brake_brakes_across_the_axis_and_its_corrective
         from: ADVANCE_FROM,
         to: ADVANCE_TO,
         duration_ms: 500,
-        pause_ms: 150,
+        pause: ScanPause::fixed(150),
         brake,
     };
     let corrective = ScanInput::HeldDrag {
         from: ADVANCE_TO,
         to: ADVANCE_FROM,
         duration_ms: 500,
-        pause_ms: 150,
+        pause: ScanPause::fixed(150),
         brake,
     };
     assert_eq!(

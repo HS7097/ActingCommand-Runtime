@@ -126,9 +126,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instruction does not survive restoration against this configuration. Startup drops it; a check-config preflight can predict the drop without changing live settings.",
-      "common_causes": "The key disappeared, is no longer settable, has an incompatible value or backend combination, or fails an applicable binding or section check.",
-      "handling": "Check the key and effective settings. A predicted drop can block config replace, instance add or instance device. Reconcile the instruction before that change. After startup, verify the active setting before replacing it."
+      "description": "A saved run-time instruction cannot be restored. Startup drops it; a running Runtime also records this for a removed instance's own instructions during instance remove. A check-config prediction leaves live settings unchanged.",
+      "common_causes": "The key is absent or no longer settable, the value is incompatible, or a backend, binding or section check fails. Removing an instance removes its keys.",
+      "handling": "On the restart path, instance add and instance device treat a predicted loss as instance_instruction_conflict before shutdown. This note alone does not block config replace or config restore. If the Runtime restarts on the new file and the instructions check finds the loss, the command ends with post_check_failed. The new file stays in use, with no automatic rollback; the hold keeps the affected instances paused. Check the key, effective settings and hold. For a live removal, distinguish the removed instance's keys from those of other instances."
     },
     "config_override_superseded": {
       "category": "info",
@@ -147,9 +147,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A more recent file-layer choice supersedes the saved instruction. A start omits it; check-config can report what a start would do without dropping the live instruction.",
-      "common_causes": "The file changed or removed the explicit base value, or supplied a key previously governed by an implicit default.",
-      "handling": "Compare the saved base, instruction and proposed file. A predicted conflict can block config replace, instance add or instance device. Reconcile the intended value before that change. After startup, inspect the effective setting before reapplying anything."
+      "description": "A file setting takes precedence over a saved run-time instruction during restoration. A check-config prediction does not remove the live instruction.",
+      "common_causes": "The file changed or stopped specifying an explicit base value, or made a previously implicit setting explicit.",
+      "handling": "On the restart path, instance add and instance device treat a predicted loss as instance_instruction_conflict before shutdown. This note alone does not block config replace or config restore. If the Runtime restarts on the new file and the instructions check finds the loss, the command ends with post_check_failed. The new file stays in use, with no automatic rollback; the hold keeps the affected instances paused. Compare the saved base with the effective setting and check the retained hold before resuming work."
     },
     "config_value_invalid": {
       "category": "error",

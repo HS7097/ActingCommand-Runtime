@@ -705,7 +705,7 @@
       "since": "0.12.0",
       "description": "CancelContainedTask returned RecoveryRequired while the client was cancelling a contained task and checking whether a reset was needed.",
       "common_causes": "The Runtime found no active control and no terminal record establishing completion for the requested run.",
-      "handling": "Resolve the outstanding recovery through the owning Runtime and verify the terminal result. Do not launch a replacement run while recovery is outstanding."
+      "handling": "The original request belongs to another process. This caller must not resubmit it. Reconcile the original run through that process or its recorded state before proceeding. Do not start a replacement run while recovery is outstanding."
     },
     "runtime_contained_task_cancellation_identity_mismatch": {
       "category": "error",
@@ -3328,11 +3328,12 @@
         "channel": "required"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "From #389 U-6 on, the runtime client's own check for a Lab-only session (resource authoring, runtime debug) refused a client whose channel is not lab; channel names the client's channel.",
-      "common_causes": "A program other than actinglab opened a Lab session through the runtime client library.",
-      "handling": "Open Lab sessions from actinglab."
+      "retired_in": "0.12.180",
+      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6, which was not built (contracts/lab-two-entries.md section 11), so nothing ever emitted it; the client's check of a Lab session's envelope still answers runtime_authoring_origin_invalid and runtime_debug_origin_invalid. Was: from #389 U-6 on, the runtime client's own check for a Lab-only session (resource authoring, runtime debug) refused a client whose channel is not lab; channel names the client's channel.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "runtime_player_hold_settled": {
       "category": "warning",

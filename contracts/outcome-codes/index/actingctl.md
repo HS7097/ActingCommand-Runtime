@@ -75,7 +75,7 @@ column means. 211 codes.
 | `lab_process_failed` | error | none | 0.12.0 | active | settled | written | The Lab child could not be used to complete the call or supply a valid answer. |
 | `lab_process_timeout` | error | none | 0.12.0 | active | settled | written | The caller did not obtain the Lab child's answer within the allowed wait. |
 | `lab_tool_failed` | error | none | 0.12.0 | active | settled | written | The Lab child returned an error envelope for the requested tool operation. |
-| `lab_tool_option_disabled` | error | none | 0.12.0 | active | pending | written | mcp-serve was called for a Lab option tool whose option is not installed: a tool that tools/list did not list, or one whose option was switched off after the… |
+| `lab_tool_option_disabled` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's option gate in actingctl mcp-serve, which was not built… |
 | `lab_tool_unavailable` | error | none | 0.12.0 | active | settled | written | The draft operation could not locate the required Lab program in the selected installation. |
 | `log_create_failed` | error | none | 0.12.0 | active | settled | written | The caller could not create the Runtime log required for this launch. |
 | `material_export_failed` | error | none | 0.12.0 | active | settled | written | The Lab or MCP service could not prepare or write the selected export destination. |
@@ -101,7 +101,7 @@ column means. 211 codes.
 | `mcp_request_id_in_use` | error | none | 0.12.0 | active | settled | written | A tools/call request with the same JSON-RPC ID is still in flight. |
 | `mcp_request_invalid` | error | none | 0.12.0 | active | settled | written | The decoded message does not have the structure of a supported JSON-RPC request or notification (-32600). |
 | `mcp_server_start_failed` | error | none | 0.12.0 | active | settled | written | The MCP process could not create a thread needed for server startup or worker management. |
-| `mcp_tier_retired` | warning | none | 0.12.0 | active | pending | written | mcp-serve was started with the retired --tier argument. |
+| `mcp_tier_retired` | warning | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's mcp-serve, which was not built… |
 | `mcp_tool_panicked` | error | none | 0.12.0 | active | settled | written | A tool handler panicked inside the MCP call boundary. |
 | `mcp_workers_unavailable` | error | none | 0.12.0 | active | settled | written | The MCP server could not provide a worker for this tool invocation. |
 | `monitor_policy_cleared` | success | none | 0.12.0 | active | settled | written | The Runtime completed the request to clear the selected instance's monitoring policy. |
@@ -161,14 +161,14 @@ column means. 211 codes.
 | `task_run_reported` | success | none | 0.12.0 | active | settled | written | The Lab received a Completed receipt for the submitted contained run. |
 | `tier_not_enabled` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.168. |
 | `watchdog_alive` | info | none | 0.12.0 | active | settled | written | The watchdog received an answer from the Runtime owner. |
-| `watchdog_budget_exhausted` | error | none | 0.12.0 | active | settled | written | The watchdog will not start another Runtime under its exhausted restart budget. |
+| `watchdog_budget_exhausted` | error | none | 0.12.0 | active | settled | written | The restart budget blocks a watchdog start. |
 | `watchdog_config_unreadable` | error | none | 0.12.0 | active | settled | written | The selected Runtime configuration could not be read or used for a start or watchdog check. |
 | `watchdog_directory_unavailable` | error | none | 0.12.0 | active | settled | written | A start, watchdog tick or registration operation could not prepare a required working directory. |
 | `watchdog_fatal_hold` | fatal | none | 0.12.0 | active | settled | written | The watchdog withheld a new start because it found a fatal terminal outcome for the Runtime. |
 | `watchdog_formal_close` | info | none | 0.12.0 | active | settled | written | The watchdog found a formal close in the previous owner's history. |
 | `watchdog_formal_close_unlogged` | warning | none | 0.12.0 | active | settled | written | The watchdog could not find a covering Runtime log for a formally closed owner. |
 | `watchdog_formal_start_observed` | info | none | 0.12.0 | active | settled | written | The watchdog observed a formal Runtime start rather than attributing that start to its own attempt. |
-| `watchdog_grace` | info | none | 0.12.0 | active | settled | written | A scheduled watchdog tick deferred a start during the fixed grace period after a gap. |
+| `watchdog_grace` | info | none | 0.12.0 | active | settled | written | A scheduled watchdog tick defers a start during the grace period. |
 | `watchdog_install_refused` | error | none | 0.12.0 | active | settled | written | The requested watchdog installation was refused on a separate recorded condition. |
 | `watchdog_installed` | success | none | 0.12.0 | active | settled | written | The watchdog task was registered and its definition was verified. |
 | `watchdog_installer_busy` | info | none | 0.12.0 | active | settled | written | The installer's writer lock is busy. |
@@ -195,12 +195,12 @@ column means. 211 codes.
 | `watchdog_root_unavailable` | error | none | 0.12.0 | active | settled | written | The operation could not resolve a usable installation root for the watchdog. |
 | `watchdog_run_in_progress` | info | none | 0.12.0 | active | settled | written | An existing holder of the watchdog run lock prevents this tick or lock-dependent operation from proceeding. |
 | `watchdog_run_lock_failed` | error | none | 0.12.0 | active | settled | written | The watchdog could not complete the lock operation required for its run or maintenance action. |
-| `watchdog_runtime_process_present` | info | none | 0.12.0 | active | settled | written | The watchdog found a Runtime process without a corresponding owner lock and has not yet classified it as a prolonged mismatch. |
-| `watchdog_runtime_process_without_owner` | error | none | 0.12.0 | active | settled | written | A Runtime process remained without its expected owner lock beyond the watchdog's observation allowance. |
-| `watchdog_selection_changed` | info | none | 0.12.0 | active | settled | written | The installation selection changed while the watchdog was preparing its decision. |
+| `watchdog_runtime_process_present` | info | none | 0.12.0 | active | settled | written | A possible Runtime process blocks another start without an owner lock. |
+| `watchdog_runtime_process_without_owner` | error | none | 0.12.0 | active | settled | written | The watchdog sees a possible Runtime process without the owner lock at least ten minutes after the recorded first observation. |
+| `watchdog_selection_changed` | info | none | 0.12.0 | active | settled | written | The installation selection differed on the second read. |
 | `watchdog_shutdown_line_unrecognised` | warning | none | 0.12.166 | active | settled | written | The watchdog could not interpret the shutdown acceptance line needed to explain a formal close. |
 | `watchdog_start_due` | info | none | 0.12.0 | active | settled | written | The watchdog status check predicts that a normal run-once decision would start the Runtime; this is not a recorded start. |
-| `watchdog_start_failed` | error | none | 0.12.0 | active | settled | written | The watchdog's attempt to start the selected Runtime did not complete successfully. |
+| `watchdog_start_failed` | error | none | 0.12.0 | active | settled | written | The watchdog could not complete its pre-start process check or its Runtime launch. |
 | `watchdog_start_pending` | info | none | 0.12.0 | active | settled | written | The watchdog holds an unresolved start record without a confirmed final launch result. |
 | `watchdog_started_runtime` | info | none | 0.12.0 | active | settled | written | The watchdog's start attempt reached a responding Runtime owner. |
 | `watchdog_state_reset` | warning | none | 0.12.0 | active | settled | written | An older or unusable watchdog state was set aside and the watchdog initialized a new state. |
