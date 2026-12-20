@@ -18680,6 +18680,55 @@
       "common_causes": "A rule written by hand, or a stop given in an adoption's overrides, that stops only on the end where the run did its work, so that the end where there was nothing to do leaves the rule due; or a package that gained such an end while its rule stayed as it was. A rule meant to try again after a while is written the same way and is told alike.",
       "handling": "Name the end in the rule's feedback_stop (beside the end it stops on, under any) so that the rule stops for its activity window after either; or bound the rule by what it waits for: a clock, an edge (since_own_run), the reading its run changes, a reserve or a run-count bound (daily_limit, window_iteration_limit); then check and place the bundle again."
     },
+    "standard_pack_rule_clock_fixed": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "task_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.180",
+      "description": "The result: the trigger of the rule task_id of a standard-pack game root's schedule.json (path), held or not, waits on a clock (json_pointer its schedule) that fixes a time no game refresh of the file gives, so the rule is due at that time whatever the application's state, its goals or its readings (contracts/standard-pack-schedule.md \"A time a rule's trigger fixes\"; the owner's direction: the software is driven by goals, and a time is a trigger that is given, planned from a goal and its grounds, never written first; the coordinator's ruling of 12-20 on what is told). Such a clock: one reached from the trigger's root through all and any, under no not, that is an interval or an at, or a daily, weekly or monthly minute that is not an occurrence of a timeline event of the kind reset of the same file on the same clock source (its kind, zone and offsets alike; whatever the event's server and validity): a daily clock each of whose minutes a daily reset writes, a weekly or monthly clock whose minute a daily reset writes or whose weekday or day and minute a weekly or monthly reset writes, is the form of once each game day and is not told. A feedback_stop's clock is not judged. The operation: the policy crate's one function over the rule's trigger as the composer hands it to the compiler (standard_pack_fixed_clocks), one finding per such clock; a trigger that does not read as a predicate is not judged here. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before; the Runtime's scheduler workbench records the rule's first such clock once per rule when it composes the game (the generation is activated as before) and again only after the rule has been composed without one. It names no package, so a readiness row does not carry it; the readiness answer's warnings do. The Runtime's scheduling does not change.",
+      "common_causes": "A rule written to run every N hours, or at fixed hours of the day, instead of when a reading, a pool, a completion time or another rule's end says there is something to do; a clock copied from an older rule or from an example; a daily clock meant for the game's refresh written at another minute or on another clock source than the reset event, or a file without a reset event.",
+      "handling": "Drive the rule by state instead, as contracts/standard-pack-schedule.md \"A time a rule's trigger fixes\" shows for each case: a pool's projection and lines for stamina (resource_projection with consumes), a completion time read by its package (fact_time_reached with once_per_reading), a count left read by its package (a fact on a resource. key with on_unknown probe, beside a reset event that invalidates it), another rule's end (dependency_completed with since_own_run), an event's open period (timeline_active); a rule that reads nothing and runs once each game day keeps one clock, at the reset event's minute on its clock source. A limit to some hours of the day is the user's blackout or pack schedule, not the pack's. Then check and place the bundle again."
+    },
+    "standard_pack_activity_profile_missing": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "path": "required",
+        "json_pointer": "required",
+        "server": "required",
+        "count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.180",
+      "description": "The result: count rules of a standard-pack game root's schedule.json (path), held or not, belong to the server server (the server of each rule's package in bundle.json), and no entry of the file's activity (json_pointer /activity) is for every server or names that server, so an instance of that server matches no activity profile: every candidate of its rules, and every reading refresh there, waits activity_profile_missing and is never dispatched, while nothing else says so (contracts/standard-pack-schedule.md \"A server without an activity profile\"; the coordinator's ruling of 12-20). The operation: the policy crate's one function over the file and the game root's registry (standard_pack_servers_without_profile), one finding per such server, in the order of each server's first rule. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before; the Runtime's scheduler workbench records it once per server when it composes the game (the generation is activated as before) and again only after the game has been composed with a profile for the server. It names no package, so a readiness row does not carry it, and no readiness item judges it; the readiness answer's warnings do. The Runtime's scheduling does not change.",
+      "common_causes": "A schedule.json written without activity, or with profiles each for another server, often after a server's packages were added to the bundle; a profile's server misspelt.",
+      "handling": "Add to the file's activity a profile for every server (no server member) or one that names this server, its window the game's day, from the reset's minute to the minute before it (contracts/scheduling-blackout.md, \"Activity profiles become bookkeeping days\"); a limit to some hours of the day is the user's blackout or pack schedule. Then check and place the bundle again."
+    },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",
       "ladder_class": "declaration_error",

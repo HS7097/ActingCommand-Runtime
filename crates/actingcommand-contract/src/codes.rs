@@ -567,6 +567,21 @@ crate::outcome_codes! {
         // running again and again. `standard-pack check` and `package bundle --schedule` warn, the
         // workbench records it once per rule and end at activation.
         StandardPackRuleEndNotStopped => "standard_pack_rule_end_not_stopped": warning / declaration_error,
+        // TIME-LINT (the owner's direction: goal-driven, a time is a trigger that is given; the
+        // coordinator's ruling of 12-20): a `clock` of a rule's `trigger` in a game root's
+        // `schedule.json` (held or not; through `all` and `any`, under no `not`) is an `interval`
+        // or an `at`, or a daily, weekly or monthly minute no `reset` event of the file gives on
+        // the same clock source (keys `game`, `path`, `json_pointer` the clock's `schedule`,
+        // `task_id` the rule). `standard-pack check` and `package bundle --schedule` warn, the
+        // workbench records it once per rule at activation; the rule is dispatched as before.
+        StandardPackRuleClockFixed => "standard_pack_rule_clock_fixed": warning / declaration_error,
+        // PROFILE-LINT (the coordinator's ruling of 12-20): rules of a game root's `schedule.json`
+        // (held or not) belong to a server for which the file declares no activity profile (keys
+        // `game`, `path`, `json_pointer` `/activity`, `server`, `count` its rules): an instance of
+        // that server waits `activity_profile_missing` at every candidate and is never
+        // dispatched. `standard-pack check` and `package bundle --schedule` warn, the workbench
+        // records it once per server at activation.
+        StandardPackActivityProfileMissing => "standard_pack_activity_profile_missing": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare
