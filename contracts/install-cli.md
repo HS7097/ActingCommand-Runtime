@@ -3292,10 +3292,12 @@ the fragment registers, names the command.
   `install_guards_report` (INST-2); `install_config_show`, `install_config_diff`,
   `install_config_set`, `install_config_bind`, `install_config_policy`,
   `install_config_lab_options`, `install_config_commit_plan`, `install_config_commit_apply`,
-  `install_config_discard`, `install_config_restore` (INST-3); `install_pack_plan`,
-  `install_pack_place`, `install_pack_remove_plan`, `install_pack_remove_apply`,
-  `install_pack_restore` (INST-4); `install_instance_add`, `install_instance_remove` (INST-5);
-  `install_new` (INST-6).
+  `install_config_discard`, `install_config_restore` (INST-3); `install_pack_place`,
+  `install_pack_remove_plan`, `install_pack_remove_apply`, `install_pack_restore` (INST-4);
+  `install_instance_add`, `install_instance_remove` (INST-5); `install_new` (INST-6). INST-4's
+  `install_pack_plan` is retired in 0.12.180 (Workflow #378, the coordinator's ruling of 12-20):
+  `install pack plan` was not built, and the rescue module's `place --plan` answers
+  `install_pack_place`.
 - **Workflow #429 R-15b** (since 0.12.35) registered the codes and words of the A/B layout, which
   Workflow #429 AB-1 (0.12.78) removes with it. What stays: the keys `attempt_phase`,
   `hold_reason`, `s0_from`, `player_hold_range`, `confirm_argv`, `child_pid`, `child_state`,
@@ -3314,8 +3316,9 @@ the fragment registers, names the command.
     `post_check`, `release_hold`, `reverse_files`; the rescue module's place composite adds
     (Workflow #434 LAB-3, since 0.12.48) `pack_item`, its new row (Workflow #453 S4, since
     0.12.60) `write_config`, `create_state_root` and (fix round 1) `create_vision_root`, and its
-    vision place row (Workflow #453 S9, since 0.12.60) `vision_file`; an update's `prune` (#503
-    INST-KEEP, since 0.12.133).
+    vision place row (Workflow #453 S9, since 0.12.60) `vision_file`; the step `apply_change` of a
+    `config_replace` without a restart (Workflow #513 B1-2, since 0.12.132; listed in 0.12.180);
+    an update's `prune` (#503 INST-KEEP, since 0.12.133).
 - **`install_refusal`, INST-2**: `runtime_not_running`, `runtime_stop_failed`,
   `post_check_failed`, `deploy_rolled_back` ("Formal stop, start and the hold").
 - **Workflow #434 LAB-3** (since 0.12.48; "The Lab's rescue module"): `install_caveat`

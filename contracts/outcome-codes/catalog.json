@@ -10518,6 +10518,10 @@
     "install_step_kind": {
       "description": "A step of an installer operation by phase; the UI draws progress by this table only (design 3.4). (Workflow #429 R-15b, since 0.12.35)",
       "review": "pending",
+      "source": {
+        "file": "crates/lab-rescue/src/install/journal.rs",
+        "enum": "StepKind"
+      },
       "tokens": {
         "extract": {
           "description": "Phase 1."
@@ -10575,6 +10579,9 @@
         },
         "vision_file": {
           "description": "One file of the rescue module's vision place: copied from the folder given to its part and checked, a file in its place kept as .old-<ms>, the part renamed in and checked again. (Workflow #453 S9, since 0.12.60)"
+        },
+        "apply_change": {
+          "description": "A config_replace's apply of the swapped-in configuration file to the running Runtime without a restart (ApplyInstanceChange), then checked by one read of its status and one of its fact snapshot: the rescue module's instance add (a handset's included) and instance remove without a restart. (Workflow #513 B1-2, since 0.12.132)"
         },
         "prune": {
           "description": "Phase 5, the last step of an update that succeeded: the kept builds beyond the 10 listed last (the live build and its rollback targets kept) set aside as install\\builds\\<commit>.pruning-<ms>, taken off the listing and removed, with any folder an earlier update set aside; the renamed program files removed but those of the update, of every operation not before it, of the live build's operation and of the newest operation before it; the listing of kept builds aligned with their folders. (#503 INST-KEEP, since 0.12.133; fix round 1)"
