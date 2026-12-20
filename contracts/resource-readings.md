@@ -754,7 +754,10 @@ reads the book.
   catalog task consumes or produces it, it adjusts it, or it is a run submitted from outside),
   gets an ended row on the run's last record of the key (`run_unbooked`), so no other run opens a
   row on that reading (the second fix round's ruling 11); a recognition maintenance package's
-  reading opens rows as before.
+  reading opens rows as before. When such a run books nothing and its instance holds no book, no
+  book is made for it: its end is a move of the instance instead, in memory, at the end and never
+  before that reading, so no reading observed until then opens a row and the next real reading
+  opens one as before (the coordinator's rulings of 12-20, ruling 19).
 - **Stopping.** Every other end (a failure, a cancellation, an end by a condition, a reading the
   store refused, an outcome a booking does not list), a run of a scheduled task whose catalog task
   consumes or produces the key's pool with no booking of it (ruling 12) and an adjustment of a key
@@ -789,7 +792,9 @@ reads the book.
   round's ruling 14).
 - **Cost.** Until a book is in the store or a package that books is prepared, nothing of a book is
   noted, read or written. A run of a package that books nothing on an instance that holds no book
-  reads that it holds none and nothing more. An input no run sent and a takeover read the
+  reads that it holds none and nothing more, but when it read a key itself it may have changed
+  after: then it reads its catalog task's keys when it must and notes the move of ruling 19, and
+  still writes nothing. An input no run sent and a takeover read the
   instance's book and stop there unless it holds a row in force (the second fix round's ruling
   16).
 

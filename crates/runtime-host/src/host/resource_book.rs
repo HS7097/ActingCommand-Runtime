@@ -36,8 +36,10 @@
 //! is prepared on this host ([`BookUse`]), no run notes anything for a book, no run's end, input or
 //! pause reads or takes anything for one, and no record of a run differs. Once books are in use, a
 //! run of a package that books nothing on an instance that holds no book reads whether it holds one
-//! and nothing more; an input or a pause reads the instance's book and stops there unless it holds
-//! a row in force (the coordinator's rulings of 12-20, the second fix round's ruling 16).
+//! and nothing more, but when it read a key itself and may have changed it after: then its end is a
+//! move of the instance in memory, never a book (the coordinator's rulings of 12-20, ruling 19); an
+//! input or a pause reads the instance's book and stops there unless it holds a row in force (the
+//! second fix round's ruling 16).
 //!
 //! A stored book the format cannot read is told once (the second fix round's ruling 14): the first
 //! path that meets it (a run's end, a stop, the Runtime's write) replaces it whole by the book it
@@ -57,7 +59,7 @@ use super::instance_activity::OutsideMove;
 use super::*;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
-    BookBase, KeyTrail, RunBooking, book_run, catalog_book_keys, stop_book,
+    BookBase, KeyTrail, RunBooking, TrailRoot, book_run, catalog_book_keys, stop_book,
 };
 use actingcommand_contract::{
     RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY, ResourceBook, ResourceBookDefect,
@@ -464,7 +466,9 @@ impl HostShared {
     /// `instance_id` books at its end, read before its terminal takes the fact write gate:
     /// nothing while books are not in use or for a run that noted nothing; with `trails`, the
     /// records its end published. A run whose package books nothing reads whether its instance
-    /// holds a book and stops there when it holds none. Ruling 12: a dispatch's catalog task's keys;
+    /// holds a book and stops there when it holds none, but for the move of the coordinator's
+    /// rulings of 12-20, ruling 19 ([`Self::note_unbooked_run_end`]). Ruling 12: a dispatch's
+    /// catalog task's keys;
     /// rulings 2 and 6: for a run that books, the instants after which a reading may open a row.
     /// Nothing fails here: what could not be read is told once and books nothing.
     pub(super) fn run_book_before_gate(
@@ -509,7 +513,13 @@ impl HostShared {
             });
             match holds {
                 Ok(true) => {}
-                Ok(false) => return None,
+                Ok(false) => {
+                    // The coordinator's rulings of 12-20, ruling 19: no book is made for a run
+                    // that books nothing; a reading of its own it may have changed after is
+                    // kept from opening a row by a move at its end.
+                    self.note_unbooked_run_end(&notes, &trails, instance_id);
+                    return None;
+                }
                 Err(error) => {
                     failed(error);
                     return None;
@@ -518,14 +528,7 @@ impl HostShared {
         }
         notes.booking.trails = trails;
         if let Some(task_id) = &notes.catalog_task {
-            match self.policy().and_then(|policy| {
-                lock(policy, ResourceBookLocation::BookRun).map(|policy| {
-                    policy
-                        .active_loaded()
-                        .map(|catalog| catalog_book_keys(catalog.compiled(), task_id, &alias))
-                        .unwrap_or_default()
-                })
-            }) {
+            match self.run_catalog_keys(task_id, &alias) {
                 Ok(keys) => notes.booking.catalog = keys,
                 // The catalog's keys unread: the run stops every row of a key it does not book.
                 Err(error) => {
@@ -561,6 +564,88 @@ impl HostShared {
             notes.booking.own_quiet_since_unix_ms = own_quiet_since_unix_ms;
         }
         Some(notes)
+    }
+
+    /// Ruling 12 of the rulings table: the keys of the instance `alias`'s pools the active
+    /// catalog's task `task_id` consumes or produces, read under the policy lock; none without an
+    /// active catalog.
+    fn run_catalog_keys(&self, task_id: &str, alias: &str) -> RuntimeHostResult<BTreeSet<String>> {
+        self.policy().and_then(|policy| {
+            lock(policy, ResourceBookLocation::BookRun).map(|policy| {
+                policy
+                    .active_loaded()
+                    .map(|catalog| catalog_book_keys(catalog.compiled(), task_id, alias))
+                    .unwrap_or_default()
+            })
+        })
+    }
+
+    /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 19): the end of a run
+    /// whose package books nothing (`notes`), on the instance `instance_id` that holds no book,
+    /// with the records its end published (`trails`). When the trail of a key starts on the run's
+    /// own reading and the run may have changed the key after it (the second fix round's ruling
+    /// 11's test: a run of no catalog task, an adjustment of the key, or the key of a pool its
+    /// catalog task consumes or produces), the instance moved at the run's end, never before the
+    /// latest such reading: no reading observed until then opens a row, and the next real reading
+    /// opens one as before. No book is written. Any other run (a recognition maintenance package's,
+    /// one that read nothing) notes nothing and reads no catalog. A catalog that cannot be read is
+    /// told and counts every key the run read.
+    fn note_unbooked_run_end(
+        &self,
+        notes: &RunBookNotes,
+        trails: &BTreeMap<String, KeyTrail>,
+        instance_id: InstanceId,
+    ) {
+        let read = trails
+            .iter()
+            .filter_map(|(fact_key, trail)| match trail.root {
+                TrailRoot::Reading {
+                    value: Some(_),
+                    observed_at_unix_ms,
+                } => Some((fact_key.as_str(), observed_at_unix_ms)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let booking = &notes.booking;
+        let changed = |fact_key: &str| booking.any_key || booking.adjusts.contains(fact_key);
+        let mut read_at_unix_ms = read
+            .iter()
+            .filter(|(fact_key, _)| changed(fact_key))
+            .map(|(_, observed_at_unix_ms)| *observed_at_unix_ms)
+            .max();
+        let rest = read
+            .iter()
+            .filter(|(fact_key, _)| !changed(fact_key))
+            .collect::<Vec<_>>();
+        if !rest.is_empty()
+            && let Some(task_id) = &notes.catalog_task
+        {
+            let of_catalog = match self.run_catalog_keys(task_id, &notes.alias) {
+                Ok(keys) => rest
+                    .iter()
+                    .filter(|(fact_key, _)| keys.contains(*fact_key))
+                    .map(|(_, observed_at_unix_ms)| *observed_at_unix_ms)
+                    .max(),
+                Err(error) => {
+                    self.record_book_notes(BookNotes::failed(
+                        &notes.alias,
+                        ResourceBookLocation::BookRun,
+                        error,
+                    ));
+                    rest.iter()
+                        .map(|(_, observed_at_unix_ms)| *observed_at_unix_ms)
+                        .max()
+                }
+            };
+            read_at_unix_ms = read_at_unix_ms.max(of_catalog);
+        }
+        if let Some(read_at_unix_ms) = read_at_unix_ms {
+            self.note_instance_moved(
+                &notes.alias,
+                instance_id,
+                OutsideMove::UnbookedRunEnd { read_at_unix_ms },
+            );
+        }
     }
 
     /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the book of a run by
@@ -787,12 +872,19 @@ impl HostShared {
     /// Notes on the activity table that the instance `instance_id` moved now, as `how` says (a
     /// takeover's deadline kept apart until a resume ends it, the second fix round's ruling 13). A
     /// clock that cannot be read notes the end of time: no reading opens a row on the instance until
-    /// the next start.
+    /// the next start. What goes wrong is told at a run's end for an unbooked run's end (the
+    /// coordinator's rulings of 12-20, ruling 19), else at the stop outside a run.
     fn note_instance_moved(&self, alias: &str, instance_id: InstanceId, how: OutsideMove) {
+        let location = match how {
+            OutsideMove::UnbookedRunEnd { .. } => ResourceBookLocation::BookRun,
+            OutsideMove::Input | OutsideMove::TakenOver { .. } | OutsideMove::Resumed => {
+                ResourceBookLocation::Stop
+            }
+        };
         let now_unix_ms = match self.clock.sample() {
             Ok(sample) => sample.unix_ms,
             Err(error) => {
-                self.record_book_notes(BookNotes::failed(alias, ResourceBookLocation::Stop, error));
+                self.record_book_notes(BookNotes::failed(alias, location, error));
                 u64::MAX
             }
         };
@@ -800,7 +892,7 @@ impl HostShared {
             .instance_activities
             .note_moved(instance_id, now_unix_ms, how)
         {
-            self.record_book_notes(BookNotes::failed(alias, ResourceBookLocation::Stop, error));
+            self.record_book_notes(BookNotes::failed(alias, location, error));
         }
     }
 

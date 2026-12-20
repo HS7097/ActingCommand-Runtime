@@ -2292,10 +2292,17 @@ const SCHEDULED_SERVER: &str = "fixture-server-a";
 // A `linear_steps` package of the policy instance's game: one unguarded tap `leave` from `home`
 // (red) to `done` (white). It declares no booking.
 fn scheduled_package() -> Vec<u8> {
+    policy_package("neutral.booking.scheduled", false, false)
+}
+
+// The package of [`scheduled_package`] as `package_id`. With `reads`, a reading mark of
+// `resource.neutral_a` on `home` (its first pixel read by OCR: "0" on red); with `books`, a booking
+// of a gain of 5 of that key per run on `done`; with either, the mapping `done` of `done`.
+fn policy_package(package_id: &str, reads: bool, books: bool) -> Vec<u8> {
     let space = json!({"width": 2, "height": 1});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
-        "package_id": "neutral.booking.scheduled",
+        "package_id": package_id,
         "execution_mode": "linear_steps",
         "game": SCHEDULED_GAME,
         "server": SCHEDULED_SERVER,
@@ -2306,7 +2313,7 @@ fn scheduled_package() -> Vec<u8> {
         "timeout_ms": 20_000,
         "max_steps": 1
     });
-    let task = json!({
+    let mut task = json!({
         "schema_version": "0.9",
         "task_id": "task",
         "game": SCHEDULED_GAME,
@@ -2324,13 +2331,43 @@ fn scheduled_package() -> Vec<u8> {
         json!({"type": "color", "id": id,
                "region": {"x": 0, "y": 0, "width": 1, "height": 1}, "expected": expected})
     };
+    let mut targets = vec![
+        color("page/home", [255, 0, 0]),
+        color("page/done", [255, 255, 255]),
+    ];
+    if reads || books {
+        task["scheduling_outcome"] = json!({"mappings": [
+            {"outcome_key": "done", "effect": "no_designated_effect", "terminal_pages": ["done"]}
+        ]});
+    }
+    if reads {
+        task["resource_readings"] = json!([{
+            "id": "read_a", "fact_key": KEY_A, "page_id": "home", "target_id": "count/a",
+            "trim": "whitespace_v1", "value": {"type": "unsigned_integer", "min": 0, "max": 100000},
+            "minimum_confidence_milli": 900, "valid_for_ms": HOUR_MS
+        }]);
+        targets.push(json!({
+            "type": "ocr", "id": "count/a",
+            "region": {"x": 0, "y": 0, "width": 1, "height": 1},
+            "languages": ["en"], "timeout_ms": 1000, "match_mode": "exact", "expected": ["0"],
+            "case_sensitive": false, "minimum_confidence": 0.9,
+            "model_ref": "PP-OCRv6_medium",
+            "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }));
+    }
+    if books {
+        task["resource_bookings"] = json!([
+            {"id": "got", "fact_key": KEY_A, "direction": "gain", "amount": 5, "per": "run",
+             "on_outcomes": ["done"], "max_runs": 8}
+        ]);
+    }
     let pack = json!({
         "schema_version": "0.7",
         "game": SCHEDULED_GAME,
         "server": SCHEDULED_SERVER,
         "coordinate_space": space,
         "defaults": {"color_max_distance": 0.0},
-        "targets": [color("page/home", [255, 0, 0]), color("page/done", [255, 255, 255])]
+        "targets": targets
     });
     let page = |id: &str| {
         json!({"id": format!("{SCHEDULED_GAME}/{id}"), "required": [format!("page/{id}")],
@@ -2362,77 +2399,25 @@ fn scheduled_package() -> Vec<u8> {
     zip.finish().expect("finish package").into_inner()
 }
 
-// The coordinator's rulings of 12-20, rulings 12 and 17, through the host's own path of a scheduled
-// contained task (`run_scheduled_contained_task`, its terminal's end as every scheduled run's): the
-// active catalog's task `fixture.observe` produces the instance's pool read from
-// `resource.neutral_a`. Evaluated, admitted and run as the scheduler runs it on a manual Runtime
-// clock, a run of it whose package books nothing ends the row in force on the key's reading
-// (`run_unbooked`, by the run), its sums kept, the catalog read at the run's end; no warning.
-#[test]
-fn book_b2_e8_a_catalog_task_s_key_stops_its_row() {
-    let root = TempDir::new().expect("tempdir");
-    let package = root.path().join("scheduled.zip");
-    fs::write(&package, scheduled_package()).expect("write the package");
-    let state = Arc::new(FakeState::default());
-    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
-        |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
-            vec![(
-                0,
-                if inputs == 0 {
-                    [255, 0, 0]
-                } else {
-                    [255, 255, 255]
-                },
-            )]
-        },
-    ));
-    let manifest = ProcedureManifest::new([ProcedureBinding::new(
-        "procedure.observe",
-        "operation.observe",
-        vec!["after_observation".to_owned()],
-    )
-    .expect("procedure binding")
-    .with_package_path(package.to_string_lossy())])
-    .expect("procedure manifest");
-    let host = RuntimeHost::start(
-        config(&root)
-            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
-            .with_procedure_manifest(manifest),
-        Arc::new(
-            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
-                .fixture_simulation(),
-        ),
-    )
-    .expect("runtime host");
+// The fixture catalog whose task `fixture.observe` produces the policy instance's pool read from
+// `resource.neutral_a` (a `ledger_fact` pool).
+fn key_a_catalog() -> CatalogSources {
     let mut sources = policy_sources(1);
     let mut pools: Value = serde_json::from_slice(&sources.pools.bytes).expect("pools JSON");
     pools["pools"][0]["observation"] = json!({"kind": "fact", "fact_key": KEY_A});
     pools["pools"][0]["value_source"] =
         json!({"kind": "ledger_fact", "minimum_confidence_milli": 900});
     sources.pools.bytes = serde_json::to_vec_pretty(&pools).expect("pools bytes");
-    host.activate_policy_catalog(&sources)
-        .expect("the fixture catalog");
-    let event_a = host
-        .publish_fact(policy_reading(KEY_A, 100, POLICY_NOW_UNIX_MS))
-        .expect("the reading of a");
-    let live = in_force(
-        &event_text(&event_a),
-        100,
-        POLICY_NOW_UNIX_MS,
-        0,
-        30,
-        1,
-        ("run-1", "run-1"),
-        POLICY_NOW_UNIX_MS,
-    );
-    write_rows(
-        &host,
-        POLICY_INSTANCE_ALIAS,
-        "run-1",
-        &[(KEY_A, live.clone())],
-    );
+    sources
+}
 
-    // The evaluation reads the pool from the key's reading, as the store holds it.
+// A dispatch of `fixture.observe` on the policy instance, evaluated at the Runtime clock's
+// `POLICY_NOW_UNIX_MS` with the pool read at 100, and admitted as the scheduler admits it (capacity
+// sampled, its approval recorded) with the request of the package at `package`.
+fn admitted_key_a_run(
+    host: &RuntimeHost,
+    package: &Path,
+) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
     let mut facts = policy_facts();
     facts.facts.push(ObservedFact {
         scope: ScopeSelector::Instance {
@@ -2472,15 +2457,88 @@ fn book_b2_e8_a_catalog_task_s_key_stops_its_row() {
         .clone();
     host.capacity_sampler_for_test().expect("capacity owner")()
         .expect("capacity sample at the admission time");
-    record_policy_approval(&host, &intent);
+    record_policy_approval(host, &intent);
     let request = ContainedTaskRequest::new(package.to_string_lossy().into_owned())
         .expect("contained task request");
     let PolicyDispatchAdmission::Granted { context } = host
-        .admit_scheduled_policy_dispatch(&intent, &chain, &policy_context(&host, &intent), &request)
+        .admit_scheduled_policy_dispatch(&intent, &chain, &policy_context(host, &intent), &request)
         .expect("policy admission")
     else {
         panic!("expected one policy run context")
     };
+    (context, request)
+}
+
+// The procedure binding of `fixture.observe`'s procedure to the package at `package`.
+fn key_a_manifest(package: &Path) -> ProcedureManifest {
+    ProcedureManifest::new([ProcedureBinding::new(
+        "procedure.observe",
+        "operation.observe",
+        vec!["after_observation".to_owned()],
+    )
+    .expect("procedure binding")
+    .with_package_path(package.to_string_lossy())])
+    .expect("procedure manifest")
+}
+
+// The coordinator's rulings of 12-20, rulings 12 and 17, through the host's own path of a scheduled
+// contained task (`run_scheduled_contained_task`, its terminal's end as every scheduled run's): the
+// active catalog's task `fixture.observe` produces the instance's pool read from
+// `resource.neutral_a`. Evaluated, admitted and run as the scheduler runs it on a manual Runtime
+// clock, a run of it whose package books nothing ends the row in force on the key's reading
+// (`run_unbooked`, by the run), its sums kept, the catalog read at the run's end; no warning.
+#[test]
+fn book_b2_e8_a_catalog_task_s_key_stops_its_row() {
+    let root = TempDir::new().expect("tempdir");
+    let package = root.path().join("scheduled.zip");
+    fs::write(&package, scheduled_package()).expect("write the package");
+    let state = Arc::new(FakeState::default());
+    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+        |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
+            vec![(
+                0,
+                if inputs == 0 {
+                    [255, 0, 0]
+                } else {
+                    [255, 255, 255]
+                },
+            )]
+        },
+    ));
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+            .with_procedure_manifest(key_a_manifest(&package)),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                .fixture_simulation(),
+        ),
+    )
+    .expect("runtime host");
+    host.activate_policy_catalog(&key_a_catalog())
+        .expect("the fixture catalog");
+    let event_a = host
+        .publish_fact(policy_reading(KEY_A, 100, POLICY_NOW_UNIX_MS))
+        .expect("the reading of a");
+    let live = in_force(
+        &event_text(&event_a),
+        100,
+        POLICY_NOW_UNIX_MS,
+        0,
+        30,
+        1,
+        ("run-1", "run-1"),
+        POLICY_NOW_UNIX_MS,
+    );
+    write_rows(
+        &host,
+        POLICY_INSTANCE_ALIAS,
+        "run-1",
+        &[(KEY_A, live.clone())],
+    );
+
+    // The evaluation reads the pool from the key's reading, as the store holds it.
+    let (context, request) = admitted_key_a_run(&host, &package);
     let receipt = host
         .run_scheduled_contained_task(&context, &request)
         .expect("the scheduled run");
@@ -2699,12 +2757,12 @@ fn layer_host(temp: &TempDir, state: &Arc<FakeState>, root: PathBuf) -> RuntimeH
     .expect("runtime host")
 }
 
-// A direct run of the package at `package` on the run instance: its receipt.
-fn run_directly(host: &RuntimeHost, package: &Path) -> RuntimeReceipt {
+// A direct run of the package at `package` on the instance `alias`: its receipt.
+fn run_directly(host: &RuntimeHost, alias: &str, package: &Path) -> RuntimeReceipt {
     let mut client = TestClient::connect(host);
     client.set_receipt_read_timeout();
     let request = client.request(RuntimeOperation::run_contained_task(
-        BOOK_ALIAS,
+        alias,
         client.ids.mint_holder_id().expect("holder"),
         ContainedTaskRequest::new(package.display().to_string()).expect("task request"),
     ));
@@ -2782,7 +2840,7 @@ fn book_b2_e11_a_startup_return_home_or_prerequisite_package_that_books_is_refus
         }
         root.write_bundle();
         let host = layer_host(&temp, &state, root.root.clone());
-        let receipt = run_directly(&host, &package);
+        let receipt = run_directly(&host, BOOK_ALIAS, &package);
         let inputs = state.input_count.load(Ordering::Acquire);
         if bookings {
             assert!(!succeeded(&receipt), "{layer}: {receipt:?}");
@@ -2798,4 +2856,138 @@ fn book_b2_e11_a_startup_return_home_or_prerequisite_package_that_books_is_refus
         assert!(host.fatal_error().expect("runtime health").is_none());
         host.close().expect("close the host");
     }
+}
+
+// The coordinator's rulings of 12-20, ruling 19, end to end on a manual Runtime clock (the fake
+// device stamps its frames at that clock, each capture a millisecond on): books in use on the host,
+// the policy instance holds no book. A run of the catalog's task `fixture.observe`, whose pool is
+// read from `resource.neutral_a`, evaluated, admitted and run as the scheduler runs it, reads the
+// key itself (its package's reading mark, published at its end) and taps on after it, booking
+// nothing: no book is made. A direct run of a package that books a gain of the key then opens no
+// row on that reading and writes no book; once a new real reading of the key is published, the same
+// package's next run opens a row on it (100, a gain of 5, one run).
+#[test]
+fn book_b2_e12_an_unbooked_run_s_own_reading_opens_no_row_where_no_book_is() {
+    let root = TempDir::new().expect("tempdir");
+    let reading = root.path().join("reading.zip");
+    fs::write(
+        &reading,
+        policy_package("neutral.booking.reading", true, false),
+    )
+    .expect("write the reading package");
+    let booking = root.path().join("booking.zip");
+    fs::write(
+        &booking,
+        policy_package("neutral.booking.gain", false, true),
+    )
+    .expect("write the booking package");
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let state = Arc::new(FakeState::default());
+    // A direct run needs a device instance whose display is observed (Workflow #392 DA-A).
+    state.physical_task_geometry.store(true, Ordering::Release);
+    *state
+        .physical_task_extent
+        .lock()
+        .expect("fake physical task extent") = Some((2, 1));
+    *state.capture_clock.lock().expect("capture clock") = Some(Arc::clone(&clock));
+    // `home` (red) until the input count passes `base`, then `done` (white); `base` is moved to the
+    // count before each run, so every run starts on `home`. Each capture moves the clock on.
+    let base = Arc::new(AtomicUsize::new(0));
+    let (seen, captures_clock) = (Arc::clone(&base), Arc::clone(&clock));
+    *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+        move |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
+            captures_clock.advance(1);
+            let home = inputs <= seen.load(Ordering::Acquire);
+            vec![(0, if home { [255, 0, 0] } else { [255, 255, 255] })]
+        },
+    ));
+    let next_run = || {
+        base.store(state.input_count.load(Ordering::Acquire), Ordering::Release);
+    };
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_runtime_clock(clock.clone())
+            .with_procedure_manifest(key_a_manifest(&reading)),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                .with_vision_provider(Arc::new(TerminalGain)),
+        ),
+    )
+    .expect("runtime host");
+    host.activate_policy_catalog(&key_a_catalog())
+        .expect("the fixture catalog");
+    host.begin_book_use_for_test(POLICY_NOW_UNIX_MS)
+        .expect("books in use");
+    let no_book = |host: &RuntimeHost| {
+        host.resource_book_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the stored book")
+            .is_none()
+    };
+    let reading_of_a = |host: &RuntimeHost| {
+        host.instance_fact_snapshot(InstanceFactContext {
+            instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+            server_id: SCHEDULED_SERVER.to_owned(),
+            game_id: SCHEDULED_GAME.to_owned(),
+        })
+        .expect("instance facts")
+        .records
+        .into_iter()
+        .find(|record| record.key == KEY_A)
+    };
+
+    // The scheduled run reads the key (0 on `home`) and taps on.
+    let (context, request) = admitted_key_a_run(&host, &reading);
+    next_run();
+    let receipt = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect("the scheduled run");
+    host.complete_scheduled_policy_run(&context, &receipt)
+        .expect("the run settles");
+    let read = reading_of_a(&host).expect("the run's reading of a");
+    assert_eq!(
+        read.content,
+        FactContent::Inline {
+            value: ContractFactValue::Integer(0)
+        },
+        "{receipt:?}"
+    );
+    assert!(
+        read.source_detector
+            .starts_with(actingcommand_contract::RESOURCE_READING_DETECTOR_PREFIX),
+        "{read:?}"
+    );
+    assert!(
+        no_book(&host),
+        "no book is made for a run that books nothing"
+    );
+
+    // A run of the package that books: no row on that reading.
+    next_run();
+    let receipt = run_directly(&host, POLICY_INSTANCE_ALIAS, &booking);
+    assert!(succeeded(&receipt), "{receipt:?}");
+    assert!(no_book(&host), "no row opens on the unbooked run's reading");
+
+    // A new real reading, five minutes after the run's own (the clock ten minutes on, so it is no
+    // reading of the future), then the same package: a row on it.
+    clock.advance(600_000);
+    let at = read.observed_at_unix_ms + 300_000;
+    let event = host
+        .publish_fact(policy_reading(KEY_A, 100, at))
+        .expect("a new reading of a");
+    next_run();
+    let receipt = run_directly(&host, POLICY_INSTANCE_ALIAS, &booking);
+    assert!(succeeded(&receipt), "{receipt:?}");
+    let row = stored_book(&host, POLICY_INSTANCE_ALIAS)
+        .row(KEY_A)
+        .cloned()
+        .expect("the row of a");
+    assert_eq!(row.state, ResourceBookState::InForce);
+    assert_eq!(row.base_event, event_text(&event));
+    assert_eq!(
+        (row.base_value, row.gains, row.losses, row.value, row.runs),
+        (100, 5, 0, 105, 1)
+    );
+    assert!(warnings_of(&host, "resource_book_unwritten").is_empty());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }

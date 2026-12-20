@@ -2903,6 +2903,14 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 19), on a manual Runtime clock whose instants the fake device stamps its frames with: books in use, the policy instance holds no book; a run of the catalog's task (its pool read from the key), evaluated, admitted and run as the scheduler runs it, reads the key itself (its reading mark, published at its end) and taps on, booking nothing: no book is made; a direct run of a package that books the key then opens no row on that reading and writes no book; after a new real reading of the key the same package opens a row on it (base 100, a gain of 5, one run); no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b2::book_b2_e12_an_unbooked_run_s_own_reading_opens_no_row_where_no_book_is",
+]
+incident = ["#522 BOOK-B2"]
+
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
 coverage = "Y"

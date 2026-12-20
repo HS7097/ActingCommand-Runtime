@@ -168,7 +168,7 @@ pub(super) struct Quiet {
     pub(super) during_unix_ms: u64,
 }
 
-/// Workflow #522 BOOK-B2 (ruling 2): what moved an instance outside any activity.
+/// Workflow #522 BOOK-B2 (ruling 2): what moved an instance besides an activity's begin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum OutsideMove {
     /// An input no run sent.
@@ -178,6 +178,11 @@ pub(super) enum OutsideMove {
     /// A resume ended the takeover (the coordinator's rulings of 12-20, the second fix round's
     /// ruling 13: from this instant, even before its deadline).
     Resumed,
+    /// The coordinator's rulings of 12-20, ruling 19: the end of a run that booked nothing on an
+    /// instance that holds no book, after it read a key itself and may have changed it since: a
+    /// move at its end, and never before the latest such reading (`read_at_unix_ms`, its frame's
+    /// capture instant), so that no reading of the run opens a row.
+    UnbookedRunEnd { read_at_unix_ms: u64 },
 }
 
 /// Workflow #522 BOOK-B2 (the second fix round's ruling 13): the deadline of an instance's last
@@ -243,23 +248,28 @@ impl InstanceActivities {
     /// `at_unix_ms` outside any activity, as `how` says. A takeover with a deadline holds the
     /// instance until that deadline; the coordinator's rulings of 12-20, the second fix round's
     /// ruling 13: a resume ends it at the resume, even before its deadline, and a takeover without
-    /// one ends at its resume.
+    /// one ends at its resume. Ruling 19: an unbooked run's end moves it at `at_unix_ms`, or at
+    /// its reading when that is later.
     pub(super) fn note_moved(
         &self,
         instance_id: InstanceId,
         at_unix_ms: u64,
         how: OutsideMove,
     ) -> RuntimeHostResult<()> {
+        let moved_at_unix_ms = match how {
+            OutsideMove::UnbookedRunEnd { read_at_unix_ms } => at_unix_ms.max(read_at_unix_ms),
+            OutsideMove::Input | OutsideMove::TakenOver { .. } | OutsideMove::Resumed => at_unix_ms,
+        };
         let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
         let moves = table
             .moves
             .get(&instance_id)
             .copied()
             .unwrap_or_default()
-            .moved(at_unix_ms);
+            .moved(moved_at_unix_ms);
         table.moves.insert(instance_id, moves);
         match how {
-            OutsideMove::Input => {}
+            OutsideMove::Input | OutsideMove::UnbookedRunEnd { .. } => {}
             OutsideMove::TakenOver {
                 until_unix_ms: Some(until_unix_ms),
             } => {
