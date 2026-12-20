@@ -508,6 +508,10 @@ mod gate_522_s4b;
 // readers of a saved frame under a rule given.
 #[path = "gate_522_s2.rs"]
 mod gate_522_s2;
+// Workflow #522 C: `layout boxes`, every box of a page on a translation, the identity and a pure
+// scale, its answer's members and its picture, and its refusals.
+#[path = "gate_522_c.rs"]
+mod gate_522_c;
 // Workflow #463 SELECT-STAY: the revision table counts a select step that stays on its page as
 // `package` 50, in a `linear_steps` pack, and nothing else so.
 #[path = "gate_select_stay.rs"]

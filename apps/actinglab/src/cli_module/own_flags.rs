@@ -115,7 +115,8 @@ pub(crate) const STRICT_ROWS: [&str; 38] = [
 /// ready` too. #463 S2-13: and `record frames`. #463 S2-2: and `record review`. Workflow #392
 /// DA-L0: and `layout probe`, parsed by its list from the start. #517 LOOK-2: and `look`, the
 /// same. Realtime S5: and `realtime pause`, `realtime resume` and `realtime step`, the same.
-pub(crate) const READ_LIST_ROWS: [&str; 35] = [
+/// Workflow #522 C: and `layout boxes`, the same.
+pub(crate) const READ_LIST_ROWS: [&str; 36] = [
     "touch-probe",
     "recover",
     "tap-target",
@@ -147,6 +148,7 @@ pub(crate) const READ_LIST_ROWS: [&str; 35] = [
     "is-visible",
     "locate",
     "layout probe",
+    "layout boxes",
     "look",
     "realtime pause",
     "realtime resume",
@@ -506,6 +508,8 @@ pub(crate) fn reads(row: &str) -> Option<Reads> {
         "locate" => (&navigation_recovery::LOCATE_READS, Some("--template")),
         // Workflow #392 DA-L0.
         "layout probe" => (&layout_cli::LAYOUT_PROBE_READS, None),
+        // Workflow #522 C.
+        "layout boxes" => (&layout_cli::LAYOUT_BOXES_READS, None),
         // #517 LOOK-2.
         "look" => (&crate::look::LOOK_READS, None),
         // Realtime S5.
@@ -549,8 +553,8 @@ pub(crate) const UNROWED_READS: [&FlagReads; 4] = [
 /// Workflow #392 DA-L0: `layout probe`, by its read list. #463 SEL-F: `package fix-select`, against
 /// its strict list. Workflow #503 LIST-A3: `package list-check`, against its strict list. #517
 /// LOOK-2: `look`, by its read list. Realtime S5: `realtime pause`, `realtime resume` and
-/// `realtime step`, each by its read list.
-pub(crate) const REFUSING_COMMANDS: [&str; 76] = [
+/// `realtime step`, each by its read list. Workflow #522 C: `layout boxes`, by its read list.
+pub(crate) const REFUSING_COMMANDS: [&str; 77] = [
     "schema",
     "touch-probe",
     "tap",
@@ -623,6 +627,8 @@ pub(crate) const REFUSING_COMMANDS: [&str; 76] = [
     "standard-pack catalog",
     // Workflow #392 DA-L0: refuses every flag off its read list and any positional.
     "layout probe",
+    // Workflow #522 C: the same.
+    "layout boxes",
     // Realtime S5: each refuses every flag off its read list and any positional.
     "realtime pause",
     "realtime resume",

@@ -6,12 +6,20 @@
 //! offline `recognize` reads it (`contained_resources::load`) and the scene by the Lab
 //! (`actingcommand_lab::Lab::layout_probe`), which answers where each template mark of the chosen
 //! pages went on the saved frame. Nothing is captured, pressed, sent or written.
+//!
+//! Workflow #522 C (the coordinator's rulings of 12-20 on the layout boxes row;
+//! `contracts/display-adapter.md` section 14, "The boxes of a page"): `actinglab layout boxes`, the
+//! row `layout boxes` (MCP `ac_layout_boxes`), offline: by its read list ([`LAYOUT_BOXES_READS`]),
+//! every argument refused before the package is loaded or the frame read; the package read as
+//! `layout probe` reads it and the boxes placed by the Lab (`actingcommand_lab::Lab::layout_boxes`).
+//! Nothing is captured, pressed or sent; nothing is written but the picture `--out` names.
 
 use super::lab2_cli::refuse_repeated_options;
-use super::{CliError, CliOutcome, FlagArgs};
+use super::{CliError, CliOutcome, FlagArgs, GlobalOptions};
 use crate::flag_args::reads::{FlagReads, ReadPart};
 use actingcommand_lab::{
-    LAYOUT_PROBE_DEFAULT_TOLERANCE_PX, LayoutProbeRequest, ReadonlyRecognitionInput,
+    LAYOUT_BOXES_FRAME_SIDE_RANGE_PX, LAYOUT_PROBE_DEFAULT_TOLERANCE_PX, LayoutBoxesRequest,
+    LayoutProbeRequest, ReadonlyRecognitionInput,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -37,14 +45,159 @@ pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
     positionals: &[],
 };
 
-/// actinglab's `layout <subcommand>`: `probe`.
-pub(super) fn run_layout(subcommand: &str, args: &[String]) -> CliOutcome<Value> {
+/// Workflow #522 C: the option of the frame's width when no frame is given, in pixels.
+const FRAME_WIDTH_FLAG: &str = "--frame-width-px";
+/// Workflow #522 C: the option of the frame's height when no frame is given, in pixels.
+const FRAME_HEIGHT_FLAG: &str = "--frame-height-px";
+/// Workflow #522 C: the option of the picture's file.
+const OUT_FLAG: &str = "--out";
+
+/// Workflow #522 C: the flags `layout boxes` reads: the saved frame or its size, the page, the
+/// picture's file, the package by its path and the display rule (`layout probe`'s, without its
+/// sweep); it takes no positional word.
+pub(super) const LAYOUT_BOXES_READS: FlagReads = FlagReads {
+    row: "layout boxes",
+    parts: &[
+        &ReadPart {
+            options: &[
+                "--scene",
+                FRAME_WIDTH_FLAG,
+                FRAME_HEIGHT_FLAG,
+                "--page",
+                OUT_FLAG,
+            ],
+            switches: &[],
+            refused: &[],
+        },
+        &super::contained_resources::PACKAGE_LOCATOR_READS,
+        &super::offline_rule::DISPLAY_RULE_READS,
+    ],
+    positionals: &[],
+};
+
+/// actinglab's `layout <subcommand>`: `probe` and (Workflow #522 C) `boxes`.
+pub(super) fn run_layout(
+    subcommand: &str,
+    global: &GlobalOptions,
+    args: &[String],
+) -> CliOutcome<Value> {
     match subcommand {
         "probe" => run_probe(args),
+        "boxes" => run_boxes(global, args),
         other => Err(CliError::usage(format!(
             "unknown actinglab command: layout {other}"
         ))),
     }
+}
+
+/// Workflow #522 C: `layout boxes (--scene <png> | --frame-width-px <n> --frame-height-px <n>)
+/// (--package <path> | --zip <file>) [--page <id>] [--factor-milli <n>] [--anchor-area
+/// screen|safe_area] [--inset-left-px <n>] [--inset-top-px <n>] [--inset-right-px <n>]
+/// [--inset-bottom-px <n>] [--out <png>]`: every option given once; one saved frame or one frame's
+/// size (each side within `LAYOUT_BOXES_FRAME_SIDE_RANGE_PX`), not both (`conflicting`) and not
+/// neither (`required`); the rule as the offline readers take it (`offline_rule::reader_rule`: the
+/// anchor area and the insets only with a factor); `--out` not the frame's own file
+/// (`conflicting`), and under `--dry-run` refused (`dry_run_unsupported`), the picture being a file
+/// written. Each refused before the package is loaded or the frame read.
+fn run_boxes(global: &GlobalOptions, args: &[String]) -> CliOutcome<Value> {
+    let flags = FlagArgs::parse_reading(args, &LAYOUT_BOXES_READS)?;
+    refuse_repeated_options(&flags, "layout boxes", &[])?;
+    let scene_path = match flags.optional("--scene") {
+        Some(value) if value == "true" => {
+            return Err(argument_refused(
+                "--scene",
+                "value_missing",
+                "--scene names a saved frame, a PNG".to_owned(),
+            ));
+        }
+        given => given.map(std::path::PathBuf::from),
+    };
+    let side = LAYOUT_BOXES_FRAME_SIDE_RANGE_PX;
+    let width = super::offline_rule::whole(&flags, FRAME_WIDTH_FLAG, side, "the frame's width")?;
+    let height = super::offline_rule::whole(&flags, FRAME_HEIGHT_FLAG, side, "the frame's height")?;
+    let one_of = format!(
+        "the layout boxes read one saved frame (--scene <png>) or one frame's size \
+         ({FRAME_WIDTH_FLAG} and {FRAME_HEIGHT_FLAG}), not both"
+    );
+    let frame_size = match (scene_path.is_some(), width, height) {
+        (true, None, None) => None,
+        (false, Some(width), Some(height)) => Some((width, height)),
+        (true, Some(_), _) => {
+            return Err(argument_refused(FRAME_WIDTH_FLAG, "conflicting", one_of));
+        }
+        (true, None, Some(_)) => {
+            return Err(argument_refused(FRAME_HEIGHT_FLAG, "conflicting", one_of));
+        }
+        (false, None, None) => return Err(argument_refused("--scene", "required", one_of)),
+        (false, Some(_), None) => {
+            return Err(argument_refused(FRAME_HEIGHT_FLAG, "required", one_of));
+        }
+        (false, None, Some(_)) => {
+            return Err(argument_refused(FRAME_WIDTH_FLAG, "required", one_of));
+        }
+    };
+    let page = match flags.optional("--page") {
+        Some(value) if value == "true" => {
+            return Err(CliError::usage("--page names a page of the package"));
+        }
+        given => given,
+    };
+    let out = match flags.optional(OUT_FLAG) {
+        Some(value) if value == "true" => {
+            return Err(argument_refused(
+                OUT_FLAG,
+                "value_missing",
+                format!("{OUT_FLAG} names the file the picture is written to, a PNG"),
+            ));
+        }
+        given => given.map(std::path::PathBuf::from),
+    };
+    if out.is_some() && out == scene_path {
+        return Err(argument_refused(
+            OUT_FLAG,
+            "conflicting",
+            format!("{OUT_FLAG} names the saved frame itself: the picture is written beside it"),
+        ));
+    }
+    let rule = super::offline_rule::reader_rule(&flags)?;
+    if out.is_some() {
+        crate::dry_run_gate::refuse(
+            global,
+            "layout boxes --out",
+            Some("layout boxes"),
+            Value::Null,
+        )?;
+    }
+    let resources = super::contained_resources::load(&flags, "layout-boxes")?;
+    let mut lab = super::env_detection::build_readonly_lab()?;
+    let response = lab.layout_boxes(LayoutBoxesRequest {
+        input: ReadonlyRecognitionInput {
+            resources,
+            scene: None,
+            scene_path,
+            sample_scenes: Vec::new(),
+            capture_config: None,
+            require_fresh: false,
+            fresh_delay: Duration::ZERO,
+            template_allowance: actingcommand_recognition_pack::TemplateAllowance::NONE,
+            // The rule is the boxes' own, not a reader's.
+            display_rule: None,
+        },
+        frame_size,
+        page,
+        rule,
+        out,
+    })?;
+    serde_json::to_value(response).map_err(|error| {
+        CliError::device(format!(
+            "failed to serialize the layout boxes' answer: {error}"
+        ))
+    })
+}
+
+/// Workflow #522 C: `validation_failed` naming `flag` with its `problem`.
+fn argument_refused(flag: &str, problem: &str, message: String) -> CliError {
+    CliError::usage(message).with_details(json!({"argument": flag, "argument_problem": problem}))
 }
 
 /// `layout probe --scene <png> (--package <path> | --zip <file>) [--page <id>] [--tolerance-px

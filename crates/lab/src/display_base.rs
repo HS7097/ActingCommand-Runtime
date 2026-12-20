@@ -267,7 +267,13 @@ pub fn scene_png(scene: &Scene) -> LabResult<Vec<u8>> {
 /// (a value of that closed vocabulary, whose key bears the vocabulary's name), with the scene's size
 /// and the base's. A refusal that carries no such word (a frame the gate could not read at all) is
 /// no size of a scene: it is relayed as the device error it is, with its code in the text.
-fn scene_refused(refusal: &ContainedTaskError, given: (u32, u32), base: (u32, u32)) -> LabError {
+/// Workflow #522 C: the layout boxes refuse a frame's size without a rule with it too
+/// (`crate::layout_boxes`).
+pub(crate) fn scene_refused(
+    refusal: &ContainedTaskError,
+    given: (u32, u32),
+    base: (u32, u32),
+) -> LabError {
     refused_with_word(
         refusal,
         given,

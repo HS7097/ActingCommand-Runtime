@@ -292,6 +292,19 @@ pub(super) fn help_data() -> Value {
             actingcommand_lab::LAYOUT_PROBE_SWEEP_LIMIT_S
         )
     ]);
+    // Workflow #522 C: where every box of a page lands on a display under a rule, offline.
+    let (least, most) = actingcommand_lab::LAYOUT_BOXES_FRAME_SIDE_RANGE_PX;
+    help["command_options"]["layout boxes"] = json!([
+        "--scene <png> (one saved frame: its size, and the picture's ground)",
+        format!(
+            "--frame-width-px <n> and --frame-height-px <n> (the frame's size instead of a frame, {least} to {most} each)"
+        ),
+        package,
+        "--page <id> (one page of the package; without it every page)",
+        factor,
+        anchors,
+        "--out <png> (writes the frame with every box drawn on it to that file, and nothing else)"
+    ]);
     help
 }
 

@@ -55,7 +55,7 @@
     "session <subcommand>",
     "run <subcommand>"
   ],
-  "command_count": 116,
+  "command_count": 117,
   "commands": [
     "help",
     "version",
@@ -148,6 +148,7 @@
     "standard-pack status",
     "standard-pack catalog",
     "layout probe",
+    "layout boxes",
     "realtime pause",
     "realtime resume",
     "realtime step",

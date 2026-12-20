@@ -134,6 +134,17 @@ takes under it, both rooms and each mark's place along each axis answered; `--sw
 best, with the curve. `recognize`, `detect-page`, `current-page` and `is-visible` take the same
 rule's options and read their saved frames under it, their answers naming `display_rule`.
 
+Workflow #522 C (0.12.183; [display-adapter.md](display-adapter.md) section 14, "The boxes of a
+page"): `layout boxes (--scene <png> | --frame-width-px <n> --frame-height-px <n>) (--package
+<path> | --zip <file>) [--page <id>] [--factor-milli <n>] [--anchor-area screen|safe_area]
+[--inset-left-px <n>] [--inset-top-px <n>] [--inset-right-px <n>] [--inset-bottom-px <n>] [--out
+<png>]` (MCP `ac_layout_boxes`), a row of the authoring module beside `layout probe`, needs
+`offline`, is `available` and declares `mixed` (`--out` refused under `--dry-run`, its picture a
+file written). For every box of the chosen pages it answers where a run places it on that display,
+by the display adapter's own placement, its anchor and whether it fits; with `--out` it writes the
+frame with the boxes drawn on it to that file. Every option is given once; the line is parsed by
+its read list.
+
 #463 SEL-F (0.12.83; [lab-recording.md](lab-recording.md), "Converting a package from its own
 files"): `package fix-select --package <directory> --variable <name> [--fixed <name,name,...>]`
 (MCP `ac_package_fix_select`), a row of the authoring module beside `package edit`, needs

@@ -234,8 +234,15 @@ mod gate_517_look;
 // best and its time limit, on scores given by hand.
 #[cfg(test)]
 mod gate_522_s2;
+// Workflow #522 C: the layout boxes, each placed by the display adapter's own functions on a
+// translation, a pure scale and the identity, and those of a page's candidate layouts and scans.
+#[cfg(test)]
+mod gate_522_c;
 mod lab_run;
 mod lab_run_api;
+// Workflow #522 C: the layout boxes, where every box of a page lands on a display under a rule,
+// offline.
+mod layout_boxes;
 // Workflow #392 DA-L0: the layout probe, where each template mark of a page went on a saved frame
 // of the base's ratio or wider.
 mod layout_probe;
@@ -286,6 +293,13 @@ pub use lab_run::{
     target_evaluations_stable_for_wait, validate_lab_package_bytes, validate_lab_package_path,
 };
 pub use lab_run_api::*;
+// Workflow #522 C: the layout boxes' request, their answer and the bounds of a frame given by its
+// size alone.
+pub use layout_boxes::{
+    AnchorBy, BoxAnchor, BoxCounts, BoxKind, BoxOwner, BoxStatus, BoxesMap, DerivedRule,
+    LAYOUT_BOXES_FRAME_SIDE_RANGE_PX, LayoutBox, LayoutBoxesRequest, LayoutBoxesResponse,
+    OwnerKind,
+};
 // Workflow #392 DA-L0: the layout probe's request, its answer and its default tolerance.
 pub use layout_probe::{
     AxisPlace, BasePlaceBy, ClassCounts, DxCount, LAYOUT_PROBE_DEFAULT_TOLERANCE_PX,

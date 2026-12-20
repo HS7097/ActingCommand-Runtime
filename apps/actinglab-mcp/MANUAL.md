@@ -859,6 +859,18 @@ naming this file.
   pixel and no text read from the frame. A scene of another orientation, lower than the base or
   narrower than its ratio is refused `lab_scene_size_unsupported` (`orientation_mismatch`,
   `scale_below_base`, `ratio_below_base`).
+- **The boxes of a page** (Workflow #522 C, 0.12.183; `contracts/display-adapter.md` section 14,
+  "The boxes of a page"). `ac_layout_boxes` (`scene`, or `frame_width_px` and `frame_height_px`
+  instead of a frame; `package` or `zip`; `page`; the rule `factor_milli`, `anchor_area` and the
+  four insets, as `ac_layout_probe` takes it; `out`), through a child, offline and recognising
+  nothing: for every box of the chosen pages (a target's own boxes and `click`, a candidate
+  layout's slots, slot clicks, readable band and shared read, an operation's own click boxes and
+  points, a scan's tracking area) where a run places it on that display, by the display adapter's
+  own placement: its base rectangle, its anchor (`declared`, `derived` with the rule the map
+  placed it by, or `inactive` where the map is no translation), where it lands in the scale frame
+  before the frame cuts it, its device rectangle and `inside`, `clipped` or `outside`. The answer
+  holds ids, words and rectangles, no pixel and no text read from the frame. With `out` (an
+  absolute path) it writes the frame with every box drawn on it to that file, and nothing else.
 - **A select the package fixes** (Workflow #463 SEL-F, 0.12.83; `contracts/lab-recording.md`,
   "A select the package fixes" and "Converting a package from its own files"). A recording's
   select step declares its wanted item either `wanted: {name, default}` (a package variable) or

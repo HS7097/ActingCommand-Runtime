@@ -1030,7 +1030,9 @@ pub(crate) fn best_point(curve: &[SweepPoint]) -> Option<SweepPoint> {
 }
 
 /// The pages the probe answers: the one `page` names, or every page of the package in its order.
-fn chosen_pages<'a>(
+/// Workflow #522 C: the layout boxes choose theirs, and refuse a page the package has not, with it
+/// (`crate::layout_boxes`).
+pub(crate) fn chosen_pages<'a>(
     detector: &'a PageDetector,
     page: Option<&str>,
 ) -> LabResult<Vec<&'a PageDefinition>> {

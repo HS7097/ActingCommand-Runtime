@@ -121,7 +121,8 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// process (`lab_ops::core_ops`).
 /// Realtime S5 (`REALTIME-S5`): its rows `realtime pause`, `realtime resume` and `realtime step`
 /// (`ac_realtime_pause`, `ac_realtime_resume`, `ac_realtime_step`), through a `serve` child.
-pub(crate) const ACTINGLAB_SLICES: [&str; 27] = [
+/// Workflow #522 C (`522-C`): its row `layout boxes` (`ac_layout_boxes`), through a `serve` child.
+pub(crate) const ACTINGLAB_SLICES: [&str; 28] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -136,6 +137,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 27] = [
     "515-FOCUS",
     "517-LOOK2",
     "517-TAKEOVER",
+    "522-C",
     "LAB-1",
     "LAB-1b",
     "LAB-2",

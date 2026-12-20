@@ -31,6 +31,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S4d | an input's own anchor (`package` 51): a click with a box or a point of its own (an operation's point, box, long press, drag and vertical-brake drag; a navigation edge's, page operation's or control point's click) names the one anchor they all move with (`display_anchor` in the click), and a recognition target's `click` its own (`click_display_anchor` beside it, else the target's); on a translation each such box, a point as the one-pixel box there, is placed strictly with it (`outside_frame` at `display_input_map` naming the operation, `pack_operation_id`, nothing sent, no later step run), and its sampling regions carry it (`ledger` 17's member), so the host's exit, the task evidence and the Lab's declared operation read one anchor; in the Lab's projection such a box that does not fit leaves its element alone not actionable (`invalid_frame_geometry`); a path drag takes none (no record of one carries a sampling region); every other input, and every input under the identity and a pure scale, as before, byte for byte | sections 3, 4, 10 and 11 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
 | #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
+| #522 C | the Lab, offline: `layout boxes`, where every box of a package's pages lands on a display of a given size under a rule given, by the adapter's own placement, and whether it fits, with a picture on request (the coordinator's rulings of 12-20 on the layout boxes row); every placement as before, byte for byte | section 14, 0.12.183 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -1783,3 +1784,58 @@ as a translation, section 8, "Translations").
   S2 the same: the rule given and the sweep are the Lab's, offline; they write no record, no fact
   and no declaration, and no code is added (the refusals are `validation_failed` and
   `lab_scene_size_unsupported`, an unfinished sweep the answer's `complete`).
+
+### The boxes of a page (Workflow #522 C)
+
+The coordinator's rulings of 12-20 on the layout boxes row (0.12.183). Whoever adds `display_anchor`
+to a package needs to see, for one display and one rule, where every box of a page lands and
+whether it fits. The Lab's offline operation `layout boxes` (MCP `ac_layout_boxes`, beside `layout
+probe`, offered wherever it is) answers that. It reads a saved frame (`scene`: only its size and,
+for the picture, its pixels) or only a frame's size (`frame_width_px` and `frame_height_px`, 1 to
+8192 each), a package (`package` or `zip`), one `page` or every page, and the rule `layout probe`
+takes (`factor_milli`, `anchor_area`, the four insets; without it, no rule). Each argument out of
+its bounds, a frame and a size both or neither, and the anchor area or an inset without a factor
+are refused `validation_failed` before any file is read; a page the package has not is refused as
+`layout probe` refuses it, naming the package's pages; a package that does not read is
+`package_invalid`, a frame that does not read the offline readers' refusal, and a size the frame
+gate's map refuses `lab_scene_size_unsupported` with its word. It captures, presses, sends,
+records and recognises nothing; no code is added and no interface revision moves.
+
+- **The map** is the one the kernel's frame gate builds for a Lab frame of that size under the rule
+  (`lab_display_map_under`), as a run of an instance of that rule maps its frame.
+- **The boxes of a page**: each recognition target the page names (`required`, `any_of`,
+  `optional`, `forbidden`), those its candidate layouts search or read (a layout's `anchor`, its
+  slots' targets) and those a check or a value test among them reads, each once: a template's
+  search region and its rectangular colour check, a colour probe, a colour digest, an OCR target's
+  text area or the region it locates its text in, an NN target's region, and the `click` of a
+  colour, OCR, NN or click-only target; each candidate layout of the page, its slots' rectangles
+  and clicks, its readable band and its shared read's region; each operation whose `from` names the
+  page, the own boxes and points of its click (a box, a point, a long press, a drag's two ends, a
+  vertical-brake drag's press and corner, a path drag's box); and the tracking area of each select
+  step's or list reading's scan over a layout of the page. A region relative to a match or between
+  two templates, `full_frame`, a click that follows a found box and a template's `click` are placed
+  by no map and are not listed.
+- **Where a box lands**: by the adapter's own placement, the one a run takes
+  (`DisplayMap::place_region`, which `map_region` and `map_input_box` cut to the frame; no second
+  implementation), with the anchor its package declares on a translation alone. Each box answers
+  `page`, `owner {kind: target|operation|layout, id}`, `kind`, `member` (the owner's member it is),
+  `base`, `anchor {by, word, rule}`, `scale_frame` (where it lands before the frame cuts it),
+  `device` (its device box outward for a region, inward for an input box, the pixel of a point) and
+  `status`: `inside` (wholly in the scale frame), `clipped` (a run reads or presses the part the
+  frame keeps) or `outside` (a run takes nothing of it: nothing of it in the frame, or a box placed
+  strictly with an anchor not wholly in it). `anchor.by` is `declared` (its word), `derived` (the
+  rule the map placed it by: `centre_zone` with the anchor of its centre's zones, `own_zone` for a
+  point drawn in no box, `corner_zones`, or `every_zone` for a search hint grown under a rule by
+  `factor`) or, where the map is the identity or a pure scale and no anchor moves anything,
+  `inactive` (with the word its package declares, if any): there every box lies at its base place,
+  `inside`. The candidate layouts' boxes take no anchor in this build.
+- **The answer** holds `frame`, `base`, `rule` (with a rule only), `map {kind, factor,
+  factor_down, scale_frame, anchor_area, room, room_down}`, `boxes`, `counts {inside, clipped,
+  outside}` and `out` (with `out` only): ids, words and rectangles, no pixel, no text read from the
+  frame and no recognition result.
+- **The picture.** With `out` the frame (given only its size, a black frame of that size), every
+  placed box's device rectangle outlined on a copy by the recording review's drawing: a box with a
+  declared anchor in green, every other one in blue, a box that does not fit in red, over the
+  others. It is written to a temporary file beside `out` and renamed over it; nothing else is
+  written, nothing enters the ledger or an export directory, and under `--dry-run` it is refused
+  (`dry_run_unsupported`).
