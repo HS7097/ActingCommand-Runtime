@@ -225,6 +225,11 @@ mod gate_517_takeover;
 // warning; a Runtime too old and a borrowed application are refused before anything is held.
 #[path = "gate_realtime_s4.rs"]
 mod gate_realtime_s4;
+// Realtime S5: under a takeover, a press asks the Runtime's judgement after it: a normal takeover
+// and none answer it byte for byte as before, a realtime one adds `realtime` and the paused look or
+// fails it; `realtime pause|resume|step` answer their judgement and look.
+#[path = "gate_realtime_s5.rs"]
+mod gate_realtime_s5;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;

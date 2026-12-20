@@ -4819,9 +4819,9 @@ actingcommand_contract::outcome_codes! {
         /// for the reason `realtime_problem` gives, at `json_pointer` (with `standard_pack_problem`
         /// where the contract crate's reader or check named it). Denied; nothing is written.
         DeclarationInvalid => "realtime_declaration_invalid": error / declaration_error,
-        /// Error (since 0.12.181). A `resume` or a `step` of an application (`alias`) whose
-        /// takeover under the hold (`hold_reason`) is not realtime. Denied; nothing is pressed.
-        NotDeclared => "realtime_not_declared": error / none,
+        // Realtime S5 fix round (0.12.182; the coordinator's rulings of 12-20 on S5, item 11): a
+        // `resume` or a `step` under a normal takeover is the contract's `SharedCode` now, which
+        // actinglab's `realtime pause` answers too.
         /// Error (since 0.12.182; Realtime S3, `runtime-client` 35; the coordinator's rulings of
         /// 12-20, items 1 and 7, and on S3, items 2 to 4). A realtime judgement of the application
         /// (`alias`) about its set's click (`realtime_press`) found no evidence that the click

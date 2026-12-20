@@ -66,6 +66,12 @@
 //! - The client waits for each receipt as long as its action judges at most (the contract crate's
 //!   `realtime_control_receipt_wait`, which the runtime client applies to the request). A
 //!   hand-back resumes nothing in the game: it is left as it is.
+//!
+//! Realtime S5 (since 0.12.182; the coordinator's rulings of 12-20 on S5): actinglab's presses and
+//! its rows `realtime pause|resume|step` find the takeover of an application by its pause
+//! ([`TakeoverId::of_pause`]) and read the Runtime's answer as this module does
+//! ([`answered_on_failure`], [`realtime_view`]), each request under a holder of its own
+//! ([`issued_holder`]).
 
 use crate::cli_line::{self, Exit};
 use crate::codes::ActingctlCode;
@@ -184,8 +190,25 @@ impl TakeoverId {
     }
 
     /// Whether `pause` is this takeover's: exactly its reason and exactly its deadline.
-    fn holds(&self, pause: &InstancePauseState) -> bool {
+    pub fn holds(&self, pause: &InstancePauseState) -> bool {
         pause.pause_reason == self.reason && pause.expires_at_unix_ms == Some(self.deadline)
+    }
+
+    /// Realtime S5: the takeover whose hold `pause` is: a reason that is a takeover id
+    /// ([`Self::parse`]) and exactly that id's deadline; `None` for any other pause.
+    pub fn of_pause(pause: &InstancePauseState) -> Option<Self> {
+        Self::parse(pause.pause_reason.as_str()).filter(|id| id.holds(pause))
+    }
+
+    /// Realtime S5: the takeover id, the reason of every pause the takeover holds, which a
+    /// `RealtimeControl` names as its hold.
+    pub fn hold_reason(&self) -> &SchedulingPauseReason {
+        &self.reason
+    }
+
+    /// Realtime S5: the takeover's deadline, in milliseconds of the Runtime's clock.
+    pub const fn deadline(&self) -> u64 {
+        self.deadline
     }
 }
 
@@ -394,8 +417,9 @@ pub fn switch(
 
 /// Realtime S4: the Runtime's answer that a failed `RealtimeControl` of `alias` carries on its
 /// receipt (a judgement that fell short), when it carries one: the coordinator's rulings of 12-20
-/// read a declaration as standing exactly then.
-fn answered_on_failure<'e>(
+/// read a declaration as standing exactly then. Realtime S5: the Lab's presses and realtime rows
+/// read a judgement that fell short so too.
+pub fn answered_on_failure<'e>(
     error: &'e RuntimeClientError,
     alias: &str,
 ) -> Option<&'e RealtimeControlAnswer> {
@@ -419,8 +443,11 @@ fn write_mode(answer: &mut Map<String, Value>, stands: &RealtimeControlAnswer) {
 /// Realtime S4: the `realtime` member of an answer, `None` when the Runtime answered neither a
 /// declaration nor a judgement: `{game, server, package_id, sets}` of the declaration (each set
 /// `{id, operable_while_paused, resume_lead_ms}`) and `judgement`, what the Runtime saw and
-/// pressed when it declared ([`judgement_view`]).
-fn realtime_view(stands: &RealtimeControlAnswer) -> Option<Value> {
+/// pressed when it declared (`judgement_view`). Realtime S5: the same member of a press's
+/// answer and of the realtime rows', and for a step `resumed` (its resume's judgement, the same
+/// shape) and `ran_ms` beside `judgement`; an answer without them (every declaration's) is
+/// answered as before.
+pub fn realtime_view(stands: &RealtimeControlAnswer) -> Option<Value> {
     let mut realtime = Map::new();
     if let Some(declaration) = &stands.declaration {
         realtime.insert("game".to_owned(), json!(declaration.game));
@@ -430,6 +457,12 @@ fn realtime_view(stands: &RealtimeControlAnswer) -> Option<Value> {
     }
     if let Some(judgement) = &stands.judgement {
         realtime.insert("judgement".to_owned(), judgement_view(judgement));
+    }
+    if let Some(resumed) = &stands.resumed {
+        realtime.insert("resumed".to_owned(), judgement_view(resumed));
+    }
+    if let Some(ran_ms) = stands.ran_ms {
+        realtime.insert("ran_ms".to_owned(), json!(ran_ms));
     }
     (!realtime.is_empty()).then_some(Value::Object(realtime))
 }
@@ -466,8 +499,9 @@ fn judgement_view(judgement: &RealtimeJudgement) -> Value {
 }
 
 /// Realtime S4: a lease holder of this process for one `RealtimeControl`, whose judgement takes a
-/// lease of its own; issued before anything is held or sent.
-fn issued_holder() -> Result<HolderId, Refusal> {
+/// lease of its own; issued before anything is held or sent. Realtime S5: the Lab's presses and
+/// realtime rows issue theirs so too.
+pub fn issued_holder() -> Result<HolderId, Refusal> {
     IdentifierIssuer::new()
         .and_then(|issuer| issuer.mint_holder_id())
         .map(|issued| *issued.transport())

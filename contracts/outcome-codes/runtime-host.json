@@ -26665,28 +26665,6 @@
       "common_causes": "realtime.json edited by hand or for another version of its package, a package not placed with the bundle, or a package whose pages or targets were renamed.",
       "handling": "Fix the file or the package at json_pointer (actinglab standard-pack check and package bundle --realtime show every problem), place the root again and declare again; take the application over in normal mode meanwhile."
     },
-    "realtime_not_declared": {
-      "category": "error",
-      "ladder_class": "none",
-      "owner": "runtime-host",
-      "layer": "host",
-      "uncertain": false,
-      "values": {
-        "alias": "required",
-        "hold_reason": "required",
-        "operation": "optional",
-        "runtime_code": "optional",
-        "host_halted": "optional",
-        "receipt_state": "optional",
-        "request_id": "optional"
-      },
-      "review": "pending",
-      "status": "active",
-      "since": "0.12.181",
-      "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed.",
-      "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
-      "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume."
-    },
     "live_view_streams_exhausted": {
       "category": "error",
       "ladder_class": "none",
