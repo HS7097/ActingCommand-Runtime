@@ -1746,12 +1746,10 @@ actingcommand_contract::outcome_codes! {
         /// Error. From U-6, the gate does not take this request kind on this channel (keys
         /// `operation`, `channel`).
         ChannelRequestRefused => "channel_request_refused": error / none,
-        /// Error. From U-6, the Lab channel while neither Lab option is installed (keys
-        /// `operation`).
-        LabModuleNotInstalled => "lab_module_not_installed": error / none,
-        /// Error. From U-6, a request kind of the Lab option that is not installed (keys
-        /// `operation`, `lab_option`).
-        LabModuleOptionDisabled => "lab_module_option_disabled": error / none,
+        // `lab_module_not_installed` and `lab_module_option_disabled`, planned for U-6's gate,
+        // which was not built, are retired in 0.12.181 (Workflow #378, the coordinator's ruling of
+        // 12-20): the gate judges no Lab option (contracts/lab-two-entries.md section 2.5), and
+        // nothing emitted them.
         // Workflow #434 LAB-6S4a: `upgrade_state_entered`, `upgrade_state_cancelled`,
         // `upgrade_state_released`, `upgrade_state_requester_disconnected` and
         // `upgrade_state_aborted` are retired in 0.12.63 with `UpgradeState`, which answered
@@ -3081,8 +3079,9 @@ actingcommand_contract::outcome_locations! {
         UpdatePerformancePressures => "update_performance_pressures",
         UpdatePolicySchedulingOutcome => "update_policy_scheduling_outcome",
         UpdateRuntimeDebugRunOutcome => "update_runtime_debug_run_outcome",
-        UpgradeState => "upgrade_state",
-        UpgradeStateStatus => "upgrade_state_status",
+        // `upgrade_state` and `upgrade_state_status` are retired in 0.12.181 (Workflow #378, the
+        // coordinator's ruling of 12-20): their request kinds went in 0.12.63 (Workflow #434
+        // LAB-6S4a).
         ValidateCatalogFailure => "validate_catalog_failure",
         ValidateFactInputBoundary => "validate_fact_input_boundary",
         ValidateInstallPauseScopes => "validate_install_pause_scopes",
@@ -4033,6 +4032,36 @@ actingcommand_contract::outcome_locations! {
     }
 }
 // ---- SCH-M ED-2: end ----
+
+// ---- Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; the resource book): begin ----
+actingcommand_contract::outcome_codes! {
+    /// The host's codes of an instance's resource book `session.book` (Workflow #522 BOOK-B1; the
+    /// coordinator's rulings of 12-20, ruling 14: each new code one cause). Everything else is an
+    /// existing code: the store's own refusals.
+    pub(crate) enum ResourceBookCode {
+        /// Error. A publication other than the Runtime's own write of the book named
+        /// `session.book`: a client's `PublishFact` / `PublishFacts` (a package's, the Lab's, any
+        /// request's) or another publication path of the Runtime. Refused before the fact write
+        /// gate; nothing is appended. Keys `fact_key`.
+        KeyReserved => "resource_book_key_reserved": error / none,
+        /// Warning (Fail Loud). The Runtime's write of an instance's book met a stored
+        /// `session.book` record the version 1 format cannot read whole: no row of it is taken,
+        /// the write replaces it whole and the host goes on. Keys `alias`,
+        /// `resource_book_problem`, and `member`, `fact_key`, `schema_version` where the problem
+        /// names them; never an amount.
+        RecordUnreadable => "resource_book_record_unreadable": warning / none,
+    }
+}
+
+actingcommand_contract::outcome_locations! {
+    /// The host's operations of the resource book (Workflow #522 BOOK-B1).
+    pub(crate) enum ResourceBookLocation {
+        /// One instance's book read, changed and published whole in one hold of the fact write
+        /// gate (`HostShared::write_resource_book`).
+        Write => "write_resource_book",
+    }
+}
+// ---- Workflow #522 BOOK-B1: end ----
 
 // ---- STORE-FG-2 (design-store-fg §2.2, §3; Alice's ruling of 2026-10-29 10:1x): begin ----
 actingcommand_contract::outcome_codes! {

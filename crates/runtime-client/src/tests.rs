@@ -3980,7 +3980,6 @@ fn fallback_eligibility_is_narrower_than_runtime_host_fatality() {
         RuntimeErrorCode::InstanceMismatch,
         RuntimeErrorCode::HolderMismatch,
         RuntimeErrorCode::ConnectionMismatch,
-        RuntimeErrorCode::ReadonlyCapabilityInvalid,
         RuntimeErrorCode::CaptureFailed,
         RuntimeErrorCode::RecognitionFailed,
         RuntimeErrorCode::LedgerFailure,

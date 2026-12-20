@@ -7,7 +7,7 @@
 // member by the contract crate's one check and refuses a word of no system and a system written
 // twice as it refuses the table's other faults, naming the place; a table without the member is
 // valid as before. The revision table counts a table that writes the member as `package` 41, and
-// one without it as nothing of its own; this build declares [3, 52], which holds 41 (the drag
+// one without it as nothing of its own; this build declares [3, 53], which holds 41 (the drag
 // within a sought page and OCR-BAND raised it from 41, LINEAR-IDENTITY from 42, MAINT-HOLD from
 // 43, LINEAR-AGAIN from 44, READ-LOUD from 45, Workflow #501 S3 from 46, an OCR region between two
 // templates from 47, Workflow #522 S4b from 48, Workflow #463 SELECT-STAY from 49, Workflow #522
@@ -180,7 +180,7 @@ fn app_sys_l2_a_table_writing_the_member_needs_package_41_and_one_without_it_not
     // SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51], a drag's pause written as a range to
     // [3, 52]; 41 stays within it.
     let own = own_package_range();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 53]);
     let needed = [
         SYSTEM_APPLICATION_IDS_PACKAGE_REVISION,
         SYSTEM_APPLICATION_IDS_PACKAGE_REVISION,

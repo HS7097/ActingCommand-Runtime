@@ -299,6 +299,10 @@ mod tests {
     // of its package on which a run did nothing.
     mod gate_end_not_stopped;
 
+    // TIME-LINT and PROFILE-LINT (0.12.181): a clock of a rule's trigger that fixes a time no
+    // reset of the file gives, and a server of the rules without an activity profile.
+    mod gate_time_lint;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.

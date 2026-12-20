@@ -21147,11 +21147,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "From #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
-      "common_causes": "The installation was set up or upgraded without a Lab option; an actinglab.exe copied back by hand.",
-      "handling": "Tick a Lab option on the installer's Lab page, or pass acsetup --lab; the Runtime reads the options at its next start."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request other than the handshake while neither Lab option is installed (lab_module_authoring and lab_module_debugging both absent or false in the configuration the Runtime started with). The whole Lab channel is closed, general reads included. operation names the refused request kind.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "lab_module_option_disabled": {
       "category": "error",
@@ -21168,11 +21169,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "From #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
-      "common_causes": "Only one of the two Lab options was ticked in the installer.",
-      "handling": "Tick the other option on the installer's Lab page, or pass acsetup --lab; it takes effect at the next start."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6's gate, which was not built (contracts/lab-two-entries.md sections 2.5 and 11): the gate judges no Lab option and the authoring option only lists (section 8.3), so nothing ever emitted it. Was: from #389 U-6 on, the Lab channel sent a request kind of a Lab option that is not installed while the other option is; lab_option names the missing option (authoring or debugging) and operation the request kind. The Lab channel stays open for the installed option.",
+      "common_causes": "None: no release emitted it.",
+      "handling": "None: nothing emits the code."
     },
     "upgrade_state_entered": {
       "category": "success",
@@ -21278,12 +21280,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "LoadPack succeeded (#389 U-3): the package, structurally admitted from its location, is in the Runtime's in-memory loaded-pack table, either restored from the start table or as a new or replacing binding. The change lasts until the Runtime restarts.",
-      "common_causes": "A Lab debugging session loaded a package.",
-      "handling": "Nothing to repair."
+      "description": "Reserved for a successful load into the Runtime's in-memory package registry. This build does not emit this code.",
+      "common_causes": "The planned LoadPack operation would admit a package or restore its configured entry.",
+      "handling": "The pack load row is reserved. The current host dispatcher returns not_implemented for LoadPack; check the effective configuration for available packages."
     },
     "pack_registry_unloaded": {
       "category": "success",
@@ -21294,12 +21296,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "UnloadPack completed (#389 U-3): the package left the in-memory loaded-pack table. Runs that used it were stopped through the same path as a run stop (scheduled runs, startup and ladder packages, prerequisite layers, and manual runs of the same package_id), its admitted but unstarted dispatches were withdrawn and its queued startup-package claims dropped. The result lists the stopped runs by request id and the withdrawn dispatches, and marks the runs still stopping when the wait ended. The change lasts until the Runtime restarts.",
-      "common_causes": "A Lab debugging session unloaded a package.",
-      "handling": "Nothing to repair. A restart loads the configuration's packages again."
+      "description": "Reserved for completion of an unload from the Runtime's in-memory package registry. This build does not emit this code.",
+      "common_causes": "The planned UnloadPack operation would remove the binding and account for runs and outstanding dispatches using it.",
+      "handling": "The pack unload row is reserved. The current host dispatcher returns not_implemented for UnloadPack. Verify run and binding state separately."
     },
     "pack_registry_entry_unknown": {
       "category": "error",
@@ -21315,12 +21317,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "LoadPack restoring a start-table entry, or UnloadPack, named a package that is neither in the effective loaded-pack table nor in the configuration; the table is unchanged.",
-      "common_causes": "A mistyped package id; a package that the configuration does not bind.",
-      "handling": "Use a package id that the configuration binds or that a LoadPack in this Runtime epoch loaded."
+      "description": "Reserved for a package absent from both the effective loaded-package table and the configuration. This build does not emit this code.",
+      "common_causes": "A restore or unload would name a package with no corresponding entry in either source.",
+      "handling": "Check the package identifier and actual configuration. The current host dispatcher returns not_implemented for LoadPack and UnloadPack."
     },
     "pack_registry_entry_invalid": {
       "category": "error",
@@ -21336,12 +21338,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "LoadPack replacing a start-table entry gave another run mode than the entry it replaces (scheduled_execution present on one side only, or another mode); the table is unchanged.",
-      "common_causes": "The replacing binding left out or changed scheduled_execution.",
-      "handling": "Give the replacing binding the entry's run mode. To change a run mode, change the configuration and restart the Runtime."
+      "description": "Reserved for rejection of a replacement binding that changes the configured run mode. This build does not emit this code.",
+      "common_causes": "The proposed LoadPack replacement would add or remove scheduled_execution or change its mode.",
+      "handling": "Compare the configured and proposed run modes. The current host dispatcher returns not_implemented for LoadPack."
     },
     "pack_registry_not_loaded": {
       "category": "info",
@@ -21358,12 +21360,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "One of the Runtime's own requesters met a package that is not loaded: a policy candidate is deferred (before SR-11's pack_schedule_closed), a startup package or a ladder rung that needs it is skipped, a fact reader's dispatch is deferred, or a queued startup-package claim is dropped by an unload.",
-      "common_causes": "The package was unloaded with UnloadPack in this Runtime epoch.",
-      "handling": "Load the package again with LoadPack, or restart the Runtime to return to the configuration's packages."
+      "description": "Reserved for a Runtime requester deferring or skipping work because its package is not loaded. This build does not emit this code.",
+      "common_causes": "The planned scheduler check precedes the package schedule gate. The design also covers skipped startup or recovery work.",
+      "handling": "Inspect the actual scheduling reason and configured binding. LoadPack and UnloadPack remain reserved and return not_implemented at host dispatch."
     },
     "pack_registry_dispatch_withdrawn": {
       "category": "info",
@@ -21380,12 +21382,12 @@
         "host_halted": "optional",
         "receipt_state": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An unload withdrew a dispatch of the package that was admitted but had not started; recorded in the evaluation record and the reason chain.",
-      "common_causes": "The package was unloaded while one of its dispatches waited to start.",
-      "handling": "Nothing to repair."
+      "description": "Reserved for withdrawal of an admitted dispatch that had not started when its package was unloaded. This build does not emit this code.",
+      "common_causes": "The planned unload would withdraw queued work before execution and record the reason.",
+      "handling": "Check the original dispatch and run evidence. UnloadPack returns not_implemented at host dispatch in this build."
     },
     "policy_rerun_owed": {
       "category": "info",
@@ -24975,6 +24977,52 @@
       "description": "SCH-M ED-2 (Fail Loud): a row of the instance's health.run_duration record (instance_id, the instance alias) was dropped, or a run's sample was not recorded: a new package's row beyond the 256-row bound dropped the row with the oldest at (package_id that row's); the write dropped a stored row it could not read (package_id when it could be read); or the store refused the record's publication (package_id the run's, the refusal as the caused_by link). That package's next expected duration is its declared one until it has runs again. One runtime.failed record with system links (operation record_run_duration_sample) and the same line in the daemon's log.",
       "common_causes": "More than 256 task packages ran on one instance; or the instance fact store is full (fact_store_capacity_exceeded as the cause).",
       "handling": "None for the bound: the oldest package gets its samples again from its next runs. For a refusal, read the cause; a full store is booked in the capacity ledger of contracts/instance-fact-store.md."
+    },
+    "resource_book_key_reserved": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "fact_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which only the Runtime's own write of the book publishes. A client's PublishFact or PublishFacts (a package's, the Lab's, any request's), and any other publication path of the Runtime, is refused before the fact write gate and nothing is appended; a publication of another session. key is taken as before. Not fatal.",
+      "common_causes": "A script or an agent that copies or restores an instance's facts, its resource book included; a client that writes the book to correct what it holds.",
+      "handling": "Leave the key out: only the Runtime writes the book. A book rests on the real readings of its keys and is never edited: to change what it holds for a key, publish a reading of that key (its resource. or inventory. key) instead."
+    },
+    "resource_book_record_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "resource_book_problem": "required",
+        "member": "optional",
+        "fact_key": "optional",
+        "schema_version": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation write_resource_book; alias the instance) met a stored session.book record that the version 1 format cannot read whole. resource_book_problem says why; member names the row member at fault, fact_key the row's key and schema_version the version the record declares, where the problem names them and the text fits the value. No row of the record is taken: the write starts from no book, replaces the record whole with what it writes, and the host goes on. One runtime.failed record with system links per record met, and the same line in the daemon's log; neither names an amount.",
+      "common_causes": "A record written by another Runtime version (a later format version, or rows of a shape this version does not read), a restored or edited ledger, or a defect of the Runtime's own write of the book.",
+      "handling": "None for the instance: the write replaced the record whole, and the rows it held are not restored. If it recurs on one Runtime version, keep the warning and the record's fact.published event and report them as a defect of the Runtime."
     },
     "contained_task_application_update_required": {
       "category": "warning",
@@ -32425,17 +32473,19 @@
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: upgrade state."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeState went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state."
     },
     "upgrade_state_status": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: upgrade state status."
+      "retired_in": "0.12.181",
+      "description": "Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): the request kind UpgradeStateStatus went in 0.12.63 (Workflow #434 LAB-6S4a; until then it was refused not_implemented and recorded nothing), and nothing names this operation since. Was: a Runtime host operation or stage: upgrade state status."
     },
     "validate_catalog_failure": {
       "owner": "runtime-host",
@@ -33692,6 +33742,14 @@
       "status": "active",
       "since": "0.12.15",
       "description": "A Runtime host operation (SCH-M ED-2): the expected duration E of each evaluated (task, instance) pair projected from its instance's health.run_duration record into the evaluation's task states."
+    },
+    "write_resource_book": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "A Runtime host operation (Workflow #522 BOOK-B1): an instance's resource book session.book read, changed and published whole in one fact.published, in one hold of the fact write gate (HostShared::write_resource_book); a stored record it cannot read is replaced whole."
     },
     "hand_off_scheduled_policy_run": {
       "owner": "runtime-host",

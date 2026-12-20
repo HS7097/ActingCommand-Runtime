@@ -2727,6 +2727,46 @@ tests = [
 ]
 incident = ["#386 ED-2"]
 
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): the Runtime's write of an instance's session.book reads the record (none at first), changes the rows it is given and publishes the whole book in one record (detector runtime.resource-book, snapshot resource_book:booked:<run>, confidence 1000, no expiry, no invalidate_on, observed at the Runtime clock, the format's value); a second write in the same millisecond changes one row, keeps the other and is observed one millisecond later
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t1_the_runtime_writes_the_whole_book_and_changes_one_row",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a stored session.book with a member missing, a member of another type, another version or two rows of one key reads as no book; the next write takes no row of it, replaces it whole and records one resource_book_record_unreadable warning (alias, resource_book_problem, member, fact_key, schema_version as the problem names them); the host is not latched and the evaluation's facts are still projected
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t2_an_unreadable_record_is_no_book_and_the_next_write_replaces_it",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): an agent's PublishFact of session.book, a PublishFacts holding it beside another key and the Runtime's ordinary publication path are refused resource_book_key_reserved with the key, non-fatal, nothing appended; another session. key publishes
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t3_only_the_runtime_writes_the_key",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): the scheduler's projection leaves session.book out: the evaluation's facts, instances, task states, outcomes and fact_snapshot_id are the same with the book and without it; an ordinary session. fact published next is in the projection and moves its identity
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t4_the_projection_is_the_same_with_the_book_and_without_it",
+]
+incident = ["#522 BOOK-B1"]
+
+# Workflow #522 BOOK-B1 (the coordinator's rulings of 12-20; contracts/instance-fact-store.md, "Resource book facts"): a restart loads session.book back from the ledger as it was written, rows in force, held and ended alike, and the start writes no record of the key
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b1::book_b1_t5_a_restart_loads_the_book_back_unchanged",
+]
+incident = ["#522 BOOK-B1"]
+
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
 coverage = "Y"
@@ -6256,7 +6296,7 @@ tests = [
 ]
 incident = []
 
-# REC-CONTENT (the coordinator's ruling of 12-10; contracts/runtime-outcomes.md, "A breach of one run's own account"; no new code, no ledger word, no configuration key, no interface revision). Every record of a run's own path leaves through one exit that drafts it and runs the ledger's content check once under the fact write gate, then writes the passed draft unchanged; a draft refused for what the record holds is a breach of that run with the check's code, and the write and everything after it stay the Runtime's. (1) A recognition started with no candidate page, (2) one completed with a target outside its frame and (3) a step ended on an empty page, each sent on a direct run's run object: the run fails alone with the check's code, one task.failed not severe, its lease released once, nothing latched, one warning in the ledger and the daemon's log; the first record of the pair stays in the ledger and the run status read folds the run's records with no anomaly; the next run of the instance completes. (4) A device geometry whose insets leave no safe area (a value no device backend reports in production; it only makes a geometry record the check refuses): the run fails alone at its first capture with invalid_sanitized_payload while another instance's run, held at its first frame, completes. (5) A navigation's planned route refused: the run fails alone before any hop, its gate closed with the code, and the next run completes. (6) A linear failure's detail refused after the terminal: the record is dropped, the run keeps its failure and terminal, one warning. (7) A write the ledger refuses on the same exit still stops the Runtime. (8) A draft refused for what is not its content (the clock's zero, on the run's own thread only) is answered as the Runtime's failure and is no breach, and the run's next such draft stops the whole Runtime at the request door. (9) The tripwire of the content check's family (232 codes) and of the table of what is not a record's content.
+# REC-CONTENT (the coordinator's ruling of 12-10; contracts/runtime-outcomes.md, "A breach of one run's own account"; no new code, no ledger word, no configuration key, no interface revision). Every record of a run's own path leaves through one exit that drafts it and runs the ledger's content check once under the fact write gate, then writes the passed draft unchanged; a draft refused for what the record holds is a breach of that run with the check's code, and the write and everything after it stay the Runtime's. (1) A recognition started with no candidate page, (2) one completed with a target outside its frame and (3) a step ended on an empty page, each sent on a direct run's run object: the run fails alone with the check's code, one task.failed not severe, its lease released once, nothing latched, one warning in the ledger and the daemon's log; the first record of the pair stays in the ledger and the run status read folds the run's records with no anomaly; the next run of the instance completes. (4) A device geometry whose insets leave no safe area (a value no device backend reports in production; it only makes a geometry record the check refuses): the run fails alone at its first capture with invalid_sanitized_payload while another instance's run, held at its first frame, completes. (5) A navigation's planned route refused: the run fails alone before any hop, its gate closed with the code, and the next run completes. (6) A linear failure's detail refused after the terminal: the record is dropped, the run keeps its failure and terminal, one warning. (7) A write the ledger refuses on the same exit still stops the Runtime. (8) A draft refused for what is not its content (the clock's zero, on the run's own thread only) is answered as the Runtime's failure and is no breach, and the run's next such draft stops the whole Runtime at the request door. (9) The tripwire of the content check's family (228 codes since Workflow #378 retired four in 0.12.181; 232 when the table was drawn) and of the table of what is not a record's content.
 [[gate]]
 coverage = "Y"
 tests = [

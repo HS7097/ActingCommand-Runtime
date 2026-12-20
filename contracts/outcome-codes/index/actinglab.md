@@ -6,7 +6,7 @@ column means. 48 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `lab_command_option_disabled` | error | none | 0.12.0 | active | pending | written | An actinglab offline package-tool command (recording, binding draft, package check, resource catalog and the like) ran while Lab option one (authoring) is not… |
+| `lab_command_option_disabled` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.181, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3, which was not built; Workflow #434 LAB-5F fix 2 took away… |
 | `lab_frame_export_failed` | warning | none | 0.12.0 | active | pending | written | actinglab observe --preview, or do after an action it performed, could not export a frame (Workflow #410 item 1): reading the Runtime's verified frame, encoding… |
 | `lab_operation_check_failed` | error | none | 0.12.45 | active | pending | written | Workflow #433 LABDO-1: online actinglab do --capture (an element, coordinates or --operation) sent its Lab operation and the Runtime answered it with a receipt,… |
 | `observe_identity_limit_exceeded` | error | none | 0.12.0 | active | pending | written | actinglab observe (offline or with --capture) printed its default Min output, and after omitting every fact row and every projection entry the output still… |
