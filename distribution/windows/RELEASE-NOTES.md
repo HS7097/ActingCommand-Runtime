@@ -11,7 +11,7 @@ and artifact names bind the complete source SHA.
 
 ## v0.12.180
 
-预发布。`package` 抬到 52。四件：修「空闲时回主页歇着」在一台设备带几个应用时一直歇不上的毛病；扫描列表的拖动，手指在末尾按住的时长可以写成一个区间、每次拖动随机取；「按运行查历史」带任务号前缀或包名前缀时只读命中的运行；结果码目录里 620 条写定了说明、常见原因和处理办法，七条从没发过的登记退役。
+预发布。`package` 抬到 52。四件：修「空闲时回主页歇着」在一台设备带几个应用时一直歇不上的毛病；扫描列表的拖动，手指在末尾按住的时长可以写成一个区间、每次拖动随机取；「按运行查历史」带任务号前缀或包名前缀时只读命中的运行；结果码目录里 620 条写定了说明、常见原因和处理办法，七条现行版本不再发出的登记退役。
 
 ### 装之前要知道的
 
@@ -30,7 +30,7 @@ and artifact names bind the complete source SHA.
   - 窗口太宽的拒绝（`query_runs_window_too_wide`）带前缀时放宽了：要「窗口里的索引行」和「命中这个前缀的键行」两个数都过界才拒，详情里多一个 `key_rows=`。不带前缀的和以前一样。
   - 接口修订不动；Lab 和界面这一版还没有用它。
 - **结果码目录：620 条写定。** 501 个码、118 个位置和一张词表（分属 `runtime-client`、`actingd`、`runtime-config`、`actingctl`、`contract` 几个归属），说明、常见原因、处理办法逐条对着现行代码重写、独立抽验后定稿（目录里 `review` 记为 `settled`）。码的名字、类别、取值都没有变，只是文字。
-- **七条从没有程序发出过的登记退役**（目录里 `status` 记为 `retired`，`retired_in` 0.12.180）：码 `client_channel_refused`、`policy_subscription_cursor_invalid`、`policy_subscription_request_invalid`、`lab_tool_option_disabled`、`mcp_tier_retired`；位置 `install_pack_plan`（由 `install_pack_place` 代替：`place --plan` 答的就是它）、`declare_governance_identity`。它们留在目录里，旧记录照样读得出。
+- **七条现行版本没有程序发出的登记退役**（目录里 `status` 记为 `retired`，`retired_in` 0.12.180）。从没有程序发过的：码 `client_channel_refused`、`lab_tool_option_disabled`、`mcp_tier_retired`，位置 `install_pack_plan`（由 `install_pack_place` 代替：`place --plan` 答的就是它）。以前发过、后来不发的：码 `policy_subscription_cursor_invalid`、`policy_subscription_request_invalid`（0.11.6 及以前的版本里有发出点；0.12.0 起策略监视改由宿主的业务通知唤醒，不再发），位置 `declare_governance_identity`（它的请求种类 0.12.63 删了）。它们留在目录里，旧记录照样读得出。目录里两个 `policy_subscription_*` 的说明这一版还写着「在任何发布以前」，不对，下一版更正。
 - **词表 `install_step_kind` 补上 `apply_change`。** 安装日志里这一步从 0.12.132 起就有（不重启就把新配置交给运行着的 Runtime），目录的词表和合同的清单一直漏着；现在词表有 21 个词，并且和代码里的步骤种类对着核。
 
 ### 已知的，这一版没改
