@@ -884,6 +884,10 @@ mod gate_526_a3a;
 // steps; a task due within the threshold keeps it from resting; a rest whose payload is lost on its
 // worker leaves the member free to rest in its next stretch.
 mod gate_526_rest;
+// Workflow #526 rest withheld (0.12.181): an instance whose idle action rests it, free long enough
+// and not rested, is told once per idle stretch and word with what held it; one record per device
+// of several; every rest decided as before.
+mod gate_526_rest_withheld;
 // Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): on an instance that can sleep
 // or rest, a decision its cooldown defers wakes the plan at the cooldown's end; elsewhere as before.
 mod gate_idle_cool_plan;

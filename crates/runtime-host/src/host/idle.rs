@@ -222,6 +222,18 @@
 //!   the plans of the same members by the same reading included (`idle_step_stands`); a rest that
 //!   holds the device's key keeps every other member's work waiting in the device's queue, as
 //!   every claim of the device does.
+//! - **A rest withheld** (Workflow #526 rest withheld, 0.12.181; the coordinator's ruling of 12-20;
+//!   production: a device set to `return_home` never rested, and nothing said why). Under an idle
+//!   action that rests the instance (`return_home`, or `auto` with no startup package), once it has
+//!   been free for `idle.return_home_min_gap_ms` since its idle stretch began and the check decided
+//!   no rest, one `instance_idle_rest_withheld` (warning, `operation` `check_idle_instances`) names
+//!   what held it (`idle_hold`, the planner's word), once per stretch and again when the word
+//!   changes. The check reads, for that record alone, what pauses the instance (`idle_pause_hold`)
+//!   and what withholds its device's rest from a member (`member_rest_held`), and names the member
+//!   a word is about (`idle_hold_alias`: the member in front, a member held or fenced, the member
+//!   whose plan holds the device, `idle_action::plan_holder`) and the task due (`task_id`). A device
+//!   of several records once, under the member `rest_told_by_other` leaves it to. Nothing it reads
+//!   decides a step.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -232,11 +244,13 @@ use super::lease::HostClaim;
 use super::resource_fence::UnconfirmedResources;
 use super::startup_package::{HostPackageRun, PendingStartupPackage};
 use super::*;
-use crate::codes::{HostCode, HostLocation, IdleCode, IdleLocation, IdleWakeCause, ReliefCause};
+use crate::codes::{
+    HostCode, HostLocation, IdleCode, IdleHold, IdleLocation, IdleWakeCause, ReliefCause,
+};
 use crate::idle_action::{
     FailedStopHold, HandsetRest, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep,
-    IdleView, KeptIdle, KeptState, MemberRest, REST_DECLARATION_MEMBER, REST_IDLE_ACTION, WakeWork,
-    WithheldStop,
+    IdleView, KeptIdle, KeptState, MemberRest, REST_DECLARATION_MEMBER, REST_IDLE_ACTION,
+    RestWithheld, WakeWork, WithheldStop,
 };
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::Outcome;
@@ -509,6 +523,60 @@ fn withheld_stop_outcome(
     }
 }
 
+/// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20):
+/// `instance_idle_rest_withheld` for `alias`, whose idle action in effect `action` rests it and
+/// which the check did not rest though it had been free long enough: what held it
+/// (`withheld.hold`, `idle_hold`), when its idle stretch began (`at_unix_ms`), the plan's next work
+/// (`next_occurrence_unix_ms`), the member of its device of several the word names
+/// (`idle_hold_alias`) and the task due (`task_id`), when there are.
+fn rest_withheld_outcome(
+    alias: &str,
+    action: IdleAction,
+    withheld: &RestWithheld,
+    member: Option<&str>,
+    task_id: Option<&str>,
+) -> Outcome {
+    let outcome = Outcome::new(IdleCode::RestWithheld)
+        .operation(IdleLocation::Check)
+        .alias(alias)
+        .idle_action(action.as_str())
+        .idle_hold(withheld.hold)
+        .at_unix_ms(withheld.since_unix_ms);
+    let outcome = match member {
+        Some(member) => outcome.idle_hold_alias(member),
+        None => outcome,
+    };
+    let outcome = match task_id {
+        Some(task_id) => outcome.task_id(task_id),
+        None => outcome,
+    };
+    match withheld.next_occurrence_unix_ms {
+        Some(at) => outcome.next_occurrence_unix_ms(at),
+        None => outcome,
+    }
+}
+
+/// Workflow #526 rest withheld: what withholds the rest of a device of several from one of its
+/// members (`HostShared::member_rest_held`): the word, and the member it names (none while no
+/// member is known in front).
+type MemberHeld = (IdleHold, Option<String>);
+
+/// Workflow #526 rest withheld: `HostShared::member_rest_held`'s answer: none for an instance alone
+/// on its device; for a member of a device of several, whether the device's rest is its own, and
+/// what withholds it when it is not.
+type MemberRestHeld = Option<(MemberRest, Option<MemberHeld>)>;
+
+/// Workflow #526 A3a: what the idle check reads of a member of a device group of several before the
+/// planner's lock: the aliases whose plans its rest reads together (`HostShared::plan_aliases`),
+/// whether the device's rest is its own now, and (Workflow #526 rest withheld) what withholds it
+/// when it is not, and whether another member records the device's withheld rest.
+struct MemberCheck {
+    aliases: Vec<String>,
+    rest: MemberRest,
+    held: Option<MemberHeld>,
+    told_by_other: bool,
+}
+
 /// EMU-HANG H2 (the coordinator's rulings of 12-06): `instance_idle_held_after_failed_stop` for
 /// `alias`, the record of the hold of a failed idle stop (`held`): the action the check held back
 /// (`idle_action`), the instance's idle stops that failed in a row (`attempts`) and when the hold
@@ -690,12 +758,23 @@ impl HostShared {
         // every other member no scheduling pause holds, `plan_aliases`), and whether the device's
         // rest is its own now (`member_rest`), all read from memory.
         let fronts = self.device_fronts()?;
+        // Workflow #526 rest withheld: each configured instance's idle action in effect, by id,
+        // which names the member of a device of several that records its withheld rest.
+        let actions = configured
+            .iter()
+            .map(|(instance_id, _, _, config)| (*instance_id, config.action))
+            .collect::<BTreeMap<_, _>>();
         let mut groups = BTreeMap::new();
         for (instance_id, alias, _, _) in &configured {
-            if let Some(rest) = self.member_rest(*instance_id, &fronts)? {
+            if let Some((rest, held)) = self.member_rest_held(*instance_id, &fronts)? {
                 groups.insert(
                     alias.clone(),
-                    (self.plan_aliases(*instance_id, alias)?, rest),
+                    MemberCheck {
+                        aliases: self.plan_aliases(*instance_id, alias)?,
+                        rest,
+                        held,
+                        told_by_other: self.rest_told_by_other(*instance_id, &fronts, &actions),
+                    },
                 );
             }
         }
@@ -707,7 +786,7 @@ impl HostShared {
             .chain(
                 groups
                     .values()
-                    .flat_map(|(members, _)| members.iter().cloned()),
+                    .flat_map(|check| check.aliases.iter().cloned()),
             )
             .collect::<BTreeSet<_>>();
         // The scheduler's latest plan of each configured instance (IDLE-1P: its tasks and its
@@ -755,6 +834,17 @@ impl HostShared {
                 handsets.insert(alias.clone(), rest);
             }
         }
+        // Workflow #526 rest withheld: the task the plan of `member_alias` counts due, read as the
+        // check reads an instance's own (#484 IDLE-W2: the given ones beside given plans).
+        let due_task_of = |member_alias: &str| -> Option<String> {
+            if plans.is_some() {
+                due_tasks.and_then(|given| given.get(member_alias).cloned())
+            } else {
+                latest
+                    .get(member_alias)
+                    .and_then(|(_, _, due_task, _)| due_task.clone())
+            }
+        };
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
         let mut planner = lock(&self.idle, IdleLocation::Check)?;
         for (instance_id, alias, emulator_on, config) in configured {
@@ -772,35 +862,62 @@ impl HostShared {
             // the members of its device `plan_aliases` names, read as one; every other instance on
             // its own.
             let member = groups.get(&alias);
-            let (plan, run_uncounted) = match member {
-                Some((members, MemberRest::InFront)) => {
-                    let read = members
-                        .iter()
-                        .map(|member_alias| {
-                            let (latest_plan, uncounted) = latest
-                                .get(member_alias)
-                                .map_or((None, false), |(plan, uncounted, _, _)| {
-                                    (*plan, *uncounted)
-                                });
-                            (
-                                plans.map_or(latest_plan, |given| given.get(member_alias).copied()),
-                                uncounted,
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    crate::idle_action::device_plan(&read)
-                }
-                _ => (plan, run_uncounted),
+            let in_front = member.is_some_and(|check| check.rest == MemberRest::InFront);
+            // Workflow #526 rest withheld: each plan so read, by its member's alias, which names
+            // the member whose plan holds the device's rest.
+            let members_read = match member {
+                Some(check) if in_front => check
+                    .aliases
+                    .iter()
+                    .map(|member_alias| {
+                        let (latest_plan, uncounted) = latest
+                            .get(member_alias)
+                            .map_or((None, false), |(plan, uncounted, _, _)| (*plan, *uncounted));
+                        (
+                            member_alias.as_str(),
+                            plans.map_or(latest_plan, |given| given.get(member_alias).copied()),
+                            uncounted,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            let (plan, run_uncounted) = if in_front {
+                let read = members_read
+                    .iter()
+                    .map(|&(_, plan, uncounted)| (plan, uncounted))
+                    .collect::<Vec<_>>();
+                crate::idle_action::device_plan(&read)
+            } else {
+                (plan, run_uncounted)
             };
             let view = self.idle_view(instance_id, emulator_on, hold.is_some(), run_uncounted)?;
             // #479 PERSON fix round 1: a person's wait of the instance, or of another member of
             // its device, leaves it alone as a pause does: no action and no rest closes or moves
             // the screen a person is to deal with (relief alone may stop its emulator).
+            let paused = view.paused || self.person_wait_holds(instance_id)?;
+            // Workflow #526 rest withheld (the coordinator's ruling of 12-20): under an idle action
+            // that rests the instance, what holds it for the record of a withheld rest alone: what
+            // the check reads as its pause, else what withholds its device's rest from it, with
+            // the member that word names. It decides nothing.
+            let (held_by, held_member) =
+                if crate::idle_action::rest_threshold_ms(&config, view).is_none() {
+                    (None, None)
+                } else if paused {
+                    (Some(self.idle_pause_hold(instance_id, &alias)?), None)
+                } else {
+                    match member.and_then(|check| check.held.clone()) {
+                        Some((word, member_alias)) => (Some(word), member_alias),
+                        None => (None, None),
+                    }
+                };
             let view = IdleView {
                 latest_admission,
-                paused: view.paused || self.person_wait_holds(instance_id)?,
+                paused,
                 handset: handsets.get(&alias).copied(),
-                member: member.map(|(_, rest)| *rest),
+                member: member.map(|check| check.rest),
+                held_by,
+                rest_told_by_other: member.is_some_and(|check| check.told_by_other),
                 ..view
             };
             // #484 IDLE-W2: the task the plan counts due, which a wake for it names.
@@ -845,6 +962,35 @@ impl HostShared {
                 )
             {
                 self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
+            }
+            // Workflow #526 rest withheld (the coordinator's ruling of 12-20): the one record of a
+            // rest the instance's idle action would take, once it has been free long enough and the
+            // check decided none, again only when what held it changed; with the member of its
+            // device of several the word names (whose plan held it, or what the host read) and,
+            // for a task due, the task. A record that fails is this instance's failure (#419).
+            if let Some(withheld) = planner.take_rest_withheld(&alias) {
+                let holder = crate::idle_action::plan_holder(&members_read, withheld.hold);
+                let task_id = if withheld.hold == IdleHold::TaskDue {
+                    match holder {
+                        Some(holder) => due_task_of(holder),
+                        None => due_task.clone(),
+                    }
+                } else {
+                    None
+                };
+                let named = holder.map(str::to_owned).or(held_member);
+                if let Err(error) = self.record_idle(
+                    self.idle_links(instance_id)?,
+                    rest_withheld_outcome(
+                        &alias,
+                        config.action,
+                        &withheld,
+                        named.as_deref(),
+                        task_id.as_deref(),
+                    ),
+                ) {
+                    self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
+                }
             }
             let Some(step) = step else {
                 continue;
@@ -1671,12 +1817,35 @@ impl HostShared {
         instance_id: InstanceId,
         fronts: &BTreeMap<InstanceId, InstanceId>,
     ) -> RuntimeHostResult<Option<MemberRest>> {
+        Ok(self
+            .member_rest_held(instance_id, fronts)?
+            .map(|(rest, _)| rest))
+    }
+
+    /// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20):
+    /// [`Self::member_rest`], by the same reads in the same order, with what withholds the
+    /// device's rest when it is withheld ([`MemberHeld`]): no member known in front
+    /// (`front_unknown`), another member in front (`other_in_front`, naming it), a member held by
+    /// a player (`player_held`, the first in id order) or a member fenced (`fenced`, likewise).
+    fn member_rest_held(
+        &self,
+        instance_id: InstanceId,
+        fronts: &BTreeMap<InstanceId, InstanceId>,
+    ) -> RuntimeHostResult<MemberRestHeld> {
         let members = self.device_members(instance_id);
         if members.len() < 2 {
             return Ok(None);
         }
-        if fronts.get(&self.device_key(instance_id)) != Some(&instance_id) {
-            return Ok(Some(MemberRest::Withheld));
+        let withheld = |word: IdleHold, member: Option<String>| -> MemberRestHeld {
+            Some((MemberRest::Withheld, Some((word, member))))
+        };
+        match fronts.get(&self.device_key(instance_id)) {
+            Some(front) if *front == instance_id => {}
+            Some(front) => {
+                let front = self.registered_alias(*front)?;
+                return Ok(withheld(IdleHold::OtherInFront, front));
+            }
+            None => return Ok(withheld(IdleHold::FrontUnknown, None)),
         }
         let aliases = lock(&self.registered_instances, IdleLocation::Check)?
             .iter()
@@ -1685,17 +1854,88 @@ impl HostShared {
             .collect::<Vec<_>>();
         let player_held = {
             let pauses = lock(&self.scheduling_pause, IdleLocation::Check)?;
-            aliases.iter().any(|alias| pauses.player_holds(alias))
+            aliases
+                .iter()
+                .find(|alias| pauses.player_holds(alias))
+                .cloned()
         };
-        if player_held {
-            return Ok(Some(MemberRest::Withheld));
+        if let Some(held) = player_held {
+            return Ok(withheld(IdleHold::PlayerHeld, Some(held)));
         }
         for member in &members {
             if self.resource_fenced(*member)? {
-                return Ok(Some(MemberRest::Withheld));
+                let fenced = self.registered_alias(*member)?;
+                return Ok(withheld(IdleHold::Fenced, fenced));
             }
         }
-        Ok(Some(MemberRest::InFront))
+        Ok(Some((MemberRest::InFront, None)))
+    }
+
+    /// Workflow #526 rest withheld: the alias the registry holds for `instance_id`; none for an id
+    /// it no longer holds.
+    fn registered_alias(&self, instance_id: InstanceId) -> RuntimeHostResult<Option<String>> {
+        Ok(lock(&self.registered_instances, IdleLocation::Check)?
+            .get(&instance_id)
+            .map(|instance| instance.instance_alias.clone()))
+    }
+
+    /// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20; one record per
+    /// device): whether another member of the device group of several of `instance_id` records the
+    /// device's withheld rest. That is the member in front when its idle action in effect (`actions`,
+    /// by id) is `return_home`, the action that rests a member; otherwise the device's first member
+    /// in id order whose action is, so that a device whose member in front rests nothing, or with
+    /// none known in front, still says so once. None records it when no member's action rests.
+    fn rest_told_by_other(
+        &self,
+        instance_id: InstanceId,
+        fronts: &BTreeMap<InstanceId, InstanceId>,
+        actions: &BTreeMap<InstanceId, IdleAction>,
+    ) -> bool {
+        let rests = |member: InstanceId| {
+            actions
+                .get(&member)
+                .is_some_and(|action| matches!(action, IdleAction::ReturnHome(_)))
+        };
+        let teller = match fronts.get(&self.device_key(instance_id)) {
+            Some(&front) if rests(front) => Some(front),
+            _ => self
+                .device_members(instance_id)
+                .into_iter()
+                .find(|&member| rests(member)),
+        };
+        teller != Some(instance_id)
+    }
+
+    /// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): what holds
+    /// `instance_id` (`alias`), which the idle check reads as paused, as a withheld rest's record
+    /// names it: the first that holds of a player's hold of it, a scheduling pause (its own, the
+    /// global one, or its resume's reconnect still waiting), a person's wait (of it or of another
+    /// member of its device), a resource fence that holds its routine claims, and a blackout that
+    /// covers it. Read from memory as the routine gate and the check read them; a hold that ended
+    /// between the reads reads as a pause. It decides nothing.
+    fn idle_pause_hold(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<IdleHold> {
+        {
+            let pauses = lock(&self.scheduling_pause, IdleLocation::Check)?;
+            if pauses.player_holds(alias) {
+                return Ok(IdleHold::PlayerHeld);
+            }
+            if pauses.holds_global() || pauses.holds_instance(alias) {
+                return Ok(IdleHold::Paused);
+            }
+        }
+        if self.resume_reconnect_deferred(instance_id)? {
+            return Ok(IdleHold::Paused);
+        }
+        if self.person_wait_holds(instance_id)? {
+            return Ok(IdleHold::PersonWait);
+        }
+        if self.resource_fence_holds_routine(instance_id)? {
+            return Ok(IdleHold::Fenced);
+        }
+        if self.routine_gate_as(instance_id, false)?.blackout() {
+            return Ok(IdleHold::Blackout);
+        }
+        Ok(IdleHold::Paused)
     }
 
     /// Workflow #526 A3a: the aliases whose plans the idle check reads together for `instance_id`
@@ -3173,6 +3413,33 @@ impl RuntimeHost {
             .map_err(|failure| *failure.error)?
             .instance_id();
         shared.member_rest(instance_id, &shared.device_fronts()?)
+    }
+
+    /// Workflow #526 rest withheld, tests: [`Self::idle_member_rest_for_test`] with what withholds
+    /// the device's rest from `alias` when it does: the word and the member it names
+    /// (`HostShared::member_rest_held`). Nothing is queued, run or recorded.
+    pub(crate) fn idle_member_held_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<(IdleHold, Option<String>)>> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(shared
+            .member_rest_held(instance_id, &shared.device_fronts()?)?
+            .and_then(|(_, held)| held))
+    }
+
+    /// Workflow #526 rest withheld, tests: spends the lease sweep's idle check at the Runtime's
+    /// monotonic clock now, as a sweep does, so that while a manual clock's monotonic reading stays
+    /// where it is no sweep checks again and the test's own checks are the only ones.
+    pub(crate) fn spend_idle_sweep_for_test(&self) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let now_ms = shared.monotonic_ms()?;
+        lock(&shared.idle, IdleLocation::Check)?.sweep_due(now_ms, IDLE_SWEEP_INTERVAL_MS);
+        Ok(())
     }
 
     /// Workflow #526 rest plan, tests: what the idle check reads of `alias` now beside its plans

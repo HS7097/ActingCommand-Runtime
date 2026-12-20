@@ -65,14 +65,14 @@ use serde_json::{Value, json};
 
 /// The two members' aliases and applications, the group's name and its neutral fake serial,
 /// distinct from the other modules'.
-const A: &str = "a3a.member.a";
-const B: &str = "a3a.member.b";
+pub(super) const A: &str = "a3a.member.a";
+pub(super) const B: &str = "a3a.member.b";
 const APP_A: &str = "neutral.member.a";
 const APP_B: &str = "neutral.member.b";
 const GROUP: &str = "device.a3a";
 const SERIAL: &str = "TESTSERIAL5260";
 /// The manual clock's first Unix reading; its monotonic reading starts at 0.
-const NOW_UNIX_MS: u64 = 1_800_000_000_000;
+pub(super) const NOW_UNIX_MS: u64 = 1_800_000_000_000;
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
 /// A day, the longest gap the scheduler plans.
@@ -257,19 +257,20 @@ fn manifest(members: &[(InstanceId, &str)]) -> RuntimeConfigManifest {
     }
 }
 
-/// The started host of the group A and B on one handset.
-struct Device {
+/// The started host of the group A and B on one handset. Workflow #526 rest withheld: shared with
+/// `gate_526_rest_withheld`.
+pub(super) struct Device {
     _root: TempDir,
-    host: RuntimeHost,
-    clock: Arc<ManualRuntimeClock>,
+    pub(super) host: RuntimeHost,
+    pub(super) clock: Arc<ManualRuntimeClock>,
     handset: Arc<FakeHandset>,
-    ids: BTreeMap<&'static str, InstanceId>,
+    pub(super) ids: BTreeMap<&'static str, InstanceId>,
 }
 
 /// The group's host: A under the idle action `a`, B under `b`, the members `paused` held by the
 /// start's pause (`instance.added`, as an entry that declares `start_paused`); each member's frames
 /// `away` then, after an input, `menu`; their stuck recovery off.
-fn start(a: &str, b: &str, paused: &[&'static str]) -> Device {
+pub(super) fn start(a: &str, b: &str, paused: &[&'static str]) -> Device {
     let root = TempDir::new().expect("tempdir");
     let clock = Arc::new(ManualRuntimeClock::new(NOW_UNIX_MS, 0));
     let handset = Arc::new(FakeHandset::default());
@@ -352,12 +353,12 @@ fn plan_at(at: u64, gap: Option<u64>) -> IdlePlan {
 
 impl Device {
     /// One sample of the device now, as the sampler takes it: both members read awake.
-    fn sample(&self) {
+    pub(super) fn sample(&self) {
         self.host.device_state_sample_for_test().expect("a sample");
     }
 
     /// `alias` is noted in front of the device, as its switch notes it.
-    fn front(&self, alias: &str) {
+    pub(super) fn front(&self, alias: &str) {
         self.host
             .note_device_front_for_test(alias)
             .expect("the member in front");
@@ -479,7 +480,7 @@ impl Device {
             .collect()
     }
 
-    fn close(self) {
+    pub(super) fn close(self) {
         assert!(
             self.host.fatal_error().expect("runtime health").is_none(),
             "the Runtime goes on"
