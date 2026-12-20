@@ -33,20 +33,24 @@
 // - t10: `config replace` (no `verify_tree`) with no Runtime: its stage looks at its part and the
 //   file first, then checks its part; its swap looks at the file first and checks it right after.
 // Slice 3 (0.12.183; contracts/install-cli.md, "The composites"): the rescue module's `deploy <c>
-// --dir <dir>` of a target kept already reads nothing of `--dir`; the plan verifies the kept build:
+// --dir <dir>` of a target kept already (its folder and both manifests there) reads nothing of
+// `--dir`; the plan verifies the kept build:
 // - t11: on a root that keeps `C2`, `deploy C2 --dir <the folder it was staged from>` (its
 //   release-facts file beside, as the download leaves it) answers its stage as `deploy C2` does,
-//   the kept build, with `dir_read` false, hands no `release stage` on
-//   and opens no stage; up to the plan's first check-config only the plan's own files are hashed
-//   (both trees' listed files once, four manifests), and every step after hashes what it hashes in
-//   `deploy C2` on a twin root, item by item;
+//   the kept build, with `dir_read` false, hands no `release stage` on and opens no stage; up to
+//   the plan's first check-config only the plan's own files are hashed (both trees' listed files
+//   once, four manifests), and every step after hashes what it hashes in `deploy C2` on a twin
+//   root, item by item;
 // - t12: an archive of that folder broken: the deploy installs the kept build all the same, says
 //   it did not read `--dir`, and hashes no file of the folder;
 // - t13: the kept build damaged: the plan refuses it (`build_invalid`), the stage step saying it
 //   did not read `--dir`; nothing changed, no operation opened;
 // - t14: a target not kept: `release stage` stages it from `--dir` as before (each archive and
 //   `SHA256SUMS` hashed once), and the deploy hashes as many files as `release stage` and then
-//   `deploy C2` hash on a twin root.
+//   `deploy C2` hash on a twin root;
+// - t15: `C2` in `state.json` but its folder taken away: `release stage` stages it from `--dir`
+//   again as before and the deploy installs it, its stage step without `dir_read`; a manifest
+//   taken away instead: `release stage` refuses the folder (`build_invalid`) as before.
 // The files hashed are noted by `files::hashed`, in test builds only; the host's hooks (the first
 // check-config of a plan, the end of each step) sort them by what hashed them. No device, no sleep.
 
@@ -1106,4 +1110,68 @@ fn deploy_read_t14_a_deploy_with_dir_of_a_build_not_kept_stages_it_as_before() {
         totals.push(files.len());
     }
     assert_eq!(totals[1], totals[0], "`release stage` then `deploy C2`");
+}
+
+// t15 (the coordinator's ruling of 12-20): `state.json` keeps `C2` but its folder is gone, or one
+// of its manifests: `deploy C2 --dir <dir>` hands the stage to `release stage` from `--dir` as
+// before. The folder gone: staged anew and installed, the stage step `release stage`'s answer,
+// without `dir_read`. A manifest gone: `release stage` refuses the folder there (`build_invalid`)
+// as before, and nothing is installed.
+#[test]
+fn deploy_read_t15_a_kept_build_whose_folder_or_manifest_is_gone_is_staged_from_dir_as_before() {
+    let temp = TempDir::new().expect("tempdir");
+    for gone in ["folder", "manifest"] {
+        let name = format!("{gone}-gone");
+        let host = FakeHost::new(&temp.path().join(format!("work-{name}")));
+        let root = prepared(temp.path(), &name, &host);
+        let release = release_of(temp.path(), &name);
+        with_facts(&release);
+        let kept = format!("install/builds/{C2}");
+        let taken = if gone == "folder" {
+            at(&root, &kept)
+        } else {
+            at(&root, &format!("{kept}/tools/BUILD-MANIFEST.json"))
+        };
+        fs::rename(taken, temp.path().join(format!("{name}-taken"))).expect("take it away");
+
+        let (line, exit, handed) = deploy_c2(&host, &root, Some(release.as_path()));
+        if gone == "folder" {
+            assert_eq!(exit, 0, "{line}");
+            assert_eq!(line["outcome"]["code"], "install_command_done", "{line}");
+            assert_eq!(line["outcome"]["values"]["commit_sha"], C2, "{line}");
+            assert_eq!(step_names(&line), ["stage", "plan", "apply"], "{line}");
+            assert_eq!(
+                handed,
+                ["release stage", "update plan", "update apply"],
+                "{name}"
+            );
+            let stage = step_result(&line, "stage");
+            assert_eq!(stage["unchanged"], json!(false), "{line}");
+            assert!(stage.get("dir_read").is_none(), "{line}");
+            assert_eq!(journals_of(&root, "release_stage"), 2, "{name}");
+            // The kept folder is back, and its build is what is installed.
+            assert!(
+                super::manifest::verify_build(&at(&root, &kept))
+                    .is_ok_and(|build| build.commit == C2)
+            );
+            assert!(verifies_as_target(&root));
+        } else {
+            assert_eq!(exit, 1, "{line}");
+            let outcome = &line["outcome"];
+            assert_eq!(outcome["code"], "install_command_refused", "{line}");
+            assert_eq!(
+                outcome["values"]["install_refusal"], "build_invalid",
+                "{line}"
+            );
+            assert_eq!(
+                outcome["values"]["operation"], "install_release_stage",
+                "{line}"
+            );
+            assert!(step_names(&line).is_empty(), "{line}");
+            assert_eq!(handed, ["release stage"], "{name}");
+            assert_eq!(journals_of(&root, "release_stage"), 1, "{name}");
+            // The live build is still `C1`.
+            assert!(super::manifest::verify_build(&root).is_ok_and(|build| build.commit == C1));
+        }
+    }
 }

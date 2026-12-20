@@ -101,7 +101,7 @@ use crate::install::hold::{self, DeadlinePauses, HoldInputs, OwnedHold};
 use crate::install::host::{Host, SystemHost};
 use crate::install::journal::{self, Operation, StepKind, StepState};
 use crate::install::lock::WriterLock;
-use crate::install::manifest::Half;
+use crate::install::manifest::{Half, MANIFEST_FILE};
 use crate::install::plan::{self, Loaded};
 use crate::install::programs::{self, Deadline};
 use crate::install::runtime::{Drained, PauseFailed, Resumed};
@@ -892,6 +892,16 @@ fn kept_commit(loaded: &Loaded, target: &str) -> Option<String> {
         .flatten()
 }
 
+/// DEPLOY-READ slice 3 (the coordinator's ruling of 12-20): whether the kept build `commit` is on
+/// the disk, its folder holding the manifests of both halves. Only whether they are there: no
+/// time, no size, nothing hashed; what they hold the plan verifies.
+fn kept_on_disk(paths: &Paths, commit: &str) -> bool {
+    let build = paths.build(commit);
+    Half::TOOLS_FIRST
+        .into_iter()
+        .all(|half| build.join(half.dir()).join(MANIFEST_FILE).is_file())
+}
+
 /// The Runtime of the root: `Some` while one answers. A status that cannot be read is
 /// `processes_unreadable` of `operation`.
 fn running(
@@ -1157,14 +1167,20 @@ fn deploy(context: &Context<'_>, params: Params<'_>) -> Exit {
         Err(outcome) => return cli_line::failure(&outcome, None),
     };
     // 1. stage. DEPLOY-READ slice 3 (0.12.183, the coordinator's ruling of 12-20): a target kept
-    // already, by the one match the form without `--dir` makes, is staged as that form stages it,
-    // and `--dir` is not read (the step says so, `dir_read` false): the plan verifies the kept build
-    // whole, under the writer lock again, and refuses it broken. A broken archive in `--dir` is then
-    // reported by no one, since it is not what is installed. A target not kept is staged from
-    // `--dir` as before.
+    // already, by the one match the form without `--dir` makes, and whose kept folder holds both
+    // manifests ([`kept_on_disk`]), is staged as that form stages it, and `--dir` is not read (the
+    // step says so, `dir_read` false): the plan verifies the kept build whole, under the writer
+    // lock again, and refuses it broken. A broken archive in `--dir` is then reported by no one,
+    // since it is not what is installed. A target not kept, or whose folder or manifests are gone,
+    // is staged from `--dir` as before.
     let kept = kept_commit(&loaded, &target);
     let commit = match text(params, "dir") {
-        Some(dir) if !plan_only && kept.is_none() => {
+        Some(dir)
+            if !plan_only
+                && !kept
+                    .as_deref()
+                    .is_some_and(|commit| kept_on_disk(&paths, commit)) =>
+        {
             let mut words = vec![
                 "release".to_owned(),
                 "stage".to_owned(),
