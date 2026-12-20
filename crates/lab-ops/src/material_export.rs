@@ -4,7 +4,9 @@
 //! command table v1.1 §2.2, §4.5): the material ref, the export bound and the export writer.
 //! MCP (`ac_material` mode export, `ac_observe`, Lab answers over budget) writes to the server's
 //! fixed export directory; `actingctl observe --export <dir>` writes to the directory it is
-//! given.
+//! given. The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): actinglab's
+//! own `frame --out <file>` writes the one file it is given ([`write_file`]), and into a folder
+//! that exists as before ([`write`]).
 
 use crate::codes::ActingctlCode;
 use actingcommand_contract::outcome::{IoOp, Outcome};
@@ -91,6 +93,48 @@ pub fn write(
         return Err(WriteFailure {
             partial: Some(partial),
             ..failed(IoOp::Rename, &path, error)
+        });
+    }
+    Ok(json!({
+        "path": path.display().to_string(),
+        "sha256": sha256,
+        "size": bytes.len(),
+    }))
+}
+
+/// The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): the writer of one
+/// named file. `bytes`, whose `sha256` the caller knows, go to `path` itself: its folder is made
+/// first, then a partial file beside it is moved into place. A file of that name is replaced, as
+/// `capture --out` replaces it. `{path, sha256, size}`, as [`write`] answers. A path that names no
+/// file is refused before anything is written; a folder that exists is its caller's to tell apart
+/// (`observe_export`, which writes into it with [`write`]).
+pub fn write_file(path: &Path, sha256: &str, bytes: &[u8]) -> Result<Value, WriteFailure> {
+    let failed = |op: IoOp, path: &Path, error: io::Error| WriteFailure {
+        op,
+        path: path.to_path_buf(),
+        partial: None,
+        error,
+    };
+    let (Some(directory), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(failed(
+            IoOp::Create,
+            path,
+            io::Error::new(io::ErrorKind::InvalidInput, "the path names no file"),
+        ));
+    };
+    fs::create_dir_all(directory).map_err(|error| failed(IoOp::CreateDir, directory, error))?;
+    let mut partial_name = name.to_os_string();
+    partial_name.push(format!(
+        ".{}-{}.partial",
+        process::id(),
+        EXPORT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let partial = directory.join(partial_name);
+    fs::write(&partial, bytes).map_err(|error| failed(IoOp::Write, &partial, error))?;
+    if let Err(error) = fs::rename(&partial, path) {
+        return Err(WriteFailure {
+            partial: Some(partial),
+            ..failed(IoOp::Rename, path, error)
         });
     }
     Ok(json!({

@@ -230,6 +230,10 @@ mod gate_realtime_s4;
 // fails it; `realtime pause|resume|step` answer their judgement and look.
 #[path = "gate_realtime_s5.rs"]
 mod gate_realtime_s5;
+// The coordinator's rulings of 12-20 on the kept session, item 7: `touch-probe` sends one reset
+// under its own lease, answers by its receipt and releases the lease either way.
+#[path = "gate_probe_reset.rs"]
+mod gate_probe_reset;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;

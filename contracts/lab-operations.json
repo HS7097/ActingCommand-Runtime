@@ -448,7 +448,7 @@
       "module": "core",
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
-        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame there"}
+        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame there: given a file, the frame is that file, its folder made, a file of that name replaced; given a folder that exists, a file named <sha256 hex>.png in it, as before (0.12.183); the Lab's MCP server gives its export directory, the frame <sha256 hex>.png in it"}
       ],
       "help": "Captures one frame of one instance now, read only, and answers its material ref, size and coordinate system.",
       "output": "one frame: its reference, size and coordinate system, and the file written",
@@ -1482,7 +1482,7 @@
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line only --instance <x> (actinglab's own command reads no positional instance)"}
       ],
-      "help": "Opens the Runtime's input proxy of an instance and closes it again without touching the screen, to see that input works.",
+      "help": "Sends one reset, which presses nothing, under a lease of its own, so that the Runtime opens the instance's touch; answers by the reset's receipt.",
       "output": "as today's command",
       "writes": true,
       "irreversible": false,
@@ -1491,7 +1491,8 @@
       "requests": ["AcquireLease", "QueueLease", "PollQueuedLease", "CancelQueuedLease", "RenewLease", "ReleaseLease", "Input"],
       "source": ["actinglab touch-probe"],
       "slice": "LAB-2",
-      "status": "planned"
+      "status": "planned",
+      "notes": "the coordinator's rulings of 12-20 on the kept session, item 7 (0.12.183): one Input, the reset, under the probe's own lease; the lease is released after it whatever it answered. A committed reset answers status available, action_executed true, action {type: reset} and input_outcome with the receipt. A reset that failed fails the line with the receipt's own code, its values in details.outcome; nothing then says available. A lease or a release that fails is answered as before"
     },
     {
       "name": "recover",
