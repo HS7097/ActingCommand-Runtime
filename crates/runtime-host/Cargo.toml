@@ -47,6 +47,8 @@ actingcommand-agent-forward = { workspace = true, features = ["test-support"] }
 actingcommand-ledger = { workspace = true, features = ["test-hooks"] }
 # Workflow #392 DA-3 fix 1: a scaled run's task evidence, read back as `actingledger` reads it.
 actingcommand-ledger-forensics = { workspace = true }
+# Workflow #468 S5: the Lab's run readers (`runs`, `diagnose`, `report export`) on a real host.
+actingcommand-lab-ops = { workspace = true }
 actingcommand-runtime-client = { workspace = true }
 tempfile = "3"
 zip = { workspace = true }

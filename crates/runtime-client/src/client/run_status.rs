@@ -14,8 +14,8 @@ pub use actingcommand_contract::{
 };
 use actingcommand_contract::{
     ContainedTaskLeaseTerminal, ExternalProbeSummary, ExternalRunnerTag, InstanceId, LeaseId,
-    RUN_LISTING_EVENT_TYPES, RunFact, RunFactAnomaly, RunFold, RunLeaseTerminals, RunListingFacts,
-    RunReads, TaskRunIdentity,
+    QueryRunsRow, RUN_LISTING_EVENT_TYPES, RunBriefStatus, RunFact, RunFactAnomaly, RunFold,
+    RunLeaseTerminals, RunListingFacts, RunReads, TaskRunIdentity,
 };
 
 const RUN_STATUS_SCHEMA: &str = "actingcommand.run-status.v1";
@@ -1455,6 +1455,47 @@ impl ContainedRunStatus {
                 restarted_after_admission: false,
             },
             external_probes: Vec::new(),
+        }
+    }
+}
+
+/// Workflow #468 S5: a `QueryRuns` row's status as this client's brief read answers it. Both are
+/// the contract's `RunFold::brief` of the run's facts at one snapshot; the brief read adds only its
+/// schema, and no step progress and no probe summary.
+impl From<RunBriefStatus> for ContainedRunStatus {
+    fn from(brief: RunBriefStatus) -> Self {
+        Self {
+            schema_version: RUN_STATUS_SCHEMA,
+            request_id: Some(brief.request_id),
+            correlation_id: brief.correlation_id,
+            run_id: brief.run_id,
+            task_id: brief.task_id,
+            instance_id: brief.instance_id,
+            dispatch: brief.dispatch,
+            origin: brief.origin,
+            package_label: brief.package_label,
+            recovery_package_labels: brief.recovery_package_labels,
+            external: brief.external,
+            state: brief.state,
+            terminal: brief.terminal,
+            lease: brief.lease,
+            progress: None,
+            evidence: brief.evidence,
+            external_probes: Vec::new(),
+        }
+    }
+}
+
+/// Workflow #468 S5: a `QueryRuns` row as a page of `list_contained_runs` holds its run: its brief
+/// status, its policy task id, its order sequence and its two times.
+impl From<QueryRunsRow> for ListedContainedRun {
+    fn from(row: QueryRunsRow) -> Self {
+        Self {
+            status: row.status.into(),
+            catalog_task_id: row.catalog_task_id,
+            order_sequence: row.order_sequence,
+            first_fact_unix_ms: row.first_fact_unix_ms,
+            terminal_unix_ms: row.terminal_unix_ms,
         }
     }
 }

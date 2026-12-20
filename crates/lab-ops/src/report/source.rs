@@ -16,12 +16,13 @@ use crate::events::{self, Detail as RowDetail, EventPages, EventsError};
 use crate::instance_selector::{self, SelectorMiss};
 use crate::material;
 use crate::run_evidence::{self, Evidence, EvidenceRequest, StepDetail};
+use crate::run_index::{self, First, Later};
 use crate::run_show;
 use actingcommand_contract::outcome::{CodeStr, Detail, Outcome};
 use actingcommand_contract::{
     EventPayload, EventQuery, EventType, InstanceId, LedgerView, ProjectedEvent, ProjectionPayload,
-    ProjectionProfile, RequestId, TaskGeometryConclusion, TaskGeometryObservation, TaskPayload,
-    TaskSemanticFact,
+    ProjectionProfile, QueryRunsPage, QueryRunsRequest, RequestId, TaskGeometryConclusion,
+    TaskGeometryObservation, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_runtime_client::{
     ClientCode, ContainedRunState, ListedContainedRun, RunListFilter, RuntimeClient,
@@ -90,11 +91,14 @@ pub struct RunRow {
 
 /// A listing: its runs, newest first, and, when it was not read to its end, why (its read's
 /// limit or the Runtime's read budget, `not_read_to_end`; the report's budget, `budget_spent`):
-/// a run it does not hold may still be in the window.
+/// a run it does not hold may still be in the window. Workflow #468 S5: `warning`,
+/// `run_index_not_covering` naming the instance (`alias`), when the listing was read the old way
+/// because the Runtime's run index does not answer it.
 #[derive(Debug, Clone, Default)]
 pub struct Listed {
     pub runs: Vec<RunRow>,
     pub cut: Option<ReportPartReason>,
+    pub warning: Option<Outcome>,
 }
 
 /// The newest rows of the `errors` view of one instance in the window, found by the search for
@@ -286,6 +290,94 @@ impl<'c> RuntimeSource<'c> {
             ReportPartReason::ReadFailed
         };
         Missed::new(why, error.outcome())
+    }
+
+    /// Workflow #468 S5: the runs of the run index from its page `first` on, at `first`'s snapshot,
+    /// each later page asked for the runs still wanted, until `limit` runs or the window's last
+    /// run; `until` (the step's time), checked between the pages, ends the listing cut short.
+    fn indexed_runs(
+        &self,
+        instance: &Instance,
+        asked: &QueryRunsRequest,
+        first: QueryRunsPage,
+        limit: usize,
+        until: Instant,
+    ) -> Result<Listed, Missed> {
+        let mut runs = Vec::new();
+        let mut page = first;
+        loop {
+            let QueryRunsPage { rows, next, .. } = page;
+            runs.extend(
+                rows.into_iter()
+                    .map(|row| row_of(&ListedContainedRun::from(row), &instance.alias)),
+            );
+            let Some(cursor) = next.filter(|_| runs.len() < limit) else {
+                return Ok(Listed {
+                    runs,
+                    cut: None,
+                    warning: None,
+                });
+            };
+            if Instant::now() >= until {
+                return Ok(Listed {
+                    runs,
+                    cut: Some(self.cut()),
+                    warning: None,
+                });
+            }
+            page = run_index::later_page(
+                self.client,
+                QueryRunsRequest {
+                    cursor: Some(cursor),
+                    limit: u16::try_from(limit - runs.len()).unwrap_or(u16::MAX),
+                    ..asked.clone()
+                },
+            )
+            .map_err(|later| match later {
+                Later::Runtime(error) => self.failed(&error),
+                Later::CoverageChanged(refusal) => {
+                    Missed::new(ReportPartReason::ReadFailed, refusal)
+                }
+            })?;
+        }
+    }
+
+    /// The runs of `instance` in `window` listed run by run (`list_contained_runs`), as before
+    /// Workflow #468 S5.
+    fn listed_runs(
+        &self,
+        instance: &Instance,
+        instance_id: InstanceId,
+        window: Window,
+        which: Which,
+        limit: usize,
+        until: Instant,
+    ) -> Result<Listed, Missed> {
+        let filter = RunListFilter {
+            instance_id: Some(instance_id),
+            states: which.states(),
+            ..RunListFilter::default()
+        };
+        let page = self
+            .client
+            .list_contained_runs(
+                window.since_unix_ms,
+                window.until_unix_ms,
+                &filter,
+                None,
+                limit,
+                until,
+            )
+            .map_err(|error| self.failed(&error))?;
+        Ok(Listed {
+            runs: page
+                .runs
+                .iter()
+                .map(|run| row_of(run, &instance.alias))
+                .collect(),
+            cut: page.incomplete.then(|| self.cut()),
+            warning: None,
+        })
     }
 
     /// A material read that answered nothing (as `material`'s row answers it): a reference that
@@ -485,6 +577,16 @@ impl Source for RuntimeSource<'_> {
             .collect())
     }
 
+    /// Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): the run index first,
+    /// the instance and the window, the states `which` keeps, at most `limit` runs; where it covers
+    /// the window the runs are its rows, read on from its pages at one snapshot until `limit` or
+    /// the window's last run, the step's time ending it cut short. Where it does not, the Runtime
+    /// does not know `QueryRuns`, or it denies the first page as an index that cannot answer (the
+    /// coordinator's ruling of 12-20 on the review), the runs are listed as before and the listing
+    /// carries the warning `run_index_not_covering` with the instance's alias. A page the Runtime
+    /// refuses otherwise is that refusal (`query_runs_window_too_wide` among them); a later page
+    /// the index no longer covers, or that the Runtime denies so, is a failed read caused by
+    /// `run_index_coverage_changed`.
     fn runs(
         &self,
         instance: &Instance,
@@ -492,30 +594,31 @@ impl Source for RuntimeSource<'_> {
         which: Which,
         limit: usize,
     ) -> Result<Listed, Missed> {
-        let filter = RunListFilter {
-            instance_id: Some(id_of(instance).map_err(missed_for(ReportPartReason::ReadFailed))?),
+        let instance_id = id_of(instance).map_err(missed_for(ReportPartReason::ReadFailed))?;
+        let until = self.step()?;
+        let asked = QueryRunsRequest {
+            instance_id: Some(instance_id),
+            since_unix_ms: window.since_unix_ms,
+            until_unix_ms: window.until_unix_ms,
+            cursor: None,
+            limit: u16::try_from(limit).unwrap_or(u16::MAX),
             states: which.states(),
-            ..RunListFilter::default()
+            dispatch: None,
+            task_prefix: None,
+            package_prefix: None,
         };
-        let page = self
-            .client
-            .list_contained_runs(
-                window.since_unix_ms,
-                window.until_unix_ms,
-                &filter,
-                None,
-                limit,
-                self.step()?,
-            )
-            .map_err(|error| self.failed(&error))?;
-        Ok(Listed {
-            runs: page
-                .runs
-                .iter()
-                .map(|run| row_of(run, &instance.alias))
-                .collect(),
-            cut: page.incomplete.then(|| self.cut()),
-        })
+        match run_index::first_page(self.client, asked.clone()) {
+            Ok(First::Covered(first)) => self.indexed_runs(instance, &asked, first, limit, until),
+            Ok(First::NotCovering(warning)) => {
+                let listed =
+                    self.listed_runs(instance, instance_id, window, which, limit, until)?;
+                Ok(Listed {
+                    warning: Some(warning.alias(instance.alias.as_str())),
+                    ..listed
+                })
+            }
+            Err(error) => Err(self.failed(&error)),
+        }
     }
 
     /// Fix round 2, item 4: the search is held to the step's time and the report's deadline,

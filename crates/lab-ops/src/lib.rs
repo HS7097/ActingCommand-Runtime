@@ -47,6 +47,8 @@ pub mod observe_export;
 
 // Workflow #389 MCP-3: `runs` (MCP `ac_runs`); it uses MCP-5a's instance selector above.
 pub mod run_list;
+// Workflow #468 S5: how `runs`, `diagnose` and `report export` ask the Runtime's run index.
+mod run_index;
 
 // Workflow #389 MCP-7: `diagnose` (MCP `ac_diagnose`), with the child-process runner it shares
 // with MCP for `actingd suspended`.
