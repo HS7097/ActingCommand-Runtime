@@ -15697,6 +15697,7 @@
     "actinglab-architecture": "tools/actinglab-architecture",
     "outcome-guard": "tools/outcome-guard",
     "display-adapter": "crates/display-adapter",
+    "live-view-surface": "crates/live-view-surface",
     "mcp-entry-g2": "apps/mcp-entry-g2",
     "watchdog": "crates/watchdog",
     "actingwatch": "apps/actingwatch",
