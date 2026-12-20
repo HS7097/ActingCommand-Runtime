@@ -47,12 +47,12 @@
         "path": "required",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab could not read a bounded fact observation file, or it is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The observation file is unreadable, exceeds the input bound or does not decode as a valid fact record.",
+      "handling": "Check the selected file's readability, byte count and fact schema before publishing."
     },
     "actingctl_output_failed": {
       "category": "error",
@@ -79,12 +79,12 @@
         "actual_bytes": "optional",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "agent-apply-resource-targets: the policy file is unreadable, empty, too large or not UTF-8.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab could not load the supplied resource-target policy as a bounded UTF-8 document.",
+      "common_causes": "The policy document is missing, empty, too large or not UTF-8.",
+      "handling": "Check the resource-target document's format and byte size before applying it."
     },
     "task_offset_scope_ambiguous": {
       "category": "error",
@@ -93,12 +93,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "task-offset without --instance: the registered instances do not name exactly one configured game.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offset command could not infer exactly one configured game without an explicit instance.",
+      "common_causes": "Without --instance, the configured instances identify either no game or more than one game.",
+      "handling": "Select the intended configured instance explicitly before changing its task offset."
     },
     "clock_unavailable": {
       "category": "error",
@@ -107,12 +107,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The system clock is before the Unix epoch or out of range.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The client could not represent the wall clock as a Unix timestamp.",
+      "handling": "Check the host clock and its supported time range before recording another event."
     },
     "config_facts_missing": {
       "category": "error",
@@ -121,12 +121,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "status --config: the runtime fact snapshot holds no config.subsystems or config.parameters record. The Lab's takeover and handback (#517 TAKEOVER, since 0.12.170): the snapshot of the instances' configuration facts they read to learn the members of the application's device holds no record of the application named, or, when that one names a device group, of another application of the status (since Workflow #515 INSTANCE-FACTS each instance's own config.parameters.instance.<instance id>); nothing was sent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected snapshot does not contain the configuration facts needed by this view.",
+      "handling": "Check the Runtime revision and fact publication state before interpreting the subsystem list."
     },
     "shutdown_wait_timeout": {
       "category": "error",
@@ -180,12 +180,12 @@
         "argument_value": "optional",
         "req_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An MCP tool was called with arguments its input schema refuses. Workflow #411 B27: argument_value is the value an event type argument of ac_events was given that names no event type (for event_types and exclude_event_types, the element). Workflow #411 A27 (since 0.12.28): when ac_lab_do refuses its arguments before actinglab runs, req_id is a request id this server issued for the refusal, in actinglab's form; no Lab request exists under it and nothing is recorded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "A required argument was absent or a supplied value failed the tool's schema.",
+      "handling": "Inspect the advertised input schema and correct the rejected argument before calling the tool."
     },
     "tier_not_enabled": {
       "category": "error",
@@ -198,13 +198,13 @@
         "mcp_tool": "optional",
         "mcp_blocker": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
       "description": "Retired (Workflow #434 LAB-7, 0.12.168): the first MCP server (actingctl mcp-serve) and its tiers are deleted; the Lab's MCP server has no tiers, so nothing emits this code. Was: An MCP tool of a tier this server was not started with was called. U-3 retires this code when the tiers go.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "An old client invoked a tool outside the first-generation server's enabled tier.",
+      "handling": "Interpret the historical tier restriction using that build's configuration. Do not enable a retired tier on the current server."
     },
     "output_budget_exceeded": {
       "category": "error",
@@ -216,12 +216,12 @@
         "actual_bytes": "optional",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An MCP tool result takes more bytes as sent than the tool output budget: actual_bytes is the bytes the tools/call result takes as sent in the session's protocol version (text content and structuredContent together), limit_bytes the budget (24 KiB). As the call's error, nothing of the answer was sent; as a warning beside a successful ac_overview, the answer was cut to fit (truncated lists what was cut) and actual_bytes is the whole answer's size.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The serialized answer would exceed the tool's response byte allowance.",
+      "handling": "Request a smaller view or page. For an action, check its original result before requesting any new work."
     },
     "job_capacity_exhausted": {
       "category": "error",
@@ -232,12 +232,12 @@
       "values": {
         "limit_count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The MCP server holds as many jobs as it may.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "All job slots available to this server are occupied.",
+      "handling": "Inspect outstanding job handles and let a slot become available before submitting more work."
     },
     "job_start_failed": {
       "category": "error",
@@ -246,12 +246,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The MCP server could not start a job thread.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The operating system did not start the worker for the job.",
+      "handling": "Check thread and process resources before submitting a new job."
     },
     "call_budget_exhausted": {
       "category": "warning",
@@ -263,12 +263,12 @@
         "alias": "optional",
         "member": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An MCP call reached the end of its time budget. In an overview, alias names the instance whose run was not read, and member the block that was not read (performance, fact_refresh or not_running). In a diagnosis (#422 QR-2b), member names the section whose reads the deadline cut (runs, errors_page, runs_grouped, failures_grouped or not_run). A warning (#469 D4a, since 0.12.62): it is only ever written beside a result (a warning of an overview, a diagnosis or a run list page whose read budget ended it early) or as the cause of report_part_missing, never as the top of an answer: the answer keeps its own success code, exits 0 and is no MCP error.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The synchronous tool budget ended before all requested work could be reported.",
+      "handling": "Check the partial result and any job handle. Continue reading the existing work rather than issuing it again."
     },
     "handle_unknown": {
       "category": "error",
@@ -277,12 +277,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "No job of this MCP server process has the handle.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The handle is stale, mistyped or belongs to a different server process.",
+      "handling": "Use the originating server and the exact handle. For runs, reconcile the Runtime request ID separately."
     },
     "since_out_of_range": {
       "category": "error",
@@ -293,12 +293,12 @@
       "values": {
         "range_min": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_diagnose: since_unix_ms is further back than the window allows.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The supplied starting time precedes the supported diagnostic window.",
+      "handling": "Move since_unix_ms forward into the permitted interval and retain millisecond units."
     },
     "errors_query_invalid": {
       "category": "error",
@@ -307,12 +307,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_diagnose could not form its errors view query.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested range or filter could not be represented as an errors-view query.",
+      "handling": "Validate the time range and selection before reading diagnostics."
     },
     "cursor_invalid": {
       "category": "error",
@@ -321,12 +321,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An MCP cursor belongs to another query, Runtime connection or server process.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The continuation does not match the selected query, connection or server session.",
+      "handling": "Restart the same read from its first page when the selection or session has changed."
     },
     "cursor_encode_failed": {
       "category": "error",
@@ -335,12 +335,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The MCP server could not encode a cursor.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The server failed while serializing the next continuation.",
+      "handling": "Preserve the last valid boundary and check the server's cursor encoder. Do not invent a continuation."
     },
     "instance_ambiguous": {
       "category": "error",
@@ -351,12 +351,12 @@
       "values": {
         "instance_selector": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An instance selector names more than one configured instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "More than one registered instance matches the supplied selector.",
+      "handling": "Choose the intended instance by a unique configured identifier."
     },
     "install_build_manifest_unreadable": {
       "category": "warning",
@@ -367,7 +367,7 @@
       "values": {
         "path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab status or ac_overview could not read the install's build manifest.",
@@ -385,12 +385,12 @@
         "path": "optional",
         "mcp_blocker": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The MCP server cannot tell the Runtime state root.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The process could not determine the state root selected for the installation.",
+      "handling": "Check the installation's effective configuration before accessing state."
     },
     "install_process_root_mismatch": {
       "category": "error",
@@ -402,12 +402,12 @@
         "path": "optional",
         "install_root": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "mcp-serve --root names another install root than the process runs from.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The installation root requested by the caller differs from the root of the running program.",
+      "common_causes": "The supplied root and the process's own installation root resolve to different installations.",
+      "handling": "Verify the launcher and selected root before continuing. Do not combine files from two installations."
     },
     "install_process_state_root_mismatch": {
       "category": "error",
@@ -420,12 +420,12 @@
         "state_root": "optional",
         "config_path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "mcp-serve --state-root names another state root than the install's configuration.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested state root differs from the one selected by the installation configuration.",
+      "common_causes": "The requested state root does not identify the state selected by the installation.",
+      "handling": "Check the selected installation and its effective state_root before reconnecting."
     },
     "install_root_unresolved": {
       "category": "error",
@@ -436,12 +436,12 @@
       "values": {
         "path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab does not run from an install root.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Lab process could not identify its installation root.",
+      "handling": "Verify that the executable is running from the intended installation layout."
     },
     "material_ref_invalid": {
       "category": "error",
@@ -450,12 +450,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_material: ref is not a materials[].ref of ac_events.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The supplied reference does not conform to the material-reference format returned with an event.",
+      "handling": "Copy the complete ref from the original event's materials list."
     },
     "material_ref_unknown": {
       "category": "error",
@@ -467,12 +467,12 @@
         "event_id": "optional",
         "artifact_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_material: the ledger holds no such event and material at this sequence.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The ledger position does not identify the requested event and material together.",
+      "handling": "Check the original event, sequence and material reference against retained history."
     },
     "material_query_invalid": {
       "category": "error",
@@ -481,12 +481,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_material could not form its event query.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The server could not construct the event selection for this material.",
+      "handling": "Check the reference's event identity and selection limits before reading it."
     },
     "material_not_text": {
       "category": "error",
@@ -499,12 +499,12 @@
         "offset": "optional",
         "media_type": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_material: the material is not text at this offset.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested bytes cannot be interpreted as text at this boundary.",
+      "handling": "Check the content type and offset. Use a supported binary read when the material is not text."
     },
     "material_too_large": {
       "category": "error",
@@ -516,7 +516,7 @@
         "actual_bytes": "optional",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_material: the material is larger than an export may be. A whole read of a committed material refuses a material above its bound before reading it: ac_material's export (the MCP server), the Lab's material read whole into a file and the frame the Lab's frame row exports (until Workflow #434 LAB-7 also actingctl observe --export's and the first MCP server's ac_observe's), each bounded at 32 MiB (the export bound); report export's diagnostic stream (8 MiB) and frames (32 MiB each), where it is the cause of report_part_missing with report_part_reason too_large (contracts/problem-report.md); and the unresolved readings of run show and of a standard-pack trial (a diagnostic stream above 8 MiB), answered in unresolved_readings_unread and passed_over_unread. actual_bytes is the material's size and limit_bytes the bound it passed. Nothing is read or written, and the material stays in the ledger.",
@@ -533,12 +533,12 @@
         "path": "optional",
         "from_path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The MCP server could not write an export file.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The export directory or destination file could not be created or written.",
+      "handling": "Check the selected export path, free space and permissions before requesting another export."
     },
     "run_unknown": {
       "category": "error",
@@ -550,12 +550,12 @@
         "request_id": "optional",
         "run_state": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_stop_run: no run of this server has the handle; actinglab run evidence and ac_run_evidence: no contained run has the request_id (request_id) or the run_id given (run_state not_found).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The server cannot associate the handle or request ID with a run in the requested scope.",
+      "handling": "Check the server process and the original run ID before attempting to stop or read it."
     },
     "resource_targets_document_too_large": {
       "category": "error",
@@ -567,12 +567,12 @@
         "actual_bytes": "optional",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "ac_targets_set: the policy document is larger than its bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The resource-target document exceeds the input byte limit.",
+      "handling": "Reduce the policy document within the supported schema and measure its encoded size before submitting it."
     },
     "lab_tool_unavailable": {
       "category": "error",
@@ -584,12 +584,12 @@
         "mcp_blocker": "required",
         "path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The install's actinglab cannot be found.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected installation does not expose a usable actinglab program.",
+      "handling": "Verify the installation selection and the matching Lab tools package."
     },
     "lab_process_failed": {
       "category": "error",
@@ -601,12 +601,12 @@
         "exit_code": "optional",
         "req_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab could not run, or answered without a usable envelope.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Lab child failed to launch or returned no valid operation envelope.",
+      "handling": "Inspect the child launch error, exit status and response format. Reconcile any effects before another attempt."
     },
     "lab_process_timeout": {
       "category": "error",
@@ -615,12 +615,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab was still running at the end of the call budget.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Lab process was still running when its caller's wait expired.",
+      "handling": "Check the original operation and any retained result before deciding on further work."
     },
     "answer_exported": {
       "category": "warning",
@@ -634,7 +634,7 @@
         "actual_bytes": "optional",
         "count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An answer larger than the output budget was written whole to an export file.",
@@ -648,7 +648,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab's answer carried no req_id for the call's client.action.",
@@ -662,7 +662,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Recording the call's client.action in the Runtime failed after actinglab answered.",
@@ -676,7 +676,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "record draft and ac_binding_draft: the answer carries no binding_requires.",
@@ -692,7 +692,7 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "record draft and ac_binding_draft: actinglab package preflight did not pass the recorded package.",
@@ -708,7 +708,7 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "record draft and ac_binding_draft: actingd check-config gave no report.",
@@ -725,12 +725,12 @@
         "path": "required",
         "exit_code": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingd check-config could not run or printed no JSON report. Workflow #515 CONFIG-PREFLIGHT fix round 1: also the cause of the Lab's rollback gate's failed part config toward a build whose runtime-client ends below 29 when that build's check-config passed with a report that holds no config_manifest, so the rows of its one fact config.parameters.instance could not be counted (path that build's actingd; the gate row's instance_rows count and file null). Operation: run that build's check-config of the configuration and read its report.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The configuration checker failed to start or returned no usable JSON report.",
+      "handling": "Check the selected actingd executable and its report stream before validating the configuration again."
     },
     "suspended_report_reader_panicked": {
       "category": "error",
@@ -739,12 +739,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The reader of actingd's suspended report panicked.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The worker reading the suspended-work report unwound.",
+      "handling": "Inspect the reader panic and preserve any diagnostics from the child process."
     },
     "suspended_report_spawn_failed": {
       "category": "error",
@@ -753,12 +753,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingd suspended could not be started.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The process used to request the suspended-work report could not be launched.",
+      "handling": "Verify the selected actingd path and process launch error before another query."
     },
     "suspended_report_io_failed": {
       "category": "error",
@@ -767,12 +767,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Reading actingd suspended's output failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The report reader encountered an I/O error on the child output stream.",
+      "handling": "Inspect the output stream and linked I/O failure before relying on the report."
     },
     "suspended_report_timeout": {
       "category": "error",
@@ -781,12 +781,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingd suspended was still running at the end of the call budget.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The child had not completed by the report deadline.",
+      "handling": "Check the child status and the ledger read window before requesting a new report."
     },
     "suspended_report_state_root_mismatch": {
       "category": "error",
@@ -798,12 +798,12 @@
         "state_root": "optional",
         "other_root": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingd suspended read another state root than this server.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The child report identifies a state root different from the server's selected root.",
+      "handling": "Align the installation and state-root selection. Do not combine the two reports."
     },
     "suspended_report_unreadable": {
       "category": "error",
@@ -812,12 +812,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingd suspended printed no JSON report.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The completed output did not decode as a suspended-work report.",
+      "handling": "Check the child build and recorded JSON output before reading the suspension state."
     },
     "mcp_workers_unavailable": {
       "category": "error",
@@ -826,12 +826,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The MCP server has no worker thread for the call.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The server could not assign a tool worker to this call.",
+      "handling": "Check the worker pool and pending calls before submitting additional work."
     },
     "mcp_tool_panicked": {
       "category": "error",
@@ -842,12 +842,12 @@
       "values": {
         "mcp_tool": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An MCP tool call panicked; the server goes on.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The tool handler unwound inside the server's panic boundary.",
+      "handling": "Preserve the panic evidence and reconcile any side effects before a new invocation. The server itself may still be available."
     },
     "watchdog_alive": {
       "category": "info",
@@ -859,12 +859,12 @@
         "owner_epoch": "required",
         "pid": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the Runtime owner answers. Workflow #469 V0: the rescue's alive reads it, by this code's name, as the Runtime being alive: it reads the watchdog's status again every 500 ms until the decision is this one or its wait ends (alive --wait then refuses runtime_not_running).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The current Runtime owner responded to the watchdog's probe.",
+      "handling": "No restart is indicated by this probe. Check the requested service separately if work is still failing."
     },
     "watchdog_formal_close": {
       "category": "info",
@@ -875,12 +875,12 @@
       "values": {
         "owner_epoch": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the last owner closed formally.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The owner journal records a formal close of the previous Runtime.",
+      "handling": "Respect the recorded shutdown. Check its reason before considering a deliberate start."
     },
     "watchdog_grace": {
       "category": "info",
@@ -891,12 +891,12 @@
       "values": {
         "next_eligible_unix_ms": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: a start waits out the grace after a gap.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog is inside the configured grace interval after a gap.",
+      "handling": "Allow the grace interval to elapse and inspect the next decision before intervening."
     },
     "watchdog_installer_busy": {
       "category": "info",
@@ -905,12 +905,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the installer holds the writer lock. Workflow #469 V0: although info, the rescue's start of the Runtime reads it as a refusal: start_runtime_refused, caused by it, exit 1.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The installation writer lock is held by the installer.",
+      "handling": "Let the installation complete and check its journal before a new start."
     },
     "watchdog_never_started": {
       "category": "info",
@@ -919,12 +919,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the state root holds no owner record.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected state root has no recorded owner start.",
+      "handling": "Verify the selected installation and its initial start history. Do not infer a crash from an absent record."
     },
     "watchdog_owner_lock_held": {
       "category": "info",
@@ -933,12 +933,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the owner lock is held by an owner that does not answer.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "An owner still holds the lock but did not answer the probe.",
+      "handling": "Check the owner and probe timing without starting a second Runtime."
     },
     "watchdog_run_in_progress": {
       "category": "info",
@@ -950,12 +950,12 @@
         "path": "optional",
         "timeout_ms": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: another tick holds the run lock. Workflow #469 V0: although info, the rescue's start of the Runtime reads it as a refusal: start_runtime_refused, caused by it, exit 1.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "Another watchdog tick owns the run lock.",
+      "handling": "Allow that tick to finish and read its recorded decision."
     },
     "watchdog_runtime_process_present": {
       "category": "info",
@@ -966,12 +966,12 @@
       "values": {
         "count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: a Runtime process runs without the owner lock.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The process probe found a Runtime without a matching owner lock within the observation interval.",
+      "handling": "Observe the process and owner transition before considering another start."
     },
     "watchdog_selection_changed": {
       "category": "info",
@@ -980,12 +980,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the install selection changed during the tick.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The installation selection changed during the watchdog tick.",
+      "handling": "Read the current selection afresh on the next tick. Do not start the previously selected target."
     },
     "watchdog_started_runtime": {
       "category": "info",
@@ -998,12 +998,12 @@
         "pid": "required",
         "log": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the watchdog started the Runtime.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog's selected start reached its successful start path.",
+      "handling": "Check the current owner and health before sending work. No manual duplicate start is needed."
     },
     "watchdog_misconfigured": {
       "category": "error",
@@ -1014,12 +1014,12 @@
       "values": {
         "failure_code": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the watchdog is misconfigured.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not use the selected configuration or installation settings.",
+      "handling": "Inspect the reported configuration failure and correct the selected root or settings before a new tick."
     },
     "watchdog_start_failed": {
       "category": "error",
@@ -1030,12 +1030,12 @@
       "values": {
         "failure_code": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the watchdog's start of the Runtime failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog attempted a Runtime start and the start operation failed.",
+      "handling": "Inspect the linked start failure and owner state before another attempt."
     },
     "watchdog_owner_retained_unconfirmed": {
       "category": "error",
@@ -1046,12 +1046,12 @@
       "values": {
         "owner_epoch": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the last owner was retained with its resources unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The previous owner was retained without confirmation that its resources were released.",
+      "handling": "Review the owner's terminal and resource state. Do not assume the resources are free."
     },
     "watchdog_runtime_process_without_owner": {
       "category": "error",
@@ -1062,12 +1062,12 @@
       "values": {
         "count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: a Runtime process has run without the owner lock for too long.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "A Runtime process remained without the expected owner lock beyond the observation allowance.",
+      "handling": "Identify the remaining process and inspect its ownership evidence before a new start. Do not launch a duplicate."
     },
     "watchdog_budget_exhausted": {
       "category": "error",
@@ -1079,12 +1079,12 @@
         "at_unix_ms": "required",
         "limit_count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision: the restart budget is exhausted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The restart allowance was exhausted and the terminal history did not meet the separate panic-unrecovered condition.",
+      "handling": "Review the restart window and terminal causes before a deliberate recovery attempt."
     },
     "watchdog_fatal_hold": {
       "category": "fatal",
@@ -1109,12 +1109,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog observed a formal start of the Runtime.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog observed a formal Runtime start in the owner history.",
+      "handling": "Treat this as an observation of another start, not an instruction to launch a new process."
     },
     "watchdog_installed": {
       "category": "success",
@@ -1141,12 +1141,12 @@
       "values": {
         "name": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog task was removed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog task removal operation completed.",
+      "handling": "No further removal is needed. Check Runtime shutdown separately if that was also intended."
     },
     "watchdog_state_reset": {
       "category": "warning",
@@ -1155,7 +1155,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog set its state file aside and started a fresh state.",
@@ -1172,12 +1172,12 @@
         "path": "required",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot read the selected configuration.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not obtain the selected configuration document.",
+      "handling": "Check the selected file and its read permissions before the next decision."
     },
     "watchdog_directory_unavailable": {
       "category": "error",
@@ -1188,12 +1188,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot create its directory.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not create the directory needed for its state or start artifacts.",
+      "handling": "Check parent directory access, free space and conflicting path types."
     },
     "watchdog_journal_unreadable": {
       "category": "error",
@@ -1205,12 +1205,12 @@
         "path": "required",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot read the owner journal.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "Accessing the owner journal failed.",
+      "handling": "Check the selected state root and the journal's I/O error. Do not infer that no owner exists."
     },
     "watchdog_journal_unrecognised": {
       "category": "error",
@@ -1222,12 +1222,12 @@
         "path": "optional",
         "declared_schema": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog does not recognise the owner journal's records.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The owner records did not match the journal format understood by this build.",
+      "handling": "Check the producing Runtime version and preserve the journal for diagnosis."
     },
     "watchdog_launcher_missing": {
       "category": "error",
@@ -1238,12 +1238,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's launcher or entry program is not a file.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The expected launcher or entry path is missing or does not identify a file.",
+      "handling": "Verify the installed launcher and selected entry before registering the watchdog task."
     },
     "watchdog_layout_unknown": {
       "category": "error",
@@ -1254,7 +1254,7 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The root is neither an A/B installation nor a single-location root with runtime\\BUILD-MANIFEST.json: it has no install selection (the process's own or install\\active.json) and no file runtime\\BUILD-MANIFEST.json. path names the root. The watchdog's status and run-once answer watchdog_misconfigured caused by it, watchdog install refuses with it; the manual start (the Lab's restart, and up on an A/B root) refuses with it when it is given no configuration on a root without a selection (the Lab's restart gives a single-location root's own). Exit 1.",
@@ -1270,12 +1270,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot read a log directory.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not enumerate the directory containing candidate logs.",
+      "handling": "Check access to the selected log directory before relying on the search results."
     },
     "watchdog_log_unreadable": {
       "category": "error",
@@ -1286,12 +1286,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot read a Runtime log.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "A candidate Runtime log could not be read.",
+      "handling": "Inspect the file-specific I/O error and the log's availability before interpreting the terminal state."
     },
     "watchdog_log_unwritable": {
       "category": "error",
@@ -1302,12 +1302,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot write its log.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not append or write its diagnostic log.",
+      "handling": "Restore access to the log destination and verify free space. Check the owner independently of the log failure."
     },
     "watchdog_root_mismatch": {
       "category": "error",
@@ -1319,12 +1319,12 @@
         "path": "required",
         "other_root": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's root is not the install root the selection names.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected installation and the watchdog's resolved root are different.",
+      "handling": "Align the launcher, configuration and installation selection before another start."
     },
     "watchdog_root_unavailable": {
       "category": "error",
@@ -1335,12 +1335,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's root cannot be resolved.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The filesystem could not resolve the watchdog's installation root.",
+      "handling": "Verify the root location and its accessibility before invoking the watchdog again."
     },
     "watchdog_run_lock_failed": {
       "category": "error",
@@ -1351,12 +1351,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot take its run lock.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not complete the run-lock operation.",
+      "handling": "Check the lock path and the recorded system error. Do not delete a lock file to force a tick."
     },
     "watchdog_state_root_invalid": {
       "category": "error",
@@ -1367,12 +1367,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The selected configuration names no usable state root.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected configuration does not yield a valid Runtime state root.",
+      "handling": "Verify the configured state location for the intended installation."
     },
     "watchdog_state_unreadable": {
       "category": "error",
@@ -1384,12 +1384,12 @@
         "path": "required",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot read its state file.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not load its persisted state.",
+      "handling": "Inspect the state file and linked read failure. Do not assume the restart budget is unused."
     },
     "watchdog_state_unwritable": {
       "category": "error",
@@ -1401,12 +1401,12 @@
         "path": "required",
         "to_path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot write its state file.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not persist its updated state.",
+      "handling": "Check filesystem access and free space. Reconcile actual starts before relying on the persisted budget."
     },
     "watchdog_task_delete_failed": {
       "category": "error",
@@ -1417,12 +1417,12 @@
       "values": {
         "name": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Removing the watchdog task failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "Task Scheduler rejected or could not complete task removal.",
+      "handling": "Check the reported scheduler error and verify whether the task still exists before another removal."
     },
     "watchdog_task_mismatch": {
       "category": "error",
@@ -1434,12 +1434,12 @@
         "name": "required",
         "names": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Task Scheduler holds another definition than the watchdog's.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The task was absent where expected or its registered definition differs from the expected one.",
+      "handling": "Compare the registered task, user and installation with the requested definition before changing registration."
     },
     "watchdog_task_query_failed": {
       "category": "error",
@@ -1450,12 +1450,12 @@
       "values": {
         "timeout_ms": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Reading the watchdog task from Task Scheduler failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not query the task definition from Task Scheduler.",
+      "handling": "Check the scheduler service and query diagnostics before interpreting task presence."
     },
     "watchdog_task_register_failed": {
       "category": "error",
@@ -1467,12 +1467,12 @@
         "name": "optional",
         "path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Registering the watchdog task failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "Task Scheduler did not complete the watchdog registration request.",
+      "handling": "Inspect the registration failure and selected account, then verify the resulting task state."
     },
     "watchdog_user_unavailable": {
       "category": "error",
@@ -1481,12 +1481,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot tell the current user.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The launcher could not identify the user for task registration.",
+      "handling": "Verify the intended account context and user identity lookup before registering a task."
     },
     "watchdog_wmi_path_unsafe": {
       "category": "error",
@@ -1497,12 +1497,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A start path holds a character the WMI start cannot carry safely.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "A launch path contains characters that cannot be represented safely by the WMI start command.",
+      "handling": "Use a supported installation path. Do not bypass the argument-safety check."
     },
     "watchdog_writer_lock_failed": {
       "category": "error",
@@ -1513,12 +1513,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog cannot probe the installer's writer lock.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog could not determine the state of the installer writer lock.",
+      "handling": "Check the lock path and access error before considering a start."
     },
     "entry_missing": {
       "category": "error",
@@ -1529,12 +1529,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's start found no Runtime entry program.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected installation has no usable Runtime entry program at the expected location.",
+      "handling": "Verify the installation's selected entry and repair the selected release through the supported installer."
     },
     "log_create_failed": {
       "category": "error",
@@ -1545,12 +1545,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's start could not create the Runtime log.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The launcher could not create the Runtime's startup log.",
+      "handling": "Check the intended log directory, free space and path access before retrying startup."
     },
     "spawn_failed": {
       "category": "error",
@@ -1561,12 +1561,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's start could not spawn the Runtime.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The launcher's process creation call failed.",
+      "handling": "Inspect the selected executable and the linked operating-system error before starting again."
     },
     "wmi_start_failed": {
       "category": "error",
@@ -1579,12 +1579,12 @@
         "return_value": "optional",
         "pid": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's WMI start of the Runtime failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The WMI start operation did not complete successfully.",
+      "handling": "Inspect the WMI start result and check whether a Runtime process exists before making a new request."
     },
     "exited_during_startup": {
       "category": "error",
@@ -1597,12 +1597,12 @@
         "exit_code": "optional",
         "pid": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The Runtime the watchdog started exited before it answered.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The launched Runtime exited before the owner answered.",
+      "handling": "Read the startup log and terminal outcome for that process before another attempt."
     },
     "start_timeout": {
       "category": "error",
@@ -1614,12 +1614,12 @@
         "log": "required",
         "timeout_ms": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The Runtime the watchdog started did not answer in time.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime did not answer within the launcher's start window.",
+      "handling": "Check the current process and owner before deciding on another start. Timeout does not prove that the process exited."
     },
     "process_probe_failed": {
       "category": "error",
@@ -1631,12 +1631,12 @@
         "pid": "optional",
         "timeout_ms": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's process probe failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The process enumeration or process-status query failed.",
+      "handling": "Check the probe's operating-system error and permissions. Preserve the unknown state rather than assuming no process exists."
     },
     "lab_tool_option_disabled": {
       "category": "error",
@@ -1683,7 +1683,7 @@
         "alias": "optional",
         "package_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab packs or ac_packs found a package binding of the selected configuration whose path does not exist or cannot be read (a package folder bound as a startup package also needs a control.json naming its package_id); the row says readable false and the rest of the answer is read as usual. alias names the instance of a per-instance binding. Workflow #429 R-11 (since 0.12.36): also a composed package's control.json that cannot be read, is larger than 1 MiB or does not decode (path the control file; the row has no irreversible), and a game root's ui.json that exists but cannot be read (path the file; the root is listed as without it), each with the failure beneath it as its cause where there is one.",
@@ -1699,7 +1699,7 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab status or ac_overview found that the configuration generation actingd runs is not the one the installation selects now, or that the selected configuration file's sha256 is not the one actingd read at its start (also on an installation without generations); path is the selected configuration, which takes effect only when actingd is restarted. The rest of the overview is read as usual.",
@@ -1727,12 +1727,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab run evidence: one page of a contained run's steps (page, recognised targets, input, frame refs), its final page and frame and its overlay ref was printed, read from the run's ledger events, as ac_run_evidence answers it (Workflow #389 MCP-6).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Lab returned a page of evidence for the selected run.",
+      "handling": "Use the continuation when supplied. A page is not proof that the entire run history was returned."
     },
     "device_list_reported": {
       "category": "success",
@@ -1741,12 +1741,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices: the devices the install's adb lists now were printed, one row each with its handle, transport, state, model, the alias the state root's private binding file binds it to and a loopback endpoint, never a device serial, as ac_devices answers them (Workflow #398 RD-1c).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected device listing completed.",
+      "handling": "Use the current inventory to select the intended device. A listed device is not necessarily ready to execute a task."
     },
     "device_binding_changed": {
       "category": "success",
@@ -1755,12 +1755,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices bind or unbind: the state root's private binding file now binds the device of the handle to the handset alias, or no longer binds one to it; the change takes effect at the next start (Workflow #398 RD-1c).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The private binding update completed for the requested bind or unbind action.",
+      "handling": "Verify the resulting alias mapping without exposing private identifiers. This is not a device self-check."
     },
     "device_handle_unknown": {
       "category": "error",
@@ -1771,12 +1771,12 @@
       "values": {
         "handle": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices bind or ac_device_bind: adb does not list a device with this handle now; handles are the adb server's session numbers and change when a device is replugged or the server restarts (Workflow #398 RD-1c).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The supplied handle no longer identifies a device in the current listing.",
+      "handling": "Refresh the device listing and choose the intended row again."
     },
     "device_list_failed": {
       "category": "error",
@@ -1787,12 +1787,12 @@
       "values": {
         "adb_path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices or an ac_device tool could not read adb's device list: the install's adb (adb_path) did not start or ended with a failure, linked as foreign_os_error or foreign_adb_error with adb's text, bound device serials replaced by their labels (Workflow #398 RD-1c).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The installation could not retrieve a usable device listing from ADB.",
+      "handling": "Check the selected ADB installation and its diagnostic result. Do not substitute a different device silently."
     },
     "device_kind_unsupported": {
       "category": "error",
@@ -1803,12 +1803,12 @@
       "values": {
         "alias": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices bind or ac_device_bind: the alias is an instance of the selected configuration, or of the candidate configuration --config names (#398 DB-1), that is not a handset (device.kind handset); only a handset is bound to a device. actingd reports the same condition of a configuration as device_config_invalid (Workflow #398 RD-1c).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The configured alias does not support the requested kind of device binding.",
+      "handling": "Check the alias's configured device kind against the intended binding."
     },
     "device_bindings_invalid": {
       "category": "error",
@@ -1820,12 +1820,12 @@
         "path": "required",
         "device_binding_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices or an ac_device tool found the state root's private binding file (path) breaking its rules, or a binding would break them, as device_binding_problem says: for example the device is already bound to another alias (since Workflow #479 G1, 0.12.115, to an alias that does not name, in the selected or candidate configuration, the device group of the alias bound). Nothing was written (Workflow #398 RD-1c).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The private device binding file did not pass parsing or validation.",
+      "handling": "Check the binding file through the supported device configuration tools. Preserve the original privately for diagnosis."
     },
     "device_bindings_write_failed": {
       "category": "error",
@@ -1836,12 +1836,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab devices bind or unbind could not write the state root's private binding file (path); the failure is linked (Workflow #398 RD-1c).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The updated private binding file could not be persisted.",
+      "handling": "Check the state root and file access, then read the effective binding before attempting another change."
     },
     "device_key_unknown": {
       "category": "error",
@@ -1850,12 +1850,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.72",
       "description": "devices bind --device-key (the Lab's row devices bind with device_key): no device adb lists now carries this device key under the salt given (--key-salt or --key-salt-env) or, without one, under the installation's own secret; nothing was written (#398 DB-2).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "No currently listed device matches this device key under the selected salt.",
+      "handling": "Refresh the listing for the same installation and use its current key. Keep the salt private."
     },
     "device_ios_list_failed": {
       "category": "error",
@@ -1867,12 +1867,12 @@
         "alias": "required",
         "ios_list_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.74",
       "description": "devices bind of an iOS handset alias (device.system ios): acib, the install root's tools\\acib.exe, gave no list of iOS phones, as ios_list_problem says: not installed, not started, an answer the Lab does not read, (fix round 1) no answer within the Lab's wait or more output than its cap (the child ended) or a child that could not be ended, (fix round 2) a state of the child that could not be read (the child ended), or one of acib's own words for devices (usbmuxd_unreachable when Apple's device service does not answer). Nothing was written (Workflow #479 F-2, contracts/device-binding.md \"An iOS handset\").",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The installation could not obtain the iOS device listing from its bridge.",
+      "handling": "Check the selected bridge program and local device-discovery diagnostics."
     },
     "device_binding_secret_missing": {
       "category": "error",
@@ -1883,12 +1883,12 @@
       "values": {
         "alias": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.74",
       "description": "devices bind of an iOS handset alias: the configuration provides no installation secret (secret_fingerprint_salt of 16 to 1024 bytes), so no key of the phone under it can be written; the private file's iOS row holds that key and no identifier of the phone. Nothing was written (Workflow #479 F-2).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The configuration did not supply the installation secret required for this iOS binding.",
+      "handling": "Check installation provisioning using the supported configuration path. Do not paste secrets into diagnostics."
     },
     "device_row_unbindable": {
       "category": "error",
@@ -1902,12 +1902,12 @@
         "handle": "optional",
         "device_link_state": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.72",
       "description": "devices bind (by handle or by device key): the device row named cannot be the device of the handset alias, as device_row_problem says: adb reports it in another state than device, or its transport is not the one the handset declares; handle is the row's when it has one; with state_not_device, device_link_state is the row's state as its word (unauthorized, offline, no_permissions, other), never the row's text. Nothing was written (#398 DB-2, fix round 1).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected row cannot serve as the requested alias's device.",
+      "handling": "Check the alias type and row eligibility. Choose a compatible device rather than overriding the binding check."
     },
     "start_runtime_already_running": {
       "category": "error",
@@ -1920,12 +1920,12 @@
         "pid": "optional",
         "owner_epoch": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab up or restart: a live process holds the owner lock of the state root (path), so nothing was started and nothing was changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected state root already has a live owner.",
+      "handling": "Check that owner's status. Do not start a second process against the same root."
     },
     "start_wait_idle_expired": {
       "category": "error",
@@ -1937,12 +1937,12 @@
         "aliases": "required",
         "timeout_ms": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab restart (which waits 0 ms for idle; actingctl restart --wait-idle waited longer until Workflow #434 LAB-7): after the wait (timeout_ms) the instances named in aliases still held a lease or queued requests, so nothing was stopped.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The installation was not idle when the restart's allowed wait ended.",
+      "handling": "Check the outstanding work and wait for an appropriate idle window before requesting restart."
     },
     "agent_facts_published": {
       "category": "success",
@@ -1951,12 +1951,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab facts publish: the Runtime recorded the fact observation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime accepted and recorded the fact observation.",
+      "handling": "Verify the intended fact and its observation time before relying on it for scheduling."
     },
     "resource_targets_applied": {
       "category": "success",
@@ -1965,12 +1965,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab targets set: the Runtime applied the resource target policy.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime applied the submitted resource-target policy.",
+      "handling": "Read the effective targets for the selected scope if confirmation is needed. Package valuations are separate."
     },
     "task_offset_published": {
       "category": "success",
@@ -1979,12 +1979,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab offset: the Runtime recorded the manual priority offset.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime recorded the requested priority offset.",
+      "handling": "Check the affected task and instance scope. A recorded offset is not a dispatch guarantee."
     },
     "runtime_shutdown_requested": {
       "category": "success",
@@ -2075,12 +2075,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab reset: the Runtime reset the instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested instance reset completed.",
+      "handling": "Check the instance's current readiness before requesting a new run."
     },
     "instance_observed": {
       "category": "success",
@@ -2089,12 +2089,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab frame: the Runtime took one read-only frame of the instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime returned a read-only frame observation.",
+      "handling": "Use the returned frame and its identity. Check the export result separately if a file was requested."
     },
     "runtime_status_reported": {
       "category": "success",
@@ -2118,12 +2118,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab config: the config.* records of the runtime fact snapshot were printed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected configuration facts were returned from the Runtime snapshot.",
+      "handling": "Review the reported effective configuration. This read does not commit changes."
     },
     "config_settings_changed": {
       "category": "success",
@@ -2132,12 +2132,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab config set|clear: the Runtime applied every change.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime applied the full accepted settings change.",
+      "handling": "Inspect the effective values and reported revision before making another change."
     },
     "runtime_facts_reported": {
       "category": "success",
@@ -2146,12 +2146,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab facts --program: the runtime fact snapshot was printed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Lab returned the program-level Runtime fact snapshot.",
+      "handling": "Use the snapshot's own scope and time when interpreting the facts."
     },
     "monitor_status_reported": {
       "category": "success",
@@ -2160,13 +2160,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
       "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl monitor-status is deleted; the Lab's status carries the monitors, so nothing emits this code. Was: actingctl monitor-status: the Runtime reported its monitor registry.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The former monitor-status command returned its report.",
+      "handling": "Use this record only for historical monitor status. Use the current monitoring view for new checks."
     },
     "monitor_policy_set": {
       "category": "success",
@@ -2175,12 +2175,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab monitor set: the Runtime took the instance's monitor policy.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The instance's monitor policy was accepted.",
+      "handling": "Review the resulting monitor settings. This does not imply a new sample has been collected."
     },
     "monitor_policy_cleared": {
       "category": "success",
@@ -2189,12 +2189,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab monitor clear: the Runtime cleared the instance's monitor policy.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime cleared the selected instance's monitor policy.",
+      "handling": "Check the effective monitor state if another policy is expected."
     },
     "instance_status_reported": {
       "category": "success",
@@ -2203,13 +2203,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
       "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl emulator status is deleted; the Lab's status carries each instance, so nothing emits this code. Was: actingctl emulator status: the instance's row of the Runtime status was printed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The former emulator status command returned its selected instance view.",
+      "handling": "Read this as a historical status response rather than invoking the retired command."
     },
     "instance_emulator_controlled": {
       "category": "success",
@@ -2218,12 +2218,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab emu start|stop|restart: the Runtime completed the emulator control.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested emulator control operation completed.",
+      "handling": "Read the returned instance state. Do not repeat a start or restart merely to obtain status."
     },
     "instances_discovered": {
       "category": "success",
@@ -2248,12 +2248,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab pause: the Runtime paused scheduling (globally or for the instance).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime established the requested scheduling pause.",
+      "handling": "Retain the exact scope and revision and check quietness separately where required."
     },
     "runtime_scheduling_resumed": {
       "category": "success",
@@ -2262,12 +2262,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab resume: the Runtime lifted the scheduling pause.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime lifted the applicable scheduling pause.",
+      "handling": "Check any remaining pause scopes and instance readiness before expecting dispatch."
     },
     "instance_self_check_reported": {
       "category": "success",
@@ -2276,12 +2276,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab emu selfcheck: the instance reconnected and its self-check passed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested reconnect and self-check produced a successful result.",
+      "handling": "Use the returned check evidence for that instance and time. No new run is implied."
     },
     "instance_self_check_failed": {
       "category": "error",
@@ -2290,12 +2290,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab emu selfcheck: the instance's reconnect or self-check failed; its failure code, when the result gives one, is the caused_by link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The reconnect or instance self-check failed.",
+      "handling": "Inspect the reported backend failure and check the selected instance before submitting work."
     },
     "instance_frames_captured": {
       "category": "success",
@@ -2304,12 +2304,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab frames: the Runtime captured the frame sequence.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime completed the requested capture sequence.",
+      "handling": "Use the frame order and capture identities in the result."
     },
     "task_run_reported": {
       "category": "success",
@@ -2318,12 +2318,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab run start: the contained run completed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The contained run completed and the Lab produced its run result.",
+      "handling": "Inspect the recorded terminal result and any linked evidence before attempting additional work."
     },
     "runtime_events_reported": {
       "category": "success",
@@ -2332,12 +2332,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab events: one page of ledger events was printed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected event page was returned.",
+      "handling": "Follow the returned cursor within the same selection for additional evidence."
     },
     "instance_frame_exported": {
       "category": "success",
@@ -2346,12 +2346,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab frame with an export folder: the observed frame was read back verified and written to the export folder.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The observed frame was read back and exported to the requested destination.",
+      "handling": "Use the named export for this observation and retain the original frame identity."
     },
     "run_list_reported": {
       "category": "success",
@@ -2360,12 +2360,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab runs: one page of the run list was printed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested run-list page was returned.",
+      "handling": "Check coverage and any continuation before treating the result as a complete listing."
     },
     "instance_facts_reported": {
       "category": "success",
@@ -2374,12 +2374,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab facts: one instance's facts were printed, as ac_facts with scope instance answers them (Workflow #389 MCP-4): snapshot is the instance's view (InstanceFactView: instance_alias, server_id and game_id when the configuration binds them, records), which carries no snapshot id and no ledger position.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested instance's facts were returned.",
+      "handling": "Use the specified instance scope and snapshot when comparing facts."
     },
     "instance_facts_view_changed": {
       "category": "warning",
@@ -2388,7 +2388,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.105",
       "description": "Workflow #503 FACT-P fix round 1 (contracts/instance-fact-store.md, \"Pages\"): the facts of an instance were answered from the pages of the instance fact read, because the read without pages was refused past one frame, and the instance's view changed while the pages were read (a page's view count or records_total differs from the first page's, or a record was observed after the first page was read). Result: the answer holds once every record that stayed in the store throughout, but it mixes the store of more than one instant: a record added at a place already read is missing, and a record changed meanwhile is given as its page read it. Nothing was changed.",
@@ -2402,12 +2402,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab diagnose: the diagnosis of the window was printed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The diagnostics reader finished producing its report for the selected interval.",
+      "handling": "Check coverage, timestamps and individual findings before drawing conclusions."
     },
     "runtime_overview_reported": {
       "category": "success",
@@ -2416,12 +2416,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab status: the overview was printed, as ac_overview answers it (Workflow #389 MCP-8).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime overview was returned.",
+      "handling": "Read the status of each subsystem separately. Producing the overview does not certify that every instance is healthy."
     },
     "package_bindings_reported": {
       "category": "success",
@@ -2430,12 +2430,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab packs: the bound packages of the selected configuration were printed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Lab listed package bindings from the selected configuration.",
+      "handling": "Compare the returned bindings with the intended configuration and review any unreadable entries."
     },
     "start_runtime_started": {
       "category": "success",
@@ -2448,12 +2448,12 @@
         "log": "required",
         "owner_epoch": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab up: the Runtime was started and its owner answers; log is the start's log file.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The start operation reached a responding Runtime owner.",
+      "handling": "Use the current owner's status and its startup log. Do not issue another start for confirmation."
     },
     "start_runtime_restarted": {
       "category": "success",
@@ -2466,12 +2466,12 @@
         "log": "required",
         "owner_epoch": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab restart: the Runtime was stopped and started again and its owner answers; log is the start's log file.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The restart completed and a Runtime owner answered.",
+      "handling": "Check the new owner identity and inspect the restart report for details."
     },
     "start_runtime_refused": {
       "category": "error",
@@ -2480,12 +2480,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab up or restart refused to start the Runtime; the watchdog condition that refused it (installer busy, a tick in progress) is the caused_by link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The selected installation failed a required start precondition.",
+      "handling": "Inspect the linked watchdog decision and resolve its specific refusal before requesting a new start."
     },
     "material_unavailable": {
       "category": "error",
@@ -2497,12 +2497,12 @@
         "material_state": "required",
         "material_limit": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The Runtime answered a material read without the material: material_state is the read state and material_limit why it stopped short; the Runtime's typed failure code, when it gave one, is the caused_by link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime returned a material state without usable requested bytes.",
+      "handling": "Read the reported material state and reason before requesting another read or export."
     },
     "suspended_report_failed": {
       "category": "error",
@@ -2511,12 +2511,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingd suspended exited with its own failure report; that report's outcome is the caused_by link and its stderr tail a related foreign_other_error link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The suspended-work command returned its own failure envelope.",
+      "handling": "Inspect the linked command outcome and selected state root."
     },
     "lab_tool_failed": {
       "category": "error",
@@ -2528,12 +2528,12 @@
         "exit_code": "required",
         "req_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab answered an error envelope; exit_code is its exit code, its code is the first caused_by link and, when the error has details, a foreign_other_error link (raw_source process) holds those details' JSON as raw_text; when it has a message, a last foreign_other_error link holds actinglab's message verbatim as raw_text (Workflow #433 LABDO-1). req_id is the details' req_id: for lab_operation_check_failed (exit 5) the Lab operation the Runtime answered, whose effect the details carry.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Lab child supplied a valid error envelope for the tool operation.",
+      "handling": "Read the nested Lab outcome and exit status; reconcile any action already performed."
     },
     "mcp_params_invalid": {
       "category": "error",
@@ -2545,12 +2545,12 @@
         "argument": "required",
         "argument_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32602: a params or _meta member of an MCP request is missing, of the wrong type or not recognised (argument names it).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The method's parameters or metadata were missing or invalid.",
+      "handling": "Correct the JSON-RPC parameters against the selected method's contract."
     },
     "mcp_message_malformed": {
       "category": "error",
@@ -2559,12 +2559,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32700: an MCP message line is not JSON; the parser's error is the caused_by link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The input line could not be parsed as JSON.",
+      "handling": "Check the message framing and JSON encoding before resubmitting a corrected message."
     },
     "mcp_message_too_large": {
       "category": "error",
@@ -2575,12 +2575,12 @@
       "values": {
         "limit_bytes": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32700: an MCP message line is longer than limit_bytes and was skipped.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The incoming line exceeded the server's message byte limit.",
+      "handling": "Reduce the encoded message to the supported size. Do not split a single JSON object into invalid fragments."
     },
     "mcp_batch_empty": {
       "category": "error",
@@ -2589,12 +2589,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32600: an MCP batch array was empty.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "A JSON-RPC batch contained no members.",
+      "handling": "Submit a valid request or a nonempty batch where the negotiated protocol supports it."
     },
     "mcp_batch_unsupported": {
       "category": "error",
@@ -2603,12 +2603,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32600: a batch array arrived outside a session initialized with protocol 2025-03-26.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The client sent a batch without the session mode that permits batches.",
+      "handling": "Use individual requests unless the initialized protocol supports a batch."
     },
     "mcp_request_invalid": {
       "category": "error",
@@ -2617,12 +2617,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32600: an MCP message is not a JSON-RPC 2.0 request or notification.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The decoded value did not form a valid JSON-RPC request or notification.",
+      "handling": "Check the JSON-RPC version, method and request structure."
     },
     "mcp_method_unknown": {
       "category": "error",
@@ -2631,12 +2631,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32601: mcp-serve has no such method.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The MCP server does not recognize the requested JSON-RPC method (-32601).",
+      "common_causes": "The supplied method name is not served by this endpoint.",
+      "handling": "Use a method supported by the connected server and negotiated version."
     },
     "mcp_protocol_version_unsupported": {
       "category": "error",
@@ -2645,12 +2645,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "JSON-RPC -32022: a request's _meta names a protocol version mcp-serve does not take that way; data lists the supported versions.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The MCP server rejected a protocol version supplied through request metadata (-32022).",
+      "common_causes": "The request selected a protocol revision not supported in this metadata path.",
+      "handling": "Choose a supported protocol version from the server's advertised set."
     },
     "mcp_protocol_version_missing": {
       "category": "error",
@@ -2659,12 +2659,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32602: a request neither follows a legacy initialize nor carries the _meta protocol version and client capabilities.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The request lacked a required protocol version and had no compatible initialized session.",
+      "handling": "Complete the expected initialization or supply the required supported version metadata."
     },
     "mcp_request_id_in_use": {
       "category": "error",
@@ -2673,12 +2673,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "JSON-RPC -32600: a tools/call request with this id is still in flight.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "An earlier tools/call with the same request ID was still pending.",
+      "handling": "Track the original call to completion and use distinct IDs for independent work. Do not repeat a mutation just to change its ID."
     },
     "mcp_server_start_failed": {
       "category": "error",
@@ -2689,12 +2689,12 @@
       "values": {
         "thread": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "mcp-serve could not start one of its threads (thread); the OS error is the caused_by link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The MCP server failed to start a required thread.",
+      "common_causes": "The server could not start a required thread.",
+      "handling": "Inspect the named thread and system cause and check startup resources."
     },
     "mcp_input_failed": {
       "category": "error",
@@ -2703,12 +2703,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "mcp-serve could not read stdin and ended; the OS error is the caused_by link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The MCP server ended after a failure reading its input stream.",
+      "common_causes": "The server failed while reading its input stream.",
+      "handling": "Inspect the stream and the peer process before reconnecting. Reconcile outstanding calls separately."
     },
     "mcp_file_too_large": {
       "category": "error",
@@ -2720,12 +2720,12 @@
         "path": "required",
         "limit_bytes": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "mcp-serve, or actinglab status reading the build manifest, read a file (a configuration, a manifest, an export) larger than its bound limit_bytes.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A file read for the MCP service or the Lab status view exceeded its byte limit.",
+      "common_causes": "The selected file exceeded the operation's byte bound.",
+      "handling": "Check the file identity and size limit. Use a supported bounded representation rather than truncating the file."
     },
     "mcp_config_program_unresolved": {
       "category": "error",
@@ -2738,13 +2738,13 @@
         "install_root": "optional",
         "entry": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
       "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this code. Was: actingctl mcp-config cannot name the program a client registers: the executable or the installation selection cannot be read, or a slot's fixed entry is missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The legacy installer selection or program path could not be resolved for the MCP snippet.",
+      "handling": "Interpret the failure under the old installation layout. Use the current Lab registration mechanism for a new setup."
     },
     "mcp_config_program_unsupported": {
       "category": "error",
@@ -2755,13 +2755,13 @@
       "values": {
         "program": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
       "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl mcp-config is deleted; the Lab's mcp config prints the second generation's snippet, so nothing emits this code. Was: actingctl mcp-config cannot write the client configuration for this program path (not Unicode, or a double quote for claude).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The historical client snippet could not represent the selected program path safely.",
+      "handling": "Use the current installation's supported registration output. Do not reconstruct obsolete command lines from an unsafe path."
     },
     "mcp_identity_card_refused": {
       "category": "warning",
@@ -2772,13 +2772,13 @@
       "values": {
         "mcp_blocker": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.63",
       "description": "Retired (Workflow #434 LAB-6S4a): The identity card actingctl mcp-serve declared before a write went with DeclareGovernanceIdentity (the coordinator's ruling N8 on board #434: the initiator Lab-MCP its binding carries names where the write came from), so nothing emits this code. Was: The Runtime refused mcp-serve's governance identity card (governance.allowed_clients); the write went ahead without it and the refusal is the caused_by link.",
       "common_causes": "actingd's governance.allowed_clients does not admit actingctl-mcp, so the Runtime refused mcp-serve's governance identity card as a client not allowed when the server recorded a tool call's client.action.",
-      "handling": "The write went ahead and the Runtime recorded its own warning event. To stop it, the person adds actingctl-mcp to governance.allowed_clients in actingd.config.json, which actingd reads at its start (mcp_blocker person_action)."
+      "handling": "Inspect the original write result separately. Do not repeat the write or edit current access rules to suppress a warning from the retired identity declaration."
     },
     "watchdog_start_due": {
       "category": "info",
@@ -2787,12 +2787,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog decision (status): run-once would start the Runtime now.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The status check found that a run-once tick would currently consider starting the Runtime.",
+      "handling": "Read this as a decision preview. Verify the actual tick and owner before reporting a start."
     },
     "watchdog_start_pending": {
       "category": "info",
@@ -2801,12 +2801,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog state: a start whose result is not known yet.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The watchdog has initiated a start but has not yet established its result.",
+      "handling": "Observe the existing attempt and owner before deciding on another start."
     },
     "watchdog_owner_lock_unanswered": {
       "category": "warning",
@@ -2817,7 +2817,7 @@
       "values": {
         "elapsed_ms": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog status attention: the owner lock has been held for elapsed_ms (10 minutes or more) without an answering owner.",
@@ -2833,7 +2833,7 @@
       "values": {
         "owner_epoch": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog status attention: no Runtime log covers the formally closed owner epoch, so a fatal stop of an unlogged start may be hidden.",
@@ -2849,7 +2849,7 @@
       "values": {
         "at_unix_ms": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog status attention: the last watchdog start (at_unix_ms) failed; its start result is the caused_by link.",
@@ -2865,7 +2865,7 @@
       "values": {
         "count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog status attention: the watchdog started the Runtime count times (2 or more) within a day.",
@@ -2881,7 +2881,7 @@
       "values": {
         "name": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Watchdog status attention: no watchdog task (name) is registered for this root.",
@@ -2898,7 +2898,7 @@
         "log": "required",
         "name": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.166",
       "description": "Watchdog status attention: with a formal close, the last runtime_shutdown_accepted line of the closed owner's log (log) lacks the value name or holds there no word of that value's vocabulary, so the report has no last_shutdown (contracts/runtime-watchdog.md, \"Exit codes\").",
@@ -2912,12 +2912,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab watchdog install refused; the condition that refused it (installer busy, a tick in progress) is the caused_by link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "A watchdog condition prevented installation of the scheduled task.",
+      "handling": "Check the linked refusal and the intended root before requesting registration again."
     },
     "watchdog_launcher_misplaced": {
       "category": "error",
@@ -2926,12 +2926,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingwatch is not <root>\\tools\\actingwatch.exe, so it knows no installation root.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The launcher is running outside the required tools location of the selected installation.",
+      "handling": "Use the launcher from the matching installed tools directory; verify the root it selects."
     },
     "watchdog_launcher_log_unavailable": {
       "category": "error",
@@ -2940,12 +2940,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingwatch cannot open <root>\\watchdog\\watchdog.log.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The launcher could not open its watchdog log under the selected root.",
+      "handling": "Check the log directory, permissions and competing file handles before another tick."
     },
     "watchdog_launcher_writer_lock_failed": {
       "category": "error",
@@ -2954,12 +2954,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actingwatch cannot probe the installation writer lock.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The launcher could not determine whether the installer owns the writer lock.",
+      "handling": "Inspect access to the installation lock and verify the current installation state."
     },
     "watchdog_launcher_spawn_failed": {
       "category": "error",
@@ -2968,13 +2968,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.47",
       "description": "Retired (Workflow #434 LAB-4): actingwatch runs the watchdog's tick in its own process and starts no fixed entry, so nothing can fail to run and nothing emits this code. Was: actingwatch cannot run the watchdog tick (<root>\\runtime\\actingctl.exe).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The former launcher failed to start its separate watchdog child.",
+      "handling": "Use historical launcher logs for diagnosis. The current in-process tick does not need this child."
     },
     "runtime_performance_reported": {
       "category": "success",
@@ -2983,13 +2983,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
       "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl perf-status is deleted; the Lab's status carries the performance block, so nothing emits this code. Was: actingctl perf-status: the shadow measurement's status (PerformanceStatus) was printed, as ac_overview answers its performance block (Workflow #385 P-m).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The old performance-status command returned its report.",
+      "handling": "Use the record only for the original reporting window. Consult the current performance view for new observations."
     },
     "recovery_ladder_drill_queued": {
       "category": "success",
@@ -2998,12 +2998,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab drill: the Runtime admitted a drill of the instance's stuck-recovery ladder and queued its claim; the line carries the drill {instance_alias, mode, ladder_request_id}, as ac_ladder_drill answers it (Workflow #390 DRILL-1).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The Runtime admitted the requested recovery ladder drill to its queue.",
+      "handling": "Observe the drill's own result. Do not queue another drill to check whether the first one ran."
     },
     "agent_wake_test_queued": {
       "category": "success",
@@ -3012,7 +3012,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
       "description": "actinglab wake-test: the test wake is queued for the worker; the line carries {wake_id, channel, quiet?} (Workflow #432 AGT-1b).",
@@ -3026,13 +3026,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.168",
       "description": "Retired (Workflow #434 LAB-7, 0.12.168): actingctl fact-refresh is deleted; the Lab's status carries the fact refresh block, so nothing emits this code. Was: actingctl fact-refresh: what the scheduler's fact refresh waits for (FactRefreshStatus) was printed, as ac_overview answers its fact_refresh block (Workflow #384 D2-S5).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The former fact-refresh status command completed its read.",
+      "handling": "Use this record only to explain the historical status request. A current refresh needs current evidence."
     },
     "runtime_schedule_reported": {
       "category": "success",
@@ -3041,7 +3041,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.5",
       "description": "actinglab schedule: the latest policy evaluation's explanation (ScheduleExplanation) was printed: per instance its not-running row, its selected task and every candidate that did not run with its why, its reason codes and its next wake, as ac_schedule answers it (Workflow #386 SR-6b, MCP-19).",
@@ -3055,12 +3055,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab gap: one capability gap (capability, why) was appended as one line to this user's local log %LOCALAPPDATA%\\ActingCommand\\actingctl\\capability-gaps.jsonl, as ac_capability_gap records it; the line and the log's path were printed. Nothing is sent anywhere and nothing goes to the Runtime or its ledger (Workflow #410 item 6).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The capability-gap report was appended to the selected log.",
+      "handling": "Keep the recorded entry for review. An appended report is not a capability change."
     },
     "agent_channel_reported": {
       "category": "success",
@@ -3069,12 +3069,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
       "description": "The Lab's agent rows did their work on the channel registry or a session's live record: a channel added, removed or listed, or a running session registered; the result line holds what changed or the channels. Nothing goes to the Runtime or its ledger (Workflow #432 AGT-T1; contracts/agent-forward.md).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested agent channel registry or session operation completed.",
+      "handling": "Inspect the operation-specific result for the channel or session involved. Check message delivery separately when applicable."
     },
     "agent_channel_failed": {
       "category": "error",
@@ -3083,12 +3083,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
       "description": "The Lab's agent rows did not do their work: the registry or a record could not be read or written, a channel was refused, or a registered session's hook or registration lacked what it needs. The developer line says which, and never holds a credential. A registered session's failed hook prints only that line and exits 2 (Workflow #432 AGT-T1; contracts/agent-forward.md).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The requested channel operation could not complete against its registry or session record.",
+      "handling": "Inspect the specific record and failure details before changing a registration or repeating delivery."
     },
     "actingctl_capability_gap_write_failed": {
       "category": "error",
@@ -3099,12 +3099,12 @@
       "values": {
         "path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "actinglab gap or ac_capability_gap could not append the gap to the user's local log (path); the failure is linked. Without path, neither LOCALAPPDATA nor APPDATA names a folder for the log (Workflow #410 item 6).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "common_causes": "The client could not resolve or append to the capability-gap log.",
+      "handling": "Check the destination and file access before attempting another append. Verify whether the entry already exists."
     },
     "install_command_done": {
       "category": "success",
@@ -3127,7 +3127,7 @@
         "owner_epoch": "optional",
         "log": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
       "description": "An installer command (a rescue row of the Lab) did what was asked (contracts/install-cli.md); operation names the command. A mutating command sets installation_changed: false when there was nothing to do (a build already kept and verified, a root already adopted, a live build already equal to the target; the result's unchanged is true), true when it changed the root, with install_operation_id naming its journal. By command: commit_sha (and tag) of the build verified, staged, adopted, planned or applied; plan_id of a plan; count of the instances a release-hold resumed or of the kept leftovers; game of a pack command; alias of an instance command; path of the configuration candidate; pid, owner_epoch and log of a start. resume answers it with the resumed operation's own result as its related link. A caveat of the work is an install_caveat_noted note link. Read-only commands (release verify, every plan, status, guards, config show and diff, leftovers) write nothing. Exit 0.",
@@ -3153,7 +3153,7 @@
         "hold_reason": "optional",
         "names": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
       "description": "An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation names the command. As a note link under install_command_done it qualifies a success: mcp_clients_on_previous_build (count) after an update or rollback, pack_declaration_unknown (game) in a plan, restart_required after a configuration commit while the Runtime runs, post_check_mismatch (count) after a start, config_overridden_by_instruction (config_key), pack_restart_needed (package_id), pack_full_check_skipped (path), open_time_from_other_build (commit_sha, path) when the rollback gate judged another build's ledger open, check_config_without_install_root (commit_sha, path) when the target build's check-config ran without --install-root, and (Workflow #434 LAB-3, since 0.12.48) guard_failed (install_guards) when the Lab's rescue module went on past guards that failed or were not evaluated, and (Workflow #434 LAB-3 fix 3) hold_ownership_unconfirmed (operation install_release_hold, hold_reason when the reason parses, the read failure as its cause) when the rescue module left a release-hold out of next because it could not read whether the hold is its own, and (Workflow #463 S3-18, since 0.12.69) undo_enters_scheduling (game, names the packages) when the rescue module's undo of a pack_place operation, done or planned, lets packages enter scheduling again, and undo_scheduling_unknown (game, the failure as its cause) when what it changes of scheduling cannot be known, and (#503 INST-KEEP, since 0.12.133) after the step prune that ends an update that succeeded build_folder_missing (count, names the commits) for entries of the listing of kept builds whose folder is gone, dropped, prune_item_held (path, commit_sha of a build) for an item a running process holds, prune_item_failed (path, the OS failure as its cause) for one whose removal or a read it needed failed, prune_build_linked (path, commit_sha of a build) for a build folder that is or holds a reparse point, or install\\, install\\builds\\ or a program folder that is one, and prune_unprobed (count, the probe's failure as its cause) when nothing was removed because the running processes could not be read, and (C2 fix round 1, since 0.12.145) check_not_evaluated (game, count, names the rows) when the rescue module's place --check found rows of its checks not_evaluated, done or post_check_failed. As the top it is the command's own result and carries install_command_done's values: release verify without a release-facts file (release_unconfirmed, commit_sha), and (Workflow #453 S7, since 0.12.60) the rescue module's vision check of a vision root that does not hold what it must (vision_incomplete, count the manifest files that are not ok and the models of the manifest and of the installed packs, each pair of model_ref and model_sha256 once, whose folder is missing or of another identity). Exit 0.",
@@ -3169,7 +3169,7 @@
       "values": {
         "install_operation_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
       "description": "Watchdog decision (row 7a''): a start would be considered, but install\\current.json names the unfinished installer update or rollback (or its undo) install_operation_id. The watchdog starts nothing; actinglab up and restart refuse the same way. An unfinished release stage or adopt changes only install\\ and is not this decision. A current.json that cannot be read or names no operation is this decision too, without install_operation_id: the watchdog never starts a root whose installer state it cannot read.",
@@ -3208,7 +3208,7 @@
         "free_bytes": "optional",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
       "description": "An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says why, with that reason's values: release_checks (release_check_failed: every failed check; the result's failures name each with its file and digests), rollback_gate_parts and ledger_sequence (rollback_gate_failed: the failed parts, and the first sequence the target's reader refused, as precisely as the reader allows), install_guards (guard_failed), plan_id (plan_changed), install_operation_id (operation_unfinished), count and files (live_build_modified), path and pid (running_image_blocks; path also for foreign_part, layout_ab_unsupported and the file a reason concerns), commit_sha (a build), game, package_id, alias, aliases and config_key (the configuration, pack and instance reasons), and (Workflow #434 LAB-3 fix 1, since 0.12.48) hold_reason with count and aliases (hold_not_owned, which only the Lab's rescue module answers), and (Workflow #421 INST-5, since 0.12.52) server and instance_index (instance_invalid of the rescue module's instance add: a server no pack of the game's bundle names, an emulator index an instance of the configuration binds), and (#503 INST-DISK, since 0.12.132) free_bytes and limit_bytes (state_disk_low: the bytes free on the state root's volume and the configuration's soft line; state_disk_unreadable has limit_bytes, the read's failure as its cause; path the state root), and (INSTALL-BUSY) of a release of a hold, alias (hold_release_refused, and runtime_not_running of a resume no Runtime answered) and hold_reason with count and aliases (instances_not_idle), every other pause not handed back a related link. The cause is the caused_by link: check-config's outcome, the start path's code, a child process's failure, an OS error. A child still running at its install.child.* deadline is left running and is no cause: pid names it and config_key the key (check_config_unanswered, ledger_head_unreadable, rollback_gate_failed, ledger_verify_failed). The one child ended at its bound instead (Workflow #453 S10 fix 1, since 0.12.59) is the read-only actingd discover of the rescue module's emulators: emulator_discovery_failed with timeout_ms the bound and no cause. So are (Workflow #453 S7, since 0.12.60) the read-only children of the rescue module's vision manifest and vision check: actingd vision (vision_report_unanswered with timeout_ms the bound) and each game root's Tools standard-pack check (pack_invalid with game, path the game root and timeout_ms); vision check also has a limit in all (fix 1: 160 s plus 300 s per game root, at most 900 s), and a child it ends or does not start because that ran out has timeout_ms 900000. So is (Workflow #453 S9, since 0.12.60) the actingd vision check the rescue module's vision place runs before anything is written (vision_report_unanswered with timeout_ms 160000); its vision_source_invalid names the file with path. Nothing was changed but what the reason says: instances_not_idle keeps the instances paused, and runtime_start_failed after a timeout leaves the process running. A journalled operation whose own checks refuse (a staged release's extracted files, an adopt's copy) is finished with this refusal and keeps its part folder as .abandoned-<ms>. Exit 1.",
@@ -3239,7 +3239,7 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.47",
       "description": "Workflow #434 LAB-2: an operation of actinglab's CLI module (or of actinglab serve --stdio) whose source has no success code of its own ran to its end: an operation whose only source was an MCP tool (run show, material, targets, run stop), and since Workflow #434 LAB-2b every one of actinglab's own commands (resource validate, package preflight, observe, do and the rest) that succeeded. The line carries the answer beside this outcome, its members flat at the top level (a result that is no JSON object under result; the two results whose top level has a member named outcome whole, resource verify's under report and run summary's under summary); warnings a result carries stay its member warnings in their own shape {code, values}, the category stays success; exit 0. A command line with --via (MCP's actinglab child) still answers the envelope, not this code, until LAB-5.",
@@ -3255,7 +3255,7 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
       "description": "Workflow #467 RPT-1: report export wrote one problem report archive of the errors view (the newest failed and unfinished runs of the window with their steps, scores, frames and display map, the newest rows of the ledger's errors view of each instance, the versions) into the directory it was given; path is the archive. The line names its sha256 and size, whether it is within its size bound (within_bound), the instances, the window, the runs, the frames and what was left out; warnings name the parts that could not be read. Nothing was sent anywhere. Exit 0.",
@@ -3274,7 +3274,7 @@
         "install_root": "optional",
         "state_root": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
       "description": "Workflow #467 RPT-1: report export refused its output directory path because it lies inside the installation root or the Runtime's state root, junctions and letter case resolved; report_output_root says which, and install_root or state_root is that root. Nothing was read and nothing was written. Exit 1.",
@@ -3293,7 +3293,7 @@
         "from_path": "optional",
         "retained": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
       "description": "Workflow #467 RPT-1: report export could not write its archive; report_write_step says at which step: pack (the archive packed in memory; path the output directory), create_directory (path the directory), name_exists (path the archive, which is never replaced), write_partial (path the partial file), rename (path the archive, from_path the partial file). A partial file the export created and could not finish or move is left behind and named in retained. The operating system's failure is the caused_by link. Exit 1.",
@@ -3313,7 +3313,7 @@
         "alias": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
       "description": "Workflow #467 RPT-1: a part of the problem report could not be read, or not to its end, and is missing from the archive or incomplete in it: report_part names the part (an instance's run listing or its errors view with alias, a run's status, steps, geometry, scores, excerpt or frame with request_id and the archive entry file, the versions), report_part_reason why (not_read_to_end, budget_spent, runtime_refused, read_failed, not_recorded, too_large, unreadable, and for an errors view whose search read its largest window without reaching the window's start search_windows_spent). The read's own failure is the caused_by link when there is one (material_too_large, call_budget_exhausted, the Runtime's or the client's outcome); a run without a diagnostic stream and a listing cut short have none. The rest of the report was written; a listing that was not read to its end never says that the window holds no run.",
@@ -3331,7 +3331,7 @@
         "count": "required",
         "report_fit": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
       "description": "Workflow #467 RPT-1: the problem report's size bound limit_bytes, measured on the archive's packed bytes, left count parts out, in order: frames of the older runs, then the newest run's, then stream excerpts, then errors view files; the summary, the manifest, the versions and the runs' statuses, steps, scores and geometry are never left out. report_fit says whether the archive fits the bound after that (fits) or is still over it with everything left out that may be (still_over; count may then be 0). The manifest's left_out names each part, and the manifest, the summary and the answer say whether the archive is within its bound.",
@@ -3349,7 +3349,7 @@
         "pause_stage": "optional",
         "in_the_way": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.73",
       "description": "#480 PG-2c fix round 2 (contracts/scheduling-pause.md, \"Two modes\"): a tool's hold (pause_mode quiet_or_lift: the Lab's rescue module's holds, a recording's hold) had its instance pause answered Completed with a cause under the success code, which a Runtime gives only a person's pause that did not end quiet (scheduling_pause_standing, scheduling_pause_kept_at_shutdown, scheduling_pause_lifted_by_resume): the hold did not get a quiet instance, and the pause the Runtime answered may still stand. A Runtime answers a quiet_or_lift pause all or nothing, so this cannot happen with it; met, it is refused loudly. Its values are what the receipt said, as the receipt's cause carried them: receipt_cause that cause's code, pause_stage the stage the pause had reached, in_the_way what was still in the way; nothing else. The connection stays usable. In the rescue module it is the cause of the hold's step refusal (install_command_refused, install_refusal runtime_stop_failed), and the step does not send the pause again (a second pause of a paused instance answers scheduling_already_paused); in the Lab's record start it fails the start as the hold's other failures do (exit 5); in the Lab's takeover (#517 TAKEOVER, since 0.12.170) it fails the call, which then resumes every pause it made by the takeover's reason.",
@@ -3369,130 +3369,130 @@
     "install_release_stage": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install release stage (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Staging an installation release before selection."
     },
     "install_adopt": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install adopt (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Adopting an existing installation into the managed layout."
     },
     "install_update_plan": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install update plan (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Planning an update to the selected installation."
     },
     "install_update_apply": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install update apply (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Applying a previously planned installation update."
     },
     "install_rollback_plan": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install rollback plan (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Planning a rollback to an earlier installation state."
     },
     "install_rollback_apply": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install rollback apply (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Applying a planned rollback of an installation."
     },
     "install_undo": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab undo (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Checking and undoing the changes of an identified installation operation."
     },
     "install_resume": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab op resume (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Resuming the recorded steps of an identified installation operation."
     },
     "install_status": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab op status (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Reading the state of an installation operation from its recorded history."
     },
     "install_leftovers": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab leftovers (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Inspecting the files and records left by installation operations."
     },
     "install_mcp_entry_plan": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.18",
-      "description": "The operation of the MCP entry's plan, the rescue row mcp plan (actingctl mcp-entry plan until Workflow #434 LAB-7), which tells the MCP entry which build to run (Workflow #421 MCP-ENTRY; contracts/install-cli.md)."
+      "description": "Planning registration of an MCP entry for the selected installation."
     },
     "install_mcp_entry_list": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.18",
-      "description": "The operation of the MCP entries' list, the rescue row mcp entries (actingctl mcp-entry list until Workflow #434 LAB-7), which lists the MCP entries' status files (Workflow #421 MCP-ENTRY; contracts/install-cli.md)."
+      "description": "Listing MCP entries associated with the selected installation."
     },
     "install_stop": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab down (Workflow #421 INST-2; contracts/install-cli.md)."
+      "description": "Requesting a stop through the installation control path."
     },
     "install_start": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab up (Workflow #421 INST-2; contracts/install-cli.md)."
+      "description": "Starting the selected Runtime through the installation control path."
     },
     "install_release_hold": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab release-hold (Workflow #421 INST-2; contracts/install-cli.md)."
+      "description": "Releasing a hold belonging to a recorded installation operation."
     },
     "install_guards_report": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the command actinglab guards (Workflow #421 INST-2; contracts/install-cli.md)."
+      "description": "Reporting the installation guards that constrain a maintenance action."
     },
     "install_config_show": {
       "owner": "actingctl",
@@ -3569,26 +3569,26 @@
     "install_config_restore": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config restore (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Restoring a previous installation configuration during a configuration swap."
     },
     "install_instance_add": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install instance add (Workflow #421 INST-5; contracts/install-cli.md)."
+      "description": "Adding an instance to the installation configuration."
     },
     "install_instance_remove": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install instance remove (Workflow #421 INST-5; contracts/install-cli.md)."
+      "description": "Removing an instance from the installation configuration."
     },
     "install_pack_plan": {
       "owner": "actingctl",
@@ -3601,10 +3601,10 @@
     "install_pack_place": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install pack place (Workflow #421 INST-4; contracts/install-cli.md)."
+      "description": "Placing a package into the selected installation after its checks."
     },
     "install_pack_remove_plan": {
       "owner": "actingctl",
@@ -3633,114 +3633,114 @@
     "install_new": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the Lab's rescue module's new (Workflow #453 S4, since 0.12.60; contracts/install-cli.md, Fresh root), a fresh installation root built from a verified release or kept build with its first configuration."
+      "description": "Creating an installation through the Lab rescue operation."
     },
     "install_deploy": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.48",
-      "description": "The operation of the Lab's rescue module's deploy: stage, plan, stop with hold, apply, start, alive, release (Workflow #434 LAB-3; contracts/lab-two-entries.md section 7)."
+      "description": "Coordinating the staged deployment, hold, application and restart steps."
     },
     "install_config_replace": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.48",
-      "description": "The operation of the Lab's rescue module's config replace, and the kind config_replace's steps (Workflow #434 LAB-3; contracts/lab-two-entries.md section 7)."
+      "description": "Replacing the installation configuration through the rescue path."
     },
     "install_alive": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.48",
-      "description": "The operation of the Lab's rescue module's alive with --wait: the watchdog's status read until the Runtime is alive (Workflow #434 LAB-3)."
+      "description": "Waiting for the selected Runtime owner to answer the installation's liveness check."
     },
     "install_unlock": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.48",
-      "description": "The operation of the Lab's rescue module's unlock: actingd unlock-owner with the initiator as its actor (Workflow #434 LAB-3; contracts/lab-two-entries.md section 5)."
+      "description": "Obtaining the operator's owner-unlock confirmation through actingd."
     },
     "install_check_config": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.48",
-      "description": "The operation of the Lab's rescue module's check-config, and of the check-config step of config replace and config restore (Workflow #434 LAB-3)."
+      "description": "Checking the candidate configuration through the installation's validation step."
     },
     "install_ledger_verify": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.48",
-      "description": "The operation of the Lab's rescue module's ledger verify: actingd ledger-maintenance verify of the root's configuration (Workflow #434 LAB-3)."
+      "description": "Verifying the ledger through the installation's ledger-maintenance step."
     },
     "install_mcp_config": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.57",
-      "description": "The operation of the Lab's rescue module's mcp config: the registration snippet of the MCP entry's second generation for one client, printed only (Workflow #434 LAB-5G5b; contracts/install-cli.md, The MCP entry)."
+      "description": "Preparing the entry registration snippet for the installed MCP tools."
     },
     "install_emulators": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.59",
-      "description": "The operation of the Lab's rescue module's emulators: the live build's actingd discover of the root's configuration with --install-root, which lists this machine's emulator instances without a Runtime and writes nothing (Workflow #453 S10; contracts/emulator-control.md, Offline instance discovery)."
+      "description": "Discovering emulator instances through the installation's active actingd build."
     },
     "install_vision_manifest": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "The operation of the Lab's rescue module's vision manifest: the live build's actingd vision manifest --provider cpu|directml, which answers every file and model a vision root of that provider must hold, reads nothing of the root and writes nothing (Workflow #453 S7; contracts/vision-model-folders.md, The manifest)."
+      "description": "Producing a manifest for the selected vision installation."
     },
     "install_vision_check": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "The operation of the Lab's rescue module's vision check: the live build's actingd vision check of the root's configuration with --install-root, then the Tools' standard-pack check of each game root below standard_packs.root; it compares the vision root with the manifest and the models the installed packs need, without a Runtime, and writes nothing (Workflow #453 S7; contracts/vision-model-folders.md, The manifest)."
+      "description": "Checking a vision installation against its expected manifest."
     },
     "install_vision_place": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "The operation of the Lab's rescue module's vision place --from <dir>: the live build's actingd vision check of the root's configuration names the vision root, its provider and the manifest's files; each file the root lacks or holds with another SHA-256 is verified below the folder given, then placed while the Runtime is stopped in one journalled operation (kind vision_place, a step vision_file per file, the replaced file kept as .old-<ms>), and checked by actingd vision check again; nothing is fetched or deleted (Workflow #453 S9; contracts/install-cli.md, The Lab's rescue module)."
+      "description": "Placing a vision distribution from the selected source directory."
     },
     "install_state_root_claim": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "The operation of the Lab's rescue module's state-root claim: while the Runtime is stopped (the update path's stopped rule), the live build's actingd claim-state-root of the root's configuration with the initiator as --actor, which hands the state root over to this installation and keeps every file it replaces (Workflow #453 S12; contracts/state-root-installation.md, Handing a state root over)."
+      "description": "Claiming an unrecorded state root for the installation while the Runtime is stopped."
     },
     "install_instance_device": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.117",
-      "description": "The operation of the Lab's rescue module's instance device: the device an instance of the root's configuration is driven by, changed between an emulator and an iOS handset with its private binding row, committed with the Runtime restarted under a hold (Workflow #479 INST-H; contracts/install-cli.md, What device drives an instance)."
+      "description": "Changing the device that drives a configured instance."
     }
   }
 }

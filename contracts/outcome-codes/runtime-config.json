@@ -39,7 +39,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A blackout entry of a configuration list (scheduling.blackout.host, or from Workflow #386 SR-4a1 an instance's own instance.<instance id>.scheduling.blackout) breaks a rule; field points at the member, blackout_id names the entry when it has one, blackout_source names the list (host or instance). check-config and startup refuse the configuration. From Workflow #386 SR-4a3 the Runtime also records it once per active catalog generation for a catalog maintenance event it cannot judge as a blackout (a duration and no V2 validity; blackout_source catalog, field the event's validity in the timeline document, blackout_id the event's id): the event is left out of the blackouts the Runtime's own entries read.",
@@ -60,7 +60,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A ConfigureSettings change names a key the Runtime reads only at start; it cannot change while the Runtime runs, and the whole request is refused.",
@@ -81,7 +81,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A ConfigureSettings change names a key the configuration key table does not have, or a per-instance key of an instance that is not configured; the whole request is refused and nothing changes.",
@@ -102,7 +102,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "At start an instruction value was kept although the default it overrode changed in this Runtime release; the file still does not name the key.",
@@ -123,7 +123,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "At start an instruction value was dropped because its key no longer exists, can no longer change while the Runtime runs, or its value no longer fits the key.",
@@ -144,7 +144,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "At start an instruction value was dropped: the configuration file changed or removed the value it overrode, or now names a key whose default it overrode. The later change wins.",
@@ -170,7 +170,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A ConfigureSettings change carries a value of the wrong type or outside the key's range, names the same key twice, or leaves its section failing the section's whole-section check (config_value_problem says which); the whole request is refused and nothing changes. At a start and in check-config a malformed external_runners section (Workflow #501 S2, since 0.12.165) is refused with it too, naming the runner (external_runner; not for runner_id_invalid) and, for a mistake of its program or of an entry of its files, the file by its place (external_runner_file: 0 the program, n the n-th entry of files), never its path.",
@@ -193,7 +193,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
       "description": "Workflow #501 S2 fix round 2 (contracts/runtime-config.md, \"External runners\"): the result: a start or check-config found a file of an external runner the configuration's external_runners declares not as the section names it and set the runner aside as unavailable; external_runner names the runner, external_runner_file the file by its place (0 the program, n the n-th entry of its files), never by its path, and state says how (missing, unreadable with the operating system's failure as its caused_by, or sha256_mismatch). The operation: the assembly's read of each runner's program and files, in identifier order, one warning per runner (its first file that does not pass): the start writes it as a daemon line and goes on, check-config passes with it as a note, and the external_runners row of config.subsystems carries it as a note link. The Runtime starts and every other runner stays as it was; the host's check before each start of the program decides whether it runs (external_runner_hash_mismatch while the file stays so).",
@@ -215,7 +215,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The performance section breaks a rule at start or in check-config (Workflow #385 P-c, PERF section 11): a curve that does not fall from 10000 to 0, a factor or share outside its range or moving the wrong way, a stage stepping back, a full share dropping straight to none, calibration tolerances not rising, a stage boundary inverted, a pressure-only stage beyond S2, or another rule of the section; config_key names the key and config_value_problem the rule. The start is refused before the ledger opens.",
@@ -236,7 +236,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The recovery ladder met a code the embedded catalog does not list and read it as ladder class none (raw_code is its spelling); recorded once per process and code. No trigger item matches it by class.",
@@ -258,7 +258,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The recovery_ladder section breaks a rule of its whole-section check (config_key names the key, config_value_problem the rule); startup and check-config refuse the configuration. The same values sent by a ConfigureSettings instruction are refused as config_value_invalid with the same key and problem, and the Runtime keeps its configuration.",

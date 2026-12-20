@@ -138,12 +138,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input proxy heartbeat interval invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The input proxy rejected its heartbeat interval before starting the worker.",
+      "common_causes": "The interval was zero or exceeded MAX_RUNTIME_HEARTBEAT_INTERVAL.",
+      "handling": "Set a positive interval no greater than the supported maximum before opening the proxy."
     },
     "runtime_heartbeat_panicked": {
       "category": "error",
@@ -154,12 +154,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime heartbeat panicked.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The input proxy caught a panic while running the heartbeat.",
+      "common_causes": "The protected heartbeat routine unwound instead of returning its normal result.",
+      "handling": "Inspect the first panic record and verify the lease before establishing another proxy."
     },
     "runtime_input_proxy_heartbeat_spawn_failed": {
       "category": "error",
@@ -170,12 +170,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input proxy heartbeat spawn failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not spawn the input proxy heartbeat thread.",
+      "common_causes": "The thread builder returned a spawn error.",
+      "handling": "Check process and thread resources before establishing a new input authority."
     },
     "runtime_input_proxy_closed": {
       "category": "error",
@@ -186,12 +186,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input proxy closed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The caller attempted input through a closed proxy.",
+      "common_causes": "The proxy's closed flag was already set at the start of the call.",
+      "handling": "Discard the closed handle and verify current lease ownership before opening another proxy."
     },
     "runtime_input_proxy_heartbeat_stopped": {
       "category": "error",
@@ -202,12 +202,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input proxy heartbeat stopped.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The input proxy found that its heartbeat had ended before accepting input.",
+      "common_causes": "The worker was already finished when input was requested.",
+      "handling": "Check the renewal outcome and current lease. Do not route further input through the stale proxy."
     },
     "runtime_input_proxy_heartbeat_stop_failed": {
       "category": "error",
@@ -218,12 +218,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input proxy heartbeat stop failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The proxy could not signal its heartbeat to stop during shutdown.",
+      "common_causes": "Sending the stop signal failed and the worker had not ended on a reclaimed lease.",
+      "handling": "Check the heartbeat termination reason and lease state before concluding that shutdown completed."
     },
     "runtime_input_proxy_heartbeat_join_failed": {
       "category": "error",
@@ -234,12 +234,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input proxy heartbeat join failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The proxy could not join the heartbeat worker cleanly.",
+      "common_causes": "The heartbeat thread returned a join error during shutdown.",
+      "handling": "Inspect the worker panic and the lease state; retain any earlier stop failure."
     },
     "runtime_input_proxy_state_poisoned": {
       "category": "error",
@@ -250,12 +250,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input proxy state poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not lock the input proxy state.",
+      "common_causes": "The mutex protecting the proxy state was poisoned.",
+      "handling": "Inspect the first panic and re-establish authority before using another proxy."
     },
     "runtime_receipt_timeout": {
       "category": "error",
@@ -427,12 +427,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task paused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The contained task was reported as paused by the operator.",
+      "common_causes": "The cancellation receipt or the task status identifies an operator pause.",
+      "handling": "Respect the pause, check its current owner and wait for an authorized resume."
     },
     "runtime_contained_task_response_timeout": {
       "category": "error",
@@ -459,12 +459,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime client config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client refused its local connection settings.",
+      "common_causes": "The state root, a duration, a size bound or the selected channel did not pass local configuration checks.",
+      "handling": "Validate the root, channel and documented bounds before connecting."
     },
     "maintenance_trend_policy_invalid": {
       "category": "error",
@@ -475,12 +475,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: maintenance trend policy invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not build a maintenance request with the supplied trend policy.",
+      "common_causes": "The trend policy failed its own validation.",
+      "handling": "Check the trend policy's parameters and relationships before constructing the query."
     },
     "predictive_maintenance_request_invalid": {
       "category": "error",
@@ -491,12 +491,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: predictive maintenance request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The maintenance query could not be constructed from the supplied selection.",
+      "common_causes": "The requested instance, task, fact selection or snapshot did not satisfy the maintenance query contract.",
+      "handling": "Validate the selection as a unit and keep the requested ledger point consistent."
     },
     "runtime_identifier_issuer_failed": {
       "category": "error",
@@ -507,12 +507,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime identifier issuer failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not initialize its identifier issuer.",
+      "common_causes": "IdentifierIssuer initialization failed while preparing the connection.",
+      "handling": "Inspect local initialization failures before retrying connection setup."
     },
     "runtime_owner_epoch_changed": {
       "category": "error",
@@ -539,12 +539,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime project interface invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not convert the project interface response into a snapshot.",
+      "common_causes": "The returned data did not satisfy the snapshot conversion contract.",
+      "handling": "Compare the response with the negotiated interface and inspect the failed snapshot fields."
     },
     "runtime_receipt_timeout_overflow": {
       "category": "error",
@@ -555,12 +555,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt timeout overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not represent the receipt wait for this operation.",
+      "common_causes": "A duration conversion or checked addition overflowed while deriving the operation's response window.",
+      "handling": "Check the declared waits and the I/O margin in their original units; correct the bounds before recomputing the deadline."
     },
     "runtime_operation_unsupported": {
       "category": "error",
@@ -572,12 +572,12 @@
         "operation": "optional",
         "mcp_blocker": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime operation unsupported. Workflow #429 R-7a: also the conclusion of the player hold settlement's rows A7 and R8, with the typed settlement on the error.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not use this operation on the connected Runtime.",
+      "common_causes": "The operation's compatibility or lost-receipt settlement path found no supported way to perform the request under this protocol.",
+      "handling": "Check the peer revision and the operation-specific settlement evidence. Preserve a known non-execution instead of retrying a mutation automatically."
     },
     "runtime_capture_sequence_invalid": {
       "category": "error",
@@ -588,12 +588,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime capture sequence invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client rejected the capture sequence before it could use the plan.",
+      "common_causes": "The sequence specification or its derived limits failed the client's validation.",
+      "handling": "Validate the frame count and timing plan before requesting capture."
     },
     "runtime_contained_task_prepared_client_mismatch": {
       "category": "error",
@@ -604,12 +604,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task prepared client mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A prepared contained-task request was submitted on the wrong client handle.",
+      "common_causes": "The shared session or the selected correlation differs from the handle that prepared the request.",
+      "handling": "Submit only through the original handle or prepare a new request after reconciling the old one."
     },
     "runtime_contained_task_cancel_failed": {
       "category": "error",
@@ -620,12 +620,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task cancel failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client failed to shut down the old connection while beginning timeout cancellation.",
+      "common_causes": "Shutting down both directions of the stream returned an error.",
+      "handling": "Inspect the old session and the original task record before attempting further recovery."
     },
     "runtime_contained_task_recovery_failed": {
       "category": "error",
@@ -668,12 +668,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task busy.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The contained task remained busy during cancellation or recovery.",
+      "common_causes": "Cancellation was still pending at the recovery deadline, or the recovery result reported that the task remained busy.",
+      "handling": "Wait for a terminal status on the original task before admitting replacement work."
     },
     "runtime_contained_task_cancel_wait_invalid": {
       "category": "error",
@@ -684,12 +684,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task cancel wait invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not construct the cancellation wait deadline.",
+      "common_causes": "Adding the requested wait to the current monotonic instant failed.",
+      "handling": "Check the wait's units and range before requesting cancellation status."
     },
     "runtime_contained_task_recovery_required": {
       "category": "error",
@@ -716,12 +716,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task cancellation identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The cancellation answer refers to another task request.",
+      "common_causes": "The returned cancelled_request_id differs from the requested task_request_id.",
+      "handling": "Reject that answer and reconcile the intended task by its own request ID."
     },
     "agent_response_invalid": {
       "category": "error",
@@ -732,13 +732,13 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.137",
-      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22): RuntimeClient::record_agent_response, which checked the response before sending it, is retired with its request. Was: a runtime client call failed: agent response invalid.",
-      "common_causes": "None since 0.12.137: nothing emits it.",
-      "handling": "None in 0.12.137 and later: the code is no longer emitted."
+      "description": "Retired in 0.12.137. The former client rejected an agent response before submitting it.",
+      "common_causes": "The response failed validation in the old record_agent_response method.",
+      "handling": "Use the recorded response contract for historical diagnosis; do not reissue the removed operation."
     },
     "strategic_report_request_invalid": {
       "category": "error",
@@ -749,12 +749,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: strategic report request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not construct a strategic report request.",
+      "common_causes": "The report and its evidence failed the request constructor's checks.",
+      "handling": "Verify that the report and its supporting evidence belong together and meet the contract."
     },
     "forward_projection_config_invalid": {
       "category": "error",
@@ -765,12 +765,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: forward projection config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client rejected the forward-projection configuration.",
+      "common_causes": "The projection settings failed validation before the documents could be submitted.",
+      "handling": "Check the projection parameters against the planner's configuration contract."
     },
     "forward_projection_request_invalid": {
       "category": "error",
@@ -781,12 +781,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: forward projection request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not construct the forward-projection request.",
+      "common_causes": "The encoded planning documents and selection failed the request constructor's checks.",
+      "handling": "Check the document kinds, versions and requested projection before submitting them."
     },
     "runtime_event_query_time_limit_invalid": {
       "category": "error",
@@ -797,12 +797,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime event query time limit invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not establish the deadline for a complete event query.",
+      "common_causes": "Adding the maximum query duration to the current monotonic instant overflowed.",
+      "handling": "Check the clock and the configured duration bound before starting another query."
     },
     "runtime_event_query_time_limit_exceeded": {
       "category": "error",
@@ -813,12 +813,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime event query time limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not finish the event query within its time budget.",
+      "common_causes": "The total query deadline expired while the client was fetching or processing pages.",
+      "handling": "Limit the event range or use a supported paged read; do not present a partial read as the entire selection."
     },
     "runtime_event_query_page_request_invalid": {
       "category": "error",
@@ -829,12 +829,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime event query page request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not construct an event page request.",
+      "common_causes": "A page limit or cursor failed validation in the page request constructor.",
+      "handling": "Check the limit and use the cursor belonging to the same query and snapshot."
     },
     "runtime_event_query_pagination_invalid": {
       "category": "error",
@@ -845,12 +845,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime event query pagination invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The returned event pages do not form one consistent traversal.",
+      "common_causes": "The snapshot, event order, uniqueness or cursor progression violated pagination rules.",
+      "handling": "Discard the mixed traversal and query a consistent snapshot; retain both page boundaries for diagnosis."
     },
     "runtime_event_query_event_limit_exceeded": {
       "category": "error",
@@ -861,12 +861,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime event query event limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The event selection exceeded the client's bound for a complete result.",
+      "common_causes": "Another event would have exceeded MAX_COMPLETE_EVENT_QUERY_EVENTS.",
+      "handling": "Narrow the selection or use a supported paged read before consuming the result as complete."
     },
     "runtime_event_query_page_limit_exceeded": {
       "category": "error",
@@ -877,12 +877,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime event query page limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client exhausted the page allowance before finishing the event selection.",
+      "common_causes": "The query still needed another page after the permitted number of pages.",
+      "handling": "Reduce the selected range and verify the continuation sequence."
     },
     "run_summary_page_request_invalid": {
       "category": "error",
@@ -893,12 +893,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary page request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not build the next event page for a run summary.",
+      "common_causes": "The summary's page size or continuation was not valid for the event request.",
+      "handling": "Inspect the cursor and page parameters for the same run before rebuilding the summary."
     },
     "run_summary_snapshot_changed": {
       "category": "error",
@@ -909,12 +909,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary snapshot changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The event snapshot changed while the run summary was being assembled.",
+      "common_causes": "A page reported a different snapshot ledger position from the one already selected.",
+      "handling": "Restart the summary read at a consistent snapshot instead of combining the two histories."
     },
     "run_summary_pagination_invalid": {
       "category": "error",
@@ -925,12 +925,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary pagination invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-summary pages cannot be traversed consistently.",
+      "common_causes": "An event was repeated or out of sequence, or a required continuation was missing or did not advance.",
+      "handling": "Check the last accepted sequence and cursor. Do not infer a terminal state from incomplete pages."
     },
     "run_summary_event_limit_exceeded": {
       "category": "error",
@@ -941,12 +941,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary event limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The complete run summary would exceed its event-count bound.",
+      "common_causes": "The run's event list reached MAX_RUN_SUMMARY_EVENTS while more evidence was required.",
+      "handling": "Inspect the selected run using bounded event pages; do not label a prefix as the complete summary."
     },
     "run_summary_event_encode_failed": {
       "category": "error",
@@ -957,12 +957,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary event encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run-summary event could not be serialized for accounting.",
+      "common_causes": "Encoding the projected event as JSON failed.",
+      "handling": "Inspect the event representation and serializer before retrying the summary read."
     },
     "run_summary_resident_limit_exceeded": {
       "category": "error",
@@ -973,12 +973,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary resident limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary exceeded its in-memory byte allowance.",
+      "common_causes": "Adding the next encoded event overflowed the counter or exceeded the resident byte cap.",
+      "handling": "Read smaller event ranges and retain the run identity; do not truncate a summary silently."
     },
     "run_summary_page_limit_exceeded": {
       "category": "error",
@@ -989,12 +989,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary page limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-summary reader reached its page limit with work remaining.",
+      "common_causes": "The complete summary required more event pages than the reader permits.",
+      "handling": "Inspect the run's event count and query progress in smaller independent reads."
     },
     "material_read_request_invalid": {
       "category": "error",
@@ -1005,12 +1005,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: material read request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested material read is not valid for this client.",
+      "common_causes": "The read request or selection failed validation, or the assembly byte bound was zero or outside the supported range.",
+      "handling": "Verify the material selection, requested range and byte budget before reading it."
     },
     "material_read_cancelled": {
       "category": "error",
@@ -1021,12 +1021,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: material read cancelled.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client stopped assembling material when the continuation check declined further work.",
+      "common_causes": "The caller's continuation or budget check returned false before completion.",
+      "handling": "Keep the partial data unverified. Check the cancellation or budget condition before reading again."
     },
     "material_read_source_changed": {
       "category": "error",
@@ -1037,12 +1037,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: material read source changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The source changed between chunks of the same material read.",
+      "common_causes": "A later chunk did not identify the same source as the first accepted chunk.",
+      "handling": "Discard the mixed assembly and select one stable source before reading again."
     },
     "material_read_chunk_invalid": {
       "category": "error",
@@ -1053,12 +1053,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: material read chunk invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A material chunk did not fit the requested assembly.",
+      "common_causes": "Its length was zero, differed from the byte slice or would advance beyond the declared size or the offset range.",
+      "handling": "Check the returned length and requested offset against the selected material. Reject the incomplete assembly."
     },
     "material_read_assembly_mismatch": {
       "category": "error",
@@ -1069,12 +1069,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: material read assembly mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The assembled material could not be verified against the request.",
+      "common_causes": "The source was missing or the final byte count or digest differed from the declared value.",
+      "handling": "Do not use the assembled bytes. Compare the source identity, size and expected digest before a fresh read."
     },
     "runtime_subscription_request_invalid": {
       "category": "error",
@@ -1085,12 +1085,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime subscription request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client refused an invalid event subscription request.",
+      "common_causes": "The subscription failed request validation before dispatch.",
+      "handling": "Check the subscription's cursor, filters and declared wait against the subscription contract."
     },
     "runtime_subscription_timeout_invalid": {
       "category": "error",
@@ -1101,12 +1101,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime subscription timeout invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The subscription's response wait could not be represented.",
+      "common_causes": "Adding the subscription wait to the connection I/O timeout overflowed.",
+      "handling": "Check both durations and their units before opening the subscription."
     },
     "runtime_authoring_origin_invalid": {
       "category": "error",
@@ -1117,12 +1117,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime authoring origin invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client refused to open a resource authoring session on this connection.",
+      "common_causes": "The connection's actor and source were not both Lab.",
+      "handling": "Use the authorized Lab session for authoring. Do not relabel an unrelated connection."
     },
     "runtime_debug_origin_invalid": {
       "category": "error",
@@ -1133,12 +1133,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime debug origin invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client refused to open a debugging session on this connection.",
+      "common_causes": "The actor or source of the connection was not Lab.",
+      "handling": "Start the debugging operation through the authorized Lab path."
     },
     "runtime_read_timeout_failed": {
       "category": "error",
@@ -1149,12 +1149,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime read timeout failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not set the stream's read timeout.",
+      "common_causes": "The socket rejected the initial read timeout or the timeout selected for an exchange.",
+      "handling": "Check the socket and timeout settings. Re-establish a usable connection before proceeding."
     },
     "runtime_planning_document_decode_failed": {
       "category": "error",
@@ -1165,12 +1165,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime planning document decode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not decode the requested planning document.",
+      "common_causes": "The embedded document does not decode as the selected planning kind.",
+      "handling": "Match the document kind and interface revision to the requested projection."
     },
     "runtime_projection_failed_after_terminal": {
       "category": "error",
@@ -1181,12 +1181,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime projection failed after terminal.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task reached a terminal result but the client could not project its interaction flow.",
+      "common_causes": "Fetching the linked events failed or their scope did not match the terminal receipt.",
+      "handling": "Preserve the original terminal receipt and inspect the projection error. Do not run the task again to repair its report."
     },
     "runtime_official_ocr_projection_failed_after_terminal": {
       "category": "error",
@@ -1197,12 +1197,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr projection failed after terminal.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not project official OCR evidence after the task reached a terminal result.",
+      "common_causes": "The evidence resolver rejected the recorded artifacts or their links to the terminal event.",
+      "handling": "Inspect the linked OCR failure and recorded evidence. Preserve the task's terminal result instead of repeating the task."
     },
     "runtime_connection_poisoned": {
       "category": "error",
@@ -1213,12 +1213,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime connection poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not lock its shared Runtime connection.",
+      "common_causes": "Another operation panicked while holding the connection mutex.",
+      "handling": "Inspect the preceding panic and reconstruct the connection state before reusing the session."
     },
     "runtime_official_ocr_terminal_identity_mismatch": {
       "category": "error",
@@ -1229,12 +1229,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr terminal identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The official OCR projection could not identify the terminal evidence for this receipt.",
+      "common_causes": "The correlation or linked request differs, or the terminal selector did not resolve uniquely to the required event.",
+      "handling": "Compare the terminal event ID, sequence, request and correlation before trusting the projection."
     },
     "runtime_official_ocr_terminal_payload_invalid": {
       "category": "error",
@@ -1245,12 +1245,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr terminal payload invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The terminal event cannot support the expected OCR projection.",
+      "common_causes": "The terminal payload does not have the required task semantic form or committed task result.",
+      "handling": "Check the terminal fact and result against the projection mode and receipt."
     },
     "runtime_flow_projection_identity_mismatch": {
       "category": "error",
@@ -1261,12 +1261,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime flow projection identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The projected interaction events disagree with the receipt's identity or scope.",
+      "common_causes": "The terminal reference could not be matched uniquely or a linked request, run or task was inconsistent.",
+      "handling": "Restrict the projection to the original receipt and its matching run and correlation. Do not combine unrelated events."
     },
     "runtime_flow_projection_identity_missing": {
       "category": "error",
@@ -1277,12 +1277,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime flow projection identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A projected interaction event lacks the identity needed to associate it with the flow.",
+      "common_causes": "Neither a request ID nor a run ID is present on a record that requires one.",
+      "handling": "Examine the source event and its links before attributing it to this run."
     },
     "runtime_official_ocr_evidence_missing": {
       "category": "error",
@@ -1293,12 +1293,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr evidence missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The required official OCR evidence was not available for this result.",
+      "common_causes": "The terminal marker called for OCR evidence but the corresponding projection data was missing.",
+      "handling": "Check the terminal marker and retained OCR artifact references. Keep missing evidence distinct from an empty OCR reading."
     },
     "runtime_official_ocr_state_root_unavailable": {
       "category": "error",
@@ -1309,12 +1309,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr state root unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR reader could not resolve the state root to a canonical directory.",
+      "common_causes": "The state-root path was unavailable or inaccessible to the reader.",
+      "handling": "Verify that the reader is using the correct accessible state root before locating artifacts."
     },
     "runtime_official_ocr_artifact_invalid": {
       "category": "error",
@@ -1325,12 +1325,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An OCR artifact reference failed its structural contract.",
+      "common_causes": "The reference did not pass validation before the artifact was read.",
+      "handling": "Inspect the recorded reference and its required identifiers before reading any file."
     },
     "runtime_official_ocr_artifact_identity_mismatch": {
       "category": "error",
@@ -1341,12 +1341,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An OCR artifact is associated with the wrong execution evidence.",
+      "common_causes": "The event, reference or related source associates the artifact with a different request, run, task or correlation.",
+      "handling": "Compare the complete source chain before assigning this artifact to the projection."
     },
     "runtime_official_ocr_artifact_identity_conflict": {
       "category": "error",
@@ -1357,12 +1357,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The same OCR artifact identity was observed with conflicting definitions.",
+      "common_causes": "The stored reference or request scope differs between occurrences of the same artifact.",
+      "handling": "Retain both definitions and resolve their provenance before consuming the artifact."
     },
     "runtime_official_ocr_artifact_duplicate": {
       "category": "error",
@@ -1373,12 +1373,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR projection encountered the same lifecycle stage more than once for an artifact.",
+      "common_causes": "A creation or verification slot already contained an event when another event tried to fill it.",
+      "handling": "Compare the artifact, event IDs and sequences; do not pick an arbitrary duplicate."
     },
     "runtime_official_ocr_artifact_lifecycle_incomplete": {
       "category": "error",
@@ -1389,12 +1389,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact lifecycle incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR artifact lifecycle lacks a required stage.",
+      "common_causes": "A creation or verification record was absent from the selected evidence.",
+      "handling": "Check event coverage and recover the missing record before treating the artifact as verified."
     },
     "runtime_official_ocr_artifact_lifecycle_invalid": {
       "category": "error",
@@ -1405,12 +1405,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact lifecycle invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR artifact was not created before it was verified.",
+      "common_causes": "The creation sequence equals or exceeds the verification sequence.",
+      "handling": "Inspect the ledger sequence for both events. Do not reorder them to manufacture a valid lifecycle."
     },
     "runtime_official_ocr_artifact_path_missing": {
       "category": "error",
@@ -1421,12 +1421,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact path missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR artifact reference does not provide an object key.",
+      "common_causes": "The reference cannot identify a stored object under the state root.",
+      "handling": "Check how the reference was persisted. Do not construct a filesystem path from an unrelated identifier."
     },
     "runtime_official_ocr_artifact_read_failed": {
       "category": "error",
@@ -1437,12 +1437,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not obtain the referenced OCR artifact from storage.",
+      "common_causes": "Resolving the path, reading metadata or reading the file failed.",
+      "handling": "Check object availability and filesystem access under the recorded root. Keep the original evidence intact."
     },
     "runtime_official_ocr_artifact_path_invalid": {
       "category": "error",
@@ -1453,12 +1453,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The resolved OCR artifact path lies outside the state root.",
+      "common_causes": "Canonical resolution led outside the directory that owns the artifact.",
+      "handling": "Reject the path and repair the reference or storage layout. Do not read through an out-of-root link."
     },
     "runtime_official_ocr_artifact_length_mismatch": {
       "category": "error",
@@ -1469,12 +1469,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact length mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR object is not a regular file of the recorded length.",
+      "common_causes": "The resolved object is not a file or its metadata length differs from the reference's byte count.",
+      "handling": "Verify the object type and exact byte count before interpreting its contents."
     },
     "runtime_official_ocr_artifact_digest_mismatch": {
       "category": "error",
@@ -1485,12 +1485,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr artifact digest mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored OCR artifact does not match its recorded digest.",
+      "common_causes": "The digest of the bytes read differs from the digest in the artifact reference.",
+      "handling": "Reject these bytes and compare the selected object with its original recorded evidence."
     },
     "runtime_official_ocr_payload_malformed": {
       "category": "error",
@@ -1501,12 +1501,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr payload malformed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not decode the OCR artifact or its envelope.",
+      "common_causes": "The bytes are not valid JSON for the expected observation or comparison envelope.",
+      "handling": "Check the serialization format and producing build before reading the inner evidence."
     },
     "runtime_official_ocr_payload_identity_mismatch": {
       "category": "error",
@@ -1517,12 +1517,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr payload identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR envelope does not belong to the expected schema or execution.",
+      "common_causes": "The schema version or one of the required execution identifiers differs from the projection's selection.",
+      "handling": "Compare the schema and the linked task and run before interpreting the evidence."
     },
     "runtime_official_ocr_observation_malformed": {
       "category": "error",
@@ -1533,12 +1533,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr observation malformed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recorded OCR observation cannot be read in the required form.",
+      "common_causes": "The observation's structure or its nested value does not decode as the expected observation payload.",
+      "handling": "Check the observation format and producing mode; do not interpret the decode failure as a negative reading."
     },
     "runtime_official_ocr_region_frame_mismatch": {
       "category": "error",
@@ -1549,12 +1549,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr region frame mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR region evidence could not be tied to the recorded frame.",
+      "common_causes": "The required event linking the region observation to that frame was not found.",
+      "handling": "Verify the frame ID and the event links for the region before using its reading."
     },
     "runtime_official_ocr_frame_identity_mismatch": {
       "category": "error",
@@ -1565,12 +1565,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr frame identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame reference does not identify the capture required by the OCR observation.",
+      "common_causes": "The artifact kind, frame ID or linked run identity is inconsistent with the expected capture.",
+      "handling": "Match the observation's frame to the original capture reference before processing it."
     },
     "runtime_official_ocr_frame_lifecycle_mismatch": {
       "category": "error",
@@ -1581,12 +1581,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr frame lifecycle mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR frame's lifecycle does not match the expected capture evidence.",
+      "common_causes": "The required event set, linked identities or ordering is inconsistent for this frame.",
+      "handling": "Compare the frame's creation and verification events with the task and run."
     },
     "runtime_official_ocr_frame_identity_missing": {
       "category": "error",
@@ -1597,12 +1597,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr frame identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A region observation lacks the required frame identity.",
+      "common_causes": "The observation contains region data but does not supply a usable frame identity for it.",
+      "handling": "Use the recorded relation between the observation and its frame. Do not attach the most recent frame by guesswork."
     },
     "runtime_official_ocr_observation_duplicate": {
       "category": "error",
@@ -1613,12 +1613,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr observation duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Two OCR observations claim the same frame index.",
+      "common_causes": "The projection already had an observation for this index.",
+      "handling": "Check which event and artifact produced each observation. Do not silently overwrite one."
     },
     "runtime_official_ocr_comparison_duplicate": {
       "category": "error",
@@ -1629,12 +1629,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr comparison duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR projection contains more than one comparison artifact.",
+      "common_causes": "A second comparison was encountered after one was already selected.",
+      "handling": "Check the run and task scope and the comparison lifecycle before selecting a report."
     },
     "runtime_official_ocr_comparison_missing": {
       "category": "error",
@@ -1645,12 +1645,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr comparison missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The required OCR comparison is missing.",
+      "common_causes": "The selected evidence supplied no comparison record for this projection.",
+      "handling": "Check the comparison artifact and its retention state before reporting an OCR result."
     },
     "runtime_official_ocr_observation_missing": {
       "category": "error",
@@ -1661,12 +1661,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr observation missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR projection has no recorded observations to compare.",
+      "common_causes": "The observation collection was empty when the projection needed at least one frame.",
+      "handling": "Check which frames produced observation artifacts and whether the selection covers them."
     },
     "runtime_official_ocr_observation_order_invalid": {
       "category": "error",
@@ -1677,12 +1677,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr observation order invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR observation indices do not form the required sequence.",
+      "common_causes": "An observation's frame index differs from its expected position in the ordered collection.",
+      "handling": "Inspect the first gap or unexpected index and its original frame reference."
     },
     "runtime_official_ocr_fields_malformed": {
       "category": "error",
@@ -1693,12 +1693,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr fields malformed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The comparison artifact could not be decoded as an OCR field report.",
+      "common_causes": "The fields representation did not match the required JSON structure.",
+      "handling": "Check the field-report schema and the producer's output mode."
     },
     "runtime_official_ocr_fields_privacy_mismatch": {
       "category": "error",
@@ -1709,12 +1709,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr fields privacy mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The redaction state of the OCR field evidence is inconsistent.",
+      "common_causes": "The comparison or an observation does not have the redaction state required for this field report.",
+      "handling": "Withhold the inconsistent projection and verify redaction metadata across all evidence. Do not substitute raw data."
     },
     "runtime_official_ocr_fields_terminal_mismatch": {
       "category": "error",
@@ -1725,12 +1725,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr fields terminal mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR field report disagrees with the terminal result.",
+      "common_causes": "A field failure conflicts with a non-failed terminal, or a failed result expecting field evidence lacks the corresponding failure.",
+      "handling": "Compare the report's failure and terminal marker with the committed task result."
     },
     "runtime_official_ocr_mode_mismatch": {
       "category": "error",
@@ -1741,12 +1741,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr mode mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recorded OCR mode differs from the mode this projection can read.",
+      "common_causes": "A field report was expected, or field-specific metadata appears on the ordinary comparison path.",
+      "handling": "Select the projection mode matching the original evidence and its privacy contract."
     },
     "runtime_official_ocr_fields_invalid": {
       "category": "error",
@@ -1757,12 +1757,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr fields invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR field projection rejected a field-level invariant.",
+      "common_causes": "The decoded field data did not satisfy the semantic checks used to construct the projection.",
+      "handling": "Inspect the original field report and its associated observations before using individual values."
     },
     "runtime_official_ocr_region_invalid": {
       "category": "error",
@@ -1773,12 +1773,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr region invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recorded OCR region evidence violates its region contract.",
+      "common_causes": "A region or a relationship between regions failed validation.",
+      "handling": "Check each region against its declared frame and the relationship being evaluated."
     },
     "runtime_official_ocr_provider_evidence_missing": {
       "category": "error",
@@ -1789,12 +1789,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr provider evidence missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The projection could not obtain a usable set of OCR provider executions.",
+      "common_causes": "Execution metadata was absent, or the execution list was empty or exceeded the allowed item count.",
+      "handling": "Check the recorded execution collection and its size before attributing readings to a provider."
     },
     "runtime_official_ocr_target_duplicate": {
       "category": "error",
@@ -1805,12 +1805,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr target duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A target identifier occurs more than once in the OCR target set.",
+      "common_causes": "The target ID had already been inserted for this observation.",
+      "handling": "Inspect target identifiers and their intended grouping. Keep distinct targets separately identified."
     },
     "runtime_official_ocr_provider_evidence_invalid": {
       "category": "error",
@@ -1821,12 +1821,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr provider evidence invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An OCR provider execution record is invalid.",
+      "common_causes": "An identifier required for a target, invocation or session is empty, or another execution detail violates its bounds.",
+      "handling": "Validate the target, invocation and session fields before linking the execution to observations."
     },
     "runtime_official_ocr_comparison_malformed": {
       "category": "error",
@@ -1837,12 +1837,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr comparison malformed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR comparison cannot be decoded into the supported comparison representation.",
+      "common_causes": "The recorded comparison value does not match the expected JSON type or structure.",
+      "handling": "Check the comparison schema and the producing build before interpreting counts."
     },
     "runtime_official_ocr_comparison_invalid": {
       "category": "error",
@@ -1853,12 +1853,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr comparison invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The decoded OCR comparison fails consistency checks.",
+      "common_causes": "The report schema, frame counts, observed values or occurrence counts violate the comparison contract.",
+      "handling": "Reconcile the comparison against its actual frames and occurrence counts. Do not fill gaps with zeros."
     },
     "runtime_official_ocr_mapping_evidence_invalid": {
       "category": "error",
@@ -1869,12 +1869,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr mapping evidence invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An OCR mapping entry cannot be matched to the comparison's frames and targets.",
+      "common_causes": "The frame or retry index is out of range, the target is empty or another mapping detail is invalid.",
+      "handling": "Check the mapping's frame range, retry index and target against the recorded report."
     },
     "runtime_official_ocr_provider_evidence_mismatch": {
       "category": "error",
@@ -1885,12 +1885,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr provider evidence mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "OCR execution records conflict with one another.",
+      "common_causes": "An invocation ID was reused or one target was assigned inconsistent groups.",
+      "handling": "Compare invocation identities and group assignments before joining execution evidence."
     },
     "runtime_official_ocr_projection_limit_exceeded": {
       "category": "error",
@@ -1901,12 +1901,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime official ocr projection limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The official OCR projection exceeded a supported resource or representation bound.",
+      "common_causes": "An OCR evidence collection, byte count or numeric conversion exceeded a projection limit.",
+      "handling": "Check the bounded projection input and retain the original evidence. Do not present a truncated projection as complete."
     },
     "runtime_planning_document_encode_failed": {
       "category": "error",
@@ -1917,12 +1917,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime planning document encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not encode a planning document for the selected operation.",
+      "common_causes": "The planning document could not encode the supplied value under the requested document kind.",
+      "handling": "Check the document type and size against its request contract before sending it."
     },
     "runtime_project_page_invalid": {
       "category": "error",
@@ -1933,12 +1933,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime project page invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not form a project decision page request.",
+      "common_causes": "The page size, cursor or page selection failed the project interface request checks.",
+      "handling": "Use a supported page size and a cursor from the same decision stream."
     },
     "runtime_project_versions_invalid": {
       "category": "error",
@@ -1949,12 +1949,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime project versions invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not construct a project interface request with the offered versions.",
+      "common_causes": "The accepted-version list did not satisfy the interface request constructor.",
+      "handling": "Check the offered revisions before negotiation; do not claim that the peer rejected a request that was never built."
     },
     "runtime_authoring_event_invalid": {
       "category": "error",
@@ -1965,12 +1965,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime authoring event invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client rejected a resource authoring event before sending it.",
+      "common_causes": "The event failed its own structural or value checks.",
+      "handling": "Check the authoring event against its schema and the selected session before submission."
     },
     "runtime_debug_package_invalid": {
       "category": "error",
@@ -1981,12 +1981,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime debug package invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The local debugging package request failed validation.",
+      "common_causes": "The client could not validate the supplied package-debug parameters.",
+      "handling": "Correct the request fields before asking the Runtime to inspect the package."
     },
     "runtime_evidence_export_invalid": {
       "category": "error",
@@ -1997,12 +1997,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime evidence export invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The local evidence export request failed validation.",
+      "common_causes": "The export selection or its parameters were not valid for the request type.",
+      "handling": "Check the selection and export parameters before requesting another export."
     },
     "runtime_request_invalid": {
       "category": "error",
@@ -2013,12 +2013,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not construct the Runtime request envelope.",
+      "common_causes": "The supplied operation and its envelope fields did not pass RuntimeRequest construction.",
+      "handling": "Check the operation, identities and envelope constraints before trying to send it."
     },
     "run_summary_not_found": {
       "category": "error",
@@ -2029,12 +2029,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary not found.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "No events were available for the requested run summary.",
+      "common_causes": "The complete event selection for the run was empty.",
+      "handling": "Verify the run identity and the retained ledger range. Do not infer the run's final state from absence."
     },
     "run_summary_payload_mismatch": {
       "category": "error",
@@ -2045,12 +2045,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary payload mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run-summary event does not carry the payload expected for its role.",
+      "common_causes": "The payload variant or semantic fact differs from the event being projected.",
+      "handling": "Compare the event kind and committed fact against the expected run history."
     },
     "run_summary_identity_missing": {
       "category": "error",
@@ -2061,12 +2061,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary lacks a required identity link.",
+      "common_causes": "A source event does not provide the required task, request, correlation or other identity for this join.",
+      "handling": "Identify the event with the missing link. Do not join it by timestamp alone."
     },
     "run_summary_identity_mismatch": {
       "category": "error",
@@ -2077,12 +2077,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-summary events do not agree on execution identity.",
+      "common_causes": "One or more linked run, task or correlation identifiers conflict with the selected execution.",
+      "handling": "Compare the conflicting links with the originating intent and keep unrelated histories separate."
     },
     "run_summary_lease_mismatch": {
       "category": "error",
@@ -2093,12 +2093,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary lease mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary cannot reconcile the lease used for execution.",
+      "common_causes": "A linked event refers to a lease other than the lease established for the task.",
+      "handling": "Verify the acquisition and use of the lease in the same run before trusting its history."
     },
     "run_summary_policy_mismatch": {
       "category": "error",
@@ -2109,12 +2109,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary policy mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary's policy evidence is inconsistent.",
+      "common_causes": "The dispatch intent, admission and settlement do not establish the required decision relationship.",
+      "handling": "Match the decision and run across intent, admission and settlement records."
     },
     "run_summary_settlement_interrupted_invalid": {
       "category": "error",
@@ -2125,12 +2125,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary settlement interrupted invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary rejected the purported interrupted-settlement history.",
+      "common_causes": "The release sequence or another recorded event contradicts an interrupted settlement.",
+      "handling": "Check event order around the lease and its release before interpreting the interruption."
     },
     "run_summary_receipt_request_mismatch": {
       "category": "error",
@@ -2141,12 +2141,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary receipt request mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab run and receipt refer to different request IDs.",
+      "common_causes": "The request associated with the Lab operation does not equal the receipt request.",
+      "handling": "Locate the receipt for the actual Lab request and keep both identities in the diagnosis."
     },
     "run_summary_encode_failed": {
       "category": "error",
@@ -2157,12 +2157,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not encode timing information in the run summary.",
+      "common_causes": "Serializing a recorded timing value into the summary failed.",
+      "handling": "Inspect the timing representation and preserve the original event."
     },
     "run_summary_package_request_mismatch": {
       "category": "error",
@@ -2173,12 +2173,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary package request mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary found a package event for another request.",
+      "common_causes": "The event's request link is absent or differs from the selected package request.",
+      "handling": "Check the package events against the exact submitted request."
     },
     "run_summary_package_fact_count_invalid": {
       "category": "error",
@@ -2189,12 +2189,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary package fact count invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary could not establish one admitted package label.",
+      "common_causes": "The selected evidence yielded zero labels or more than one admitted package label.",
+      "handling": "Inspect the admission facts for the run and identify the missing or duplicate label."
     },
     "run_summary_device_event_forbidden": {
       "category": "error",
@@ -2205,12 +2205,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary device event forbidden.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The summary contains device-origin evidence in a flow that forbids it.",
+      "common_causes": "A record came from a device source where the selected execution mode does not allow device events.",
+      "handling": "Verify the execution mode and source history. Do not describe this evidence as a clean simulation."
     },
     "run_summary_simulation_provenance_invalid": {
       "category": "error",
@@ -2221,12 +2221,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary simulation provenance invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The simulation summary could not verify the provenance of its capture or input evidence.",
+      "common_causes": "The expected simulated records were missing or an event did not identify an allowed simulation origin.",
+      "handling": "Check the fixture's source and event provenance before using this run as a simulation result."
     },
     "run_summary_simulation_effect_invalid": {
       "category": "error",
@@ -2237,12 +2237,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary simulation effect invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The simulated effects do not account for the recorded inputs.",
+      "common_causes": "An effect has the wrong form or the intent, simulated-effect and committed-input counts disagree.",
+      "handling": "Reconcile each simulated input against its intent and recorded effect. Do not repair the count by replaying input."
     },
     "run_summary_event_count_invalid": {
       "category": "error",
@@ -2253,12 +2253,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary event count invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The summary expected exactly one event of the selected kind.",
+      "common_causes": "The event filter returned no match or more than one match.",
+      "handling": "Check the event kind and scope and resolve the missing or duplicate record."
     },
     "run_summary_projection_incomplete": {
       "category": "error",
@@ -2269,12 +2269,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run summary projection incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run summary needs a full event payload that the projection did not provide.",
+      "common_causes": "A reduced or incomplete event representation reached a full-payload read.",
+      "handling": "Read the full evidence for the same event if available. Do not invent omitted fields."
     },
     "runtime_info_unavailable": {
       "category": "error",
@@ -2285,12 +2285,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime info unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not obtain metadata for the Runtime information file.",
+      "common_causes": "The discovery path was missing or filesystem metadata access failed.",
+      "handling": "Check the selected state root and whether the expected Runtime is available there."
     },
     "runtime_info_read_failed": {
       "category": "error",
@@ -2301,12 +2301,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime info read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not read the Runtime information file.",
+      "common_causes": "Reading the discovery file failed after its path was selected.",
+      "handling": "Check the path and read access for the intended owner. Do not assume the process has stopped."
     },
     "runtime_info_decode_failed": {
       "category": "error",
@@ -2317,12 +2317,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime info decode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime information file did not decode as RuntimeInfo.",
+      "common_causes": "The discovery bytes were malformed or incompatible with the client's RuntimeInfo representation.",
+      "handling": "Check the producing build and the intended state root before reconnecting."
     },
     "runtime_clock_invalid": {
       "category": "error",
@@ -2333,12 +2333,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime clock invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not express the current wall clock as time since the Unix epoch.",
+      "common_causes": "The system time was earlier than the Unix epoch.",
+      "handling": "Check the host wall clock before constructing time-stamped requests."
     },
     "runtime_clock_overflow": {
       "category": "error",
@@ -2349,12 +2349,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime clock overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client's Unix timestamp did not fit the millisecond field.",
+      "common_causes": "The elapsed millisecond count could not be converted to u64.",
+      "handling": "Verify the clock source and millisecond conversion. Do not wrap or clamp the timestamp."
     },
     "runtime_connect_failed": {
       "category": "error",
@@ -2365,12 +2365,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime connect failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not establish a TCP connection to the selected Runtime.",
+      "common_causes": "The connection attempt failed or did not complete within its I/O bound.",
+      "handling": "Verify the current Runtime endpoint and owner before reconnecting."
     },
     "runtime_write_timeout_failed": {
       "category": "error",
@@ -2381,12 +2381,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime write timeout failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not set the socket's write timeout.",
+      "common_causes": "The connected stream rejected the requested write timeout.",
+      "handling": "Check the I/O settings and reconnect with a usable socket."
     },
     "runtime_tcp_nodelay_failed": {
       "category": "error",
@@ -2397,12 +2397,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime tcp nodelay failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not configure TCP_NODELAY on the connection.",
+      "common_causes": "The socket rejected the request to disable Nagle's algorithm.",
+      "handling": "Check socket support and the connection diagnostics before re-establishing the session."
     },
     "runtime_contained_task_timeout_overflow": {
       "category": "error",
@@ -2413,12 +2413,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task timeout overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not construct the contained-task response wait.",
+      "common_causes": "Adding the I/O margin to the task timeout exceeded the duration range.",
+      "handling": "Check the declared task timeout and the connection margin before submitting work."
     },
     "runtime_input_timeout_overflow": {
       "category": "error",
@@ -2429,12 +2429,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime input timeout overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not represent the input operation's response wait.",
+      "common_causes": "The action's component durations or the additional response allowance overflowed a checked sum.",
+      "handling": "Check each gesture duration and pause in milliseconds and the response margin before submitting it."
     },
     "runtime_capture_sequence_timeout_overflow": {
       "category": "error",
@@ -2445,12 +2445,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime capture sequence timeout overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The response wait for a capture sequence could not be represented.",
+      "common_causes": "Combining backend startup, planned sequence duration and the communication margin exceeded a duration bound.",
+      "handling": "Review frame timing and timeout values before requesting a new sequence."
     },
     "run_status_read_incomplete": {
       "category": "error",
@@ -2461,12 +2461,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status read incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not obtain a complete status read for the requested run.",
+      "common_causes": "The status reader returned no complete result for the selected key and mode.",
+      "handling": "Check the requested identity and evidence coverage before interpreting the run as absent."
     },
     "recent_runs_limit_invalid": {
       "category": "error",
@@ -2477,12 +2477,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: recent runs limit invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested run-list length lies outside the supported bounds.",
+      "common_causes": "The limit is zero or exceeds the maximum for the selected listing operation.",
+      "handling": "Choose a positive limit no greater than that operation's maximum."
     },
     "recent_runs_budget_invalid": {
       "category": "error",
@@ -2493,13 +2493,13 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.25",
-      "description": "Retired (#422 QR-2b L4): the runtime client's public recent_runs, the only call that answered it, is retired; its runs are read under the caller's deadline (latest_runs, list_contained_runs, list_window_runs). Was: a runtime client call failed: recent runs budget invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Retired in 0.12.25. The former recent-runs call could not establish its read budget.",
+      "common_causes": "Adding RECENT_RUNS_BUDGET to the current instant failed in the retired reader.",
+      "handling": "Interpret old reports with the original API. Current list operations read under their caller's deadline."
     },
     "run_status_identity_mismatch": {
       "category": "error",
@@ -2510,12 +2510,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status reader found conflicting identity links.",
+      "common_causes": "A record does not match the selected run, task or related source identity.",
+      "handling": "Match each record to its original dispatch identity before constructing status."
     },
     "run_status_identity_ambiguous": {
       "category": "error",
@@ -2526,12 +2526,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status identity ambiguous.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status reader cannot select a unique execution identity.",
+      "common_causes": "A run ID was repeated or the matching evidence admitted more than one identity.",
+      "handling": "Disambiguate by the original execution and ledger sequence rather than selecting the last occurrence."
     },
     "run_status_origin_inconsistent": {
       "category": "error",
@@ -2542,12 +2542,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status origin inconsistent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status evidence has inconsistent origins.",
+      "common_causes": "The run-fact reader reported an origin inconsistency.",
+      "handling": "Compare the recorded origin with the initiating event before attributing the run to a caller."
     },
     "run_status_identity_missing": {
       "category": "error",
@@ -2558,12 +2558,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client cannot reconstruct the identity required by this run-status query.",
+      "common_causes": "Required links were missing or the run-fact reader reported an absent identity.",
+      "handling": "Inspect the source run facts and their identity links. Do not assign an identity by proximity."
     },
     "run_status_package_fact_count_invalid": {
       "category": "error",
@@ -2574,12 +2574,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status package fact count invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The number of package facts is invalid for the selected run status.",
+      "common_causes": "Run-fact reconstruction reported an invalid package-fact count.",
+      "handling": "Check the package facts attached to the selected execution before displaying the status."
     },
     "run_status_terminal_state_inconsistent": {
       "category": "error",
@@ -2590,12 +2590,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status terminal state inconsistent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status reader found inconsistent terminal state.",
+      "common_causes": "Run-fact reconstruction reported a contradiction in the execution's terminal evidence.",
+      "handling": "Inspect the terminal events and their order before treating the run as complete."
     },
     "run_status_lease_terminal_inconsistent": {
       "category": "error",
@@ -2606,12 +2606,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status lease terminal inconsistent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The lease and terminal evidence disagree in the run-status view.",
+      "common_causes": "The reader reported a lease-terminal consistency anomaly.",
+      "handling": "Match the terminal event to its lease history and keep the status unconfirmed until reconciled."
     },
     "run_status_page_request_invalid": {
       "category": "error",
@@ -2622,12 +2622,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status page request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status reader could not build an event-page request.",
+      "common_causes": "The cursor, filter, snapshot or page bound failed request construction.",
+      "handling": "Recreate the page request using one valid selection and snapshot."
     },
     "run_status_snapshot_changed": {
       "category": "error",
@@ -2638,12 +2638,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status snapshot changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status pages do not share the required ledger snapshot.",
+      "common_causes": "A returned page's snapshot position differs from the position selected for this traversal.",
+      "handling": "Start a consistent read rather than mixing records from different snapshots."
     },
     "run_status_pagination_invalid": {
       "category": "error",
@@ -2654,12 +2654,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status pagination invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status page sequence violates its traversal contract.",
+      "common_causes": "The event sequence, event IDs or continuation failed the reader's progress and uniqueness checks.",
+      "handling": "Check the last accepted sequence, IDs and continuation before trusting the status listing."
     },
     "run_status_event_limit_exceeded": {
       "category": "error",
@@ -2670,12 +2670,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status event limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status read exceeded the allowed event count.",
+      "common_causes": "Another required event would take the result beyond its event bound.",
+      "handling": "Reduce the selection or inspect bounded evidence for the specific run."
     },
     "run_status_event_encode_failed": {
       "category": "error",
@@ -2686,12 +2686,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status event encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status reader could not encode an event for size accounting.",
+      "common_causes": "The projected event failed JSON serialization.",
+      "handling": "Check the event's representation and preserve its source identity for diagnosis."
     },
     "run_status_resident_limit_exceeded": {
       "category": "error",
@@ -2702,12 +2702,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status resident limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status traversal exceeded a resident-data bound.",
+      "common_causes": "The client reached the retained-run cap or could not add another encoded event within its byte allowance.",
+      "handling": "Read a smaller selection. Do not return an incomplete listing as complete."
     },
     "run_status_page_limit_exceeded": {
       "category": "error",
@@ -2718,12 +2718,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: run status page limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run-status reader needed more pages than permitted.",
+      "common_causes": "The traversal had not completed at the configured page boundary.",
+      "handling": "Select a narrower range and check the snapshot and continuation behavior."
     },
     "runtime_lab_operation_request_invalid": {
       "category": "error",
@@ -2734,12 +2734,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab operation request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not submit the selected Lab operation as declared.",
+      "common_causes": "The Lab operation request or selected operation failed its pre-dispatch checks.",
+      "handling": "Validate the Lab operation selection and parameters before dispatch."
     },
     "runtime_lab_operation_instance_unknown": {
       "category": "error",
@@ -2750,12 +2750,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab operation instance unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested Lab instance alias is absent from the client registry.",
+      "common_causes": "No instance in the current registry matched the supplied alias.",
+      "handling": "Check the exact alias against the current registry before requesting the operation."
     },
     "runtime_lab_holder_issue_failed": {
       "category": "error",
@@ -2766,12 +2766,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab holder issue failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not issue the holder ID for the Lab operation.",
+      "common_causes": "Minting the holder identifier failed on the client connection.",
+      "handling": "Inspect the local identifier issuer. Verify that a valid holder can be issued before submitting work."
     },
     "runtime_lab_operation_timeout_overflow": {
       "category": "error",
@@ -2782,12 +2782,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab operation timeout overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab operation response budget could not be represented.",
+      "common_causes": "Combining the declared operation allowance, backend startup and I/O waits failed a checked duration calculation.",
+      "handling": "Review the declared operation limits and the client timeout settings before submitting the operation."
     },
     "runtime_lab_operation_result_unexpected": {
       "category": "error",
@@ -2798,12 +2798,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab operation result unexpected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab submission returned an unexpected result variant.",
+      "common_causes": "The receipt did not provide the contained Lab operation expected on this submission path.",
+      "handling": "Check the operation and result variant. Reconcile the recorded operation before sending another."
     },
     "runtime_lab_operation_request_mismatch": {
       "category": "error",
@@ -2814,12 +2814,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab operation request mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recorded Lab operation differs from the submitted request.",
+      "common_causes": "The prepared instance, selection, projection hint or after condition differs from the request.",
+      "handling": "Compare these prepared fields to the original submission before presenting the result."
     },
     "runtime_lab_receipt_invalid": {
       "category": "error",
@@ -2830,12 +2830,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab receipt invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab verifier rejected the Runtime receipt.",
+      "common_causes": "The receipt failed structural validation.",
+      "handling": "Inspect the received envelope and interface version before trusting the operation record."
     },
     "runtime_lab_result_missing": {
       "category": "error",
@@ -2846,12 +2846,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab result missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab verifier could not extract a contained Lab result.",
+      "common_causes": "The verified receipt did not contain the required operation variant.",
+      "handling": "Check the submitted operation and the receipt's result member independently of the terminal evidence."
     },
     "runtime_lab_terminal_missing": {
       "category": "error",
@@ -2862,12 +2862,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime lab terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab operation receipt lacks its required terminal reference.",
+      "common_causes": "The verifier found no terminal link for the operation.",
+      "handling": "Check the recorded completion and receipt together. Do not manufacture a terminal from the current state."
     },
     "runtime_observation_request_invalid": {
       "category": "error",
@@ -2878,12 +2878,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not prepare the read-only page observation.",
+      "common_causes": "The observation request failed validation or its response wait could not be derived.",
+      "handling": "Check the observation selection, limits and timeout inputs before requesting a sample."
     },
     "runtime_observation_instance_unknown": {
       "category": "error",
@@ -2894,12 +2894,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation instance unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested page observation names an unknown instance.",
+      "common_causes": "No registry instance matched the observation alias.",
+      "handling": "Select the intended registered alias and check the current instance inventory."
     },
     "runtime_observation_receipt_invalid": {
       "category": "error",
@@ -2910,12 +2910,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation receipt invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client rejected the observation receipt during validation.",
+      "common_causes": "The envelope did not satisfy the receipt contract.",
+      "handling": "Verify the receipt's structure against the negotiated Runtime revision before using its observation."
     },
     "runtime_observation_result_unexpected": {
       "category": "error",
@@ -2926,12 +2926,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation result unexpected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The receipt does not contain the expected page observation result.",
+      "common_causes": "The response variant is not ContainedPageObserved.",
+      "handling": "Verify that the result belongs to this observation operation. Do not treat missing observation data as a page miss."
     },
     "runtime_observation_identity_mismatch": {
       "category": "error",
@@ -2942,12 +2942,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The received observation does not belong to this invocation.",
+      "common_causes": "The receipt correlation or the observed instance differs from the requested one.",
+      "handling": "Match both identifiers before using any observation evidence."
     },
     "runtime_observation_terminal_missing": {
       "category": "error",
@@ -2958,12 +2958,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The page observation has no required terminal link.",
+      "common_causes": "The receipt provides no terminal event reference.",
+      "handling": "Check the originating receipt and event history; do not infer completion from an image alone."
     },
     "runtime_observation_write_authority_present": {
       "category": "error",
@@ -2974,12 +2974,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation write authority present.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A read-only page observation includes evidence of write authority or input.",
+      "common_causes": "A lease link, a lease request or grant, or an input event appeared in the selected observation history.",
+      "handling": "Reject the read-only verification claim and audit the request scope and linked events before relying on this observation."
     },
     "runtime_observation_artifact_identity_mismatch": {
       "category": "error",
@@ -2990,12 +2990,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An observation artifact belongs to another frame or correlation.",
+      "common_causes": "The reference's correlation or frame ID differs from the observation's identity.",
+      "handling": "Match the referenced frame and request before verifying the artifact lifecycle."
     },
     "runtime_observation_artifact_lifecycle_conflict": {
       "category": "error",
@@ -3006,12 +3006,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact lifecycle conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An artifact lifecycle event conflicts with the observation reference.",
+      "common_causes": "The event has the wrong identity or does not contain exactly the expected reference.",
+      "handling": "Check the event links and every associated reference before trusting the artifact."
     },
     "runtime_observation_artifact_lifecycle_invalid": {
       "category": "error",
@@ -3022,12 +3022,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact lifecycle invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation contains an unexpected artifact lifecycle event.",
+      "common_causes": "An event selected for this artifact was neither the expected creation nor verification kind.",
+      "handling": "Inspect the event type and its association with the selected artifact."
     },
     "runtime_observation_artifact_lifecycle_duplicate": {
       "category": "error",
@@ -3038,12 +3038,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact lifecycle duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation contains a duplicate artifact lifecycle stage.",
+      "common_causes": "A creation or verification slot was already occupied.",
+      "handling": "Check both records and their event sequences rather than accepting whichever came last."
     },
     "runtime_observation_artifact_lifecycle_incomplete": {
       "category": "error",
@@ -3054,12 +3054,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact lifecycle incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation cannot establish the required artifact lifecycle pair.",
+      "common_causes": "The selected records did not yield the required creation and verification relationship.",
+      "handling": "Check both stages and their order under the observation identity."
     },
     "runtime_observation_projection_sequence_mismatch": {
       "category": "error",
@@ -3070,12 +3070,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation projection sequence mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The projection verification event does not agree with the observation's recorded position.",
+      "common_causes": "The verification sequence or event ID differs from the one named by the observation.",
+      "handling": "Compare the projection event identity and sequence against the receipt and selected ledger snapshot."
     },
     "runtime_observation_frame_lifecycle_mismatch": {
       "category": "error",
@@ -3086,12 +3086,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation frame lifecycle mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The decoded frame does not fit the observation's artifact sequence.",
+      "common_causes": "There was not exactly one matching decode at the required point between frame verification and projection creation.",
+      "handling": "Reconcile the frame verification, decode and projection sequences in order."
     },
     "runtime_observation_terminal_mismatch": {
       "category": "error",
@@ -3102,12 +3102,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation terminal mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation terminal reference cannot be matched uniquely.",
+      "common_causes": "Zero or multiple events satisfied the terminal sequence, event ID and observation identity.",
+      "handling": "Check the terminal reference and selected history; do not choose one of several matching events."
     },
     "runtime_observation_recognition_lifecycle_mismatch": {
       "category": "error",
@@ -3118,12 +3118,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation recognition lifecycle mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation's recognition request and terminal do not form the required recognition lifecycle.",
+      "common_causes": "The request count, recognition link or identity relationship to the decoded frame violated verification.",
+      "handling": "Verify the recognition ID and the request's position between frame decoding and projection creation."
     },
     "runtime_observation_terminal_outcome_mismatch": {
       "category": "error",
@@ -3134,12 +3134,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation terminal outcome mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The terminal recognition payload does not justify the reported page status.",
+      "common_causes": "The full terminal payload, its event kind or its verdict did not match the reported observation status.",
+      "handling": "Check the recognition verdict against the observed status before presenting a match or a miss."
     },
     "runtime_observation_artifact_verification_failed": {
       "category": "error",
@@ -3150,12 +3150,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact verification failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The verified read of the observation projection artifact failed.",
+      "common_causes": "The projected artifact could not be obtained with its required integrity checks.",
+      "handling": "Inspect the projection reference and stored bytes before using the evidence."
     },
     "runtime_observation_artifact_decode_failed": {
       "category": "error",
@@ -3166,12 +3166,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact decode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The verified observation artifact could not be decoded.",
+      "common_causes": "The stored bytes were not valid JSON for the expected observation evidence.",
+      "handling": "Compare the serialized format with the reader's schema and producer revision."
     },
     "runtime_observation_private_facts_invalid": {
       "category": "error",
@@ -3182,12 +3182,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation private facts invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation's private facts failed validation.",
+      "common_causes": "The decoded private-fact collection violates its data contract.",
+      "handling": "Check the fact schema within the authorized evidence boundary. Do not disclose private values in diagnostics."
     },
     "runtime_observation_artifact_receipt_mismatch": {
       "category": "error",
@@ -3198,12 +3198,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation artifact receipt mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation evidence disagrees with its receipt.",
+      "common_causes": "The evidence schema, identities or recorded observation fields do not match the invocation and returned observation.",
+      "handling": "Compare the authoritative receipt and verified evidence before associating the projection with this call."
     },
     "runtime_observation_frame_verification_failed": {
       "category": "error",
@@ -3214,12 +3214,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime observation frame verification failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not verify the observation's capture frame.",
+      "common_causes": "Reading the referenced frame with integrity verification failed.",
+      "handling": "Check the original frame reference and its retained object. Do not substitute a different capture."
     },
     "runtime_contained_task_cancelled": {
       "category": "error",
@@ -3230,12 +3230,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task cancelled.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client classified the contained task's cancellation as cancelled.",
+      "common_causes": "The cancellation reason selected the general cancellation path, including client cancellation, recovery after restart, blackout or performance yield.",
+      "handling": "Inspect the recorded cancellation reason and any prior effects before planning further work."
     },
     "runtime_request_rejected": {
       "category": "error",
@@ -3246,12 +3246,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime request rejected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client received a denied or failed Runtime receipt.",
+      "common_causes": "The Runtime returned an error projection and a receipt outcome for the operation.",
+      "handling": "Read the supplied projection and receipt cause. Resolve the specific refusal or failure before attempting a new request."
     },
     "test_observation_recorder_lock_poisoned": {
       "category": "error",
@@ -3262,12 +3262,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: test observation recorder lock poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The test observation recorder could not lock its state.",
+      "common_causes": "The recorder mutex was poisoned while gathering test observations.",
+      "handling": "Inspect the first test panic and reset the isolated recorder before using its observations."
     },
     "test_observation_sequence_overflow": {
       "category": "error",
@@ -3278,12 +3278,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: test observation sequence overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The test recorder could not allocate its next sequence number.",
+      "common_causes": "Incrementing the recorder's sequence counter overflowed.",
+      "handling": "Discard the incomplete test trace and begin a new recording with a fresh counter."
     },
     "test_observation_elapsed_overflow": {
       "category": "error",
@@ -3294,12 +3294,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: test observation elapsed overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recorder's elapsed time did not fit its microsecond field.",
+      "common_causes": "Converting the elapsed microseconds to u64 failed.",
+      "handling": "Check the test recorder's clock and measurement interval before recording another trace."
     },
     "client_channel_unsupported": {
       "category": "warning",
@@ -3310,12 +3310,12 @@
       "values": {
         "operation": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime closed the connection on BindChannel without a receipt: an actingd built before #389 U-2. The client reconnected once, checked the owner epoch and goes on without a channel; it sends no BindChannel on later reconnects. Reported once per client process, on stderr or in the MCP warnings.",
-      "common_causes": "Root Tools newer than the actingd of the selected slot, for example after a slot rollback.",
-      "handling": "Nothing to repair. Each such client process leaves one connection failure in that actingd's ledger; Tools and Runtime of one release bind their channels."
+      "description": "The client continued without a bound channel after the Runtime dropped BindChannel and the client reconnected to the same owner.",
+      "common_causes": "An older peer may close an unsupported channel-binding request without a receipt.",
+      "handling": "Check channel support and use a compatible Runtime if binding is required. Do not interpret the fallback as proof of a bound channel."
     },
     "client_channel_refused": {
       "category": "error",
@@ -3439,12 +3439,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "A prepared player hold request was submitted on a client handle other than the one that prepared it; nothing was sent. Workflow #429 R-7a (register section 1.233).",
-      "common_causes": "A caller defect.",
-      "handling": "Submit on the handle that prepared it."
+      "description": "A player hold was prepared on another handle or correlation.",
+      "common_causes": "The submitting handle does not share the preparing session or its selected correlation.",
+      "handling": "Submit only through the handle that prepared the hold. No hold request was sent by this rejected submission."
     }
   },
   "locations": {
@@ -3459,563 +3459,563 @@
     "connect_runtime_input_proxy": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: connect runtime input proxy."
+      "description": "Opening an input proxy with the caller's lease authority."
     },
     "renew_runtime_lease": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: renew runtime lease."
+      "description": "Renewing the Runtime lease used by the input proxy."
     },
     "start_runtime_heartbeat": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: start runtime heartbeat."
+      "description": "Starting the client's lease heartbeat worker."
     },
     "proxy_input": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: proxy input."
+      "description": "Forwarding a named input through the client proxy."
     },
     "close_runtime_input_proxy": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: close runtime input proxy."
+      "description": "Stopping the input proxy and joining its heartbeat worker."
     },
     "access_runtime_input_proxy": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: access runtime input proxy."
+      "description": "Accessing the proxy's synchronized state."
     },
     "connect_runtime": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: connect runtime."
+      "description": "Validating connection settings and connecting the client to a Runtime owner."
     },
     "build_predictive_maintenance_request": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: build predictive maintenance request."
+      "description": "Constructing a predictive maintenance query from the requested facts and trend policy."
     },
     "begin_interaction": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: begin interaction."
+      "description": "Beginning a client interaction with the Runtime."
     },
     "runtime_health": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime health."
+      "description": "Reading the Runtime's health and owner epoch."
     },
     "runtime_status": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime status."
+      "description": "Reading control-plane status for the connected Runtime."
     },
     "runtime_fact_snapshot": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime fact snapshot."
+      "description": "Reading a Runtime-wide fact snapshot, optionally restricted by prefixes."
     },
     "runtime_instance_fact_snapshot": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: one instance's facts (InstanceFactSnapshot, Workflow #389 MCP-4)."
+      "description": "Reading the selected instance's facts or their snapshot page."
     },
     "runtime_project_interface": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime project interface."
+      "description": "Requesting a project interface snapshot or a page of project decisions."
     },
     "runtime_monitor_status": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime monitor status."
+      "description": "Reading the monitor configuration or status."
     },
     "runtime_monitor_configure": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime monitor configure."
+      "description": "Submitting a monitor configuration change."
     },
     "runtime_monitor_clear": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime monitor clear."
+      "description": "Requesting removal of a monitor configuration."
     },
     "self_check_instance": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: self check instance."
+      "description": "Requesting a device self-check for one instance."
     },
     "issue_lease_holder": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: issue lease holder."
+      "description": "Issuing the holder identity for a direct lease request."
     },
     "issue_queued_lease_holder": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: issue queued lease holder."
+      "description": "Issuing the holder identity for a queued lease request."
     },
     "safe_reset": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: safe reset."
+      "description": "Requesting a safe reset of the selected instance."
     },
     "application_lifecycle": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: application lifecycle."
+      "description": "Requesting an application lifecycle operation on the instance."
     },
     "recover_contained_task_timeout": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: recover contained task timeout."
+      "description": "Reconciling a timed-out contained task and recovering the affected instance."
     },
     "runtime_input": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime input."
+      "description": "Preparing or issuing a named Runtime input operation."
     },
     "agent_session_status": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.137",
-      "description": "Retired (Workflow #513 A3, 0.12.137, runtime-client 22) with the request kind AgentSessionStatus and RuntimeClient::agent_session_status. Was: a runtime client operation: agent session status."
+      "description": "Retired in 0.12.137. Reading the former agent session's status through AgentSessionStatus."
     },
     "summarize_run": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: summarize run."
+      "description": "Collecting and checking the event history for a run summary."
     },
     "match_diagnostic_signatures": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: match diagnostic signatures."
+      "description": "Requesting a match against stored diagnostic signatures."
     },
     "begin_resource_authoring": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: begin resource authoring."
+      "description": "Opening a resource authoring session on the Lab client channel."
     },
     "begin_runtime_debug": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: begin runtime debug."
+      "description": "Opening a Runtime debugging session on the Lab client channel."
     },
     "query_runtime_flow_projection": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: query runtime flow projection."
+      "description": "Selecting and checking the events projected for an interaction flow."
     },
     "project_runtime_official_ocr": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: project runtime official ocr."
+      "description": "Building the official OCR projection from the terminal receipt and retained evidence."
     },
     "record_resource_authoring_event": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: record resource authoring event."
+      "description": "Submitting an authoring event through an established resource session."
     },
     "debug_observe_readonly": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: debug observe readonly."
+      "description": "Requesting a read-only observation through the debugging session."
     },
     "debug_capture_sequence": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: debug capture sequence."
+      "description": "Requesting a capture sequence through the debugging session."
     },
     "debug_acquire_lease": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: debug acquire lease."
+      "description": "Requesting a lease for a debugging interaction."
     },
     "debug_renew_lease": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: debug renew lease."
+      "description": "Renewing the lease used for debugging."
     },
     "debug_runtime_input": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: debug runtime input."
+      "description": "Submitting a named input through the debugging session."
     },
     "debug_release_lease": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: debug release lease."
+      "description": "Releasing the debugging session's lease."
     },
     "discover_runtime": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: discover runtime."
+      "description": "Reading the Runtime discovery information for the selected state root."
     },
     "create_request": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: create request."
+      "description": "Creating a Runtime request, including its wall-clock timestamp."
     },
     "run_contained_lab_operation": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: run contained lab operation."
+      "description": "Preparing and submitting a contained Lab operation."
     },
     "verify_lab_operation": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: verify lab operation."
+      "description": "Checking the Lab result against its prepared request and projection."
     },
     "verify_contained_lab_operation": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: verify contained lab operation."
+      "description": "Verifying the contained Lab operation's receipt, terminal record and evidence."
     },
     "observe_contained_page": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: observe contained page."
+      "description": "Requesting a read-only observation of a contained page."
     },
     "verify_contained_page_observation": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: verify contained page observation."
+      "description": "Checking a contained page observation against its receipt, event sequence and artifacts."
     },
     "cancel_contained_task_and_reset": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: cancel contained task and reset."
+      "description": "Requesting cancellation of a contained task and checking whether a reset is needed."
     },
     "read_runtime_material_complete": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: read runtime material complete."
+      "description": "Assembling and verifying a material read across chunks."
     },
     "contained_run_status": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: contained run status."
+      "description": "Reading the status of one contained run from its recorded history."
     },
     "recent_runs": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: recent runs."
+      "description": "Reading a bounded listing of recent contained runs."
     },
     "runtime_configure_settings": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime configure settings."
+      "description": "Submitting a change to Runtime settings."
     },
     "runtime_bind_channel": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: runtime bind channel."
+      "description": "Binding the client session to its declared channel."
     },
     "runtime_performance_status": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: the shadow measurement's status (PerformanceStatus, Workflow #385 P-m)."
+      "description": "Requesting the status of the Runtime's performance measurement."
     },
     "runtime_recovery_ladder_drill": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime client operation: ask for a drill of an instance's stuck-recovery ladder (DrillRecoveryLadder, Workflow #390 DRILL-1)."
+      "description": "Requesting a drill of an instance's recovery ladder."
     },
     "runtime_agent_wake_test": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "A Runtime client operation: a person's test of the delivery to a registered channel (AgentWakeTest, Workflow #432 AGT-1b)."
+      "description": "Requesting a test delivery to a registered agent wake channel."
     },
     "runtime_fact_refresh_status": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: what the fact refresh waits for (FactRefreshStatus, Workflow #384 D2-S5)."
+      "description": "Reading the status of fact refresh work."
     },
     "runtime_schedule_explanation": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.5",
-      "description": "A runtime client operation: why each candidate of the latest policy evaluation did not run (ScheduleExplanation, Workflow #386 SR-6b, MCP-19)."
+      "description": "Requesting an explanation of scheduling decisions."
     },
     "runtime_start_report": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.19",
-      "description": "A runtime client operation: what the Runtime knows about its own start (StartReport, Workflow #421 INST-2)."
+      "description": "Requesting the Runtime's startup report."
     },
     "runtime_run_instance_task": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.30",
-      "description": "A runtime client operation: run a task bound to the instance now, as a direct run (RunInstanceTask, Workflow #429 R-0c)."
+      "description": "Requesting execution of a bound instance task."
     },
     "runtime_stop_instance_run": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.30",
-      "description": "A runtime client operation: stop an instance's run, the Runtime resetting the device (StopInstanceRun, Workflow #429 R-0c)."
+      "description": "Requesting that the Runtime stop an instance run."
     },
     "runtime_edit_pack_schedule": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.30",
-      "description": "A runtime client operation: replace one package's rows in one scope's pack schedule list (EditPackSchedule, Workflow #429 R-0c)."
+      "description": "Submitting changes to a package's scheduling settings."
     },
     "runtime_edit_resource_target": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.30",
-      "description": "A runtime client operation: one change of an instance's resource target table (EditResourceTarget, Workflow #429 R-0c)."
+      "description": "Submitting a resource-target change."
     },
     "runtime_routine_summary": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.30",
-      "description": "A runtime client operation: read the routine summary's health statistics (RoutineSummary, Workflow #429 R-0c)."
+      "description": "Reading the routine summary for the requested scope."
     },
     "runtime_pack_schedule_view": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.30",
-      "description": "A runtime client operation: read an instance's pack schedule per package (PackScheduleView, Workflow #429 R-0c)."
+      "description": "Reading a package's effective scheduling view."
     },
     "runtime_goal_view": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "A runtime client operation: read one application's goal page (GoalView, Workflow #463 V3)."
+      "description": "Reading the application's goal view."
     },
     "runtime_edit_goal": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "A runtime client operation: set or clear one value of an application's goal page by its name (EditGoal, Workflow #463 V3)."
+      "description": "Setting or clearing a named value on an application's goal page."
     },
     "runtime_goal_page_view": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.104",
-      "description": "A runtime client operation: read one page of one part of an application's goal page, its records with their positions, a table's options or one ladder's positions (GoalPageView, Workflow #455 RR4b-1)."
+      "description": "Reading an application's goal page and its declared entries."
     },
     "runtime_apply_instance_change": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.131",
-      "description": "A runtime client operation: ask the Runtime which one instance a configuration file changes against the configuration in use, as a dry run, or apply that change (ApplyInstanceChange, Workflow #513 B1-1a)."
+      "description": "Submitting a requested instance change to the Runtime."
     },
     "runtime_display_rule_view": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.137",
-      "description": "A runtime client operation: ask how the Runtime's frame gate judges a frame of a size on an instance for a package of a game, of a base given or the one of the game's packages the Runtime admitted, where the rule comes from and the map's kind or the gate's refusal (DisplayRuleView, Workflow #392)."
+      "description": "Asking the Runtime how the display rule evaluates the supplied frame and package geometry."
     },
     "runtime_pool_view": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.158",
-      "description": "A runtime client operation: read an application's pools as the Runtime reads them now, each with its reading or why there is none, its capacity, its regeneration rule and the names its game root gives it (PoolView, POOL-VIEW)."
+      "description": "Reading the resource pool view for the requested scope."
     },
     "runtime_foreground_view": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.175",
-      "description": "A runtime client operation: read what is in front of an instance's device now, the resumed activity as the foreground gate reads it and the window that holds each display's focus (ForegroundView, Workflow #515 FOCUS-READ)."
+      "description": "Reading the Runtime view of the foreground application."
     }
   }
 }
