@@ -315,7 +315,7 @@ declares.
 directory> [--source-repository <owner>/<name> --source-commit <commit>] [--maintenance <file>]
 [--pages <file>] [--interrupts <file>] [--navigation <file>] [--schedule <file>]
 [--display-layout <file>] [--loading <file>] [--notices <directory>] [--goals <file>]
-[--goal-tables <file>]` lays out the resource section of a standard package:
+[--goal-tables <file>] [--realtime <file>]` lays out the resource section of a standard package:
 
 ```text
 applications.json              the given applications table, copied byte for byte
@@ -327,6 +327,7 @@ schedule.json                  with --schedule, copied byte for byte (ROUT-L RL-
 display-layout.json            with --display-layout, copied byte for byte (Workflow #392 DA-4)
 goals.json                     with --goals, copied byte for byte (Workflow #455 G-R1)
 goal-tables.json               with --goal-tables, copied byte for byte (Workflow #455 RR1)
+realtime.json                  with --realtime, copied byte for byte (Realtime S1)
 loading.json                   with --loading, copied byte for byte (Workflow #407 LOAD-1)
 loading/<file>.png             with --loading, every template it declares, byte for byte
 notices/<path>                 with --notices, every file of the directory, byte for byte (Workflow #444)
@@ -449,7 +450,12 @@ Workflow #455 RR1 (since 0.12.92; [standard-pack-goal-tables.md](standard-pack-g
 `--goal-tables` names the game's tables of goals, read with `--goals` by the same check (its
 items' pools held to the root's, its tables given to the records entries of `--goals`): a refused
 file is refused the same way, after a refused `--goals`, and an accepted one is laid beside
-`bundle.json` as `goal-tables.json`. The root files are copied byte for byte last.
+`bundle.json` as `goal-tables.json`. Realtime S1 (since 0.12.180): `--realtime` names the game's
+realtime declaration ("Standard package root" below), held to the packages it names after the
+cross-check: a refused file is refused the same way, an accepted one is laid beside `bundle.json`
+as `realtime.json`, and each entry whose package recognises over several frames or with an OCR or
+NN model adds `package_bundle_realtime_consensus` or `package_bundle_realtime_model` to `warnings`.
+The root files are copied byte for byte last.
 
 **Loading pages** (Workflow #407 LOAD-1, since 0.12.37; [resource-declarations.md](resource-declarations.md),
 "Loading pages"). `--loading` names the game's `loading.json`, with its templates in the
@@ -901,6 +907,7 @@ data files beside its package directories, one directory per game below the conf
   pack-catalog.json  actingcommand.pack-catalog.v1, optional: one declaration per package (#477 PC-1)
   goals.json         actingcommand.goals.v3, optional: the goal entries the game offers (#455 G-R1; v2 #463 V1; v3 #455 RR1)
   goal-tables.json   actingcommand.goal-tables.v1, optional: the game's rules for raising, which records entries name (#455 RR1)
+  realtime.json      actingcommand.realtime.v1, optional: the game's realtime battles and how each is paused (Realtime S1)
   loading.json       actingcommand.loading.v1, optional: the game's loading pages, for audit (#407 LOAD-1)
   loading/           the templates loading.json declares (#407 LOAD-1)
   notices/           the package author's notice texts; no reader of the Runtime opens them (#444)
@@ -1214,6 +1221,26 @@ data files beside its package directories, one directory per game below the conf
   (row 28), and `place` refuses one that declares less (`goal_tables_undeclared`). The Runtime's
   scheduler workbench reads it with `goals.json`, once per content; a refused one applies no
   records entry. Nothing is computed from it in 0.12.92.
+- **`realtime.json`** (Realtime S1, since 0.12.180; the coordinator's rulings of 12-20; the contract
+  crate's `standard_pack_realtime` is the reader). Optional. How the game's realtime battles are
+  paused while an agent holds a takeover: `{schema_version, game, servers}`, `servers` 1 to 8
+  entries `{server, package_id, settle_within_ms, sets}`, each server once; `package_id` a
+  `recognize_only` package of the root that `bundle.json` lists under that server, whose pages
+  and recognition targets the entry names; `sets` 1 to 8 sets `{id, battle_pages, paused_pages,
+  pause, resume, confirm_within_ms, max_presses, repress_after_ms, resume_lead_ms,
+  operable_while_paused}`, `id` and every page of the form of a page id, 1 to 8 pages per list,
+  no page in two parts within a server. `pause` and `resume` are a navigation edge's single click,
+  `{"kind": "target", "target_id"}`, `{"kind": "offset", "target_id", "offset": {x, y, width,
+  height}}` or `{"kind": "rect", x, y, width, height}` (never `point`), a target one that gives a
+  box (not click-only, composite or value test), a box within the package's base. Every member is
+  required; the bounds are the format's: `settle_within_ms` and `confirm_within_ms` 100 to 10000,
+  `max_presses` 1 to 3, `repress_after_ms` 0 to 10000, `resume_lead_ms` 0 to 5000. A package that
+  recognises over several frames (a target consensus) or with an OCR or NN model is warned of,
+  never refused. `standard-pack check`, `package bundle --realtime`, `resource verify` and
+  `standard-pack build` check it; the installer's `place` places it after `goals.json` and sets it
+  aside when a later bundle carries none; a bundle that carries it declares `package` [53, 53]
+  (row 53), and `place` refuses one that declares less (`realtime_undeclared`). No Runtime reader
+  opens it yet.
 - **`loading.json`** (Workflow #407 LOAD-1, since 0.12.37; [resource-declarations.md](resource-declarations.md),
   "Loading pages"). Optional; laid with its `loading/` templates by `package bundle --loading`, for
   audit only. What runs is each pack's own copy (`resources/loading.json`), which the pack's

@@ -1209,6 +1209,43 @@
       "common_causes": "The chain was edited on the shared read or on the slot target only, or copied with its colors in another order.",
       "handling": "Copy the shared read's preprocess to the target verbatim, or remove it from both, unless the target must read on its own."
     },
+    "package_bundle_realtime_consensus": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "resource-tooling",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "server": "required",
+        "json_pointer": "required",
+        "count": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.180",
+      "description": "Realtime S1 (contracts/package-reference.md, Standard package root, realtime.json; the coordinator's rulings of 12-20, item 11): the recognize_only package package_id that the entry of server in the game root's realtime.json names (json_pointer, the entry's package_id) declares a target consensus, so each recognition of it takes count frames, more than one. Every judgement after a press in a realtime takeover recognises its pages, so each takes that many captures, while the battle runs. package bundle and actinglab standard-pack check list one entry in warnings per such server entry of an accepted file. Nothing is refused.",
+      "common_causes": "The realtime package was made from a feature package whose targets are read over several frames, or its pages reuse a target that declares a consensus.",
+      "handling": "Give the realtime declaration a small recognize_only package of its own whose pages and pause and resume targets are read in one frame, or keep the consensus and allow for the captures in settle_within_ms and confirm_within_ms."
+    },
+    "package_bundle_realtime_model": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "resource-tooling",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "server": "required",
+        "json_pointer": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.180",
+      "description": "Realtime S1 (contracts/package-reference.md, Standard package root, realtime.json; the coordinator's rulings of 12-20, item 11): the recognize_only package package_id that the entry of server in the game root's realtime.json names (json_pointer, the entry's package_id) reads with an OCR or NN model, which takes far longer than a template or a colour for each recognition, while the battle runs. package bundle and actinglab standard-pack check list one entry in warnings per such server entry of an accepted file. Nothing is refused.",
+      "common_causes": "The realtime package's pages are told apart by text, or it was made from a feature package that reads text for other pages.",
+      "handling": "Tell the battle and paused pages apart by templates or colours in a small recognize_only package of the realtime declaration's own, or keep the model and allow for its time in settle_within_ms and confirm_within_ms."
+    },
     "adopt_refused": {
       "category": "error",
       "ladder_class": "none",

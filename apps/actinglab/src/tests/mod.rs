@@ -365,6 +365,10 @@ mod gate_503_list_d;
 // `resource verify`'s declarations step takes a diff that changes `goals.json`.
 #[path = "gate_503_noise_b.rs"]
 mod gate_503_noise_b;
+// Realtime S1: the revision table counts a root `realtime.json` as `package` 53, this build
+// declares [3, 53], and `resource validate` reads the file in its family.
+#[path = "gate_realtime_s1.rs"]
+mod gate_realtime_s1;
 // Workflow #503 FACT-P: the Lab's `facts` of an instance reads every page of a view larger than
 // one frame, and `remedy get` and `lift` ask the remedy key's records alone; fix round 1: a view
 // that changed between its pages is answered with its warning.

@@ -162,6 +162,10 @@ mod gate_455_gr1;
 // `goal-tables.json` and the `package` revision 28 a bundle that carries it declares.
 #[cfg(test)]
 mod gate_455_rr1;
+// Test-only: Realtime S1, the rescue module's `place` of a bundle's root file `realtime.json` and
+// the `package` revision 53 a bundle that carries it declares.
+#[cfg(test)]
+mod gate_realtime_s1;
 // Test-only: Workflow #477 PC-1, the rescue module's `place` of a bundle's root file
 // `pack-catalog.json`, of one wrong in its business part, and of a game root that still holds
 // `ui.json`.

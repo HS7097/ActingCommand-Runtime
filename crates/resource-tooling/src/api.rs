@@ -58,6 +58,11 @@ pub struct StandardPackRootFiles {
     /// beside `bundle.json` byte for byte; a refused file refuses the bundle. Without it nothing
     /// of the output changes.
     pub goal_tables: Option<PathBuf>,
+    /// Realtime S1 (`--realtime`): the game's realtime battles and how each is paused,
+    /// `realtime.json` (`contracts/package-reference.md`, "Standard package root"): read after the
+    /// cross-check and held to the packages it names, then laid beside `bundle.json` byte for
+    /// byte; a refused file refuses the bundle. Without it nothing of the output changes.
+    pub realtime: Option<PathBuf>,
 }
 
 /// Workflow #407 LOAD-1: `actinglab package loading --root-file <loading.json> --packs-root
@@ -151,7 +156,10 @@ pub struct StandardPackCheckResponse {
     /// `standard_pack_root_invalid` per problem of the root check of the packages' variables,
     /// naming the package's `control.json`. Workflow #455 G-R1: then, with `goals.json`, one
     /// `standard_pack_root_invalid` per problem of a refused file, in file order; the root is
-    /// checked as without the file. Workflow #477 PC-1: last, with `pack-catalog.json`, one
+    /// checked as without the file. Realtime S1: then, with `realtime.json`, one
+    /// `standard_pack_root_invalid` per problem of a refused file, in file order, or for an
+    /// accepted one a `package_bundle_realtime_consensus` and a `package_bundle_realtime_model` per
+    /// entry whose package recognises slowly. Workflow #477 PC-1: last, with `pack-catalog.json`, one
     /// `standard_pack_catalog_display_invalid` per display defect and one
     /// `standard_pack_catalog_schedule_differs` per difference between its business part and the
     /// rules of `schedule.json`; then one `standard_pack_ui_retired` when the root still holds

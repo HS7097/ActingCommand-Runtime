@@ -107,9 +107,9 @@ fn v1_the_build_declares_package_through_revision_14() {
     // Workflow #482 LOOP-EMPTY (0.12.112) to 40, Workflow #479 APP-SYS and PERSON (0.12.116) to
     // 41, the drag within a sought page and OCR-BAND to 42, LINEAR-IDENTITY to 43, MAINT-HOLD to
     // 44, LINEAR-AGAIN to 45, READ-LOUD to 46, Workflow #501 S3 to 47, an OCR region between two
-    // templates to 48, Workflow #522 S4b to 49, Workflow #463 SELECT-STAY to 50 and Workflow #522
-    // S4d to 51; the revision this test is about, 14, stays read.
-    assert_eq!(speaks.get("package"), Some(&[3, 51]));
+    // templates to 48, Workflow #522 S4b to 49, Workflow #463 SELECT-STAY to 50, Workflow #522
+    // S4d to 51 and Realtime S1 to 53; the revision this test is about, 14, stays read.
+    assert_eq!(speaks.get("package"), Some(&[3, 53]));
     assert!(
         speaks
             .get("package")

@@ -73,6 +73,8 @@ pub mod standard_pack_goals;
 pub mod standard_pack_loading;
 // Workflow #444 NOTICES-1 (since 0.12.58): the rules of a bundle's notices directory `notices/`.
 pub mod standard_pack_notices;
+// Realtime S1 (since 0.12.180): a game root's declaration of its realtime battles, `realtime.json`.
+pub mod standard_pack_realtime;
 // ROUT-L RL-1a: a game root's `schedule.json`, the schedule rules of the standard package.
 pub mod standard_pack_schedule;
 // Workflow #357 DB-1: the shared tables of a standard-pack game root (M-357a v1.1 §2).
@@ -132,6 +134,7 @@ pub use standard_pack_goal_tables::*;
 pub use standard_pack_goals::*;
 pub use standard_pack_loading::*;
 pub use standard_pack_notices::*;
+pub use standard_pack_realtime::*;
 pub use standard_pack_schedule::*;
 pub use standard_pack_table::*;
 pub use state::*;
