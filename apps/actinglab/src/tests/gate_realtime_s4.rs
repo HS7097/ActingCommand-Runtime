@@ -39,15 +39,14 @@ use super::*;
 use crate::cli_module::{self, words};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ArtifactIssuePolicy, ArtifactKind, ArtifactLinksDraft, ArtifactProducer,
-    ArtifactRedactionState, ArtifactStoreIssuer, ConfigParameterSource, FactScalar, FactValue,
-    InstancePauseStage, InstancePauseState, LabOperationFrame, OriginModule, OwnerEpoch,
-    RUNTIME_FACT_SCHEMA_VERSION, ReadonlyObservation, RealtimeAction, RealtimeControlAnswer,
-    RealtimeDeclarationView, RealtimeEvidence, RealtimeFrame, RealtimeJudgement, RealtimeLimit,
-    RealtimeMode, RealtimePress, RealtimeSetView, RealtimeShortfall, RealtimeVerdict,
-    RecognitionVerdict, RetentionClass, RuntimeCaptureBackend, RuntimeControlPlaneStatus,
-    RuntimeErrorCode, RuntimeErrorProjection, RuntimeFactRecord, RuntimeFactScope,
-    RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeOperation, RuntimeReceipt,
+    ArtifactKind, ArtifactProducer, ArtifactRedactionState, ConfigParameterSource, FactScalar,
+    FactValue, InstancePauseStage, InstancePauseState, LabOperationFrame, OriginModule, OwnerEpoch,
+    ProjectedArtifactReference, RUNTIME_FACT_SCHEMA_VERSION, ReadonlyObservation, RealtimeAction,
+    RealtimeControlAnswer, RealtimeDeclarationView, RealtimeEvidence, RealtimeFrame,
+    RealtimeJudgement, RealtimeLimit, RealtimeMode, RealtimePress, RealtimeSetView,
+    RealtimeShortfall, RealtimeVerdict, RecognitionVerdict, RetentionClass, RuntimeCaptureBackend,
+    RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeErrorProjection, RuntimeFactRecord,
+    RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeOperation, RuntimeReceipt,
     RuntimeReceiptState, RuntimeRequest, RuntimeResult, RuntimeStateSource, SchedulingDrainSummary,
     SchedulingPauseExpectation, SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
     SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck, SchedulingResumeTouchCheck,
@@ -317,22 +316,30 @@ fn denied(code: &'static str) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer 
 /// One frame a judgement read, captured `at_ms` after it began and showing `pages`.
 fn frame(pages: &[&str], at_ms: u64) -> RealtimeFrame {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
-    let artifact = ArtifactStoreIssuer::new()
-        .expect("artifact issuer")
-        .issue(
-            ArtifactKind::CaptureFrame,
-            ArtifactLinksDraft::default().with_frame_id(ids.mint_frame_id().expect("frame id")),
-            b"neutral frame",
-            NOW,
-            ArtifactIssuePolicy::new(
-                ArtifactProducer::CaptureStore,
-                RetentionClass::DebugFull,
-                ArtifactRedactionState::NotRequired,
-            ),
-        )
-        .expect("a frame's artifact")
-        .reference()
-        .project(true);
+    let artifact_id = *ids.mint_artifact_id().expect("artifact id").transport();
+    let artifact_text = serde_json::to_value(artifact_id)
+        .expect("an artifact id as JSON")
+        .as_str()
+        .expect("an artifact id's text")
+        .to_owned();
+    // A frame's reference as a receipt carries it, written out: only the store issues one, and
+    // this gate holds no store. Its object key is the one its digest and id give.
+    let sha256 = format!("sha256:{}", "0".repeat(64));
+    let artifact = ProjectedArtifactReference {
+        artifact_id,
+        kind: ArtifactKind::CaptureFrame,
+        run_id: None,
+        frame_id: Some(*ids.mint_frame_id().expect("frame id").transport()),
+        correlation_id: None,
+        object_key: Some(format!("artifacts/{}/{artifact_text}.png", &sha256[7..9])),
+        media_type: ArtifactKind::CaptureFrame.media_type(),
+        byte_count: 13,
+        sha256,
+        created_at_unix_ms: NOW,
+        producer: ArtifactProducer::CaptureStore,
+        retention_class: RetentionClass::DebugFull,
+        redaction_state: ArtifactRedactionState::NotRequired,
+    };
     RealtimeFrame {
         frame: LabOperationFrame {
             observation: ReadonlyObservation::new(
