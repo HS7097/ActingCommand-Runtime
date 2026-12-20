@@ -738,6 +738,31 @@ fn first_with_review(
         .map(|(name, _)| name.clone())
 }
 
+/// A catalog for the release half of G10 that holds one settled code and one settled location
+/// of this workspace's catalog and nothing else in the two tables, with their names: what the
+/// release gate asks is shown on it, so no test needs the catalog to still hold pending entries.
+fn release_fixture() -> (
+    actingcommand_outcome_guard::catalog::Catalog,
+    String,
+    String,
+) {
+    let mut catalog = workspace()
+        .catalog
+        .as_ref()
+        .expect("the catalog loads")
+        .clone();
+    let code = first_with_review(&catalog.codes, "settled").expect("one settled code");
+    let location = first_with_review(&catalog.locations, "settled").expect("one settled location");
+    catalog.codes.retain(|name, _| name == &code);
+    catalog.locations.retain(|name, _| name == &location);
+    (catalog, code, location)
+}
+
+/// Marks a fixture's entry pending: a counterexample's input, never a catalog edit.
+fn make_pending(entry: &mut serde_json::Map<String, serde_json::Value>) {
+    entry.insert("review".to_owned(), "pending".into());
+}
+
 /// #378 A8b (model-378 §9 G10 "a settled entry without text"; §5.2: `description` is always
 /// written, `common_causes` and `handling` once settled, `TBD` before): a settled code whose
 /// description, common causes or handling is `TBD` or empty, and a settled location whose
@@ -784,8 +809,10 @@ fn gate_g10_reports_a_settled_entry_without_text() {
 /// `released/<version>.json`; §5.3 "Settlement timing" as the coordinator's decision of
 /// 2026-10-19 moves it: from v0.13.0 on the release gate fails while any entry is pending):
 /// releasing X.Y.Z without its own snapshot is a G10 violation; v0.12.0 releases with pending
-/// entries; v0.13.0 fails while any code or location is pending and passes once every entry is
-/// settled with its text.
+/// entries; v0.13.0 and v1.0.0 fail while a code or a location is pending, each named, and pass
+/// once every entry is settled with its text. The settled half is shown on a fixture of one
+/// settled code and one settled location, so it holds whether or not this workspace's catalog
+/// still has a pending entry.
 #[test]
 fn gate_g10_a_release_needs_its_snapshot_and_v0130_needs_every_entry_settled() {
     let catalog = workspace().catalog.as_ref().expect("the catalog loads");
@@ -805,66 +832,121 @@ fn gate_g10_a_release_needs_its_snapshot_and_v0130_needs_every_entry_settled() {
         &format!("G10 release 0.12.1: {RELEASED_DIR}/0.12.1.json is missing"),
     );
 
-    let code =
-        first_with_review(&catalog.codes, "pending").expect("the 0.12 catalog holds pending codes");
-    let location = first_with_review(&catalog.locations, "pending")
-        .expect("the 0.12 catalog holds pending locations");
-    let violations = check_release(catalog, "0.13.0", &snapshots("0.13.0"));
-    assert_reported(
-        "G10",
-        &violations,
-        &format!("G10 release 0.13.0: code {code} is still pending"),
-    );
-    assert_reported(
-        "G10",
-        &violations,
-        &format!("G10 release 0.13.0: location {location} is still pending"),
-    );
-
-    let mut settled = catalog.clone();
-    for entry in settled.codes.values_mut() {
-        entry.insert("review".to_owned(), "settled".into());
-        for member in ["description", "common_causes", "handling"] {
-            let unwritten = entry
-                .get(member)
-                .and_then(serde_json::Value::as_str)
-                .is_none_or(|text| text.trim().is_empty() || text.trim() == "TBD");
-            if unwritten {
-                entry.insert(member.to_owned(), "Written for maintainers.".into());
+    let (settled, code, location) = release_fixture();
+    for version in ["0.13.0", "1.0.0"] {
+        let files = snapshots(version);
+        assert_none("G10", check_release(&settled, version, &files));
+        for (pending_code, pending_location) in [(true, false), (false, true), (true, true)] {
+            let mut changed = settled.clone();
+            if pending_code && let Some(entry) = changed.codes.get_mut(&code) {
+                make_pending(entry);
             }
+            if pending_location && let Some(entry) = changed.locations.get_mut(&location) {
+                make_pending(entry);
+            }
+            let violations = check_release(&changed, version, &files);
+            if pending_code {
+                assert_reported(
+                    "G10",
+                    &violations,
+                    &format!("G10 release {version}: code {code} is still pending"),
+                );
+            }
+            if pending_location {
+                assert_reported(
+                    "G10",
+                    &violations,
+                    &format!("G10 release {version}: location {location} is still pending"),
+                );
+            }
+            assert_eq!(
+                violations.len(),
+                usize::from(pending_code) + usize::from(pending_location),
+                "{violations:?}"
+            );
         }
     }
-    for entry in settled.locations.values_mut() {
-        entry.insert("review".to_owned(), "settled".into());
-        let unwritten = entry
-            .get("description")
-            .and_then(serde_json::Value::as_str)
-            .is_none_or(|text| text.trim().is_empty() || text.trim() == "TBD");
-        if unwritten {
-            entry.insert("description".to_owned(), "Written for maintainers.".into());
-        }
+}
+
+/// #378 G10 (the same decision): the release gate asks every code and every location, whatever
+/// its `status`: one that is retired and still pending fails a release from v0.13.0 on as an
+/// active one does. Only `check_release`'s reading of `review` is shown here; the fixture's
+/// retired entry is no model of a retirement (G9).
+#[test]
+fn gate_g10_a_retired_entry_still_pending_fails_the_release() {
+    let files = BTreeSet::from(["1.0.0".to_owned()]);
+    let (settled, code, location) = release_fixture();
+
+    let mut retired_code = settled.clone();
+    if let Some(entry) = retired_code.codes.get_mut(&code) {
+        entry.insert("status".to_owned(), "retired".into());
+        make_pending(entry);
     }
-    assert_none(
+    let violations = check_release(&retired_code, "1.0.0", &files);
+    assert_reported(
         "G10",
-        check_release(&settled, "0.13.0", &snapshots("0.13.0")),
+        &violations,
+        &format!("G10 release 1.0.0: code {code} is still pending"),
+    );
+    assert_eq!(violations.len(), 1, "{violations:?}");
+
+    let mut retired_location = settled;
+    if let Some(entry) = retired_location.locations.get_mut(&location) {
+        entry.insert("status".to_owned(), "retired".into());
+        make_pending(entry);
+    }
+    let violations = check_release(&retired_location, "1.0.0", &files);
+    assert_reported(
+        "G10",
+        &violations,
+        &format!("G10 release 1.0.0: location {location} is still pending"),
+    );
+    assert_eq!(violations.len(), 1, "{violations:?}");
+}
+
+/// #378 G10 as it stands: the release gate reads the codes and the locations alone. A vocabulary
+/// whose `review` is pending is no violation of it, at v1.0.0 either; whether a vocabulary is
+/// settled is counted outside this gate, and asking it here would be a change of the gate's
+/// contract, not of a test.
+#[test]
+fn gate_g10_a_pending_vocabulary_is_not_the_release_gate_s() {
+    let (mut catalog, _, _) = release_fixture();
+    let mut marked = 0_usize;
+    for vocabulary in catalog.vocabularies.values_mut() {
+        if let Some(entry) = vocabulary.as_object_mut() {
+            make_pending(entry);
+            marked += 1;
+        }
+    }
+    assert!(marked > 0, "the catalog declares vocabularies");
+    assert_none(
+        "G10 release 1.0.0",
+        check_release(&catalog, "1.0.0", &BTreeSet::from(["1.0.0".to_owned()])),
     );
 }
 
 /// #378 G10 (Alice 2026-10-19: the 0.12 series releases plain Z versions, no `-rc.N`; the
 /// coordinator's decision of that day: no pending entry may reach v0.13.0, and a final of the
 /// 0.12 series may carry pending entries): a final v0.12.1 with its snapshot passes the release
-/// gate while codes and locations are still pending.
+/// gate while a code and a location are still pending. Shown on a fixture whose one code and one
+/// location are made pending, so it holds once this workspace's catalog has none left.
 #[test]
 fn gate_g10_a_final_v0121_release_passes_with_pending_entries() {
-    let catalog = workspace().catalog.as_ref().expect("the catalog loads");
+    let (mut catalog, code, location) = release_fixture();
+    if let Some(entry) = catalog.codes.get_mut(&code) {
+        make_pending(entry);
+    }
+    if let Some(entry) = catalog.locations.get_mut(&location) {
+        make_pending(entry);
+    }
     assert!(
         first_with_review(&catalog.codes, "pending").is_some()
             && first_with_review(&catalog.locations, "pending").is_some(),
-        "the 0.12 catalog holds pending codes and locations"
+        "the fixture holds a pending code and a pending location"
     );
     assert_none(
         "G10 release 0.12.1",
-        check_release(catalog, "0.12.1", &BTreeSet::from(["0.12.1".to_owned()])),
+        check_release(&catalog, "0.12.1", &BTreeSet::from(["0.12.1".to_owned()])),
     );
 }
 
