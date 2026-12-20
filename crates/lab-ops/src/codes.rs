@@ -281,6 +281,11 @@ actingcommand_contract::outcome_codes! {
         // (`scheduling::hold_not_quiet`).
         SchedulingHoldNotQuiet => "scheduling_hold_not_quiet": error / none,
         // ---- end of PG-2c fix round 2
+        // ---- Realtime S4 (since 0.12.182; `crate::takeover`): `takeover --mode realtime` of an
+        // application another party's pause without a deadline holds, which the takeover borrows:
+        // it holds nothing of its own to declare the mode under, so nothing is held or sent.
+        LabRealtimeHoldBorrowed => "lab_realtime_hold_borrowed": error / none,
+        // ---- end of Realtime S4
         // ---- Workflow #468 S5 (the coordinator's ruling of 12-20; `run_index`): a run reader's
         // question read the old way because the Runtime's run index does not answer it, and a
         // later page of a question the index answered that it no longer covers.

@@ -59,8 +59,9 @@ use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     ContainedTaskPrerequisitePath, ContainedTaskRecoveryBinding, ContainedTaskRequest,
-    MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RequestId,
-    RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation, SchedulingPauseReason,
+    MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RealtimeMode,
+    RequestId, RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation,
+    SchedulingPauseReason,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
@@ -132,12 +133,13 @@ pub struct Caller<'a> {
 }
 
 /// The operations of this module: the core rows (but those actinglab's own command serves) and
-/// `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback`.
+/// `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback` and (Realtime S4) `takeover
+/// mode`.
 pub fn serves(operation: &Operation) -> bool {
     let name = operation.name.as_str();
     if matches!(
         name,
-        "run start" | "run stop" | "reset" | "drill" | "takeover" | "handback"
+        "run start" | "run stop" | "reset" | "drill" | "takeover" | "handback" | "takeover mode"
     ) {
         return true;
     }
@@ -222,8 +224,9 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     }
     // #517 TAKEOVER: `takeover` refuses its minutes, and `handback` its takeover id, before it
     // connects; both rows read the members of the device as the Runtime of the install root allows
-    // its facts to be read.
-    if name == takeover::TAKEOVER || name == takeover::HANDBACK {
+    // its facts to be read. Realtime S4: and `takeover mode`, which refuses its takeover id and its
+    // mode before it connects, as `takeover` refuses its mode.
+    if name == takeover::TAKEOVER || name == takeover::HANDBACK || name == takeover::TAKEOVER_MODE {
         return match takeover_line(name, params, &located, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
         };
@@ -344,12 +347,18 @@ fn report_line(
 }
 
 /// #517 TAKEOVER (`contracts/lab-two-entries.md` §9.3, "Taking an application over"):
-/// `takeover <inst> [--minutes <n>]` and `handback <inst> --takeover <id>` (`name`). `minutes`
+/// `takeover <inst> [--minutes <n>] [--mode <mode>]`, `handback <inst> --takeover <id>` and
+/// (Realtime S4) `takeover mode <inst> --takeover <id> --mode <mode>` (`name`). `minutes`
 /// (takeover only) is refused out of [`takeover::MIN_MINUTES`] to [`takeover::MAX_MINUTES`], or no
-/// whole number, and (fix round 1) the takeover id (handback only) when it is absent (`required`)
-/// or no takeover id (`not_recognised`, [`takeover::TakeoverId::parse`]), before the Runtime is
-/// reached; then the row's steps on one connection (`takeover::take`, `takeover::hand_back`). Its
-/// answer beside `lab_operation_completed`; a refusal with what the call did beside its outcome.
+/// whole number, and (fix round 1) the takeover id (handback and takeover mode) when it is absent
+/// (`required`) or no takeover id (`not_recognised`, [`takeover::TakeoverId::parse`]), and
+/// (Realtime S4) the mode when it is no text (`wrong_type`), neither `normal` nor `realtime`
+/// (`not_recognised`) or, for takeover mode, absent (`required`; takeover's is `normal` then),
+/// before the Runtime is reached. A realtime takeover and every takeover mode are then refused,
+/// before the Runtime is reached, unless the install root's Runtime judges realtime
+/// ([`takeover::realtime_served`]). Then the row's steps on one connection (`takeover::take`,
+/// `takeover::hand_back`, `takeover::switch`). Its answer beside `lab_operation_completed`; a
+/// refusal with what the call did beside its outcome.
 fn takeover_line(
     name: &str,
     params: Params<'_>,
@@ -359,15 +368,27 @@ fn takeover_line(
 ) -> Result<Exit, Exit> {
     // The row's own parameter, read before the Runtime is reached.
     enum Given {
-        Take { minutes: u64 },
-        HandBack { id: takeover::TakeoverId },
+        Take {
+            minutes: u64,
+            mode: RealtimeMode,
+        },
+        HandBack {
+            id: takeover::TakeoverId,
+        },
+        Switch {
+            id: takeover::TakeoverId,
+            mode: RealtimeMode,
+        },
     }
     let given = if name == takeover::HANDBACK {
-        let id = text(params, "takeover")
-            .ok_or_else(|| usage("--takeover", ArgumentProblem::Required))?;
-        let id = takeover::TakeoverId::parse(id)
-            .ok_or_else(|| usage("--takeover", ArgumentProblem::NotRecognised))?;
-        Given::HandBack { id }
+        Given::HandBack {
+            id: takeover_id(params)?,
+        }
+    } else if name == takeover::TAKEOVER_MODE {
+        let id = takeover_id(params)?;
+        let mode =
+            takeover_mode(params)?.ok_or_else(|| usage("--mode", ArgumentProblem::Required))?;
+        Given::Switch { id, mode }
     } else {
         let minutes = within(
             params,
@@ -375,14 +396,27 @@ fn takeover_line(
             (takeover::MIN_MINUTES, takeover::MAX_MINUTES),
             takeover::DEFAULT_MINUTES,
         )?;
-        Given::Take { minutes }
+        let mode = takeover_mode(params)?.unwrap_or(RealtimeMode::Normal);
+        Given::Take { minutes, mode }
     };
     let selector = required_text(params, "instance")?;
-    let client = connect(state_root, connection)?;
     let root = place.root.as_deref();
+    // Realtime S4: realtime is asked only of a Runtime that judges it; nothing is held or sent
+    // otherwise.
+    if matches!(
+        given,
+        Given::Take {
+            mode: RealtimeMode::Realtime,
+            ..
+        } | Given::Switch { .. }
+    ) {
+        takeover::realtime_served(root).map_err(takeover::Refusal::into_exit)?;
+    }
+    let client = connect(state_root, connection)?;
     let answered = match &given {
-        Given::Take { minutes } => takeover::take(&client, selector, *minutes, root),
+        Given::Take { minutes, mode } => takeover::take(&client, selector, *minutes, *mode, root),
         Given::HandBack { id } => takeover::hand_back(&client, selector, id, root),
+        Given::Switch { id, mode } => takeover::switch(&client, selector, id, *mode),
     };
     Ok(match answered {
         Ok(answer) => {
@@ -390,6 +424,27 @@ fn takeover_line(
         }
         Err(refusal) => refusal.into_exit(),
     })
+}
+
+/// #517 TAKEOVER fix round 1: the takeover id of `handback` and (Realtime S4) `takeover mode`:
+/// absent is `required`, text that is no takeover id `not_recognised`.
+fn takeover_id(params: Params<'_>) -> Result<takeover::TakeoverId, Exit> {
+    let id =
+        text(params, "takeover").ok_or_else(|| usage("--takeover", ArgumentProblem::Required))?;
+    takeover::TakeoverId::parse(id)
+        .ok_or_else(|| usage("--takeover", ArgumentProblem::NotRecognised))
+}
+
+/// Realtime S4: the mode of `takeover` and `takeover mode`, `None` when absent; a value that is no
+/// text is `wrong_type`, a word other than `normal` and `realtime` `not_recognised`.
+fn takeover_mode(params: Params<'_>) -> Result<Option<RealtimeMode>, Exit> {
+    match params.get("mode") {
+        None => Ok(None),
+        Some(Value::String(word)) => takeover::mode_named(word)
+            .map(Some)
+            .ok_or_else(|| usage("--mode", ArgumentProblem::NotRecognised)),
+        Some(_) => Err(usage("--mode", ArgumentProblem::WrongType)),
+    }
 }
 
 /// Workflow #467 RPT-1: the whole-number parameter `name`, `default` when it is absent, within

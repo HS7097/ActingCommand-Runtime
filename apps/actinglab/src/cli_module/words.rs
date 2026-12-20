@@ -73,11 +73,11 @@ use serde_json::{Map, Value};
 /// `package fix-select` (slice `463-SELF`), since Workflow #503 LIST-A3 its row `package
 /// list-check` (slice `503-LIST-A3`), since #517 LOOK-2 its row `look` (slice `517-LOOK2`), since
 /// POOL-VIEW its row `pools` (slice `POOL-VIEW`), since #517 TAKEOVER its rows `takeover` and
-/// `handback` (slice `517-TAKEOVER`), and since Workflow #515 FOCUS-READ its row `foreground`
-/// (slice `515-FOCUS`).
+/// `handback` (slice `517-TAKEOVER`), since Workflow #515 FOCUS-READ its row `foreground` (slice
+/// `515-FOCUS`), and since Realtime S4 its row `takeover mode` (slice `REALTIME-S4`).
 /// The rescue module's rows are those `crates/lab-rescue` serves (Workflow #434 LAB-3:
 /// [`rescue_served`]); a reserved row comes with the slice that opens it.
-pub(crate) const BUILT_SLICES: [&str; 25] = [
+pub(crate) const BUILT_SLICES: [&str; 26] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -100,6 +100,7 @@ pub(crate) const BUILT_SLICES: [&str; 25] = [
     "POOL-VIEW",
     "R-6",
     "R-8",
+    "REALTIME-S4",
     "REC-ARCH",
     "RPT-1",
     "SP-ADOPT",

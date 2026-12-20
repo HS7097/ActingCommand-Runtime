@@ -38,21 +38,52 @@
 //!   A resume the Runtime denies is read again: a member that shows the takeover's pause no more
 //!   (it ended, or another hand changed it, after the read) is `already_gone` too; one that still
 //!   shows it fails the row. Nothing goes back to a home page.
+//!
+//! Realtime S4 (since 0.12.182; the owner's direction that a takeover is normal or realtime, the
+//! agent declaring which; the coordinator's rulings of 12-20): a takeover's mode.
+//!
+//! - **Declared at the takeover** (`takeover --mode`, `normal` by default): a normal takeover sends
+//!   nothing more and answers as before with `mode` beside it. A realtime one is refused before
+//!   anything is sent when the application named is borrowed (another party's pause without a
+//!   deadline holds it, so the takeover has no hold of its own to declare under:
+//!   `lab_realtime_hold_borrowed`); otherwise, once every member is held, it sends one
+//!   `RealtimeControl` declaring the application realtime under the takeover id, which the Runtime
+//!   judges at once ([`declared`]). By the coordinator's rulings of 12-20, whether the declaration
+//!   stands is read from the receipt alone: a completed one stands; a failed one that carries the
+//!   Runtime's answer (`realtime_not_pressed`, `realtime_unconfirmed`) stands too, the takeover
+//!   succeeds and its answer says what fell short, with the receipt's outcome as a warning (the
+//!   game may still run); one without an answer (a refusal, any other failure) does not, and every
+//!   hold the call made is released as an undo releases it.
+//! - **Switched during the takeover** (`takeover mode <instance> --takeover <id> --mode <mode>`,
+//!   [`switch`]): one status read and one `RealtimeControl` declaring the mode under the takeover
+//!   id, read the same three ways; a declaration that does not stand leaves the mode and the holds
+//!   as they were. A normal declaration is not judged.
+//! - **A Runtime too old** ([`realtime_served`]): realtime (a realtime takeover, any switch) is
+//!   asked only of a Runtime whose program root's manifest declares `runtime-client`
+//!   [`REALTIME_REVISION`] or later, the revision that judges it; any other root, or none, is
+//!   refused before anything is held or sent (`runtime_operation_unsupported`, operation
+//!   `realtime_control`).
+//! - The client waits for each receipt as long as its action judges at most (the contract crate's
+//!   `realtime_control_receipt_wait`, which the runtime client applies to the request). A
+//!   hand-back resumes nothing in the game: it is left as it is.
 
 use crate::cli_line::{self, Exit};
 use crate::codes::ActingctlCode;
 use crate::instance_selector::{self, SelectorMiss};
 use crate::runtime_facts;
 use crate::scheduling::{self, FailedPause, RecordingHoldReleased};
-use actingcommand_contract::codes::SanitizationCode;
+use actingcommand_contract::codes::{ContractLocation, SanitizationCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX, FactScalar, FactValue, InstancePauseState,
-    MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS, RuntimeControlPlaneStatus, RuntimeFactScope,
-    RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeReceiptState, RuntimeResult,
-    SchedulingPauseReason, config_instance_parameters_fact_key,
+    CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX, FactScalar, FactValue, HolderId, IdentifierIssuer,
+    InstancePauseState, MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS, RealtimeAction,
+    RealtimeControlAnswer, RealtimeJudgement, RealtimeMode, RuntimeControlPlaneStatus,
+    RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeReceiptState,
+    RuntimeResult, SchedulingPauseReason, config_instance_parameters_fact_key,
 };
-use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, SchedulingPauseAnswer};
+use actingcommand_runtime_client::{
+    ClientCode, RuntimeClient, RuntimeClientError, SchedulingPauseAnswer,
+};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -60,6 +91,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The two rows.
 pub const TAKEOVER: &str = "takeover";
 pub const HANDBACK: &str = "handback";
+/// Realtime S4: the row that switches a takeover's mode.
+pub const TAKEOVER_MODE: &str = "takeover mode";
+/// Realtime S4: the `runtime-client` revision from which a Runtime judges a realtime takeover
+/// (Realtime S3, 0.12.182): a realtime declaration judged at once, its shortfall answered on a
+/// failed receipt. A Runtime of 33 or 34 knows `RealtimeControl` and judges nothing.
+pub const REALTIME_REVISION: u64 = 35;
 /// The beginning of every takeover id (fix round 1): `lab-takeover-` and the takeover's deadline.
 pub const TAKEOVER_PREFIX: &str = "lab-takeover-";
 const MINUTE_MS: u64 = 60_000;
@@ -152,16 +189,22 @@ impl TakeoverId {
     }
 }
 
-/// `takeover <instance> [--minutes <n>]` on `client`: the application `selector` names and every
-/// other member of its device held from the scheduler until one deadline, `minutes` after the
-/// status read on the Runtime's clock, under one new takeover id; `root` the install root, whose
-/// manifest says how its Runtime's facts are read (`runtime_facts::read`). The answer: `{instance,
-/// takeover, expires_at_unix_ms, members}` (the first two `null` when every member was borrowed),
-/// each member `{alias, hold, revision?, expires_at_unix_ms?, pause_reason?}`.
+/// `takeover <instance> [--minutes <n>] [--mode <mode>]` on `client`: the application `selector`
+/// names and every other member of its device held from the scheduler until one deadline,
+/// `minutes` after the status read on the Runtime's clock, under one new takeover id; `root` the
+/// install root, whose manifest says how its Runtime's facts are read (`runtime_facts::read`). The
+/// answer: `{instance, takeover, expires_at_unix_ms, members, mode}` (the first two `null` when
+/// every member was borrowed), each member `{alias, hold, revision?, expires_at_unix_ms?,
+/// pause_reason?}`. Realtime S4: `mode` `normal` sends nothing more; `realtime` (the caller has
+/// held the Runtime's revision to [`realtime_served`]) is refused before anything is sent when the
+/// application named is borrowed, and otherwise is declared once every member is held
+/// ([`declared`]): the answer then carries `realtime` too, and `warnings` when its judgement fell
+/// short.
 pub fn take(
     client: &RuntimeClient,
     selector: &str,
     minutes: u64,
+    mode: RealtimeMode,
     root: Option<&Path>,
 ) -> Result<Map<String, Value>, Refusal> {
     let status = client.status().map_err(|error| Refusal::runtime(&error))?;
@@ -182,6 +225,25 @@ pub fn take(
             ));
         }
     }
+    // Realtime S4: a realtime declaration names the takeover's own hold on the application named;
+    // a borrowed one is no such hold (the whole device borrowed among them), so nothing is held
+    // and nothing sent. The request's holder is issued before anything is held.
+    let holder = match mode {
+        RealtimeMode::Normal => None,
+        RealtimeMode::Realtime => {
+            if let Some(pause) = named.pause() {
+                return Err(Refusal::of(
+                    Outcome::new(ActingctlCode::LabRealtimeHoldBorrowed)
+                        .alias(named.instance_alias())
+                        .pause_reason(pause.pause_reason.as_str()),
+                    "another party's pause without a deadline holds the application: a takeover \
+                     borrows it and holds nothing of its own to declare realtime under; have that \
+                     pause resumed, or take the application over in normal mode",
+                ));
+            }
+            Some(issued_holder()?)
+        }
+    };
     let deadline = runtime_now(&status)?.saturating_add(minutes.saturating_mul(MINUTE_MS));
     let id = TakeoverId::until(deadline)?;
     let mut rows = Vec::new();
@@ -216,7 +278,248 @@ pub fn take(
         if held { json!(deadline) } else { Value::Null },
     );
     answer.insert("members".to_owned(), Value::Array(rows));
-    Ok(answer)
+    match holder {
+        None => {
+            answer.insert(MODE.to_owned(), json!(RealtimeMode::Normal));
+            Ok(answer)
+        }
+        Some(holder) => {
+            let holding = Held {
+                alias: named.instance_alias(),
+                id: &id,
+                taken: &taken,
+            };
+            declared(client, holding, holder, answer)
+        }
+    }
+}
+
+/// Realtime S4: the members of an answer that say a takeover's mode.
+const MODE: &str = "mode";
+const REALTIME: &str = "realtime";
+const WARNINGS: &str = "warnings";
+
+/// Realtime S4: what a realtime takeover holds when it declares its mode: the application named,
+/// the takeover id and every member the call held.
+struct Held<'a> {
+    alias: &'a str,
+    id: &'a TakeoverId,
+    taken: &'a [String],
+}
+
+/// Realtime S4: the application `held.alias`, every member held, declared realtime under the
+/// takeover id (`RealtimeControl`, `holder` the request's own lease holder), which the Runtime
+/// judges at once. The coordinator's rulings of 12-20 (whether the declaration stands is read from
+/// the receipt alone):
+/// - completed: `answer` with `mode` and `realtime` (the declaration and its judgement);
+/// - failed with the Runtime's answer on the receipt (`realtime_not_pressed`,
+///   `realtime_unconfirmed`): the declaration stands and so does the takeover, `answer` with `mode`,
+///   `realtime` saying what fell short and `warnings` holding the receipt's outcome (the game may
+///   still run); no hold is released;
+/// - failed without an answer (refused, or any other failure): the declaration does not stand;
+///   every member held is released as an undo releases it ([`declaration_undone`]) and the call
+///   fails with that failure.
+fn declared(
+    client: &RuntimeClient,
+    held: Held<'_>,
+    holder: HolderId,
+    mut answer: Map<String, Value>,
+) -> Result<Map<String, Value>, Refusal> {
+    let action = RealtimeAction::Declare {
+        mode: RealtimeMode::Realtime,
+    };
+    match client.realtime_control(held.alias, holder, held.id.reason.clone(), action) {
+        Ok(stands) => {
+            write_mode(&mut answer, &stands);
+            Ok(answer)
+        }
+        Err(error) => match answered_on_failure(&error, held.alias) {
+            Some(stands) => {
+                write_mode(&mut answer, stands);
+                answer.insert(
+                    WARNINGS.to_owned(),
+                    Value::Array(vec![cli_line::warning(&error.outcome())]),
+                );
+                Ok(answer)
+            }
+            None => Err(declaration_undone(client, &held, Refusal::runtime(&error))),
+        },
+    }
+}
+
+/// `takeover mode <instance> --takeover <id> --mode <mode>` on `client` (Realtime S4): the
+/// application `selector` names, after one status read, declared `mode` under the takeover `id`
+/// (`RealtimeControl`); the caller has held the Runtime's revision to [`realtime_served`]. A
+/// realtime declaration is judged at once and read as [`declared`] reads it: completed or failed
+/// with the Runtime's answer, the answer `{instance, takeover, mode, realtime}` (and `warnings`
+/// when its judgement fell short); failed without one, the call fails with that failure and the
+/// mode and every hold stay as they were. A normal declaration is not judged: `{instance,
+/// takeover, mode}`. A takeover id that is not the application's hold is the Runtime's refusal
+/// (`realtime_hold_missing`).
+pub fn switch(
+    client: &RuntimeClient,
+    selector: &str,
+    id: &TakeoverId,
+    mode: RealtimeMode,
+) -> Result<Map<String, Value>, Refusal> {
+    let holder = issued_holder()?;
+    let status = client.status().map_err(|error| Refusal::runtime(&error))?;
+    let alias = select(&status, selector)?.instance_alias();
+    let mut answer = Map::new();
+    answer.insert("instance".to_owned(), json!(alias));
+    answer.insert("takeover".to_owned(), json!(id.reason));
+    match client.realtime_control(
+        alias,
+        holder,
+        id.reason.clone(),
+        RealtimeAction::Declare { mode },
+    ) {
+        Ok(stands) => {
+            write_mode(&mut answer, &stands);
+            Ok(answer)
+        }
+        Err(error) => match answered_on_failure(&error, alias) {
+            Some(stands) => {
+                write_mode(&mut answer, stands);
+                answer.insert(
+                    WARNINGS.to_owned(),
+                    Value::Array(vec![cli_line::warning(&error.outcome())]),
+                );
+                Ok(answer)
+            }
+            None => Err(Refusal::runtime(&error)),
+        },
+    }
+}
+
+/// Realtime S4: the Runtime's answer that a failed `RealtimeControl` of `alias` carries on its
+/// receipt (a judgement that fell short), when it carries one: the coordinator's rulings of 12-20
+/// read a declaration as standing exactly then.
+fn answered_on_failure<'e>(
+    error: &'e RuntimeClientError,
+    alias: &str,
+) -> Option<&'e RealtimeControlAnswer> {
+    match error.received_receipt()?.result()? {
+        RuntimeResult::RealtimeControlled { answer } if answer.instance_alias == alias => {
+            Some(answer.as_ref())
+        }
+        _ => None,
+    }
+}
+
+/// Realtime S4: the mode the Runtime answered, into `answer` (`mode`), and for a realtime one what
+/// it declares and judged (`realtime`).
+fn write_mode(answer: &mut Map<String, Value>, stands: &RealtimeControlAnswer) {
+    answer.insert(MODE.to_owned(), json!(stands.mode));
+    if let Some(realtime) = realtime_view(stands) {
+        answer.insert(REALTIME.to_owned(), realtime);
+    }
+}
+
+/// Realtime S4: the `realtime` member of an answer, `None` when the Runtime answered neither a
+/// declaration nor a judgement: `{game, server, package_id, sets}` of the declaration (each set
+/// `{id, operable_while_paused, resume_lead_ms}`) and `judgement`, what the Runtime saw and
+/// pressed when it declared ([`judgement_view`]).
+fn realtime_view(stands: &RealtimeControlAnswer) -> Option<Value> {
+    let mut realtime = Map::new();
+    if let Some(declaration) = &stands.declaration {
+        realtime.insert("game".to_owned(), json!(declaration.game));
+        realtime.insert("server".to_owned(), json!(declaration.server));
+        realtime.insert("package_id".to_owned(), json!(declaration.package_id));
+        realtime.insert("sets".to_owned(), json!(declaration.sets));
+    }
+    if let Some(judgement) = &stands.judgement {
+        realtime.insert("judgement".to_owned(), judgement_view(judgement));
+    }
+    (!realtime.is_empty()).then_some(Value::Object(realtime))
+}
+
+/// Realtime S4: a judgement as the takeover answers it, without its frames: `press`, `verdict` or
+/// `shortfall` (`{kind: not_pressed, evidence, limit?}` or `{kind: unconfirmed, limit?}`), `set_id`
+/// and `operable_while_paused` where a set decided it, `presses`, `waited_ms`, `captures` and
+/// `pages`, the pages its last frame showed. The frames stay in the request's terminal record.
+fn judgement_view(judgement: &RealtimeJudgement) -> Value {
+    let mut judged = Map::new();
+    judged.insert("press".to_owned(), json!(judgement.press));
+    if let Some(verdict) = judgement.verdict {
+        judged.insert("verdict".to_owned(), json!(verdict));
+    }
+    if let Some(shortfall) = judgement.shortfall {
+        judged.insert("shortfall".to_owned(), json!(shortfall));
+    }
+    if let Some(set_id) = &judgement.set_id {
+        judged.insert("set_id".to_owned(), json!(set_id));
+    }
+    if let Some(operable) = judgement.operable_while_paused {
+        judged.insert("operable_while_paused".to_owned(), json!(operable));
+    }
+    judged.insert("presses".to_owned(), json!(judgement.presses));
+    judged.insert("waited_ms".to_owned(), json!(judgement.waited_ms));
+    judged.insert("captures".to_owned(), json!(judgement.captures));
+    let pages = judgement
+        .frames
+        .last()
+        .map(|frame| frame.pages.clone())
+        .unwrap_or_default();
+    judged.insert("pages".to_owned(), json!(pages));
+    Value::Object(judged)
+}
+
+/// Realtime S4: a lease holder of this process for one `RealtimeControl`, whose judgement takes a
+/// lease of its own; issued before anything is held or sent.
+fn issued_holder() -> Result<HolderId, Refusal> {
+    IdentifierIssuer::new()
+        .and_then(|issuer| issuer.mint_holder_id())
+        .map(|issued| *issued.transport())
+        .map_err(|error| {
+            Refusal::of(
+                Outcome::new(error.code()),
+                "no lease holder could be issued for the realtime request",
+            )
+        })
+}
+
+/// Realtime S4: the mode `word` names, `normal` or `realtime`; `None` for any other word.
+pub fn mode_named(word: &str) -> Option<RealtimeMode> {
+    [RealtimeMode::Normal, RealtimeMode::Realtime]
+        .into_iter()
+        .find(|mode| mode.as_str() == word)
+}
+
+/// Realtime S4 (design 7.2, point 5): whether the Runtime of the install root `root` judges a
+/// realtime takeover: its `runtime\BUILD-MANIFEST.json` declares `runtime-client`
+/// [`REALTIME_REVISION`] or later (`runtime_facts::runtime_client_max`, the Runtime itself carrying
+/// no revision a client could read). Any other root is refused before anything is held or sent:
+/// `runtime_operation_unsupported` with the operation `realtime_control`, caused by
+/// `install_root_unresolved` without a root and by `install_build_manifest_unreadable` (the
+/// manifest, caused by the read's failure) when the manifest cannot be read; a manifest that
+/// declares less, or no manifest that declares any, is the refusal alone.
+pub fn realtime_served(root: Option<&Path>) -> Result<(), Refusal> {
+    const TEXT: &str = "the install root's Runtime does not declare runtime-client 35 or later, \
+                        which judges a realtime takeover: update the Runtime, or take the \
+                        application over in normal mode";
+    let unsupported = || {
+        Outcome::new(ClientCode::RuntimeOperationUnsupported)
+            .operation(ContractLocation::RealtimeControl.location())
+    };
+    let Some(root) = root else {
+        return Err(Refusal::of(
+            unsupported().caused_by(Outcome::new(ActingctlCode::InstallRootUnresolved)),
+            TEXT,
+        ));
+    };
+    match runtime_facts::runtime_client_max(root) {
+        Ok(Some(max)) if max >= REALTIME_REVISION => Ok(()),
+        Ok(_) => Err(Refusal::of(unsupported(), TEXT)),
+        Err(cause) => Err(Refusal::of(
+            unsupported().caused_by(
+                Outcome::new(ActingctlCode::InstallBuildManifestUnreadable)
+                    .path(runtime_facts::manifest_of(root))
+                    .caused_by(cause),
+            ),
+            TEXT,
+        )),
+    }
 }
 
 /// `handback <instance> --takeover <id>` on `client`: on every member of the device of the
@@ -471,18 +774,12 @@ fn undone(
     id: &TakeoverId,
     mut refusal: Refusal,
 ) -> Refusal {
-    let mut released = Vec::new();
-    let mut kept = Vec::new();
     let failed_member = failed.may_stand.then_some(failed.member);
-    for alias in taken.iter().map(String::as_str).chain(failed_member) {
-        match scheduling::release_hold_where(client, alias, |pause| id.holds(pause)) {
-            Ok(RecordingHoldReleased::Resumed(_)) => released.push(json!(alias)),
-            Ok(RecordingHoldReleased::Gone(_)) => {}
-            Err(error) => {
-                kept.push(json!({"alias": alias, "outcome": outcome_value(&error.outcome())}));
-            }
-        }
-    }
+    let (released, kept) = released_and_kept(
+        client,
+        taken.iter().map(String::as_str).chain(failed_member),
+        id,
+    );
     let mut answer = Map::new();
     answer.insert("instance".to_owned(), json!(failed.named));
     answer.insert("takeover".to_owned(), json!(id.reason));
@@ -492,6 +789,48 @@ fn undone(
     answer.insert("kept".to_owned(), Value::Array(kept));
     refusal.answer = Some(answer);
     refusal
+}
+
+/// Realtime S4: the call undone after its realtime declaration did not stand (`refusal`, the
+/// declaration's failure: the coordinator's rulings of 12-20, a failed receipt without the
+/// Runtime's answer), every member held by it released as [`undone`] releases them. The refusal
+/// carries `{instance, takeover, expires_at_unix_ms, released, kept}`, as an undo's but `member`:
+/// no member failed to be held.
+fn declaration_undone(client: &RuntimeClient, held: &Held<'_>, mut refusal: Refusal) -> Refusal {
+    let (released, kept) =
+        released_and_kept(client, held.taken.iter().map(String::as_str), held.id);
+    let mut answer = Map::new();
+    answer.insert("instance".to_owned(), json!(held.alias));
+    answer.insert("takeover".to_owned(), json!(held.id.reason));
+    answer.insert("expires_at_unix_ms".to_owned(), json!(held.id.deadline));
+    answer.insert("released".to_owned(), Value::Array(released));
+    answer.insert("kept".to_owned(), Value::Array(kept));
+    refusal.answer = Some(answer);
+    refusal
+}
+
+/// Each of `aliases` released as a hand-back of the takeover `id` releases it
+/// (`scheduling::release_hold_where`), one after another: the members whose pause was resumed, and
+/// `{alias, outcome}` of each whose release failed (its pause ends at the deadline, or a hand-back
+/// given the takeover id releases it sooner). A member that shows the takeover's pause no more is
+/// in neither.
+fn released_and_kept<'a>(
+    client: &RuntimeClient,
+    aliases: impl Iterator<Item = &'a str>,
+    id: &TakeoverId,
+) -> (Vec<Value>, Vec<Value>) {
+    let mut released = Vec::new();
+    let mut kept = Vec::new();
+    for alias in aliases {
+        match scheduling::release_hold_where(client, alias, |pause| id.holds(pause)) {
+            Ok(RecordingHoldReleased::Resumed(_)) => released.push(json!(alias)),
+            Ok(RecordingHoldReleased::Gone(_)) => {}
+            Err(error) => {
+                kept.push(json!({"alias": alias, "outcome": outcome_value(&error.outcome())}));
+            }
+        }
+    }
+    (released, kept)
 }
 
 /// After the resume of the pause of the takeover `id` on `alias` failed with `error`: when the
