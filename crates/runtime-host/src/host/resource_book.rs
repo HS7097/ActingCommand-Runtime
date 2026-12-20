@@ -80,7 +80,7 @@ use super::*;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
     BookBase, BookDrift, BookReading, BookRule, KeyRegeneration, KeyTrail, RunBooking, RunTrails,
-    TrailRoot, book_run, catalog_book_keys, key_regeneration, stop_book,
+    TrailRoot, book_run, catalog_book_keys, fact_capacity, key_regeneration, stop_book,
 };
 use actingcommand_contract::{
     RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY, ResourceBook, ResourceBookDefect,
@@ -101,6 +101,11 @@ const RESOURCE_BOOK_RECORD_SCHEMA: &str = "fact.v1";
 #[derive(Debug, Default)]
 pub(super) struct BookUse {
     since_unix_ms: AtomicU64,
+    /// Workflow #522 BOOK-B3, test only: how many times the comparison of readings read an
+    /// instance's book (the coordinator's rulings of 12-20 on B3, ruling 30: never while books are
+    /// not in use).
+    #[cfg(test)]
+    reconciliation_book_reads: AtomicUsize,
     /// Workflow #522 BOOK-B3, test only: how many keys the comparison of readings read a record or
     /// a rule of (the coordinator's rulings of 12-20 on B3, ruling 20: none where no row is in
     /// force).
@@ -136,6 +141,14 @@ impl BookUse {
     fn note_reconciliation_read(&self) {
         #[cfg(test)]
         self.reconciliation_reads.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Workflow #522 BOOK-B3: the comparison of readings read an instance's book (counted in tests
+    /// only).
+    fn note_reconciliation_book_read(&self) {
+        #[cfg(test)]
+        self.reconciliation_book_reads
+            .fetch_add(1, Ordering::AcqRel);
     }
 
     /// Workflow #522 BOOK-B3, test only: the failure of a read of the rules a test asked for.
@@ -691,6 +704,7 @@ impl HostShared {
         let scope = FactScope::Instance {
             instance_id: alias.to_owned(),
         };
+        self.book_use.note_reconciliation_book_read();
         let Some(Ok(book)) = facts
             .active_record(&scope, RESOURCE_BOOK_FACT_KEY)
             .map(|record| ResourceBook::read_content(&record.content, alias))
@@ -780,25 +794,17 @@ impl HostShared {
                     }
                 };
                 self.book_use.note_reconciliation_read();
-                let capacity_fact = lock(&self.facts, ResourceBookLocation::BookRun)?
+                let record = lock(&self.facts, ResourceBookLocation::BookRun)?
                     .active_record(
                         &FactScope::Instance {
                             instance_id: alias.to_owned(),
                         },
                         &reference.fact_key,
                     )
-                    .and_then(|record| match &record.content {
-                        FactContent::Inline { value } => Some(actingcommand_policy::ObservedFact {
-                            scope: pool.scope.clone(),
-                            fact_key: reference.fact_key.clone(),
-                            value: crate::fact_store::policy_value(value),
-                            observed_at_unix_ms: record.observed_at_unix_ms,
-                            expires_at_unix_ms: record.expires_at_unix_ms,
-                            confidence_milli: record.confidence_milli,
-                        }),
-                        FactContent::Artifact { .. } => None,
-                    });
-                actingcommand_policy::pool_capacity_with(pool, capacity_fact, time)
+                    .cloned();
+                // The coordinator's rulings of 12-20 on B3, ruling 29: as an evaluation reads it,
+                // through `actingcommand_policy::pool_capacity_with`.
+                fact_capacity(pool, record.as_ref(), time)
             }
         };
         Ok(capacity.map(|capacity| BookRule::Regenerating {
@@ -1430,14 +1436,14 @@ impl RuntimeHost {
         Ok(())
     }
 
-    /// Workflow #522 BOOK-B3, test only: how many keys the comparison of readings has read a
-    /// record or a rule of on this host.
-    pub(crate) fn book_reconciliation_reads_for_test(&self) -> RuntimeHostResult<usize> {
-        Ok(self
-            .shared_ref(ResourceBookLocation::BookRun)?
-            .book_use
-            .reconciliation_reads
-            .load(Ordering::Acquire))
+    /// Workflow #522 BOOK-B3, test only: how many times the comparison of readings has read an
+    /// instance's book on this host, and how many keys it has read a record or a rule of.
+    pub(crate) fn book_reconciliation_reads_for_test(&self) -> RuntimeHostResult<(usize, usize)> {
+        let book_use = &self.shared_ref(ResourceBookLocation::BookRun)?.book_use;
+        Ok((
+            book_use.reconciliation_book_reads.load(Ordering::Acquire),
+            book_use.reconciliation_reads.load(Ordering::Acquire),
+        ))
     }
 
     /// Workflow #522 BOOK-B3, test only: the next read of the rules of a run's readings fails, as a

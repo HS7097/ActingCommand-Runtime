@@ -2935,7 +2935,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B3"]
 
-# Workflow #522 BOOK-B3 (ruling 22): a regenerating key reads within a range, the value regenerated from as_of to the reading in whole periods up to it and the most that could have regenerated between the base and as_of plus one period's rounding; the capacity caps both bounds and a value above it does not regenerate; the time between the base and as_of widens the upper bound alone; within the range nothing is told, one below or above drifts by how far (-1, 1)
+# Workflow #522 BOOK-B3 (rulings 22 and 28): a regenerating key reads within a range walked forward from as_of: the lower bound regenerates whole periods from the row's value, the upper bound starts above it by what could have regenerated between the base and as_of and one period more and regenerates each stretch's periods rounded up (54 to 66); regeneration stops at the capacity and a value at or above it does not regenerate (99 to 100, 100 to 100, 120 to 122); the time between the base and as_of widens the upper bound alone (54 to 58 without it); within the range nothing is told, one below or above drifts by how far (-1, 1)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2959,7 +2959,31 @@ tests = [
 ]
 incident = ["#522 BOOK-B3"]
 
-# Workflow #522 BOOK-B3 (rulings 20 to 26), end to end on a manual Runtime clock whose instants the fake device stamps its frames with, the key's pool not regenerating: a direct run that reads the key and gains 5 of it matches (no warning, a row on its reading, the comparison having read the key), then drifts above (one Warning resource_book_drift under that run, drift_by 7 with the row's runs, instants and runs and no other value, the reading published as it reads, the run a success, the row ended drift on that reading with its sums kept); a run that only books opens nothing on that reading; the next reading opens a row; a later one drifts below (-15); no resource_book_unwritten, nothing latched
+# Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 28): a key that regenerates to its capacity after as_of before the run spends from it (100 booked, 1 every six minutes up to 120, three hours on the run spends 30 and a minute later reads 90) is expected at 90 to 91, the regeneration held to the capacity before the spending: no drift
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p7_a_key_full_before_the_run_spends_from_it_does_not_drift",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 28): a booked gain that took the value past the capacity after the key regenerated (90 read, ten periods to 100, a gain of 60 booked: 150, the reading 160) is expected at 150 to 161, the upper bound's start not held to the capacity: no drift and the row as it was
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p8_a_gain_past_the_capacity_after_regeneration_does_not_drift",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 29): a capacity the catalog reads from a fact, as the host reads it for a key's rule through actingcommand_policy::pool_capacity_with (the evaluation's pool_bound): the fact's integer with the pool's offset (120); none without a record, with another key's record, below the pool's least confidence, past the record's expiry, or with no positive capacity; the capacity it gives stops the range's regeneration
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p9_a_capacity_read_from_its_fact",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (rulings 20 to 26), end to end on a manual Runtime clock whose instants the fake device stamps its frames with, the key's pool not regenerating: a direct run that reads the key and gains 5 of it matches (no warning, a row on its reading, the comparison having read the book once, the key's record and its rule), then drifts above (one Warning resource_book_drift under that run, drift_by 7 with the row's runs, instants and runs and no other value, the reading published as it reads, the run a success, the row ended drift on that reading with its sums kept); a run that only books opens nothing on that reading; the next reading opens a row; a later one drifts below (-15); no resource_book_unwritten, nothing latched
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2967,7 +2991,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B3"]
 
-# Workflow #522 BOOK-B3 (ruling 22), end to end on a manual Runtime clock: the rule of the catalog in force (the key's pool regenerating 1 every six minutes up to 120) gives a range: 43 read where 40 is booked a quarter of an hour after its base tells nothing and a row opens on it; 60 read where 48 to 50 is expected drifts by 10
+# Workflow #522 BOOK-B3 (rulings 22 and 28), end to end on a manual Runtime clock: the rule of the catalog in force (the key's pool regenerating 1 every six minutes up to 120) gives a range walked forward: 43 read where 40 to 45 is expected (40 booked a quarter of an hour after its base) tells nothing and a row opens on it; a second past that run's end, 60 read where 48 to 51 is expected drifts by 9
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2975,7 +2999,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B3"]
 
-# Workflow #522 BOOK-B3 (rulings 20 and 26), end to end on a manual Runtime clock: with no row in force (an ended one) a run that reads the key reads no key's record or rule for the comparison and tells nothing; with a row in force, a run that only reads the key is compared (drift_by 5); a client's own PublishFact of the key replaces the row's record and is not compared, the row as it was
+# Workflow #522 BOOK-B3 (rulings 20, 26 and 30), end to end on a manual Runtime clock: books in use and no row in force (an ended one), a run that reads the key reads the instance's book once and no key's record or rule for the comparison, and tells nothing; with a row in force, a run that only reads the key is compared (drift_by 5; the book, the key's record and its rule read); a client's own PublishFact of the key replaces the row's record and is not compared, the row as it was
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2988,6 +3012,14 @@ incident = ["#522 BOOK-B3"]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e4_a_rule_that_cannot_be_read_compares_nothing_and_changes_nothing_of_the_run",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 30), end to end on a manual Runtime clock: books not in use on the host (no book in the store, no package that books prepared), a run whose package books nothing publishes its reading of the key as it reads and the comparison reads no instance's book and no key's record or rule; books stay out of use, no book is stored, nothing is told
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e5_while_books_are_not_in_use_a_reading_reads_no_book",
 ]
 incident = ["#522 BOOK-B3"]
 

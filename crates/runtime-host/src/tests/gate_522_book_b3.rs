@@ -9,17 +9,20 @@
 //   row ended `drift` on the reading so no row opens on it, and the next reading opens one); a run
 //   that books and reads the key expects its changes confirmed by the reading's frame and books the
 //   later ones on the row the reading opens; a row resting on an adjustment's write is compared with
-//   its value; a regenerating key reads within a range (the capacity caps it, the regeneration
-//   between the base and `as_of` widens only its upper bound); which pools give a rule and which
-//   keys are not compared; which records of a run's end are compared.
+//   its value; a regenerating key reads within a range walked forward change by change (the capacity
+//   stops regeneration, the regeneration between the base and `as_of` widens only its upper bound),
+//   and neither a key full before the run spends from it nor a gain past the capacity drifts; which
+//   pools give a rule and which keys are not compared; a capacity read from its fact; which records
+//   of a run's end are compared.
 // - End to end, on a manual Runtime clock whose instants the fake device stamps its frames with
 //   (each capture a millisecond on), the policy instance's catalog in force: a direct run that
 //   reads and books the key matches, drifts above (one warning under the run, its values, the
 //   reading published as it reads), opens nothing for a run that only books, opens again on its
 //   next reading and drifts below; the rule of a regenerating pool read from the catalog in force;
 //   a run that only reads is compared, a client's publication is not, and an instance with no row
-//   in force reads no key; a rule that cannot be read compares nothing, one warning
-//   `resource_book_unwritten`, and the run, its terminal and its reading are as they would be.
+//   in force reads its book once and no key; a rule that cannot be read compares nothing, one
+//   warning `resource_book_unwritten`, and the run, its terminal and its reading are as they would
+//   be; while books are not in use a reading reads no book at all.
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock.
 
@@ -31,14 +34,15 @@ use super::gate_522_book_b2::{
 use super::*;
 use crate::resource_booking::{
     BookChange, BookDrift, BookReading, BookRule, KeyRegeneration, KeyTrail, RunBooking, RunTrails,
-    TrailNote, TrailRoot, drift_of, expected_range, expected_value, key_regeneration,
+    TrailNote, TrailRoot, drift_of, expected_changes, expected_range, fact_capacity,
+    key_regeneration,
 };
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ResourceAdjustmentDirection, ResourceBook, ResourceBookEndReason, ResourceBookRow,
     ResourceBookState, ResourceBookWrite, RuntimePayload,
 };
-use actingcommand_policy::PoolSpec;
+use actingcommand_policy::{EvaluationTime, PoolSpec};
 use serde_json::{Value, json};
 use std::num::NonZeroU64;
 use std::sync::atomic::AtomicU64;
@@ -256,9 +260,18 @@ fn book_b3_p2_a_run_that_books_and_reads_the_key_expects_its_changes_before_the_
         own.rules = BTreeMap::from([(KEY_A.to_owned(), BookRule::Exact)]);
         own
     };
+    let before = expected_changes(&own(70), &[&spent(8)], NOW_MS - 20).expect("counted");
     assert_eq!(
-        expected_value(&live, &own(70), &[&spent(8)], NOW_MS - 20),
-        Some(70)
+        before
+            .iter()
+            .map(|change| change.at_unix_ms)
+            .collect::<Vec<_>>(),
+        vec![NOW_MS - 30, NOW_MS - 20],
+        "the confirmations on or before the frame"
+    );
+    assert_eq!(
+        expected_range(&live, &before, BookRule::Exact, NOW_MS - 20),
+        (70, 70)
     );
     let mut book = book_of(&[(KEY_A, live.clone())]);
     let written = plan(
@@ -348,12 +361,13 @@ fn book_b3_p3_a_row_resting_on_an_adjustment_s_write_is_compared_with_its_value(
     assert_eq!(book.row(KEY_A), Some(&on_write));
 }
 
-// Ruling 22: a key one rule of regeneration reads lies in a range: from the value regenerated from
-// `as_of` to the reading (whole periods) up to that and the most it could have regenerated between
-// the base and `as_of`, with one period's rounding. The capacity caps both bounds (a value above it
-// does not regenerate), and the time between the base and `as_of` widens the upper bound alone.
-// Through the plan: within the range nothing is told; one below the lower bound or above the
-// upper bound each drifts by how far.
+// The coordinator's rulings of 12-20 on B3, rulings 22 and 28: a key one rule of regeneration reads
+// lies in a range walked forward from `as_of`. The lower bound regenerates the row's value by whole
+// periods; the upper bound starts above it by the most that could have regenerated between the
+// base and `as_of` and one period more, and regenerates each stretch by its periods rounded up.
+// Regeneration stops at the capacity, and a value at or above it does not regenerate; the time
+// between the base and `as_of` widens the upper bound alone. Through the plan: within the range
+// nothing is told; one below the lower bound or above the upper bound each drifts by how far.
 #[test]
 fn book_b3_p4_a_regenerating_key_reads_within_a_range() {
     const PERIOD: u64 = 1_000;
@@ -379,27 +393,31 @@ fn book_b3_p4_a_regenerating_key_reads_within_a_range() {
     };
     let based = as_of - 3_500;
     assert_eq!(
-        expected_range(50, BookRule::Exact, &row(50, based), READ_AT),
+        expected_range(&row(50, based), &[], BookRule::Exact, READ_AT),
         (50, 50)
     );
+    // 50 with two whole periods (4); 50 with the four periods before as_of (8), one more (2) and
+    // the three periods rounded up after it (6).
     assert_eq!(
-        expected_range(50, rule(100), &row(50, based), READ_AT),
-        (54, 64)
+        expected_range(&row(50, based), &[], rule(100), READ_AT),
+        (54, 66)
     );
     assert_eq!(
-        expected_range(50, rule(100), &row(50, as_of), READ_AT),
-        (54, 56),
+        expected_range(&row(50, as_of), &[], rule(100), READ_AT),
+        (54, 58),
         "no time between the base and as_of: the same lower bound, a narrower upper one"
     );
-    for (expected, range) in [(95, (99, 100)), (100, (100, 100)), (120, (120, 120))] {
+    // The capacity: 95 regenerates to 99 at least and to 100 at most; 98 to 100 alone; 120, above
+    // it, does not regenerate, and its upper bound keeps the period's margin above the capacity.
+    for (value, range) in [(95, (99, 100)), (98, (100, 100)), (120, (120, 122))] {
         assert_eq!(
-            expected_range(expected, rule(100), &row(50, based), READ_AT),
+            expected_range(&row(value, as_of), &[], rule(100), READ_AT),
             range,
-            "{expected}"
+            "{value}"
         );
     }
-    for (read, by) in [(54, None), (64, None), (53, Some(-1)), (65, Some(1))] {
-        assert_eq!(drift_of(read, (54, 64)), by, "{read}");
+    for (read, by) in [(54, None), (66, None), (53, Some(-1)), (67, Some(1))] {
+        assert_eq!(drift_of(read, (54, 66)), by, "{read}");
         let mut book = book_of(&[(KEY_A, row(50, based))]);
         let written = plan(
             &mut book,
@@ -607,10 +625,7 @@ fn book_b3_p5_which_pools_give_a_rule_and_which_keys_are_not_compared() {
     let mut uncounted = reader("run-3", "event-a", "event-r", 999, Some(BookRule::Exact));
     uncounted.bookings = vec![spent(8)];
     uncounted.uncounted = true;
-    assert_eq!(
-        expected_value(&live, &uncounted, &[&spent(8)], READ_AT),
-        None
-    );
+    assert_eq!(expected_changes(&uncounted, &[&spent(8)], READ_AT), None);
     let written = plan(
         &mut book,
         &uncounted,
@@ -706,6 +721,167 @@ fn book_b3_p6_a_run_s_first_reading_of_a_key_in_force_is_the_one_compared() {
             NOW_MS
         ))
     );
+}
+
+// The coordinator's rulings of 12-20 on B3, ruling 28 (the first case it names): the key regenerates
+// to its capacity after the row's `as_of`, then the run spends from it before its reading. Booked
+// 100 as of the base, 1 every six minutes up to 120: three hours on it is full, the run spends 30,
+// and a minute later reads 90. The walk holds the regeneration to the capacity before the spending:
+// 90 to 91, no drift (regenerating the whole sum after `as_of` would have expected 100 at least).
+#[test]
+fn book_b3_p7_a_key_full_before_the_run_spends_from_it_does_not_drift() {
+    const PERIOD: u64 = 360_000;
+    let rule = BookRule::Regenerating {
+        amount: 1,
+        per_ms: NonZeroU64::new(PERIOD).expect("a period"),
+        capacity: 120,
+    };
+    let as_of = START_MS;
+    let spent_at = as_of + 30 * PERIOD;
+    let read_at = spent_at + 60_000;
+    let live = in_force("event-a", 130, as_of, 0, 30, 1, ("run-1", "run-1"), as_of);
+    let mut spends = run("run-2", Some("done"), vec![spent(8)], &[spent_at]);
+    spends.trails = BTreeMap::from([(
+        KEY_A.to_owned(),
+        KeyTrail {
+            root: TrailRoot::Reading {
+                value: Some(90),
+                observed_at_unix_ms: read_at,
+            },
+            changes: Vec::new(),
+            last_event: "event-own".to_owned(),
+        },
+    )]);
+    spends.readings = BTreeMap::from([(
+        KEY_A.to_owned(),
+        BookReading {
+            replaced: "event-a".to_owned(),
+            event: "event-own".to_owned(),
+            value: Some(90),
+            observed_at_unix_ms: read_at,
+            superseded: false,
+        },
+    )]);
+    spends.rules = BTreeMap::from([(KEY_A.to_owned(), rule)]);
+    let changes = expected_changes(&spends, &[&spent(8)], read_at).expect("counted");
+    assert_eq!(expected_range(&live, &changes, rule, read_at), (90, 91));
+    assert_eq!(drift_of(90, (90, 91)), None);
+    let mut book = book_of(&[(KEY_A, live)]);
+    let written = plan(
+        &mut book,
+        &spends,
+        &[(KEY_A, base("event-own", 90, read_at))],
+    )
+    .expect("the run books");
+    assert!(written.drifts.is_empty(), "{written:?}");
+}
+
+// Ruling 28 (the second case it names): a gain the book holds took the value past the capacity
+// after the key regenerated. Read 90 at the base, 1 every second up to 100: ten seconds on it is
+// full, a run gains 60 (booked: 150 as of then), and the reading shows 160. The upper bound's start
+// is not held to the capacity: 150 to 161, no drift (a range held to the capacity would have been
+// 150 alone).
+#[test]
+fn book_b3_p8_a_gain_past_the_capacity_after_regeneration_does_not_drift() {
+    const PERIOD: u64 = 1_000;
+    let rule = BookRule::Regenerating {
+        amount: 1,
+        per_ms: NonZeroU64::new(PERIOD).expect("a period"),
+        capacity: 100,
+    };
+    let as_of = READ_AT - 10;
+    let live = in_force(
+        "event-a",
+        90,
+        as_of - 10 * PERIOD,
+        60,
+        0,
+        1,
+        ("run-1", "run-1"),
+        as_of,
+    );
+    assert_eq!(expected_range(&live, &[], rule, READ_AT), (150, 161));
+    let mut book = book_of(&[(KEY_A, live.clone())]);
+    assert_eq!(
+        plan(
+            &mut book,
+            &reader("run-2", "event-a", "event-r", 160, Some(rule)),
+            &[(KEY_A, base("event-r", 160, READ_AT))]
+        ),
+        None,
+        "no drift"
+    );
+    assert_eq!(book.row(KEY_A), Some(&live));
+}
+
+// The coordinator's rulings of 12-20 on B3, ruling 29: a capacity the catalog reads from a fact, as
+// the host reads it for a key's rule (`fact_capacity`, through `actingcommand_policy::
+// pool_capacity_with`, the evaluation's own reading): the fact's integer with the pool's offset (150
+// less 30: 120); none without a record, with another key's record, below the pool's least
+// confidence, past the record's expiry, or with no positive capacity. The capacity it gives stops
+// the range's regeneration: 115 regenerates to 120 and no further.
+#[test]
+fn book_b3_p9_a_capacity_read_from_its_fact() {
+    const CAP_KEY: &str = "resource.neutral_cap";
+    let pool: PoolSpec = serde_json::from_value(json!({
+        "id": "pool.a",
+        "scope": {"kind": "instance", "instance_id": POLICY_INSTANCE_ALIAS},
+        "capacity": {"type": "fact", "fact_key": CAP_KEY, "offset": -30},
+        "projection": {"amount": 1, "per_ms": 1_000},
+        "observation": {"kind": "fact", "fact_key": KEY_A},
+        "value_source": {"kind": "ledger_fact", "minimum_confidence_milli": 900},
+        "group_delay": {"minimum_delay_ms": 60000, "maximum_delay_ms": 300000}
+    }))
+    .expect("a pool");
+    let at = START_MS;
+    let time = EvaluationTime {
+        unix_ms: at + 1_000,
+        monotonic_ms: 1_000,
+    };
+    let capacity = policy_reading(CAP_KEY, 150, at);
+    assert_eq!(fact_capacity(&pool, Some(&capacity), time), Some(120));
+    for (case, record) in [
+        ("no record", None),
+        ("another key's record", Some(policy_reading(KEY_B, 150, at))),
+        (
+            "too low a confidence",
+            Some(FactRecord {
+                confidence_milli: 800,
+                ..capacity.clone()
+            }),
+        ),
+        (
+            "no positive capacity",
+            Some(policy_reading(CAP_KEY, 30, at)),
+        ),
+    ] {
+        assert_eq!(fact_capacity(&pool, record.as_ref(), time), None, "{case}");
+    }
+    let expired = EvaluationTime {
+        unix_ms: capacity.expires_at_unix_ms.expect("an expiry") + 1,
+        monotonic_ms: 1_000,
+    };
+    assert_eq!(
+        fact_capacity(&pool, Some(&capacity), expired),
+        None,
+        "expired"
+    );
+    let rule = BookRule::Regenerating {
+        amount: 1,
+        per_ms: NonZeroU64::new(1_000).expect("a period"),
+        capacity: fact_capacity(&pool, Some(&capacity), time).expect("a capacity"),
+    };
+    let row = in_force(
+        "event-a",
+        115,
+        READ_AT - 10_000,
+        0,
+        0,
+        1,
+        ("run-1", "run-1"),
+        READ_AT - 10_000,
+    );
+    assert_eq!(expected_range(&row, &[], rule, READ_AT), (120, 120));
 }
 
 // ---- End to end: direct runs on the policy instance, on a manual Runtime clock. ----
@@ -812,8 +988,8 @@ fn key_a_catalog_with(projection: Value) -> CatalogSources {
 
 /// The policy instance on a fake device whose frames carry the bench's manual Runtime clock (each
 /// capture a millisecond on): `home` (red) until the device's input count passes `base`, then
-/// `done` (white); every OCR read shows `shown`. The catalog the bench is made with is in force and
-/// books are in use from the start.
+/// `done` (white); every OCR read shows `shown`. The catalog the bench is made with is in force, and
+/// books are in use from the start when it is made so.
 struct ReadBench {
     root: TempDir,
     clock: Arc<ManualRuntimeClock>,
@@ -825,6 +1001,10 @@ struct ReadBench {
 
 impl ReadBench {
     fn new(catalog: &CatalogSources) -> Self {
+        Self::with_books(catalog, true)
+    }
+
+    fn with_books(catalog: &CatalogSources, books_in_use: bool) -> Self {
         let root = TempDir::new().expect("tempdir");
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let state = Arc::new(FakeState::default());
@@ -855,8 +1035,10 @@ impl ReadBench {
         .expect("runtime host");
         host.activate_policy_catalog(catalog)
             .expect("the fixture catalog");
-        host.begin_book_use_for_test(POLICY_NOW_UNIX_MS)
-            .expect("books in use");
+        if books_in_use {
+            host.begin_book_use_for_test(POLICY_NOW_UNIX_MS)
+                .expect("books in use");
+        }
         Self {
             root,
             clock,
@@ -983,7 +1165,9 @@ impl ReadBench {
             .collect()
     }
 
-    fn reads(&self) -> usize {
+    // How many times the comparison read the instance's book, and how many keys it read a record
+    // or a rule of.
+    fn reads(&self) -> (usize, usize) {
         self.host
             .book_reconciliation_reads_for_test()
             .expect("the reads of the comparison")
@@ -1043,7 +1227,11 @@ fn book_b3_e1_a_run_s_own_reading_matches_or_drifts_and_the_next_reading_opens_a
         ),
         (40, 5, 0, 45, 1)
     );
-    assert!(bench.reads() > 0, "the comparison read the key");
+    assert_eq!(
+        bench.reads(),
+        (1, 2),
+        "the book, the key's record and its rule"
+    );
 
     let (receipt, correlation_id) = bench.run(&both, 52);
     assert!(succeeded(&receipt), "{receipt:?}");
@@ -1153,12 +1341,13 @@ fn book_b3_e1_a_run_s_own_reading_matches_or_drifts_and_the_next_reading_opens_a
     bench.host.close().expect("close the host");
 }
 
-// Ruling 22, end to end, the rule read from the catalog in force: `key_a_catalog`'s pool of
+// Rulings 22 and 28, end to end, the rule read from the catalog in force: `key_a_catalog`'s pool of
 // `resource.neutral_a` regenerates 1 every six minutes up to 120. Booked 40 as of a quarter of an
 // hour after its base (up to three periods regenerated then, which the book never adds), read a
-// second after: within 40 to 44, so 43 tells nothing (an exact rule would have drifted) and a row
-// opens on it (48 with the run's gain). Read 60 a moment later, where 48 to 50 is expected: drifts
-// by 10 above the range.
+// second after: within 40 to 45 (40, three periods and one more before as_of, one period rounded up
+// after it), so 43 tells nothing (an exact rule would have drifted) and a row opens on it (48 with
+// the run's gain). A second on, past the end of that run, read 60 where 48 to 51 is expected (one
+// period rounded up between its base and as_of, one more, one after as_of): drifts by 9 above it.
 #[test]
 fn book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_force() {
     let bench = ReadBench::new(&key_a_catalog());
@@ -1190,13 +1379,14 @@ fn book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_forc
 
     let (receipt, _) = bench.run(&both, 43);
     assert!(succeeded(&receipt), "{receipt:?}");
-    assert!(bench.drifts(None).is_empty(), "43 lies within 40 to 44");
+    assert!(bench.drifts(None).is_empty(), "43 lies within 40 to 45");
     let row = bench.row();
     assert_eq!(
         (row.state, row.base_value, row.value, row.runs),
         (ResourceBookState::InForce, 43, 48, 1)
     );
 
+    bench.clock.advance(1_000);
     let (receipt, correlation_id) = bench.run(&both, 60);
     assert!(succeeded(&receipt), "{receipt:?}");
     assert_eq!(
@@ -1205,15 +1395,16 @@ fn book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_forc
             .iter()
             .map(|warning| warning.value("drift_by").cloned())
             .collect::<Vec<_>>(),
-        vec![Some(json!(10))]
+        vec![Some(json!(9))]
     );
     assert!(warnings_of(&bench.host, UNWRITTEN).is_empty());
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }
 
-// Rulings 20 and 26, end to end. An instance whose book holds no row in force (an ended one): a run
-// that reads the key compares nothing and reads no key's record or rule for it. A row in force on a
+// Rulings 20, 26 and 30, end to end. Books in use, an instance whose book holds no row in force (an
+// ended one): a run that reads the key compares nothing, reads the instance's book once and no
+// key's record or rule for it (`book_b3_e5`: nothing while books are not in use). A row in force on a
 // real reading: a run that only reads the key (as a recognition maintenance package does) is
 // compared, and drifts (75 read where 70 is booked). A row in force on another reading: a client's
 // own publication of the key (no reading) is not compared: no drift, the row as it was.
@@ -1242,7 +1433,11 @@ fn book_b3_e3_a_reading_run_is_compared_a_client_s_publication_is_not_and_no_row
     bench.at(POLICY_NOW_UNIX_MS + 1_000);
     let (receipt, _) = bench.run(&reader, 47);
     assert!(succeeded(&receipt), "{receipt:?}");
-    assert_eq!(bench.reads(), 0, "no row in force: no key read");
+    assert_eq!(
+        bench.reads(),
+        (1, 0),
+        "books in use, no row in force: the book read once, no key's record or rule"
+    );
     assert!(bench.drifts(None).is_empty());
 
     let at = bench.at(POLICY_NOW_UNIX_MS + 600_000);
@@ -1280,7 +1475,11 @@ fn book_b3_e3_a_reading_run_is_compared_a_client_s_publication_is_not_and_no_row
         vec![Some(json!(5))],
         "a run that only reads is compared"
     );
-    assert!(bench.reads() > 0);
+    assert_eq!(
+        bench.reads(),
+        (2, 2),
+        "the book, the key's record and its rule"
+    );
 
     let at = bench.at(POLICY_NOW_UNIX_MS + 1_200_000);
     let event_c = bench
@@ -1411,6 +1610,41 @@ fn book_b3_e4_a_rule_that_cannot_be_read_compares_nothing_and_changes_nothing_of
         (row.state, row.base_value, row.value, row.runs),
         (ResourceBookState::InForce, 47, 52, 1)
     );
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// The coordinator's rulings of 12-20 on B3, ruling 30, end to end: books are not in use on the host
+// (no book in the store, no package that books prepared since the start). A run that publishes its
+// reading of the key, its package booking nothing, reads no instance's book for the comparison and
+// no key's record or rule; books stay out of use, the store holds no book and nothing is told. (With
+// books in use and no row in force the book is read once and nothing more: `book_b3_e3`.)
+#[test]
+fn book_b3_e5_while_books_are_not_in_use_a_reading_reads_no_book() {
+    let bench = ReadBench::with_books(&key_a_catalog_with(json!({"kind": "none"})), false);
+    let reader = bench.package("reader", true, false);
+    bench
+        .host
+        .publish_fact(policy_reading(KEY_A, 100, POLICY_NOW_UNIX_MS))
+        .expect("the reading of a");
+    bench.at(POLICY_NOW_UNIX_MS + 1_000);
+    let (receipt, _) = bench.run(&reader, 47);
+    assert!(succeeded(&receipt), "{receipt:?}");
+    assert_eq!(bench.reading_of_a(), Some(47), "the reading as it reads");
+    assert_eq!(bench.reads(), (0, 0), "no book read, no key read");
+    assert_eq!(
+        bench.host.book_use_since_for_test().expect("book use"),
+        None
+    );
+    assert_eq!(
+        bench
+            .host
+            .resource_book_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the stored book"),
+        None
+    );
+    assert!(bench.drifts(None).is_empty());
+    assert!(warnings_of(&bench.host, UNWRITTEN).is_empty());
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }

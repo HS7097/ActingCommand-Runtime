@@ -49,12 +49,13 @@
 //! `contracts/resource-readings.md`, "Reconciliation"), before any of the above for the key:
 //!
 //! - **Compared.** The run's first record of a key is a real reading that replaced the record the
-//!   key's row in force rests on ([`BookReading`]). Its expected value is the row's value, and,
+//!   key's row in force rests on ([`BookReading`]). It is expected to hold the row's value with,
 //!   when the run books the key, each change of its bookings confirmed on or before the reading's
-//!   frame ([`expected_value`]; one confirmed after it is booked on the row the reading opens, as
+//!   frame ([`expected_changes`]; one confirmed after it is booked on the row the reading opens, as
 //!   above). A key no pool that regenerates reads must read exactly that; a key one rule of
-//!   regeneration of exactly the instance's scope reads lies in a range ([`expected_range`]); a key
-//!   of any other rule ([`key_regeneration`]) is not compared: its row is replaced as by any reading.
+//!   regeneration of exactly the instance's scope reads lies in a range walked forward change by
+//!   change ([`expected_range`], the coordinator's rulings of 12-20 on B3, ruling 28); a key of any
+//!   other rule ([`key_regeneration`]) is not compared: its row is replaced as by any reading.
 //! - **Drifted.** A reading outside its expectation ends the row (`drift`), resting on the reading,
 //!   so no row opens on it; the run's end tells how far outside it lay ([`BookDrift`]), never the
 //!   reading or the expectation. A later reading of the key in the same run is the next real
@@ -67,8 +68,8 @@ use actingcommand_contract::{
     ResourceBookWrite, ResourceBookingDeclaration,
 };
 use actingcommand_policy::{
-    CompiledCatalog, ObservationRef, PoolProjection, PoolSpec, PoolValueSource, RegenProjection,
-    ScopeSelector,
+    CompiledCatalog, EvaluationTime, ObservationRef, ObservedFact, PoolProjection, PoolSpec,
+    PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -158,6 +159,31 @@ pub(crate) fn key_regeneration<'a>(
     found.map_or(KeyRegeneration::Never, |(pool, projection)| {
         KeyRegeneration::By { pool, projection }
     })
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 22 and 29): the capacity
+/// at `time` of `pool`, whose capacity the catalog reads from a fact, as an evaluation reads it
+/// (`actingcommand_policy::pool_capacity_with`, the evaluation's `pool_bound`): `record` is the
+/// store's active record of that fact in the pool's own scope, if any. `None` when the fact gives
+/// no capacity (none, another key's, an artifact, too low a confidence, expired, no integer, or no
+/// positive capacity with the offset): the key is then not compared.
+pub(crate) fn fact_capacity(
+    pool: &PoolSpec,
+    record: Option<&FactRecord>,
+    time: EvaluationTime,
+) -> Option<u64> {
+    let fact = record.and_then(|record| match &record.content {
+        FactContent::Inline { value } => Some(ObservedFact {
+            scope: pool.scope.clone(),
+            fact_key: record.key.clone(),
+            value: crate::fact_store::policy_value(value),
+            observed_at_unix_ms: record.observed_at_unix_ms,
+            expires_at_unix_ms: record.expires_at_unix_ms,
+            confidence_milli: record.confidence_milli,
+        }),
+        FactContent::Artifact { .. } => None,
+    });
+    pool_capacity_with(pool, fact, time)
 }
 
 /// Workflow #522 BOOK-B3 (ruling 22): how a reading of a key is compared with its expected value.
@@ -486,22 +512,22 @@ pub(crate) struct BookDrift {
     pub(crate) by: i64,
 }
 
-/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 21): the value the book
-/// expects a reading of a key observed at `read_at_unix_ms` to hold: `row`'s value and, when the run
-/// books the key (`declared`), each change of its bookings confirmed on or before the reading's frame,
-/// a gain added and a loss taken. A booking of the run is booked at its end, after every reading. One
-/// confirmed after the frame is not in the reading: it goes on the row the reading opens. `None` when
-/// a confirmation of the run could not be counted: what the reading holds is not known then.
-pub(crate) fn expected_value(
-    row: &ResourceBookRow,
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 21): the changes the
+/// book expects a reading of a key observed at `read_at_unix_ms` to hold besides its row's value:
+/// when the run books the key (`declared`), each change of its bookings confirmed on or before the
+/// reading's frame, at that confirmation's frame, in the order they were confirmed. A booking of
+/// the run is booked at its end, after every reading; a change confirmed after the frame is not in
+/// the reading and goes on the row the reading opens. `None` when a confirmation of the run could
+/// not be counted: what the reading holds is not known then, and nothing is compared.
+pub(crate) fn expected_changes(
     run: &RunBooking,
     declared: &[&ResourceBookingDeclaration],
     read_at_unix_ms: u64,
-) -> Option<i128> {
+) -> Option<Vec<BookChange>> {
     if run.uncounted && !declared.is_empty() {
         return None;
     }
-    let mut expected = i128::from(row.value);
+    let mut changes = Vec::new();
     for (at_unix_ms, operation_id) in &run.confirmations {
         if *at_unix_ms > read_at_unix_ms {
             continue;
@@ -510,55 +536,94 @@ pub(crate) fn expected_value(
             .iter()
             .filter(|booking| booking.operation_id() == Some(operation_id.as_str()))
         {
-            let amount = i128::from(booking.amount);
-            expected += match booking.direction {
-                ResourceAdjustmentDirection::Gain => amount,
-                ResourceAdjustmentDirection::Consume => -amount,
-            };
+            changes.push(BookChange {
+                at_unix_ms: *at_unix_ms,
+                direction: booking.direction,
+                amount: booking.amount,
+            });
         }
     }
-    Some(expected)
+    // A stable sort: changes of one frame keep their order.
+    changes.sort_by_key(|change| change.at_unix_ms);
+    Some(changes)
 }
 
-/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): the range, lower and
-/// upper bound, a reading of a key observed at `read_at_unix_ms` must lie in, for the value
-/// `expected` on `row`, by `rule`. Exact: the value itself. Regenerating: the lower bound is the
-/// value regenerated from the row's `as_of` to the reading, whole periods only, up to the capacity
-/// (a value at or above the capacity does not regenerate); the upper bound is the lower bound with
-/// the most the key could have regenerated between its base's observation and `as_of` (which the
-/// book never adds) and one period's rounding, up to the capacity, and never below the lower bound.
+/// One change taken as a signed number: a gain added, a loss taken.
+fn signed(change: &BookChange) -> i128 {
+    let amount = i128::from(change.amount);
+    match change.direction {
+        ResourceAdjustmentDirection::Gain => amount,
+        ResourceAdjustmentDirection::Consume => -amount,
+    }
+}
+
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 22 and 28): the range,
+/// lower and upper bound, a reading of a key observed at `read_at_unix_ms` must lie in, for `row`'s
+/// value `V` and the run's `changes` before the reading ([`expected_changes`]), by `rule`. Wide
+/// rather than a false drift.
+///
+/// - **Exact:** `V` with every change, both bounds.
+/// - **Regenerating** (`amount` every `per_ms` up to the capacity `C`): each bound walks forward
+///   from the row's `as_of` through each change at its frame's instant to the reading's frame. On
+///   each stretch, a value below `C` regenerates up to `C` and no further (a value at or above it
+///   does not), then the change is added: a change is never held to `C`. The lower bound starts at
+///   `V` (nothing regenerated before `as_of`) and counts whole periods of each stretch; the upper
+///   bound starts at `V` with the most that could have regenerated between the row's base and
+///   `as_of` (whole periods rounded up) and one more period, not held to `C` (the row holds only
+///   sums, so a gain may have taken the value past `C` after it regenerated), and counts each
+///   stretch's periods rounded up.
 pub(crate) fn expected_range(
-    expected: i128,
-    rule: BookRule,
     row: &ResourceBookRow,
+    changes: &[BookChange],
+    rule: BookRule,
     read_at_unix_ms: u64,
 ) -> (i128, i128) {
+    let value = i128::from(row.value);
     let BookRule::Regenerating {
         amount,
         per_ms,
         capacity,
     } = rule
     else {
+        let expected = changes
+            .iter()
+            .fold(value, |value, change| value.saturating_add(signed(change)));
         return (expected, expected);
     };
     let capacity = i128::from(capacity);
-    let regenerated = |periods: u64| i128::from(periods).saturating_mul(i128::from(amount));
-    let lower = if expected >= capacity {
-        expected
-    } else {
-        let periods = read_at_unix_ms.saturating_sub(row.as_of_unix_ms) / per_ms.get();
-        expected.saturating_add(regenerated(periods)).min(capacity)
+    // What a value regenerates over `span` milliseconds, whole periods or (`up`) rounded up, held
+    // to the capacity; a value at or above it stays.
+    let regenerate = |value: i128, span: u64, up: bool| {
+        if value >= capacity {
+            return value;
+        }
+        let periods = if up {
+            span.div_ceil(per_ms.get())
+        } else {
+            span / per_ms.get()
+        };
+        value
+            .saturating_add(i128::from(periods).saturating_mul(i128::from(amount)))
+            .min(capacity)
+    };
+    let walk = |start: i128, up: bool| {
+        let mut value = start;
+        let mut at = row.as_of_unix_ms;
+        for change in changes {
+            value = regenerate(value, change.at_unix_ms.saturating_sub(at), up);
+            at = at.max(change.at_unix_ms);
+            value = value.saturating_add(signed(change));
+        }
+        regenerate(value, read_at_unix_ms.saturating_sub(at), up)
     };
     let before_as_of = row
         .as_of_unix_ms
         .saturating_sub(row.base_observed_at_unix_ms)
         .div_ceil(per_ms.get());
-    let upper = lower
-        .saturating_add(regenerated(before_as_of))
-        .saturating_add(i128::from(amount))
-        .min(capacity)
-        .max(lower);
-    (lower, upper)
+    let upper_start = value
+        .saturating_add(i128::from(before_as_of).saturating_mul(i128::from(amount)))
+        .saturating_add(i128::from(amount));
+    (walk(value, false), walk(upper_start, true))
 }
 
 /// Workflow #522 BOOK-B3 (ruling 23): how far `reading` lies outside `range`: above its upper bound
@@ -593,10 +658,10 @@ fn reconciled(
     })?;
     let rule = *run.rules.get(fact_key)?;
     let value = reading.value?;
-    let expected = expected_value(row, run, declared, reading.observed_at_unix_ms)?;
+    let changes = expected_changes(run, declared, reading.observed_at_unix_ms)?;
     let by = drift_of(
         value,
-        expected_range(expected, rule, row, reading.observed_at_unix_ms),
+        expected_range(row, &changes, rule, reading.observed_at_unix_ms),
     )?;
     let drifted = ended(
         &ResourceBookRow {
