@@ -5616,6 +5616,34 @@ impl PreparedContainedTask {
             .collect()
     }
 
+    /// Realtime S1 (the tools' check of the package a server of a game root's `realtime.json`
+    /// names): each recognition target of this package's recognition pack by id, with whether it
+    /// gives a box to press, as a recognised target's region is read
+    /// (`recognized_target_region`): a template, colour, colour digest, OCR or NN target does; a
+    /// click-only, composite or value test target does not.
+    pub fn recognition_target_boxes(&self) -> BTreeMap<String, bool> {
+        self.evaluator
+            .pack()
+            .targets
+            .iter()
+            .map(|target| {
+                let boxed = !matches!(
+                    target,
+                    RecognitionTarget::ClickOnly(_)
+                        | RecognitionTarget::Composite(_)
+                        | RecognitionTarget::ValueTest(_)
+                );
+                (recognition_target_id(target).to_owned(), boxed)
+            })
+            .collect()
+    }
+
+    /// Realtime S1: the frames one recognition of this package takes, its target consensus's
+    /// largest count; 1 without a target consensus.
+    pub fn target_sample_frames(&self) -> usize {
+        self.evaluator.target_sample_frames()
+    }
+
     /// Workflow #373 NAV-6: whether this package's declared `entry_page` holds `page` (a page id
     /// without the game prefix): the page itself or a page of its entry page set; `any` holds
     /// none.

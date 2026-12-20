@@ -91,8 +91,7 @@ const fn runtime_error_class(code: RuntimeErrorCode) -> RuntimeClientErrorClass 
     match code {
         RuntimeErrorCode::InvalidRequest
         | RuntimeErrorCode::InstanceUnknown
-        | RuntimeErrorCode::PackageInvalid
-        | RuntimeErrorCode::ReadonlyCapabilityInvalid => Usage,
+        | RuntimeErrorCode::PackageInvalid => Usage,
         RuntimeErrorCode::LeaseBusy
         | RuntimeErrorCode::LeaseCooldown
         | RuntimeErrorCode::LeaseExpired

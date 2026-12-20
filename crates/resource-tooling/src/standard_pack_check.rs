@@ -66,6 +66,10 @@
 //! `standard_pack_rule_stop_uncertain`. STOP-LINT: then each end on which a run did nothing of a
 //! rule's package that the rule, bounded by nothing of its own, does not stop on is one
 //! `standard_pack_rule_end_not_stopped` warning (`rule_ends_not_stopped`); nothing is refused.
+//! TIME-LINT and PROFILE-LINT: then each clock of a rule's trigger that fixes a time no reset event
+//! of the file gives is one `standard_pack_rule_clock_fixed` warning, and each server of the rules
+//! without an activity profile one `standard_pack_activity_profile_missing`
+//! (`schedule_time_warnings`); nothing is refused.
 //!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
@@ -98,7 +102,10 @@
 //! checked as without the file, and the answer is otherwise what it is without it. Workflow #455
 //! RR1 (register §1.535; contracts/standard-pack-goal-tables.md): so is `goal-tables.json`, listed
 //! after `goals.json` in `root_files`, checked with it and warned of after it; a root without it
-//! answers as before.
+//! answers as before. Realtime S1 (the coordinator's rulings of 12-20): so is `realtime.json`,
+//! listed after `goal-tables.json`, held to the packages it names (`standard_pack_realtime`) and
+//! warned of after the goal files, with one warning per entry whose package recognises slowly;
+//! a root without it answers as before.
 //!
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): before the goal
 //! declaration, the root check of the variables the packages' control declarations declare: each
@@ -141,6 +148,7 @@ use crate::standard_pack_goals::{
     GoalFiles, goal_issues, goal_warnings, read_goal_tables_file, read_goals_file,
     root_irreversibility, variable_report,
 };
+use crate::standard_pack_realtime::{read_realtime_file, realtime_findings};
 use crate::standard_pack_schedule::{report_schedule, switched_catalog};
 use crate::{
     DEFAULT_MAX_BUFFERED_PAYLOAD_BYTES, StandardPackCatalogReport, StandardPackCheckRequest,
@@ -154,11 +162,11 @@ use actingcommand_contract::{
     STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
     STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
     STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE,
-    STANDARD_PACK_PAGES_FILE, STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE,
-    SYSTEM_APPLICATION_IDS_MEMBER, StandardPackProblem, StandardPackRoot, StandardPackRootBytes,
-    StandardPackRootIssue, catalog_display_outcome, check_system_application_ids,
-    parse_standard_pack_catalog_with, parse_standard_pack_schedule, read_standard_pack_root,
-    retired_ui_outcome, standard_pack_catalog_differences,
+    STANDARD_PACK_PAGES_FILE, STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_RETIRED_UI_FILE,
+    STANDARD_PACK_SCHEDULE_FILE, SYSTEM_APPLICATION_IDS_MEMBER, StandardPackProblem,
+    StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue, catalog_display_outcome,
+    check_system_application_ids, parse_standard_pack_catalog_with, parse_standard_pack_schedule,
+    read_standard_pack_root, retired_ui_outcome, standard_pack_catalog_differences,
 };
 use actingcommand_execution_kernel::{
     ContainedTaskError, NavigationPackageDescriptor, PreparedContainedTask, RemedyDeclarations,
@@ -166,7 +174,8 @@ use actingcommand_execution_kernel::{
 use actingcommand_policy::{
     CATALOG_BUSINESS_SUBSYSTEM, CompiledCatalog, StandardPackUncertainStop,
     StandardPackUndeclaredOutcome, standard_pack_ends_not_stopped, standard_pack_fact_probes,
-    standard_pack_maximum_not_opted_in, standard_pack_uncertain_stops,
+    standard_pack_fixed_clocks, standard_pack_maximum_not_opted_in,
+    standard_pack_servers_without_profile, standard_pack_uncertain_stops,
     standard_pack_undeclared_outcomes, standard_pack_unread_held_predicate,
 };
 use serde_json::json;
@@ -211,6 +220,9 @@ pub(crate) struct RootFileInputs {
     goals: Option<RootFile>,
     /// Workflow #455 RR1: `goal-tables.json`, checked with `goals.json` and laid beside it.
     goal_tables: Option<RootFile>,
+    /// Realtime S1: `realtime.json`, which no root reader reads: checked against the packages it
+    /// names (`standard_pack_realtime`) and laid beside `bundle.json`.
+    realtime: Option<RootFile>,
 }
 
 impl RootFileInputs {
@@ -240,6 +252,7 @@ impl RootFileInputs {
             loading: files.loading.clone(),
             goals: read(files.goals.as_ref())?,
             goal_tables: read(files.goal_tables.as_ref())?,
+            realtime: read(files.realtime.as_ref())?,
         })
     }
 
@@ -257,6 +270,7 @@ impl RootFileInputs {
             && self.display_layout.is_none()
             && self.goals.is_none()
             && self.goal_tables.is_none()
+            && self.realtime.is_none()
     }
 
     /// ROUT-L RL-1a: the `schedule.json` given, if any.
@@ -274,6 +288,11 @@ impl RootFileInputs {
         self.goal_tables.as_ref()
     }
 
+    /// Realtime S1: the `realtime.json` given, if any.
+    pub(crate) fn realtime(&self) -> Option<&RootFile> {
+        self.realtime.as_ref()
+    }
+
     /// Each given file under its root file name, in the order a game root lists them.
     pub(crate) fn files(&self) -> impl Iterator<Item = (&'static str, &RootFile)> {
         [
@@ -286,6 +305,8 @@ impl RootFileInputs {
             (STANDARD_PACK_GOALS_FILE, &self.goals),
             // Workflow #455 RR1.
             (STANDARD_PACK_GOAL_TABLES_FILE, &self.goal_tables),
+            // Realtime S1.
+            (STANDARD_PACK_REALTIME_FILE, &self.realtime),
         ]
         .into_iter()
         .filter_map(|(name, file)| file.as_ref().map(|file| (name, file)))
@@ -429,6 +450,12 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     let goal_tables = read_goal_tables_file(&root.join(STANDARD_PACK_GOAL_TABLES_FILE))?;
     if goal_tables.is_some() {
         present.push(STANDARD_PACK_GOAL_TABLES_FILE);
+    }
+    // Realtime S1: the realtime declaration beside them, through its own bound, checked after
+    // the goal files.
+    let realtime = read_realtime_file(&root.join(STANDARD_PACK_REALTIME_FILE))?;
+    if realtime.is_some() {
+        present.push(STANDARD_PACK_REALTIME_FILE);
     }
     let bytes = |name: &str| files.get(name).map(Vec::as_slice);
     let checked = read_standard_pack_root(
@@ -604,6 +631,15 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &schedule_path,
             &|directory: &str| root.join(directory),
         )?);
+        // TIME-LINT: and each clock of a rule's trigger, held or not, that fixes a time no reset
+        // of the file gives; PROFILE-LINT: and each server of its rules without an activity
+        // profile. Warnings only.
+        warnings.extend(schedule_time_warnings(
+            &game,
+            &checked,
+            schedule,
+            &schedule_path,
+        )?);
     }
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
     // before the goal declaration that places them. Each problem is one
@@ -651,6 +687,21 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &root.join(STANDARD_PACK_GOAL_TABLES_FILE),
             &issues.tables,
         ));
+    }
+    // Realtime S1: the realtime declaration, held to the packages it names. Each problem of a
+    // refused file is one `standard_pack_root_invalid` warning, in file order, and the root stays
+    // as valid as it is without the file; an accepted file adds one warning per entry whose
+    // package recognises slowly.
+    if let Some(bytes) = realtime.as_deref() {
+        let found = realtime_findings(&game, &checked, bytes, &|directory: &str| {
+            root.join(directory)
+        })?;
+        warnings.extend(goal_warnings(
+            &game,
+            &root.join(STANDARD_PACK_REALTIME_FILE),
+            &found.issues,
+        ));
+        warnings.extend(found.warnings);
     }
     // Workflow #477 PC-1 (register §1.438): the package declaration, last; a wrong business part
     // refuses the root.
@@ -1537,6 +1588,46 @@ pub(crate) fn rule_ends_not_stopped(
                 .outcome_key(end.outcome_key.as_str())
         })
         .collect())
+}
+
+/// TIME-LINT and PROFILE-LINT (contracts/standard-pack-schedule.md, "A time a rule's trigger
+/// fixes", "A server without an activity profile"): the warnings of `schedule` (the bytes of
+/// `schedule.json` at `path`, already composed by `report_schedule`) against the game root `root`,
+/// by the policy crate's two functions: one `standard_pack_rule_clock_fixed` per clock of a rule's
+/// trigger, held or not, that fixes a time no reset event of the file gives
+/// (`standard_pack_fixed_clocks`; `json_pointer` the clock's `schedule`, `task_id` the rule), then
+/// one `standard_pack_activity_profile_missing` per server of the registry some rules belong to for
+/// which the file declares no activity profile (`standard_pack_servers_without_profile`;
+/// `json_pointer` `/activity`, `server`, `count` its rules), each with `game` and `path`. Warnings:
+/// nothing is refused, and neither names a package.
+pub(crate) fn schedule_time_warnings(
+    game: &str,
+    root: &StandardPackRoot,
+    schedule: &[u8],
+    path: &Path,
+) -> LabResult<Vec<Outcome>> {
+    let schedule =
+        parse_standard_pack_schedule(schedule).map_err(|issue| root_invalid(game, path, &issue))?;
+    let clocks = standard_pack_fixed_clocks(&schedule)
+        .into_iter()
+        .map(|clock| {
+            Outcome::new(SharedCode::StandardPackRuleClockFixed)
+                .game(game)
+                .path(path)
+                .json_pointer(clock.pointer)
+                .task_id(clock.task_id)
+        });
+    let servers = standard_pack_servers_without_profile(&schedule, &root.registry)
+        .into_iter()
+        .map(|missing| {
+            Outcome::new(SharedCode::StandardPackActivityProfileMissing)
+                .game(game)
+                .path(path)
+                .json_pointer(missing.file_pointer())
+                .server(missing.server)
+                .count(missing.rules)
+        });
+    Ok(clocks.chain(servers).collect())
 }
 
 /// #503 SPC-1: `standard_pack_rule_outcome_undeclared` of `undeclared`, a member of the

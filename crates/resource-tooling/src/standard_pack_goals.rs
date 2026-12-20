@@ -75,8 +75,9 @@ pub(crate) fn read_goal_tables_file(path: &Path) -> LabResult<Option<Vec<u8>>> {
 }
 
 /// The bytes of the file at `path` through `bound` plus one byte, `None` when it does not exist;
-/// a file that cannot be read is a usage error naming it.
-fn read_bounded_file(path: &Path, bound: usize) -> LabResult<Option<Vec<u8>>> {
+/// a file that cannot be read is a usage error naming it. Realtime S1: `realtime.json` is read so
+/// too ([`crate::standard_pack_realtime`]).
+pub(crate) fn read_bounded_file(path: &Path, bound: usize) -> LabResult<Option<Vec<u8>>> {
     let unreadable = |error: io::Error| LabError::usage(format!("{}: {error}", path.display()));
     let file = match fs::File::open(path) {
         Ok(file) => file,

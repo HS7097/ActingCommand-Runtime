@@ -79,8 +79,8 @@ use actingcommand_contract::{
     SCHEDULE_POOL_VALUATION_ORIGIN_MEMBER, SCHEDULE_RULE_FIXED_VALUE_MEMBER,
     SCHEDULE_RULE_REALIZATION_MEMBER, SCHEDULE_RULE_VARIABLES_MEMBER, STANDARD_PACK_SCHEDULE_FILE,
     ScheduleItem, ScheduleMember, ScheduleRule, ScheduleValueOrigin, StandardPackClassification,
-    StandardPackProblem, StandardPackRoot, StandardPackRootIssue, StandardPackSchedule,
-    classify_standard_pack_packages, parse_standard_pack_schedule,
+    StandardPackProblem, StandardPackRegistry, StandardPackRoot, StandardPackRootIssue,
+    StandardPackSchedule, classify_standard_pack_packages, parse_standard_pack_schedule,
     standard_pack_maintenance_packages, take_catalog_business,
     validate_standard_pack_schedule_references,
 };
@@ -95,13 +95,13 @@ use crate::compiler::{
 use crate::{
     ActivityProfile, BENEFIT_FIXED_VALUE_SUBSYSTEM, CATALOG_BUSINESS_SUBSYSTEM,
     CONSUMPTION_FACT_SUBSYSTEM, CatalogDiagnostic, CatalogDiagnosticCode, CatalogDocumentSource,
-    CatalogSources, CompiledCatalog, FACT_REFERENCE_SUBSYSTEM, FACT_REFERENCE_TYPE,
-    FACT_UNKNOWN_PROBE_SUBSYSTEM, FactComparand, MAX_ACTIVITY_PROFILES, MAX_POOLS, MAX_TASKS,
-    MAX_TIMELINE_EVENTS, MetricRef, ObservationRef, OutcomeKeyMember, OutcomeKeyReference,
-    POOL_FACT_REFERENCE_SUBSYSTEM, POOL_LINES_SUBSYSTEM, PoolSpec, PredicateSpec,
-    RESET_EXCLUSIONS_SUBSYSTEM, SCHEDULING_SCHEMA_VERSION_V2, SchedulingDocumentKind, TaskSpec,
-    TaskTerminalState, TimelineEvent, compile_composed_catalog, uncertain_stop_outcome_keys,
-    undeclared_outcome_keys,
+    CatalogSources, ClockSchedule, ClockSource, CompiledCatalog, FACT_REFERENCE_SUBSYSTEM,
+    FACT_REFERENCE_TYPE, FACT_UNKNOWN_PROBE_SUBSYSTEM, FactComparand, MAX_ACTIVITY_PROFILES,
+    MAX_POOLS, MAX_TASKS, MAX_TIMELINE_EVENTS, MetricRef, ObservationRef, OutcomeKeyMember,
+    OutcomeKeyReference, POOL_FACT_REFERENCE_SUBSYSTEM, POOL_LINES_SUBSYSTEM, PoolSpec,
+    PredicateSpec, RESET_EXCLUSIONS_SUBSYSTEM, SCHEDULING_SCHEMA_VERSION_V2,
+    SchedulingDocumentKind, TaskSpec, TaskTerminalState, TimelineEvent, TimelineEventKind,
+    compile_composed_catalog, uncertain_stop_outcome_keys, undeclared_outcome_keys,
 };
 
 /// The catalog id of every composition (model §3.2 step 4).
@@ -3009,6 +3009,231 @@ fn stops_after_own_success(predicate: &PredicateSpec, task_id: &str) -> bool {
         } => completed == task_id && terminal_states.contains(&TaskTerminalState::Succeeded),
         _ => false,
     }
+}
+
+/// TIME-LINT (`contracts/standard-pack-schedule.md`, "A time a rule's trigger fixes"; the owner's
+/// direction: the software is driven by goals, and a time is a trigger that is given, planned from
+/// a goal and its grounds, never written first; the coordinator's ruling of 12-20 on what is told):
+/// one `clock` of a rule's `trigger` that fixes a time no game refresh of the file gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackFixedClock {
+    /// The rule's index in the file's `rules`.
+    pub index: usize,
+    /// The rule.
+    pub task_id: String,
+    /// The JSON pointer of the clock's `schedule` in the file, for example
+    /// `/rules/0/trigger/predicates/1/schedule`.
+    pub pointer: String,
+}
+
+/// TIME-LINT (`contracts/standard-pack-schedule.md`, "A time a rule's trigger fixes"): every
+/// `clock` of the `trigger` of a rule of `schedule`, held or not, reached from the trigger's root
+/// through `all` and `any` and under no `not`, whose occurrences are not all occurrences of a
+/// `reset` timeline event of the file on the same clock source ([`clock_at_reset`]): an `interval`
+/// or an `at` always, a `daily`, `weekly` or `monthly` minute that no reset gives. Rule by rule in
+/// file order, each rule's clocks in the order of the trigger. A trigger that does not read as the
+/// compiler reads a predicate once composed ([`composed_rule_predicate`]) is not judged here: the
+/// compiler, or for a held rule the standard pack's check, refuses it. A `feedback_stop` is not
+/// judged. The standard pack's check, `package bundle --schedule` and the workbench's activation
+/// call it; each finding is a warning, and nothing is refused.
+pub fn standard_pack_fixed_clocks(schedule: &StandardPackSchedule) -> Vec<StandardPackFixedClock> {
+    let resets = reset_clocks(schedule);
+    let copies = one_instance_copies();
+    let mut found = Vec::new();
+    for (index, rule) in schedule.rules.iter().enumerate() {
+        let Some(Ok(trigger)) = composed_rule_predicate(rule, "trigger", &copies) else {
+            continue;
+        };
+        let mut pointers = Vec::new();
+        fixed_clocks_in(
+            &trigger,
+            &format!("/rules/{index}/trigger"),
+            &resets,
+            &mut pointers,
+        );
+        found.extend(pointers.into_iter().map(|pointer| StandardPackFixedClock {
+            index,
+            task_id: rule.id.clone(),
+            pointer,
+        }));
+    }
+    found
+}
+
+/// TIME-LINT: the clocks of the timeline events of `schedule` of the kind `reset`, whatever their
+/// server and validity, each as the compiler reads a clock; an event whose kind or clock does not
+/// read is left to the compiler.
+fn reset_clocks(schedule: &StandardPackSchedule) -> Vec<ClockSchedule> {
+    schedule
+        .timeline
+        .iter()
+        .filter(|event| {
+            event
+                .body
+                .get("event_kind")
+                .and_then(|kind| serde_json::from_value::<TimelineEventKind>(kind.clone()).ok())
+                == Some(TimelineEventKind::Reset)
+        })
+        .filter_map(|event| {
+            event
+                .body
+                .get("schedule")
+                .and_then(|clock| serde_json::from_value::<ClockSchedule>(clock.clone()).ok())
+        })
+        .collect()
+}
+
+/// TIME-LINT: the pointers of the clocks at or below `predicate` (at `pointer`) that fix a time no
+/// reset of `resets` gives, through `all` and `any`; nothing under a `not` is reached.
+fn fixed_clocks_in(
+    predicate: &PredicateSpec,
+    pointer: &str,
+    resets: &[ClockSchedule],
+    found: &mut Vec<String>,
+) {
+    match predicate {
+        PredicateSpec::All { predicates } | PredicateSpec::Any { predicates } => {
+            for (child, member) in predicates.iter().enumerate() {
+                fixed_clocks_in(
+                    member,
+                    &format!("{pointer}/predicates/{child}"),
+                    resets,
+                    found,
+                );
+            }
+        }
+        PredicateSpec::Clock { schedule, .. } => {
+            if !clock_at_reset(schedule, resets) {
+                found.push(format!("{pointer}/schedule"));
+            }
+        }
+        PredicateSpec::Not { .. }
+        | PredicateSpec::TimelineActive { .. }
+        | PredicateSpec::ResourceProjection { .. }
+        | PredicateSpec::Fact { .. }
+        | PredicateSpec::RecordDeadline { .. }
+        | PredicateSpec::FactTimeReached { .. }
+        | PredicateSpec::DependencyCompleted { .. }
+        | PredicateSpec::Outcome { .. } => {}
+    }
+}
+
+/// TIME-LINT: whether every occurrence of the clock `schedule` is an occurrence of one of the reset
+/// clocks `resets` on the same clock source (its kind, zone and offsets alike): each minute of a
+/// `daily` clock a minute of a `daily` reset; the minute of a `weekly` clock a minute of a `daily`
+/// reset, or the weekday and minute of a `weekly` one; the minute of a `monthly` clock a minute of a
+/// `daily` reset, or the day and minute of a `monthly` one. An `interval` or an `at` never is.
+fn clock_at_reset(schedule: &ClockSchedule, resets: &[ClockSchedule]) -> bool {
+    let daily_at = |source: &ClockSource, minute: u16| {
+        resets.iter().any(|reset| {
+            matches!(
+                reset,
+                ClockSchedule::Daily { clock_source, minutes_of_day }
+                    if clock_source == source && minutes_of_day.contains(&minute)
+            )
+        })
+    };
+    match schedule {
+        ClockSchedule::Interval { .. } | ClockSchedule::At { .. } => false,
+        ClockSchedule::Daily {
+            clock_source,
+            minutes_of_day,
+        } => minutes_of_day
+            .iter()
+            .all(|minute| daily_at(clock_source, *minute)),
+        ClockSchedule::Weekly {
+            clock_source,
+            weekday,
+            minute_of_day,
+        } => {
+            daily_at(clock_source, *minute_of_day)
+                || resets.iter().any(|reset| {
+                    matches!(
+                        reset,
+                        ClockSchedule::Weekly {
+                            clock_source: source,
+                            weekday: day,
+                            minute_of_day: minute,
+                        } if source == clock_source && day == weekday && minute == minute_of_day
+                    )
+                })
+        }
+        ClockSchedule::Monthly {
+            clock_source,
+            day_of_month,
+            minute_of_day,
+        } => {
+            daily_at(clock_source, *minute_of_day) || resets.iter().any(|reset| {
+                matches!(
+                    reset,
+                    ClockSchedule::Monthly {
+                        clock_source: source,
+                        day_of_month: day,
+                        minute_of_day: minute,
+                    } if source == clock_source && day == day_of_month && minute == minute_of_day
+                )
+            })
+        }
+    }
+}
+
+/// PROFILE-LINT (`contracts/standard-pack-schedule.md`, "A server without an activity profile";
+/// the coordinator's ruling of 12-20): one server some rules of a `schedule.json` belong to, for
+/// which the file declares no activity profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardPackServerWithoutProfile {
+    /// The server, as the game root's registry names it.
+    pub server: String,
+    /// How many rules of the file, held or not, belong to it.
+    pub rules: usize,
+}
+
+impl StandardPackServerWithoutProfile {
+    /// The JSON pointer of the file's `activity`, where the profile is missing.
+    pub fn file_pointer(&self) -> String {
+        format!("/{}", ScheduleMember::Activity.as_str())
+    }
+}
+
+/// PROFILE-LINT (`contracts/standard-pack-schedule.md`, "A server without an activity profile"):
+/// every server of `registry` that a rule of `schedule` belongs to, held or not (the server of its
+/// package), for which no entry of the file's `activity` is for every server (no `server`) or
+/// names that server; one instance of such a server matches no composed profile, so every candidate
+/// of its rules and every reading refresh there waits `activity_profile_missing` and is never
+/// dispatched. In the order of each server's first rule in the file. A rule of a package the
+/// registry does not list is the composer's to refuse and is not counted. The standard pack's
+/// check, `package bundle --schedule` and the workbench's activation call it; each finding is a
+/// warning, and nothing is refused.
+pub fn standard_pack_servers_without_profile(
+    schedule: &StandardPackSchedule,
+    registry: &StandardPackRegistry,
+) -> Vec<StandardPackServerWithoutProfile> {
+    let mut servers = Vec::<(&str, usize)>::new();
+    for rule in &schedule.rules {
+        let Some(entry) = registry.get(&rule.package_id) else {
+            continue;
+        };
+        match servers
+            .iter()
+            .position(|(server, _)| *server == entry.server)
+        {
+            Some(at) => servers[at].1 += 1,
+            None => servers.push((entry.server.as_str(), 1)),
+        }
+    }
+    servers
+        .into_iter()
+        .filter(|(server, _)| {
+            !schedule
+                .activity
+                .iter()
+                .any(|profile| profile.server.as_deref().is_none_or(|only| only == *server))
+        })
+        .map(|(server, rules)| StandardPackServerWithoutProfile {
+            server: server.to_owned(),
+            rules,
+        })
+        .collect()
 }
 
 /// Workflow #506 S4 (register §1.572): the member of a rule (a V2 task) that opts it in to the

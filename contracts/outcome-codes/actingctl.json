@@ -896,7 +896,7 @@
       "since": "0.12.0",
       "description": "A scheduled watchdog tick defers a start during the grace period. Watchdog status and overview only preview that decision. If the last scheduled tick stays stale, each read can show a new deadline without saving it.",
       "common_causes": "A gap of more than 90 seconds since the last scheduled tick ended, or an end before the current boot, opens a 300-second grace period. A previously saved grace period can still be active.",
-      "handling": "Verify that the scheduled task is running. Compare its run history with the last recorded tick and the grace deadline. A moving preview alone does not show that ticks are occurring."
+      "handling": "Check scheduled task history and last_task_tick_end_unix_ms against the boot time and grace deadline. Installation initializes that timestamp. A manual run-once can update last_tick_unix_ms, so that field alone does not prove the scheduled task ran. A moving status preview does not save a new deadline."
     },
     "watchdog_installer_busy": {
       "category": "info",
@@ -983,9 +983,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The installation selection differed on the second read. A watchdog tick stops before launch; status and overview can report the same finding during a read-only probe.",
-      "common_causes": "The active selection changed or disappeared, or one appeared in a layout where none had been selected.",
-      "handling": "Check the current installation selection before considering a start. A status report does not mean a scheduled tick ran."
+      "description": "The active installation selection differs from the selection used for the start probe. A watchdog tick stops before launch. Status and overview can report the same result without launching anything.",
+      "common_causes": "The selection changed, disappeared or appeared where none was selected. A long-running Windows Lab MCP process can keep an earlier selection for the same root and report the mismatch repeatedly while the disk selection differs.",
+      "handling": "Compare the selection held by the process with the current selection on disk for that root. Repeated reports need not mean repeated changes on disk. An unreadable selection is a probe error, and a status report does not prove a scheduled tick ran."
     },
     "watchdog_started_runtime": {
       "category": "info",
@@ -1649,13 +1649,13 @@
         "lab_option": "required",
         "mcp_blocker": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's option gate in actingctl mcp-serve, which was not built (contracts/lab-two-entries.md section 11); Workflow #434 LAB-7 deleted mcp-serve, and the Lab's MCP server has no option gate, so nothing ever emitted this code. Was: mcp-serve was called for a Lab option tool whose option is not installed: a tool that tools/list did not list, or one whose option was switched off after the session listed it (each call checks the options again). No actinglab child process starts. lab_option names the option; mcp_blocker is installer_lab_option.",
-      "common_causes": "None: no release emitted it.",
-      "handling": "None: nothing emits the code."
+      "description": "Retired in 0.12.180. The proposed mcp-serve check for a missing Lab option would have refused the tool call before starting a child process. The check was never implemented.",
+      "common_causes": "None in released builds. The proposed check concerned the option required by the requested tool.",
+      "handling": "Use the actual tool response. A tool missing from the listing does not establish that an option is disabled."
     },
     "mcp_tier_retired": {
       "category": "warning",
@@ -1666,13 +1666,13 @@
       "values": {
         "operation": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.180",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-3's mcp-serve, which was not built (contracts/lab-two-entries.md section 11), so nothing ever emitted it; the Lab's MCP server refuses --tier as actingctl_usage_invalid (argument_problem unknown) instead of starting with a warning. Was: mcp-serve was started with the retired --tier argument. MCP has no tiers from #389 U-3 on: the server starts as usual with every general tool and the tools of the installed Lab options, and reports this once on stderr and in the tools/list warnings.",
-      "common_causes": "None: no release emitted it.",
-      "handling": "None: nothing emits the code."
+      "description": "Retired in 0.12.180. The proposed mcp-serve warning for ignoring --tier at startup was never implemented.",
+      "common_causes": "None in released builds. The proposed warning applied to the obsolete --tier argument.",
+      "handling": "Remove --tier from the Lab MCP server arguments. The server rejects it as actingctl_usage_invalid instead of starting with a warning."
     },
     "package_binding_unreadable": {
       "category": "warning",
@@ -3532,74 +3532,74 @@
     "install_config_show": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config show (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file show operation: displaying the candidate configuration. No program in this version offers this operation or emits this location."
     },
     "install_config_diff": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config diff (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file diff operation: comparing the candidate and current configuration files. No program in this version offers this operation or emits this location."
     },
     "install_config_set": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config set (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file set operation: setting configuration keys in the candidate file. No program in this version offers this operation or emits this location."
     },
     "install_config_bind": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config bind (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file bind operation: editing an instance binding in the candidate configuration. No program in this version offers this operation or emits this location."
     },
     "install_config_policy": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config policy (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file policy operation: preparing policy settings in the candidate configuration. No program in this version offers this operation or emits this location."
     },
     "install_config_lab_options": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config lab-options (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file lab-options operation: editing Lab options in the candidate configuration. No program in this version offers this operation or emits this location."
     },
     "install_config_commit_plan": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config commit plan (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file commit operation: planning a candidate configuration commit without applying it. No program in this version offers this operation or emits this location."
     },
     "install_config_commit_apply": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config commit apply (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file commit operation: applying a planned candidate configuration commit. No program in this version offers this operation or emits this location."
     },
     "install_config_discard": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install config discard (Workflow #421 INST-3; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned config file discard operation: discarding the candidate configuration. No program in this version offers this operation or emits this location."
     },
     "install_config_restore": {
       "owner": "actingctl",
@@ -3628,12 +3628,12 @@
     "install_pack_plan": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.12",
       "retired_in": "0.12.180",
       "replaced_by": "install_pack_place",
-      "description": "Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): the installer's install pack plan was not built and nothing ever named this location; the Lab rescue module's place --plan does that work and answers install_pack_place (contracts/install-cli.md). Was: the operation of the installer's command install pack plan (Workflow #421 INST-4; contracts/install-cli.md)."
+      "description": "Retired in 0.12.180. The planned install pack plan command was never implemented. The Lab rescue module uses install_pack_place for place --plan."
     },
     "install_pack_place": {
       "owner": "actingctl",
@@ -3646,26 +3646,26 @@
     "install_pack_remove_plan": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install pack remove plan (Workflow #421 INST-4; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned pack remove operation: planning removal of a game pack without removing it. No program in this version offers this operation or emits this location."
     },
     "install_pack_remove_apply": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install pack remove apply (Workflow #421 INST-4; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned pack remove operation: applying a game pack removal plan. No program in this version offers this operation or emits this location."
     },
     "install_pack_restore": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install pack restore (Workflow #421 INST-4; contracts/install-cli.md)."
+      "description": "Reserved for the Lab rescue module's planned pack restore operation: restoring the items kept by a specified pack operation. No program in this version offers this operation or emits this location."
     },
     "install_new": {
       "owner": "actingctl",
