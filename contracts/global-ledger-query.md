@@ -403,6 +403,39 @@ bound it is given, `query_runs_window_too_wide` (`rows=`, `limit=` in its
 detail), before any row is read into memory; the Runtime gives
 `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS` (245 760). A page the index cannot answer
 counts none.
+Workflow #468 S4c (the coordinator's ruling of 12-20; no interface revision
+moves): a page with `task_prefix` or `package_prefix` on an index whose extent
+starts at 1 chooses how it finds its runs by what it reads. In the same
+transaction it counts the rows of the index of the prefix's kind (`dispatch`
+for `task_prefix`, `admitted` for `package_prefix`) whose key starts with it,
+byte for byte, from 1 through the snapshot (the key index walked from the
+prefix on, up to the first key that does not start with it), and the window's
+rows as above, each count up to the bound plus one (whole without a bound).
+When the fewer key rows are fewer than the window's rows, it reads those keys'
+rows for their runs (with both prefixes, the fewer one's; the other still drops
+a run by its own rows) and meets each run as the window's rows would: by its
+first admission's or terminal's row among the window's rows; else (on an asked
+instance, not when its admission or terminal is on another one) by its first
+entry fact in the window, which meets it when its dispatch intent's row is
+among the window's, or when no run of its instance is met by its admission
+after that fact (its instance's rows read from there up to the first such
+admission, as many as the window holds beyond the key rows; past that the page
+finds its runs from the window's rows). So it reads the runs whose keys start
+with the prefix, a run dispatched or admitted before the window among them, not
+the window's other runs. Otherwise, and on an extent that does not start at 1
+(a run's key row may lie below it), the page reads as above. On a ledger whose
+runs' records are each one run's status and whose runs on one instance do not
+overlap, both ways list the same rows in the same order under the same
+coverage; `next` and the number of pages may differ (a last page without rows),
+as where a read budget cuts a page. A page the window's way refuses for another
+run's records (an entry fact without its run's identity, after its instance's
+newest admitted run) is answered the key way, which refuses, with the same
+codes, only for the records it reads. With the bound such a page is refused,
+`query_runs_window_too_wide`, only when both counts are past it (`rows=`,
+`key_rows=`, `limit=` in its detail, the counts cut at the bound plus one, and
+the instance rows read added to `key_rows` when they end the key way on a
+window past the bound); without a prefix, and on an extent that does not start
+at 1, the count and the refusal are as above.
 `QueryEvents` reads as before. Where it differs from runtime-client's run list,
 each a ledger it allows and rarely holds: a run by hand stopped in its entry
 phase, without a terminal, before an admitted run of its instance is not listed
