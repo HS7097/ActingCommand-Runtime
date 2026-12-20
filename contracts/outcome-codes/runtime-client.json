@@ -10,12 +10,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime request encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not serialize the request as JSON. It wrote no request frame.",
+      "common_causes": "A request value could not be represented by the client's JSON encoder.",
+      "handling": "Check the failing request type and the client build. Correct the value or encoder before submitting the request."
     },
     "runtime_request_frame_invalid": {
       "category": "error",
@@ -26,12 +26,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime request frame invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The encoded request was empty or exceeded the frame limit. The client did not write it.",
+      "common_causes": "The body was empty, exceeded maximum_frame_bytes or could not fit in the 32-bit length field.",
+      "handling": "Check the encoded byte count against both limits. Reduce the request using the operation's supported bounds; do not truncate a frame."
     },
     "runtime_request_write_failed": {
       "category": "error",
@@ -42,12 +42,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime request write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not finish writing the length-prefixed request to the Runtime connection.",
+      "common_causes": "The connection closed or stopped accepting data during the write.",
+      "handling": "Inspect the transport error and re-establish the session. For a state change, reconcile the original request before deciding whether to submit another."
     },
     "runtime_request_flush_failed": {
       "category": "error",
@@ -58,12 +58,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime request flush failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client wrote the request frame but could not flush the stream. This does not establish what the Runtime did.",
+      "common_causes": "The connection failed while buffered request bytes were being flushed.",
+      "handling": "Check the original operation against Runtime state on a fresh connection. Do not repeat a state change on the strength of a flush error."
     },
     "runtime_receipt_header_failed": {
       "category": "error",
@@ -74,12 +74,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt header failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not read the complete four-byte length of the Runtime receipt. The request's effect is unknown.",
+      "common_causes": "The peer closed the connection or a read failed before the header was complete.",
+      "handling": "Reconcile the original operation with the Runtime. Do not treat an absent header as a rejection or resubmit a write blindly."
     },
     "runtime_receipt_frame_invalid": {
       "category": "error",
@@ -90,12 +90,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt frame invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The receipt declared a zero length or a length above the effective reply limit. The client did not accept the receipt.",
+      "common_causes": "The length prefix was invalid or exceeded the lower of the connection limit and the operation's reply limit.",
+      "handling": "Check the negotiated limit and any per-request reply bound. Discard the invalid frame and verify the operation's effect on a fresh connection."
     },
     "runtime_receipt_read_failed": {
       "category": "error",
@@ -106,12 +106,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not obtain a complete receipt body or recover a readable response. The operation remains unconfirmed.",
+      "common_causes": "The body read failed or the client could not safely close a timed-out connection before checking player hold status.",
+      "handling": "Read the relevant status or run record through a usable session. Keep the original request identity and do not assume the operation failed."
     },
     "runtime_receipt_decode_failed": {
       "category": "error",
@@ -122,12 +122,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt decode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client read the receipt body but could not decode it as the expected JSON response.",
+      "common_causes": "The body was not valid JSON for this response type or the peer used an incompatible representation.",
+      "handling": "Check client and Runtime interface versions. Discard the undecodable reply and reconcile any state change before another submission."
     },
     "runtime_input_proxy_heartbeat_interval_invalid": {
       "category": "error",
@@ -266,12 +266,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt timeout.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The operation's receipt deadline elapsed before the client obtained a complete reply. This does not establish whether the operation ran.",
+      "common_causes": "The Runtime was still working or the reply did not arrive within the operation's read budget.",
+      "handling": "Check the original request's status or run record. Use the operation's settlement path where available; do not submit a second mutation just because this wait ended."
     },
     "runtime_read_timeout_restore_failed": {
       "category": "error",
@@ -282,12 +282,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime read timeout restore failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not restore the connection's normal read timeout after the exchange. The original operation may have taken effect.",
+      "common_causes": "Resetting the socket read timeout after the exchange failed, possibly after a separate receipt read failure.",
+      "handling": "Inspect any linked read failure, replace the affected connection and verify the original request's outcome before sending another state change."
     },
     "runtime_receipt_invalid": {
       "category": "error",
@@ -298,12 +298,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The decoded receipt failed RuntimeReceipt validation. The client did not trust it as a result.",
+      "common_causes": "The peer returned a receipt whose fields violate the receipt contract.",
+      "handling": "Keep the failed exchange for diagnosis. Check interface compatibility and verify the operation independently on a fresh session."
     },
     "runtime_receipt_identity_mismatch": {
       "category": "error",
@@ -314,12 +314,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime receipt identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The receipt does not identify the request being answered. Its result cannot be applied to that request.",
+      "common_causes": "The request or correlation identifier differs, or a completed or cancelled task identifies another task request.",
+      "handling": "Do not use the mismatched result. Reconnect to the intended owner and look up the original operation by its own identity."
     },
     "runtime_result_missing": {
       "category": "error",
@@ -330,12 +330,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime result missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A receipt reached the success path without the result required for the operation.",
+      "common_causes": "The peer supplied neither a usable result nor an error projection on this path.",
+      "handling": "Check the receipt contract and the emitting code. Verify any effect independently instead of inferring success or failure from the missing result."
     },
     "runtime_result_unexpected": {
       "category": "error",
@@ -346,12 +346,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime result unexpected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client received a result that does not match the submitted operation or the response shape that operation requires.",
+      "common_causes": "The peer returned another operation's result variant or a response inconsistent with the requested operation.",
+      "handling": "Compare the operation with the expected result variant and interface revision. Reject the mismatched result and reconcile the original action."
     },
     "runtime_shutdown_receipt_unconfirmed": {
       "category": "error",
@@ -362,12 +362,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime shutdown receipt unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not confirm the shutdown request sent to the owner selected at connection time.",
+      "common_causes": "The exchange failed without a definitive refusal from the Runtime.",
+      "handling": "Check the original owner's lifecycle and terminal record. Acceptance is not proof of exit; never direct a repeated shutdown at a replacement owner."
     },
     "install_transition_receipt_unconfirmed": {
       "category": "error",
@@ -378,13 +378,13 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.63",
-      "description": "Retired (Workflow #434 LAB-6S4a): The client's install_transition went with the request kind InstallTransition. Was: A runtime client call failed: install transition receipt unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Retired in 0.12.63. The legacy client could not confirm a reply to InstallTransition.",
+      "common_causes": "The legacy exchange ended without evidence establishing the transition's outcome.",
+      "handling": "Interpret this only in historical records. Check the installation journal and current installation state; do not replay the retired request."
     },
     "material_read_receipt_selection_mismatch": {
       "category": "error",
@@ -395,12 +395,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: material read receipt selection mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The material returned by the Runtime names a different read request from the one submitted.",
+      "common_causes": "The material receipt echoed a selection that differs from the requested selection.",
+      "handling": "Do not present or cache the returned material as the requested selection. Check both selections and the client and Runtime revisions."
     },
     "runtime_scheduling_resume_unconfirmed": {
       "category": "error",
@@ -411,12 +411,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime scheduling resume unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The resume receipt was lost and the subsequent status check did not establish the result of this resume attempt.",
+      "common_causes": "The client could not refresh status or could not relate the observed pause revision to the expected one.",
+      "handling": "Inspect the same pause scope, its current owner and revision. Do not release a newer or unrelated pause to resolve an earlier attempt."
     },
     "runtime_contained_task_paused": {
       "category": "error",
@@ -443,12 +443,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task response timeout.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client reached the contained task's response deadline. This code alone does not establish the task's final effect.",
+      "common_causes": "The direct run timed out while awaiting its receipt, or its cancellation reported the response deadline as the reason.",
+      "handling": "Check the original task record and any linked recovery outcome. Do not start another run until the task and the instance have reached a known state."
     },
     "runtime_client_config_invalid": {
       "category": "error",
@@ -523,12 +523,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime owner epoch changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime identified by the new handshake is not the owner epoch to which the session was bound.",
+      "common_causes": "The Runtime restarted or ownership changed between the original session and the handshake.",
+      "handling": "Discard the old session's assumptions. Verify the current owner and reconcile any outstanding operations before establishing new work."
     },
     "runtime_project_interface_invalid": {
       "category": "error",
@@ -636,12 +636,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task recovery failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The client could not finish recovery after a contained task timed out.",
+      "common_causes": "The recovery handshake failed for a reason other than a changed owner epoch, or resetting the instance after checking the task failed.",
+      "handling": "Inspect the linked failure and the original run's state. Verify ownership and the instance's readiness before admitting more work."
     },
     "runtime_contained_task_recovery_timeout_overflow": {
       "category": "error",
@@ -652,12 +652,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task recovery timeout overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recovery wait could not be represented as a deadline on the client's monotonic clock.",
+      "common_causes": "Adding the recovery timeout to the current instant exceeded the clock's range.",
+      "handling": "Check the timeout and its units. Reconcile the existing task; an unrepresentable wait does not mean the task has ended."
     },
     "runtime_contained_task_busy": {
       "category": "error",
@@ -700,12 +700,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client call failed: runtime contained task recovery required.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The cancellation check reported that the contained task still requires recovery.",
+      "common_causes": "The task was in the recovery-required state rather than a terminal state when cancellation was checked.",
+      "handling": "Resolve the outstanding recovery through the owning Runtime and verify the terminal result. Do not launch a replacement run while recovery is outstanding."
     },
     "runtime_contained_task_cancellation_identity_mismatch": {
       "category": "error",
@@ -3375,12 +3375,12 @@
         "operation_kind_now": "optional",
         "operation_state_now": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
       "description": "A player hold request's receipt never arrived, and Status confirmed its final state or that it was not performed (contracts/player-hold.md, the settlement table). A carrier code: word it by the value settlement_outcome, and read the whole by player_hold_settlement(); never by the class's general wording (its disposition is runtime although it may be completed). Listed among the codes that settle a request without its receipt. Workflow #429 R-7a (register section 1.233).",
       "common_causes": "The connection ended before the receipt, or the receipt-read deadline passed.",
-      "handling": "Show what settlement_outcome says; send nothing again."
+      "handling": "Report settlement_outcome from the settlement record, including a confirmed non-execution. Do not resend the operation; a settled receipt loss is not the same as an unconfirmed hold."
     },
     "runtime_player_hold_unconfirmed": {
       "category": "error",
@@ -3423,12 +3423,12 @@
         "operation_kind_now": "optional",
         "operation_state_now": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "A player hold request's receipt never arrived and Status could not confirm what it did. A carrier code: word it by settlement_observed; settlement_final says whether reading Status again can settle it. Workflow #429 R-7a (register section 1.233).",
-      "common_causes": "The request is still under way, another counter acts on the hold, or Status was unreadable.",
-      "handling": "When settlement_final is false, read Status again later and settle the same attempt; never resend."
+      "description": "The player hold receipt was lost and status did not establish the effect of this attempt.",
+      "common_causes": "The attempt or another release may be in progress, status may be unavailable, or the observed owner or operation may no longer match.",
+      "handling": "Read settlement_observed and settlement_final when supplied. If not final, check status again for the same attempt; if final, stop the settlement loop. With neither field available, obtain the full settlement record. Never resend to discover the outcome."
     },
     "runtime_player_hold_prepared_client_mismatch": {
       "category": "error",
@@ -3451,10 +3451,10 @@
     "exchange_runtime_request": {
       "owner": "runtime-client",
       "layer": "client",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime client operation: exchange runtime request."
+      "description": "Writing a framed Runtime request and reading its length-prefixed receipt on the client connection."
     },
     "connect_runtime_input_proxy": {
       "owner": "runtime-client",

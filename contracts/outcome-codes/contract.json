@@ -280,12 +280,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The watchdog's restart budget ran out and every start in its window ended in runtime_restart_required (Workflow #378 A6a, model sections 2.4 and 7.5): neither the Runtime nor the person operating it recovered it. The last start's terminal outcome is the caused_by link, with its panic_caught links. Only the watchdog decides it; at_unix_ms is when the budget ran out and limit_count the budget.",
-      "common_causes": "Only the watchdog's run-once decides it: its restart budget ran out (3 starts within 30 minutes and since the last formal start) and the log of every start in that window ends in runtime_restart_required, which a unit rebuilt after a caught panic gives when it panics again before it finishes a unit of work (since 0.12.102 an instance worker no longer does: its second panic fences the payload's instance).",
-      "handling": "The watchdog starts nothing more until a formal start. Report it as a Runtime defect with the start logs under <root>\\watchdog and the panic_caught records of those starts; start the Runtime formally (actinglab up) once the cause is known."
+      "common_causes": "The restart budget was exhausted and each start in the observation window ended with runtime_restart_required.",
+      "handling": "Keep the start logs and the terminal cause chain, including any panic_caught links. Diagnose the repeated failure before a deliberate start; do not loop the watchdog."
     },
     "runtime_restart_required": {
       "category": "error",
@@ -2876,13 +2876,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.39",
       "description": "Retired (#402 HS-3). The execution registry refused a nemu_app_index beside backends other than Nemu touch and Nemu capture. Since 0.12.39 an emulator entry may name the index whatever its backends (actingd-config revision 26, #402 HS-1) and the registration keeps it, so a backend switch to Nemu touch opens with the file's index; only a paired Nemu open uses it.",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.39 and later: the code is no longer emitted."
+      "common_causes": "The old registration combined nemu_app_index with a capture or input backend outside the required Nemu pair.",
+      "handling": "Read this as a historical registration constraint. From 0.12.39 the index alone does not require paired Nemu backends."
     },
     "nemu_input_frame_required": {
       "category": "error",
@@ -5751,13 +5751,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.58",
       "description": "Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. Was: a RequestShutdown from an envelope other than (User, Ui) or (Cli, Cli).",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.58 and later: the code is no longer emitted."
+      "common_causes": "The legacy shutdown request did not carry the accepted user/UI or CLI/CLI origin pair.",
+      "handling": "Keep this as an explanation of an old shutdown refusal. Do not use this retired origin check to authorize a current shutdown."
     },
     "invalid_install_transition_origin": {
       "category": "error",
@@ -5793,13 +5793,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.58",
       "description": "Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. Was: a RecordAuthoringEvent from an envelope other than (Lab, Lab).",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.58 and later: the code is no longer emitted."
+      "common_causes": "The old RecordAuthoringEvent request did not identify both the actor and the channel as Lab.",
+      "handling": "Interpret the refusal against the recorded build. For new authoring events use the current channel binding rules."
     },
     "invalid_signature_origin": {
       "category": "error",
@@ -5814,13 +5814,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.58",
       "description": "Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. Was: a diagnostic signature registration, match or retirement from an envelope other than (Lab, Lab).",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.58 and later: the code is no longer emitted."
+      "common_causes": "The old signature registration, match or retirement request came from an origin other than the Lab pair.",
+      "handling": "Use the historical envelope to explain the rejection. Current signature operations follow the current session's bound channel."
     },
     "invalid_runtime_debug_origin": {
       "category": "error",
@@ -5835,13 +5835,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.58",
       "description": "Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. Was: a debug event, a Lab pin release, a contained Lab operation, an artifact recognition, a package debug or an evidence export from an envelope other than (Lab, Lab).",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.58 and later: the code is no longer emitted."
+      "common_causes": "A legacy debugging, pin, Lab, recognition or export request lacked the Lab origin pair.",
+      "handling": "Read this only for old debug requests. Check current diagnostic access under the bound session rather than rewriting an origin field."
     },
     "invalid_emulator_control_origin": {
       "category": "error",
@@ -5856,13 +5856,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.58",
       "description": "Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. Was: an emulator start, stop or restart, an instance discovery, a self-check or a ladder drill from an envelope other than (User, Ui) or (Cli, Cli).",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.58 and later: the code is no longer emitted."
+      "common_causes": "The older emulator control, discovery, self-check or ladder request lacked the required user/UI or CLI/CLI pair.",
+      "handling": "Use this to interpret the historical control refusal, not to infer the emulator's state. Inspect current state before any new control action."
     },
     "invalid_scheduling_pause_origin": {
       "category": "error",
@@ -5877,13 +5877,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.58",
       "description": "Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. Was: a scheduling pause or resume from an envelope other than (User, Ui) or (Cli, Cli).",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.58 and later: the code is no longer emitted."
+      "common_causes": "The old pause or resume request used an origin pair outside the user/UI and CLI/CLI pairs.",
+      "handling": "Interpret this as a legacy refusal. For a current pause, check the actual owner, scope and revision before any change."
     },
     "invalid_agent_wake_test_origin": {
       "category": "error",
@@ -5939,13 +5939,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.58",
       "description": "Retired (Workflow #434 LAB-6S1b): RuntimeRequest::validate judges no request by its origin, so nothing emits this code. Was: a fact publication from an envelope other than (Agent, Adapter), or for a family with the origin exception other than (User, Ui) and (Cli, Cli) too; or an agent dispatcher kind (the planning session's kinds, ApplyResourceTargets) from an envelope other than (Agent, Adapter).",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.58 and later: the code is no longer emitted."
+      "common_causes": "A historical fact publication or dispatcher request used an origin not permitted for its request family. Only specified publication families admitted additional origin pairs.",
+      "handling": "Match the historical request family to its recorded origin. Do not reintroduce the retired envelope check into the current dispatcher."
     },
     "invalid_contained_task_cancellation_status": {
       "category": "error",
@@ -9042,12 +9042,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Event or record sanitization refused a value: policy runtime budget exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Policy settlement replaced the run result with a budget failure because the runtime used for comparison exceeded the admitted limit. A run may have reported success.",
+      "common_causes": "The duration used for settlement crossed a runtime limit in the admission record. A condition-ended run is not reclassified by this check.",
+      "handling": "Inspect the admitted budget, the duration used for settlement and the task-instance pause state. Do not treat an earlier success as an available scheduling outcome or repeat work without checking its actual effects."
     },
     "unsupported_release_set_schema": {
       "category": "error",
@@ -18699,12 +18699,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.112",
       "description": "The result: a rule's feedback_stop in a standard-pack game root's schedule.json (path) names, at json_pointer, the outcome key outcome_key of the rule task_id, held or not, and that rule's package package_id declares the key an uncertain end: its entry task's scheduling_outcome maps it by a mapping with \"uncertain\": true, the end of a select step that passed over names out of its dictionary and found none it wants, so whether a wanted one was there is not known (Workflow #482 K1-C; contracts/standard-pack-schedule.md \"Outcome keys a rule names\"). A rule that stopped on it would stop for the day on a run that does not know; a trigger, a pool's observation and a goal's metric may name the key. The operation: the policy crate's one comparison of the stops with the package's uncertain keys (uncertain_stop_outcome_keys), after the comparison with the declared keys, through all, any and not alike. actinglab standard-pack check fails (an error, class usage_validation) with the first such stop in rule order and names nothing else; so does package bundle --schedule, which writes no --out; standard-pack adopt refuses the adopted rule's own first (path and json_pointer the decision's overrides.feedback_stop where the decision gave it, the checkout's schedule.json as it would be written otherwise), then the first of the tree, naming the checkout's schedule.json, and writes nothing; the installer's place refuses the bundle in its plan, install_command_refused pack_invalid with this code its cause, before anything is held or written. The Runtime's workbench and dispatch do not judge it.",
       "common_causes": "A rule written to stop for the day on every end of its package, the uncertain end among them, or a package whose mapping was marked uncertain while a rule's stop condition still names its key.",
-      "handling": "Take the key out of the rule's feedback_stop at json_pointer (a later run, which may read the list whole, decides the day), or, if the end is not uncertain, drop \"uncertain\" from the package's mapping; then check and place the bundle again."
+      "handling": "Inspect json_pointer and the declared scheduling outcome. Do not use an uncertain end as a stop-for-the-day signal. Use an outcome that actually establishes the stop condition."
     },
     "external_proxy_backend_unsupported": {
       "category": "error",
@@ -18848,12 +18848,12 @@
       "layer": "contract",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.179",
-      "description": "A completed receipt of a QueryRuns request (Workflow #468 S4b, runtime-client 32): one page of the window's runs newest first, read by the ledger's reader pool in one read transaction, the run index choosing the runs and each run's own records giving its row; the page's snapshot, its next cursor when runs are left to examine and the coverage the index answered it under (complete, partial with the first sequence it covers, or unavailable with no row), all as the ledger read them. The read records nothing. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer. Under partial, read the runs ordered before the coverage's first sequence the old way; under unavailable, read the whole window so."
+      "description": "The Runtime returned a QueryRuns page for the requested window. Its coverage and continuation describe what was examined, not whether the runs succeeded.",
+      "common_causes": "The ledger reader answered the page request at one snapshot. A page can be successful even if index coverage is partial or unavailable.",
+      "handling": "Follow the page cursor when present. For partial coverage use the legacy read before the covered range. If coverage is unavailable, use that read for the entire window."
     },
     "query_runs_window_too_wide": {
       "category": "error",
@@ -18868,22 +18868,22 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.179",
-      "description": "A QueryRuns page was refused whole (Workflow #468 S4b, runtime-client 32): the run index holds more rows from the window's first record (or the index's start, when later) through the page's snapshot, on the request's instance with the dispatch intents of no instance or on every instance, than the Runtime reads into memory for one page (MAX_QUERY_RUNS_WINDOW_INDEX_ROWS, 245 760, three rows a run for the 81 920 runs runtime-client's run list holds); the detail names both (rows=<n> limit=<m>). The ledger counts them in the page's read transaction before it reads any of them; no row is answered and nothing is cut silently. Nothing is recorded.",
-      "common_causes": "A window that starts long ago on a busy installation, or a later page whose cursor holds a snapshot far after the window's start.",
-      "handling": "Narrow the window: move since_unix_ms later, or name an instance; until_unix_ms does not shorten it, since the rows are counted through the snapshot."
+      "description": "The Runtime refused the entire QueryRuns page because its indexed search window exceeded the row limit.",
+      "common_causes": "Too many index rows fall between the later of the requested start and the index start, and the page snapshot. The count can include dispatch intents with no assigned instance.",
+      "handling": "Move since_unix_ms later or restrict the request to one instance. Lowering until_unix_ms alone will not reduce the count through the snapshot."
     }
   },
   "locations": {
     "acquire_lease": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operation several owners name with one meaning (contract-owned, A2a D3): acquire lease."
+      "description": "Requesting a lease for an instance, including preparation of the request identity."
     },
     "admit_contained_observation": {
       "owner": "contract",
@@ -19112,10 +19112,10 @@
     "query_runtime_runs": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.179",
-      "description": "An operation several owners name with one meaning (contract-owned, Workflow #468 S4b, runtime-client 32): a QueryRuns page, as runtime-client's request and the Runtime's handling of it (the relay of the ledger's refusal, the refusal at the request door) name it."
+      "description": "Requesting and serving one page of run history for a QueryRuns window, including the client's request and the host's handling of ledger refusals."
     },
     "queue_lease": {
       "owner": "contract",

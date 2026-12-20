@@ -204,12 +204,12 @@
       "layer": "config",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd refused its configuration: governance.allowed_clients is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "actingd rejected governance.allowed_clients while constructing its governance policy.",
+      "common_causes": "The list is too long, contains an invalid client identifier or repeats a client.",
+      "handling": "Validate the identifiers, remove duplicate entries and keep the list within the configured bound. Check the configuration before starting the daemon."
     },
     "vision_config_invalid": {
       "category": "error",
@@ -2367,10 +2367,10 @@
     "vision_startup": {
       "owner": "actingd",
       "layer": "config",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.44",
-      "description": "The stage of a vision_gpu_unavailable warning that provider startup found while it resolved the configured DirectML adapter and checked ort\\DirectML.dll (Workflow #407 GPU-1 D); the start goes on, and the warning is written as actingd's daemon lines."
+      "description": "Resolving the DirectML adapter and checking the DirectML library during vision provider startup."
     },
     "resource_package": {
       "owner": "actingd",

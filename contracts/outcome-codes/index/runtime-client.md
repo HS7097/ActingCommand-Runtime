@@ -11,12 +11,12 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `client_channel_unsupported` | warning | none | 0.12.0 | active | pending | written | The Runtime closed the connection on BindChannel without a receipt: an actingd built before #389 U-2. |
 | `forward_projection_config_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: forward projection config invalid. |
 | `forward_projection_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: forward projection request invalid. |
-| `install_transition_receipt_unconfirmed` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S4a): The client's install_transition went with the request kind InstallTransition. |
+| `install_transition_receipt_unconfirmed` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.63. |
 | `maintenance_trend_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: maintenance trend policy invalid. |
 | `material_read_assembly_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read assembly mismatch. |
 | `material_read_cancelled` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read cancelled. |
 | `material_read_chunk_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read chunk invalid. |
-| `material_read_receipt_selection_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read receipt selection mismatch. |
+| `material_read_receipt_selection_mismatch` | error | none | 0.12.0 | active | settled | written | The material returned by the Runtime names a different read request from the one submitted. |
 | `material_read_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read request invalid. |
 | `material_read_source_changed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read source changed. |
 | `predictive_maintenance_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: predictive maintenance request invalid. |
@@ -76,10 +76,10 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_contained_task_cancelled` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task cancelled. |
 | `runtime_contained_task_paused` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task paused. |
 | `runtime_contained_task_prepared_client_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task prepared client mismatch. |
-| `runtime_contained_task_recovery_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task recovery failed. |
-| `runtime_contained_task_recovery_required` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task recovery required. |
-| `runtime_contained_task_recovery_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task recovery timeout overflow. |
-| `runtime_contained_task_response_timeout` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task response timeout. |
+| `runtime_contained_task_recovery_failed` | error | none | 0.12.0 | active | settled | written | The client could not finish recovery after a contained task timed out. |
+| `runtime_contained_task_recovery_required` | error | none | 0.12.0 | active | settled | written | The cancellation check reported that the contained task still requires recovery. |
+| `runtime_contained_task_recovery_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The recovery wait could not be represented as a deadline on the client's monotonic clock. |
+| `runtime_contained_task_response_timeout` | error | none | 0.12.0 | active | settled | written | The client reached the contained task's response deadline. |
 | `runtime_contained_task_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task timeout overflow. |
 | `runtime_debug_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime debug origin invalid. |
 | `runtime_debug_package_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime debug package invalid. |
@@ -179,36 +179,36 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_official_ocr_terminal_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr terminal identity mismatch. |
 | `runtime_official_ocr_terminal_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr terminal payload invalid. |
 | `runtime_operation_unsupported` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime operation unsupported. |
-| `runtime_owner_epoch_changed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime owner epoch changed. |
+| `runtime_owner_epoch_changed` | error | none | 0.12.0 | active | settled | written | The Runtime identified by the new handshake is not the owner epoch to which the session was bound. |
 | `runtime_planning_document_decode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime planning document decode failed. |
 | `runtime_planning_document_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime planning document encode failed. |
 | `runtime_player_hold_prepared_client_mismatch` | error | none | 0.12.35 | active | pending | written | A prepared player hold request was submitted on a client handle other than the one that prepared it; nothing was sent. |
-| `runtime_player_hold_settled` | warning | none | 0.12.35 | active | pending | written | A player hold request's receipt never arrived, and Status confirmed its final state or that it was not performed (contracts/player-hold.md, the settlement… |
-| `runtime_player_hold_unconfirmed` | error | none | 0.12.35 | active | pending | written | A player hold request's receipt never arrived and Status could not confirm what it did. |
+| `runtime_player_hold_settled` | warning | none | 0.12.35 | active | settled | written | A player hold request's receipt never arrived, and Status confirmed its final state or that it was not performed (contracts/player-hold.md, the settlement… |
+| `runtime_player_hold_unconfirmed` | error | none | 0.12.35 | active | settled | written | The player hold receipt was lost and status did not establish the effect of this attempt. |
 | `runtime_project_interface_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project interface invalid. |
 | `runtime_project_page_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project page invalid. |
 | `runtime_project_versions_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project versions invalid. |
 | `runtime_projection_failed_after_terminal` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime projection failed after terminal. |
 | `runtime_read_timeout_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime read timeout failed. |
-| `runtime_read_timeout_restore_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime read timeout restore failed. |
-| `runtime_receipt_decode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt decode failed. |
-| `runtime_receipt_frame_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt frame invalid. |
-| `runtime_receipt_header_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt header failed. |
-| `runtime_receipt_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt identity mismatch. |
-| `runtime_receipt_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt invalid. |
-| `runtime_receipt_read_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt read failed. |
-| `runtime_receipt_timeout` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt timeout. |
+| `runtime_read_timeout_restore_failed` | error | none | 0.12.0 | active | settled | written | The client could not restore the connection's normal read timeout after the exchange. |
+| `runtime_receipt_decode_failed` | error | none | 0.12.0 | active | settled | written | The client read the receipt body but could not decode it as the expected JSON response. |
+| `runtime_receipt_frame_invalid` | error | none | 0.12.0 | active | settled | written | The receipt declared a zero length or a length above the effective reply limit. |
+| `runtime_receipt_header_failed` | error | none | 0.12.0 | active | settled | written | The client could not read the complete four-byte length of the Runtime receipt. |
+| `runtime_receipt_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The receipt does not identify the request being answered. |
+| `runtime_receipt_invalid` | error | none | 0.12.0 | active | settled | written | The decoded receipt failed RuntimeReceipt validation. |
+| `runtime_receipt_read_failed` | error | none | 0.12.0 | active | settled | written | The client could not obtain a complete receipt body or recover a readable response. |
+| `runtime_receipt_timeout` | error | none | 0.12.0 | active | settled | written | The operation's receipt deadline elapsed before the client obtained a complete reply. |
 | `runtime_receipt_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt timeout overflow. |
-| `runtime_request_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request encode failed. |
-| `runtime_request_flush_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request flush failed. |
-| `runtime_request_frame_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request frame invalid. |
+| `runtime_request_encode_failed` | error | none | 0.12.0 | active | settled | written | The client could not serialize the request as JSON. |
+| `runtime_request_flush_failed` | error | none | 0.12.0 | active | settled | written | The client wrote the request frame but could not flush the stream. |
+| `runtime_request_frame_invalid` | error | none | 0.12.0 | active | settled | written | The encoded request was empty or exceeded the frame limit. |
 | `runtime_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request invalid. |
 | `runtime_request_rejected` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request rejected. |
-| `runtime_request_write_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request write failed. |
-| `runtime_result_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime result missing. |
-| `runtime_result_unexpected` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime result unexpected. |
-| `runtime_scheduling_resume_unconfirmed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime scheduling resume unconfirmed. |
-| `runtime_shutdown_receipt_unconfirmed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime shutdown receipt unconfirmed. |
+| `runtime_request_write_failed` | error | none | 0.12.0 | active | settled | written | The client could not finish writing the length-prefixed request to the Runtime connection. |
+| `runtime_result_missing` | error | none | 0.12.0 | active | settled | written | A receipt reached the success path without the result required for the operation. |
+| `runtime_result_unexpected` | error | none | 0.12.0 | active | settled | written | The client received a result that does not match the submitted operation or the response shape that operation requires. |
+| `runtime_scheduling_resume_unconfirmed` | error | none | 0.12.0 | active | settled | written | The resume receipt was lost and the subsequent status check did not establish the result of this resume attempt. |
+| `runtime_shutdown_receipt_unconfirmed` | error | none | 0.12.0 | active | settled | written | The client could not confirm the shutdown request sent to the owner selected at connection time. |
 | `runtime_subscription_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime subscription request invalid. |
 | `runtime_subscription_timeout_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime subscription timeout invalid. |
 | `runtime_tcp_nodelay_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime tcp nodelay failed. |

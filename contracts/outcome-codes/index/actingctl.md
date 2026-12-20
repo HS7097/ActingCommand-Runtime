@@ -10,7 +10,7 @@ column means. 211 codes.
 | `actingctl_capability_gap_write_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab gap or ac_capability_gap could not append the gap to the user's local log (path); the failure is linked. |
 | `actingctl_fact_record_invalid` | error | none | 0.12.0 | active | pending | TBD | actinglab could not read a bounded fact observation file, or it is invalid. |
 | `actingctl_output_failed` | error | none | 0.12.0 | active | settled | written | The program (actinglab, actingwatch) could not write its JSON output line: serialising the result failed or stdout could not be written. |
-| `actingctl_package_resolution_failed` | error | none | 0.12.0 | active | pending | TBD | actinglab could not resolve the contained task package of run start. |
+| `actingctl_package_resolution_failed` | error | none | 0.12.0 | active | settled | written | The Lab could not resolve the supplied contained-task package path to a canonical filesystem path. |
 | `actingctl_usage_invalid` | error | none | 0.12.0 | active | settled | written | actinglab (actingctl until Workflow #434 LAB-7) was given arguments its usage does not allow: an unknown command or option, a missing or repeated value, or a… |
 | `agent_channel_failed` | error | none | 0.12.37 | active | pending | TBD | The Lab's agent rows did not do their work: the registry or a record could not be read or written, a channel was refused, or a registered session's hook or… |
 | `agent_channel_reported` | success | none | 0.12.37 | active | pending | TBD | The Lab's agent rows did their work on the channel registry or a session's live record: a channel added, removed or listed, or a running session registered; the… |
@@ -49,7 +49,7 @@ column means. 211 codes.
 | `install_caveat_noted` | warning | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) did its work, but install_caveat names something left unchecked, pending or on the previous build; operation… |
 | `install_command_done` | success | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) did what was asked (contracts/install-cli.md); operation names the command. |
 | `install_command_refused` | error | none | 0.12.12 | active | pending | written | An installer command (a rescue row of the Lab) refused, or failed without leaving an unfinished operation; operation names the command and install_refusal says… |
-| `install_operation_interrupted` | fatal | none | 0.12.12 | active | pending | written | A step of the installer operation install_operation_id failed after it had changed the disk, or the operation could not end (its end journalled,… |
+| `install_operation_interrupted` | fatal | none | 0.12.12 | active | settled | written | A step of the installer operation install_operation_id failed after it had changed the disk, or the operation could not end (its end journalled,… |
 | `install_process_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | mcp-serve --root names another install root than the process runs from. |
 | `install_process_state_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | mcp-serve --state-root names another state root than the install's configuration. |
 | `install_root_unresolved` | error | none | 0.12.0 | active | pending | TBD | actinglab does not run from an install root. |
@@ -107,7 +107,7 @@ column means. 211 codes.
 | `monitor_policy_cleared` | success | none | 0.12.0 | active | pending | TBD | actinglab monitor clear: the Runtime cleared the instance's monitor policy. |
 | `monitor_policy_set` | success | none | 0.12.0 | active | pending | TBD | actinglab monitor set: the Runtime took the instance's monitor policy. |
 | `monitor_status_reported` | success | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-7, 0.12.168): actingctl monitor-status is deleted; the Lab's status carries the monitors, so nothing emits this code. |
-| `outcome_codes_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab codes: the catalog entry of one outcome code, or one page of the code list, was printed from the outcome catalog this build embeds, as ac_outcome_code… |
+| `outcome_codes_reported` | success | none | 0.12.0 | active | settled | written | The Lab returned a catalog entry or a page of entries from the catalog embedded in this build. |
 | `output_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | An MCP tool result takes more bytes as sent than the tool output budget: actual_bytes is the bytes the tools/call result takes as sent in the session's protocol… |
 | `package_binding_unreadable` | warning | none | 0.12.0 | active | pending | written | actinglab packs or ac_packs found a package binding of the selected configuration whose path does not exist or cannot be read (a package folder bound as a… |
 | `package_bindings_reported` | success | none | 0.12.0 | active | pending | TBD | actinglab packs: the bound packages of the selected configuration were printed. |
@@ -164,13 +164,13 @@ column means. 211 codes.
 | `watchdog_budget_exhausted` | error | none | 0.12.0 | active | pending | TBD | Watchdog decision: the restart budget is exhausted. |
 | `watchdog_config_unreadable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot read the selected configuration. |
 | `watchdog_directory_unavailable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot create its directory. |
-| `watchdog_fatal_hold` | fatal | none | 0.12.0 | active | pending | written | Watchdog decision: the Runtime's last start ended fatally; it is held until an external fix. |
+| `watchdog_fatal_hold` | fatal | none | 0.12.0 | active | settled | written | The watchdog withheld a new start because it found a fatal terminal outcome for the Runtime. |
 | `watchdog_formal_close` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the last owner closed formally. |
 | `watchdog_formal_close_unlogged` | warning | none | 0.12.0 | active | pending | written | Watchdog status attention: no Runtime log covers the formally closed owner epoch, so a fatal stop of an unlogged start may be hidden. |
 | `watchdog_formal_start_observed` | info | none | 0.12.0 | active | pending | TBD | The watchdog observed a formal start of the Runtime. |
 | `watchdog_grace` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: a start waits out the grace after a gap. |
 | `watchdog_install_refused` | error | none | 0.12.0 | active | pending | TBD | actinglab watchdog install refused; the condition that refused it (installer busy, a tick in progress) is the caused_by link. |
-| `watchdog_installed` | success | none | 0.12.0 | active | pending | TBD | The watchdog task was registered. |
+| `watchdog_installed` | success | none | 0.12.0 | active | settled | written | The watchdog task was registered and its definition was verified. |
 | `watchdog_installer_busy` | info | none | 0.12.0 | active | pending | TBD | Watchdog decision: the installer holds the writer lock. |
 | `watchdog_installer_unfinished` | warning | none | 0.12.12 | active | pending | written | Watchdog decision (row 7a''): a start would be considered, but install\current.json names the unfinished installer update or rollback (or its undo)… |
 | `watchdog_journal_unreadable` | error | none | 0.12.0 | active | pending | TBD | The watchdog cannot read the owner journal. |

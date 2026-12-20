@@ -10865,32 +10865,32 @@
       }
     },
     "player_hold_unconfirmed_observed": {
-      "description": "What an unconfirmed player hold settlement saw; the first three are not final (Workflow #429 R-7a, contracts/player-hold.md).",
-      "review": "pending",
+      "description": "The state observed while reconciling a player hold without a receipt. An observation is not a new request; settlement_final determines whether to keep checking the same attempt.",
+      "review": "settled",
       "tokens": {
         "in_progress": {
-          "description": "Its own record is running. Not final."
+          "description": "The matching acquire or release record is running; this observation is not final."
         },
         "in_progress_other": {
-          "description": "Another counter's release is under way. Not final."
+          "description": "A different attempt is releasing the expected hold; this observation is not final."
         },
         "status_unreadable": {
-          "description": "Status could not be read. Not final."
+          "description": "No status could be read for this settlement check; the result is not final."
         },
         "superseded": {
-          "description": "Another operation's record stands. Final."
+          "description": "A different operation record is present and does not account for this acquisition. Final for this settlement attempt."
         },
         "epoch_changed": {
-          "description": "The Runtime restarted and nothing shows the request. Final."
+          "description": "The owner epoch changed and neither the requested acquisition nor a matching release was found. Final for this attempt."
         },
         "instance_not_listed": {
-          "description": "Status does not list the instance. Final."
+          "description": "Status was available but did not include the requested instance. Final for this attempt."
         },
         "inconsistent": {
-          "description": "The hold is the request's own but in its acquire without its record. Final."
+          "description": "The matching acquisition has a hold but no own operation record and is neither held nor releasing. Final for this attempt."
         },
         "not_registered": {
-          "description": "No record: refused at entry or not yet read. Final, though a later Status may still show it."
+          "description": "No record established this attempt under the applicable timeout rule. This settlement is final even if a later status shows a record."
         }
       }
     },
