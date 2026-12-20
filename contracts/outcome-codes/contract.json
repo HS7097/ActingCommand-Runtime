@@ -393,9 +393,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime or a reader of its results could not accept this request or represent the requested result under the applicable constraints.",
-      "common_causes": "Several layers use this Runtime code. Examples include an invalid queue timeout in SchedulerError::projection, a blocked foreground operation, publishing a reserved fact key through the wrong operation and an unrepresentable result. Check the specific outcome for the actual refusal.",
-      "handling": "Check the operation and the specific outcome before interpreting invalid_request. For a queue timeout check the requested wait. For a gated operation check admission state. Reconcile any existing result before repeating a change."
+      "description": "A Runtime error projection for a refused request, a result constraint or an operation that could not be completed as requested. A valid material read can also carry this projection.",
+      "common_causes": "Examples include an invalid queue timeout, an admission gate, a reserved fact key, a missing material file, a nonfatal ledger or artifact error, and a reply or time budget that prevents delivery.",
+      "handling": "Read the specific outcome and operation first. For material reads check the result state, source, retention and limit before changing arguments. Distinguish Missing, RequestDenied and IntegrityFailed. For writes verify any prior effect before resubmission."
     },
     "runtime_unavailable": {
       "category": "error",
@@ -419,8 +419,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The Runtime could not serve the requested work in its current state.",
-      "common_causes": "Examples include a closed or stopping host, an owner or lifecycle conflict, interrupted pause handling, an unavailable ledger read or policy failure identity, and an outcome projection that is not ready.",
-      "handling": "Check the specific outcome, operation and owner epoch. Distinguish shutdown or a service interruption from a read or projection that is not ready. Reconcile any work in progress before another request."
+      "common_causes": "Examples include shutdown, an interrupted pause, an owner or storage problem, an unavailable projection and a shutdown detected while waiting for a page after Lab input.",
+      "handling": "Check the operation, specific outcome and owner state. If work had begun, inspect the recorded effects before retrying. For a Lab arrival wait, verify the previous input and current screen first."
     },
     "runtime_fatal": {
       "category": "error",
@@ -562,8 +562,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "Lease admission or a related operation is blocked. A current lease holder is not required.",
-      "common_causes": "A holder or an eligible waiter has precedence, or a scheduling pause or blackout gates the claim. A player hold, a member awaiting close, a pending pause release or a running recovery drill can also block the operation.",
-      "handling": "Check the receipt outcome and operation, then the holder if reported, queue order, relevant scheduling gates and outstanding close or release. Verify admission before starting work."
+      "common_causes": "An active holder or eligible waiter has precedence, or a pause or blackout gates the claim. A player hold, pending member close or pause release can also block work. A drill can be refused if a recovery ladder already holds or waits for the instance.",
+      "handling": "Read the specific outcome first. Check the holder, queue and admission gates, including any pending close or release. For a refused drill, check all running and waiting recovery ladders, not just drills."
     },
     "lease_cooldown": {
       "category": "error",
@@ -585,8 +585,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A cooldown is delaying a lease or a recovery drill.",
-      "common_causes": "The scheduler is still in its lease cooldown, or a drill was requested during its own cooldown window.",
-      "handling": "Use the operation and the specific outcome to identify the applicable cooldown. Check the reported retry delay or eligibility time."
+      "common_causes": "The instance can still be cooling down with no active holder. A recovery drill can also be refused during its own cooldown window.",
+      "handling": "Use the operation and specific outcome to identify the cooldown. Check retry_after_ms for a scheduler refusal or the next eligible time for a drill. Do not infer that another holder must release a lease."
     },
     "lease_expired": {
       "category": "error",
@@ -607,9 +607,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.11.6",
-      "description": "A lease or Runtime-held claim expired before use, renewal or release.",
-      "common_causes": "The remaining lifetime ended before the operation, including a late renewal of a recovery or startup claim.",
-      "handling": "Inspect the original run and claim. Do not reuse the expired identity or assume an earlier operation had no effect."
+      "description": "A lease expired. A new acquisition can also fail while an expired lease still occupies the instance, even if it belongs to another holder.",
+      "common_causes": "An expired token was used, a prepared grant lapsed, or the host retained an expired lease during a run or its end grace period. Failure to commit a transfer after its durable record is reported as runtime_halted instead.",
+      "handling": "For a refused acquisition, wait for the existing run to finish and its lease to end before acquiring again. For your own expired grant, check prior effects and obtain a fresh lease. Do not reuse the expired token."
     },
     "lease_missing": {
       "category": "error",
@@ -632,7 +632,7 @@
       "since": "0.11.6",
       "description": "The requested lease or Runtime-held claim is no longer present for the instance.",
       "common_causes": "The named lease is no longer current, including when a host renewal finds its key gone.",
-      "handling": "Check current ownership and prior run evidence before requesting another grant; do not reuse the missing claim."
+      "handling": "Check current ownership and the recorded release or transfer before requesting another grant. Do not reuse a missing claim. A missing lease at transfer commit after a durable record is handled as runtime_halted, not as an ordinary lookup failure."
     },
     "stale_owner_epoch": {
       "category": "error",
@@ -676,9 +676,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The submitted lease differs from the active grant, or an expiry operation was requested before the lease expired.",
-      "common_causes": "The token does not match the current lease. An expiry-only action also fails when the matching lease still has time remaining.",
-      "handling": "Check the receipt outcome. For lease_not_expired, compare the monotonic expiry with the time of the check. Otherwise compare the token and active grant, including ownership and epoch."
+      "description": "The lease does not match the active grant. The scheduler also has an early-expiry guard under this projection.",
+      "common_causes": "The token does not match the active lease. The expiry-only guard maps lease_not_expired here, but the host normally selects only leases already due for expiry.",
+      "handling": "For lease_not_expired compare the expiry and check time on the monotonic clock. Otherwise compare the grant, owner epoch and full token. A transfer commit failure after a durable record is reported as runtime_halted; reconcile that transfer separately."
     },
     "queue_full": {
       "category": "error",
@@ -769,8 +769,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A lease or queue operation failed a connection or request consistency check. The same Runtime code covers both failures.",
-      "common_causes": "The connection differs, or a request_id was reused with a different instance, holder or priority. Internal queue claims can collide with an existing request. A release reason can conflict with the request, or a prepared handoff entry can be missing or duplicated.",
-      "handling": "Read the receipt outcome code. For lease_queue_connection_mismatch, compare the original and current connections. For lease_queue_request_mismatch, compare request_id, instance, holder and priority with the original grant or queue entry, then check the release and handoff state."
+      "common_causes": "The connection differs, or a request_id was reused with a different instance, holder or priority. The scheduler also checks internal claims for an ID already in use.",
+      "handling": "Read the receipt outcome. For lease_queue_connection_mismatch, compare the polling, cancelling or replaying connection with the original one. For lease_queue_request_mismatch, compare request_id, instance, holder and priority with the original grant or wait."
     },
     "transfer_not_safe": {
       "category": "error",
@@ -908,8 +908,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The Runtime could not complete a capture or obtain the required frame or geometry evidence.",
-      "common_causes": "Examples include a backend or frame error, a closing or changed session, and a geometry query blocked by queue capacity, a busy or closed kernel, a deadline or a read failure.",
-      "handling": "Use the specific outcome code and operation to distinguish frame validation from admission, session state and geometry reads. Inspect the related evidence before requesting another capture."
+      "common_causes": "Examples include a backend or frame error, a geometry query blocked by session state, capacity or time, a sequence that could not be assembled and a missing terminal for an otherwise captured sequence.",
+      "handling": "Use the operation and specific outcome to distinguish admission, frame validation, geometry and sequence assembly. Check any frames and events already recorded before requesting another capture."
     },
     "recognition_failed": {
       "category": "error",
@@ -1001,9 +1001,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package-related operation failed its admission, validation or context checks.",
-      "common_causes": "Examples include invalid package data or declarations, an unsupported run kind, a missing startup package, an invalid reader binding and a conflict with an existing debug context. The Lab also maps candidate-set validation failures here.",
-      "handling": "Read the specific outcome or Lab diagnostic first. Check the package revision and declarations, intended run kind, reader bindings and any existing debug run before changing the package."
+      "description": "A package-related check or operation failed in the Runtime or Lab. The code can describe a failure in the surrounding context as well as the package itself.",
+      "common_causes": "Examples include invalid declarations or bindings, an incompatible run mode, conflicting debug context, a target geometry or candidate-set error and inconsistent Lab evidence.",
+      "handling": "Read the specific outcome, field and diagnostic before editing the package. Check the selected revision and bindings, then the operation context, projection or recorded evidence as applicable."
     },
     "evidence_export_failed": {
       "category": "error",
@@ -1912,9 +1912,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Capture accounting could not represent a count or combined total for this run.",
-      "common_causes": "Checked arithmetic failed while recording frames or validating the capture summary.",
-      "handling": "Inspect the detailed counters, original events and ordering before using the summary."
+      "description": "A checked capture counter or summary total overflowed. This is a defensive guard during normal capture; inconsistent supplied summary counts can also reach the addition check.",
+      "common_causes": "Examples include an unrepresentable frame index or count increment and overflow when combining deduplicated, dropped and persisted counts.",
+      "handling": "Check the reporting stage and original counters. Distinguish arithmetic overflow from a representable sum that exceeds the captured count. Do not change the sampling policy based on this code alone."
     },
     "capture_summary_frame_conflict": {
       "category": "error",
@@ -2195,8 +2195,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The selected evidence does not contain a valid capture summary for the requested use.",
-      "common_causes": "Checks include summary identity and links, persisted frame references, a pinned artifact with no frame index or matching frame, and reconstruction of the summary record.",
-      "handling": "Follow the failing operation. Check the source record, frame index and linked artifact for each pin, then verify the reconstructed summary and export manifest."
+      "common_causes": "Checks include a single authoritative summary in the archive, a full projection of the expected payload, record validation, frame index conversion, a pin with an artifact but no index or matching persisted frame, and rebuilding the summary.",
+      "handling": "Check the failing stage, projection, record and pin-to-frame lookup. Distinguish a failure to rebuild from a conflicting rebuilt record or mismatched event links. Check individual frame identity separately."
     },
     "evidence_capture_summary_not_ready": {
       "category": "error",
@@ -2597,9 +2597,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A material read has an invalid limit or limit-result shape.",
+      "description": "The complete-read allowance or the shape of a NotProvided result is invalid. The forensic API preserves this code. The Runtime can report the result problem as a receipt error.",
       "common_causes": "A NotProvided result carries a chunk or lacks the limit reason, or the complete-read byte allowance is zero or larger than isize::MAX.",
-      "handling": "For a returned result, check the NotProvided fields. For read_material_complete, verify that the total byte allowance is positive and representable. Do not confuse this with the requested chunk length."
+      "handling": "Distinguish an invalid complete-read allowance from a NotProvided result with a chunk or no limit reason. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "invalid_runtime_event_query_snapshot": {
       "category": "error",
@@ -2760,9 +2760,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material reader could not represent a phase deadline.",
-      "common_causes": "Adding the phase allowance to the current instant overflowed.",
-      "handling": "Check the phase budget and units before starting a new read."
+      "description": "A defensive deadline calculation in the forensic material reader failed. The shipped reader uses a fixed four-second allowance for each phase.",
+      "common_causes": "Adding the phase allowance to the current instant would exceed the representable range. A library caller can supply a custom allowance; the normal command does not provide that setting.",
+      "handling": "Identify the build and entry point. For a custom read_material_to_per_phase caller, inspect the supplied duration. For a normal read, distinguish an elapsed budget from this arithmetic guard."
     },
     "material_read_reply_limit": {
       "category": "error",
@@ -3163,9 +3163,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The planning result could not be serialized for the response.",
-      "common_causes": "Encoding the result to determine or construct the response bytes failed.",
-      "handling": "Check the result representation before applying response size limits."
+      "description": "A defensive check failed while encoding a planning document or building a planning result. The host treats non-size contract failures on this path as fatal and reports runtime_halted.",
+      "common_causes": "Examples include serialization failure, an invalid planning document, an unusable strategy report reference or a proposal and preview that do not agree. The contract also uses this code when it cannot encode a result component for size accounting.",
+      "handling": "Inspect the inner check, document identity, report reference and proposal/preview pair. Check host state before further work. Size violations use planning_document_size_invalid or planning_response_size_invalid instead."
     },
     "policy_detection_budget_missing": {
       "category": "error",
@@ -3728,9 +3728,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Lab operation requires a running Runtime that is not available to it.",
-      "common_causes": "A required live Runtime could not be established by the caller.",
-      "handling": "Verify the selected owner and status before requesting new work. Do not start a second owner on an assumption."
+      "description": "The Lab could not prepare or use the requested Runtime session. This does not establish that the Runtime process is stopped.",
+      "common_causes": "Examples include an invalid endpoint, a session directory that could not be created, a failed connection and selected ownership, protocol, ledger or Runtime errors.",
+      "handling": "Use the original message and outcome to distinguish endpoint and directory problems from connection or host failures. Verify the current owner and status before starting another process."
     },
     "scheduled_recovery_draft_invalid": {
       "category": "error",
@@ -4009,9 +4009,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Lab validation rejected command arguments, recording data or a proposed recording change.",
-      "common_causes": "Checks include argument constraints, captured frames, marks, selection and step consistency, and the requirements for generating a package from the recording.",
-      "handling": "Check the operation and its diagnostic. Compare the arguments or the recorded frame, mark, selection and step data as applicable before making another change."
+      "description": "A Lab command or tool failed a usage, validation or local processing check. This does not necessarily mean the command arguments were wrong.",
+      "common_causes": "Examples include invalid arguments, declarations or recording data, a failed configuration read, parse or write, a directory creation error, an unavailable package root, or failure to serialize an answer.",
+      "handling": "Start with the operation and diagnostic. Check the named field for invalid input, the path and access for local I/O, the output conversion for serialization errors, or the session and step data for recording failures."
     },
     "command_wait_expired": {
       "category": "error",
@@ -4110,7 +4110,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The planning document could not be encoded.",
+      "description": "The planning document could not be encoded. The Runtime client reports runtime_planning_document_encode_failed while preparing a document. The host reports a non-size result encoding failure as fatal planning_result_encode_failed.",
       "common_causes": "Converting a planning value into JSON or serialized bytes failed.",
       "handling": "Check the source value and schema before creating a new document."
     },
@@ -4130,7 +4130,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The planning document could not be decoded into the requested type.",
+      "description": "A validated planning document could not be decoded into the requested type. The host maps a failed decode to planning_document_invalid and the Runtime client to runtime_planning_document_decode_failed.",
       "common_causes": "The stored JSON is incompatible with the target representation.",
       "handling": "Check the selected document kind and producer version before decoding."
     },
@@ -4270,7 +4270,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The strategy result violates the planning contract.",
+      "description": "A strategy result violates its report, document or proposal contract. The host maps a non-size failure during plan construction to fatal planning_result_encode_failed. An invalid received plan can fail the client receipt check as runtime_receipt_invalid.",
       "common_causes": "Checks in RuntimeStrategicPlanResult::validate include a valid stored strategy report with redaction not pending, paired proposal and preview, and their own validation and linked identities.",
       "handling": "Check the report as stored, its ready state and kind, and validate the optional proposal and preview together, including their shared proposal ID."
     },
@@ -4490,7 +4490,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The reported lease queue status lacks a valid position or deadline.",
+      "description": "A direct queue-status check found a zero position or deadline. Scheduler construction maps the failure to invalid_scheduler_config. An invalid status received in a reply can produce runtime_receipt_invalid.",
       "common_causes": "Its position or monotonic deadline is zero.",
       "handling": "Check the queue record and its one-based position and deadline before displaying the wait."
     },
@@ -4610,7 +4610,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The returned sequence contains the wrong number of observations.",
+      "description": "A capture sequence does not contain the requested number of observations. The host reports capture_sequence_result_invalid if it cannot assemble the sequence; a malformed received sequence can surface as runtime_receipt_invalid.",
       "common_causes": "The observation count differs from the requested frame count.",
       "handling": "Compare the complete sequence with its specification. Do not manufacture missing observations."
     },
@@ -4690,7 +4690,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The optional game identity in Runtime status is invalid.",
+      "description": "The optional game identity in Runtime status is invalid. When projecting status, the host reports runtime_status_projection_invalid. A failed client receipt check reports runtime_receipt_invalid.",
       "common_causes": "The supplied game identifier fails its format check.",
       "handling": "Verify the status producer's game identifier and binding."
     },
@@ -4710,7 +4710,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instance reports capabilities without their required backend provenance.",
+      "description": "An instance status has capabilities without the backend provenance they require. Host projection failure is reported as runtime_status_projection_invalid. A malformed received status can result in runtime_receipt_invalid.",
       "common_causes": "The capability set is present but the corresponding provenance is absent.",
       "handling": "Check how the producer associates capabilities with the selected backend."
     },
@@ -4730,7 +4730,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The reported instance state contains incompatible lease or execution flags.",
+      "description": "The lease, preemption or cooldown flags in an instance status conflict. When projecting status, the host reports runtime_status_projection_invalid. A failed client receipt check reports runtime_receipt_invalid.",
       "common_causes": "A destructive step or preemption is reported without an active lease, or an active lease overlaps an incompatible cooldown.",
       "handling": "Reconcile the lease, execution and cooldown flags at the same snapshot."
     },
@@ -4750,9 +4750,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The reported Runtime state source is invalid.",
+      "description": "The reported Runtime state source is invalid. Host reads can translate a rejected source to ledger_failure. Receipt construction or client validation can report runtime_receipt_build_failed or runtime_receipt_invalid instead.",
       "common_causes": "The source identity or its associated state metadata fails validation.",
-      "handling": "Verify the source record against its expected scope and revision."
+      "handling": "Check the origin of the source record and its scope and revision. Identify whether the failure arose while building a state view, attaching it to a receipt or validating the reply."
     },
     "invalid_runtime_status_registry": {
       "category": "error",
@@ -4770,7 +4770,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime status instance list is not unique and strictly ordered by alias.",
+      "description": "The control-plane status repeats an instance ID or has unordered or repeated aliases. When projecting status, the host reports runtime_status_projection_invalid. A failed client receipt check reports runtime_receipt_invalid.",
       "common_causes": "An alias or instance ID repeats, or an alias does not follow the previous one in strictly increasing order.",
       "handling": "Check every alias and instance ID for duplicates and verify alias ordering in the received status."
     },
@@ -4810,7 +4810,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduling resume self-check contains inconsistent capture, touch or failure details.",
+      "description": "The self-check embedded in a scheduling resume result is malformed. A failed receipt build maps to runtime_receipt_build_failed and a failed client receipt check to runtime_receipt_invalid.",
       "common_causes": "Dimensions or touch maxima are incomplete or nonpositive, a backend name is invalid, the check is marked invasive or the optional failure code has invalid syntax.",
       "handling": "Check the capture dimensions and touch maxima in pairs, the backend names, the invasive flag and failure-token syntax. Reconcile the actual resume separately."
     },
@@ -5370,7 +5370,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The subscription event batch violates count, timeout or sequence rules.",
+      "description": "An event subscription batch violates its count, timeout or sequence rules. The host maps batch construction failures to runtime_protocol_invalid. An invalid received batch can produce runtime_receipt_invalid.",
       "common_causes": "Too many events were returned, emptiness disagrees with timed_out, or a sequence is zero, not strictly increasing or beyond next_cursor.after_sequence.",
       "handling": "Check count and timeout together, then compare event order and the last sequence with the continuation."
     },
@@ -6001,9 +6001,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A material-read result was required but was not present in the receipt.",
-      "common_causes": "The selected receipt cannot supply the MaterialRead result needed for the update.",
-      "handling": "Match the receipt to the original material request before attaching any evidence."
+      "description": "A defensive contract check found no MaterialRead result to update with a failure. The host checks the result first and maps a failure here to runtime_receipt_build_failed.",
+      "common_causes": "RuntimeReceipt::fail_material_read was called on a receipt without the required result variant.",
+      "handling": "For a direct call inspect the receipt variant before attaching the failure. On the host check the original response and build diagnostic. Missing material bytes are a separate read outcome."
     },
     "material_read_failure_already_recorded": {
       "category": "error",
@@ -6021,8 +6021,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material read already has a recorded failure.",
-      "common_causes": "The caller tried to assign another failure to a result whose failure field was populated.",
+      "description": "A defensive contract check prevents adding a second failure to a material read receipt. The host only attempts this update without an existing error projection and maps a failure here to runtime_receipt_build_failed.",
+      "common_causes": "RuntimeReceipt::fail_material_read found failure information already present on the read result.",
       "handling": "Retain the first failure and inspect the existing read state rather than overwriting it."
     },
     "material_read_request_mismatch": {
@@ -6041,7 +6041,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material result does not identify the submitted read request.",
+      "description": "The receipt builder was given the wrong operation or a material result for a different request. The host reports a construction failure as runtime_receipt_build_failed. The client separately reports a mismatched returned request as runtime_result_unexpected.",
       "common_causes": "The original operation is not the matching material selection or the echoed request differs.",
       "handling": "Compare the complete request and result, including the selected material and range."
     },
@@ -6061,7 +6061,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime receipt uses an unsupported envelope revision.",
+      "description": "The receipt validator rejects an unsupported schema version. On a decoded receipt the Runtime client reports runtime_receipt_invalid instead. The host sets its own schema version when building receipts.",
       "common_causes": "The receipt's schema_version differs from the supported receipt version.",
       "handling": "Use a reader compatible with the receipt writer. Verify any original effect independently."
     },
@@ -6081,7 +6081,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The receipt's outcome is invalid for the request, state or result it accompanies.",
+      "description": "The receipt outcome conflicts with the request, state or result. The outer error is runtime_receipt_build_failed during host receipt construction, runtime_receipt_invalid on client validation or policy_run_receipt_invalid on the scheduled-run recheck.",
       "common_causes": "Checks include the expected success code, the failure projection and result-specific evidence. The receipt_state_outcome check depends on the operation and receipt state; material, Lab and scheduling results have additional constraints.",
       "handling": "Compare the request kind, state, result variant and specific outcome. For a failure check the projected Runtime code. A valid receipt alone does not establish task completion."
     },
@@ -6101,7 +6101,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The observed receipt does not contain an observation result allowed for that state.",
+      "description": "The receipt validator found a result that cannot accompany Observed. The host and Runtime client report build and validation failures as runtime_receipt_build_failed and runtime_receipt_invalid, respectively.",
       "common_causes": "The state is Observed but the returned variant does not meet the observation contract.",
       "handling": "Check the observed state and result variant together before projecting the observation."
     },
@@ -6121,7 +6121,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The receipt names a terminal event with an invalid sequence.",
+      "description": "A receipt names a terminal event with a zero sequence. The direct contract diagnostic is mapped to runtime_receipt_build_failed on host construction and runtime_receipt_invalid on client validation.",
       "common_causes": "The terminal reference contains sequence zero.",
       "handling": "Check the actual terminal event ID and nonzero ledger sequence."
     },
@@ -6141,7 +6141,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The resource declaration rejection is inconsistent with its receipt.",
+      "description": "The rejection of a resource declaration conflicts with its receipt. The host reports runtime_receipt_build_failed if it cannot attach the rejection. The Runtime client reports runtime_receipt_invalid for a malformed receipt.",
       "common_causes": "A rejection and its event are not paired, the event sequence is zero or later than the terminal, or the receipt is not a denial or failure with a terminal, package_invalid and no result.",
       "handling": "Check both the rejection and its event. Require a nonzero event sequence no later than the terminal. Verify the receipt state, package_invalid projection and absence of a result."
     },
@@ -6161,7 +6161,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The receipt does not have the form required for its resource-target rejection or applied result.",
+      "description": "A resource-target rejection or applied result does not fit its receipt. The host reports runtime_receipt_build_failed when creating the receipt; the Runtime client reports runtime_receipt_invalid when validating it.",
       "common_causes": "A rejection must be a denial with invalid_request and no terminal, result or resource declaration rejection. An applied result must be Completed and its terminal must match the applied version and event ID.",
       "handling": "Identify rejection or application first. Check the forbidden fields on a denial. For an applied result compare both event ID and terminal sequence with the recorded version before deciding whether any further work is needed."
     },
@@ -6181,7 +6181,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material result and the receipt disagree on the read outcome.",
+      "description": "The read state or failure projection disagrees with the receipt. This is an envelope check: the host reports runtime_receipt_build_failed and the Runtime client reports runtime_receipt_invalid on those paths.",
       "common_causes": "The result's expected receipt state or failure code differs from the envelope.",
       "handling": "Compare the read state, failure projection and receipt before using the returned bytes."
     },
@@ -6201,7 +6201,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The signature result or its receipt is inconsistent.",
+      "description": "A signature result or its terminal evidence failed a receipt check. The host reports a build failure as runtime_receipt_build_failed; the Runtime client reports a validation failure as runtime_receipt_invalid.",
       "common_causes": "RuntimeReceipt::validate checks the registration or match page and the completed terminal. Registration requires the same event ID and sequence; retirement requires a later sequence. A match terminal must be later than the catalog observation boundary.",
       "handling": "Validate the embedded object first. Compare terminal identity for registration and sequence order for retirement or matching. Do not infer execution from an invalid response."
     },
@@ -6221,7 +6221,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A shutdown acceptance has an invalid receipt state or terminal.",
+      "description": "The shutdown acknowledgment failed a receipt check. Direct validation can return this code; the host reports runtime_receipt_build_failed and the Runtime client reports runtime_receipt_invalid instead.",
       "common_causes": "The receipt is not Admitted or lacks its required terminal reference.",
       "handling": "Check the original owner and acceptance record. A valid acceptance does not establish that the process exited."
     },
@@ -6262,7 +6262,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduling pause or resume receipt violates its scope or state contract.",
+      "description": "A pause or resume result did not fit its receipt. The host maps receipt construction failures to runtime_receipt_build_failed and the Runtime client maps invalid receipts to runtime_receipt_invalid.",
       "common_causes": "The result is not Completed, its revision is zero, or scope and evidence disagree. A paused result must have drained data exactly for instance scope; a resumed result must have a self-check exactly for that scope.",
       "handling": "Check completion and revision, then compare scope with drained for a pause or selfcheck for a resume. Verify current state before acting on an inconsistent reply."
     },
@@ -6282,7 +6282,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instance self-check result has an invalid receipt state.",
+      "description": "The contract rejected the self-check receipt state. This is not a device check result. Host construction and client validation report runtime_receipt_build_failed and runtime_receipt_invalid respectively.",
       "common_causes": "The returned self-check does not have the required Completed state.",
       "handling": "Check the receipt state and the actual self-check findings separately."
     },
@@ -6302,7 +6302,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime receipt contains an invalid project interface response.",
+      "description": "The project interface response failed a nested receipt check. Direct receipt validation can return this code; the host reports runtime_receipt_build_failed and the Runtime client reports runtime_receipt_invalid instead.",
       "common_causes": "The nested response failed a schema, contract, compatibility, view or other response validation check.",
       "handling": "Validate the full response for the negotiated contract and check the schema, compatibility matrix and returned views and positions."
     },
@@ -6322,7 +6322,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A returned monitor status failed validation.",
+      "description": "A monitor status failed validation inside a receipt. This contract code becomes runtime_receipt_build_failed during host construction or runtime_receipt_invalid during Runtime client validation.",
       "common_causes": "The Runtime maps validation errors in the monitor status, including instance alias, policy and state consistency, to this code for status, configuration and clear results.",
       "handling": "Validate the returned monitor status for the specific operation. Check instance identity, policy and state, including the expected page, interval and recorded history. Confirm the current state before another change."
     },
@@ -6342,7 +6342,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The saved-artifact OCR receipt does not establish a valid completed result.",
+      "description": "The contract rejected the saved-artifact OCR receipt. A host construction error surfaces as runtime_receipt_build_failed; the Runtime client reports runtime_receipt_invalid for an invalid receipt.",
       "common_causes": "The receipt is not Completed, lacks a terminal, has a mismatched artifact correlation ID or has a terminal sequence no later than the verification sequence.",
       "handling": "Compare the receipt correlation ID with the artifact and require a completed receipt with a terminal strictly after verification."
     },
@@ -6382,7 +6382,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Lab operation result is inconsistent with its receipt.",
+      "description": "A Lab result failed the receipt consistency check. The host maps a build failure to runtime_receipt_build_failed. The client reports runtime_receipt_invalid on receipt validation or runtime_lab_receipt_invalid on the Lab verifier's separate check.",
       "common_causes": "RuntimeReceipt::validate checks the prepared request and correlation IDs, a terminal strictly after artifact verification, and agreement between the recorded failure and the receipt state.",
       "handling": "Match both IDs and event sequences. Require completion when no failure was recorded and the recorded failure form otherwise. Preserve the original terminal if validation fails."
     },
@@ -6402,7 +6402,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A completed or cancelled contained-task result conflicts with its contract.",
+      "description": "A completed or cancelled contained-task result conflicts with its contract. A direct contract check can return this code. The host maps receipt construction failures to runtime_receipt_build_failed and the Runtime client maps receipt validation failures to runtime_receipt_invalid.",
       "common_causes": "A supplied deadline is zero. A completion also fails if task_result is not Success, the step count exceeds 1,000, or a supplied final page is empty or longer than 256 bytes. A cancellation result requires a Cancelled receipt.",
       "handling": "Check the result variant and any deadline. For a completion inspect task_result, executed_steps and the optional final page. For cancellation match the receipt state."
     },
@@ -6422,7 +6422,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The pin release result cannot be reconciled with its receipt.",
+      "description": "The contract could not reconcile the pin release with its receipt. The host reports a failed receipt build as runtime_receipt_build_failed; the Runtime client reports a failed receipt check as runtime_receipt_invalid.",
       "common_causes": "The embedded release fails validation, the receipt is not Completed, or its terminal differs from the release event.",
       "handling": "Validate the release and match its released event to the terminal of the completed receipt."
     },
@@ -6484,7 +6484,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The proposal preview does not satisfy its version or disposition contract.",
+      "description": "The proposal preview failed a contract check. The host uses proposal_preview_invalid when building a preview. A malformed preview inside a receipt can instead lead to runtime_receipt_build_failed or runtime_receipt_invalid.",
       "common_causes": "Checks in ProposalPreview::validate include a nonzero base version, a higher target version, a report count from one through MAX_PROPOSAL_REPORTS and a consistent preview disposition. The receipt can also report a failed preview check.",
       "handling": "Compare the source and target versions, report count and preview disposition. If this came from a receipt, validate the embedded preview before using it."
     },
@@ -6504,7 +6504,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A proposal promotion failed validation or its receipt could not represent a valid promotion.",
+      "description": "The promotion result or its embedded preview failed validation. Host promotion construction reports proposal_promotion_invalid. Receipt construction and client validation report runtime_receipt_build_failed and runtime_receipt_invalid respectively.",
       "common_causes": "The preview, its readiness or the approval fact list is invalid. The Runtime can map any failure of the nested promotion check here.",
       "handling": "Validate the preview, disposition, approval count, identifier syntax, required prefix and strict order. Check effective state before repeating promotion."
     },
@@ -6524,7 +6524,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The resource target view was returned with an invalid receipt shape.",
+      "description": "A resource target view was returned in an invalid receipt envelope. The host reports runtime_receipt_build_failed and the client reports runtime_receipt_invalid on this path. A failed check of the view itself is separate.",
       "common_causes": "The receipt is not Completed or includes a terminal where the view does not permit one.",
       "handling": "Check the read-only result contract; do not infer a target mutation from the view."
     },
@@ -6804,9 +6804,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material read contains an invalid artifact reference.",
+      "description": "A material source contains an invalid projected artifact reference. A forensic result check preserves the reference error; a Runtime receipt check does not.",
       "common_causes": "The embedded reference failed its contract validation.",
-      "handling": "Check the selected material's original reference before requesting the data."
+      "handling": "Validate the selected reference itself before interpreting retention or source identity. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "material_read_source_mismatch": {
       "category": "error",
@@ -6824,9 +6824,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The selected material source does not match its request or required public representation.",
+      "description": "A material source conflicts with the requested identity or public projection. The forensic reader can preserve the inner result error; the Runtime uses receipt errors.",
       "common_causes": "The source exposes an object key, has mismatched identity, byte count or digest, does not cover the requested snapshot, or fails an expected request or link check.",
-      "handling": "Compare the public reference and all requested source links, snapshot coverage and integrity fields against the original selection."
+      "handling": "Compare the public reference and identity with the request, including byte count, digest and snapshot. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "invalid_material_read_retention": {
       "category": "error",
@@ -6844,9 +6844,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material's retention evidence is malformed.",
+      "description": "The eviction evidence failed its own validation. The forensic reader preserves the inner code on result validation; the Runtime reports a receipt error.",
       "common_causes": "The recorded eviction evidence did not pass validation.",
-      "handling": "Inspect the original eviction record and its required fields before interpreting availability."
+      "handling": "Check the eviction record before comparing it with the source. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "material_read_retention_mismatch": {
       "category": "error",
@@ -6864,9 +6864,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The retention evidence cannot apply to this material read.",
+      "description": "Eviction evidence does not apply to the selected source. The forensic reader can report this result check directly, unlike the Runtime receipt path.",
       "common_causes": "The eviction identifies a different artifact or extends past the stated availability boundary.",
-      "handling": "Match the eviction's artifact ID and through-sequence to the requested source and read scope."
+      "handling": "Compare the eviction artifact and its sequence with the source and availability boundary. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "invalid_material_read_failure": {
       "category": "error",
@@ -6884,9 +6884,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A material read failure contains a malformed diagnostic token.",
+      "description": "A material failure code or operation is not a valid token. This can be the forensic result diagnostic rather than the outer Runtime receipt error.",
       "common_causes": "The failure token is empty, longer than 128 bytes or outside its allowed character set.",
-      "handling": "Use the declared failure token format. Keep unstructured diagnostic text outside this field."
+      "handling": "Inspect the code and operation tokens on the embedded failure, not the free-form diagnostic. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "material_read_source_missing": {
       "category": "error",
@@ -6904,9 +6904,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material read result lacks its required source.",
+      "description": "A Verified material result lacks its required source. The forensic validator can report this guard directly; the Runtime receipt path wraps it.",
       "common_causes": "A result state requiring source information did not include it.",
-      "handling": "Check which source record the result was meant to describe before trusting its bytes."
+      "handling": "Check the read state and the required source before using the returned data. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "material_read_chunk_missing": {
       "category": "error",
@@ -6924,9 +6924,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material read result lacks the required chunk.",
+      "description": "A Verified material result lacks a chunk. This guard can be identified directly in forensic result validation, but normal Runtime receipt errors replace the inner code.",
       "common_causes": "The selected result state calls for bytes but no chunk was supplied.",
-      "handling": "Check the returned read state and requested range before assembling material."
+      "handling": "For a Verified result look for the chunk and source; a Missing result is a different state. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "invalid_verified_material_chunk": {
       "category": "error",
@@ -6964,9 +6964,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material read's limit reason is inconsistent with the returned evidence.",
+      "description": "A material limit conflicts with its supporting evidence. The forensic result validator can preserve the code; a Runtime receipt failure is reported separately.",
       "common_causes": "The reported limit does not match the required source or failure fields for that reason.",
-      "handling": "Check the specific limit and its accompanying failure information; do not interpret a limit as a complete read."
+      "handling": "Compare the limit kind with the required eviction or failure evidence. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "invalid_failed_material_read": {
       "category": "error",
@@ -6984,9 +6984,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The failed material read has inconsistent fields.",
+      "description": "A failed material result has inconsistent fields. The forensic reader can preserve this validator code, while the Runtime reports a receipt failure.",
       "common_causes": "A failed result carries a chunk, omits the failure or also reports a separate limit.",
-      "handling": "Represent the failure with the required failure evidence and no contradictory chunk or limit."
+      "handling": "Check the failed result for failure details and for a conflicting chunk or limit. For a Runtime reply check runtime_receipt_build_failed or runtime_receipt_invalid as appropriate."
     },
     "invalid_saved_artifact_ocr_request": {
       "category": "error",
@@ -7024,7 +7024,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The saved-frame OCR result does not meet the diagnostic artifact contract.",
+      "description": "A saved-frame OCR result violates the diagnostic artifact contract. The host and Runtime client report receipt build and validation failures as runtime_receipt_build_failed and runtime_receipt_invalid.",
       "common_causes": "The reference is invalid, is not a stored DiagnosticJson artifact, carries a frame or run ID, has an empty target ID or has a zero verification sequence.",
       "handling": "Validate the complete reference, its kind, object key and absence of frame and run links. Check the target and verification position separately."
     },
@@ -8244,9 +8244,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The resource target view is inconsistent with its evaluation or active target state.",
+      "description": "A direct ResourceTargetView check found an inconsistent evaluation or active target state. The host reports resource_target_view_invalid for its view check. Receipt construction and client validation use runtime_receipt_build_failed and runtime_receipt_invalid respectively.",
       "common_causes": "Checks in ResourceTargetView::validate include alias, policy instance, evaluation time, catalog identity, targetable resource defaults and observations and the active policy hash, version and counts.",
-      "handling": "Check both resource lists against catalog availability. For targetable entries compare required flags with defaults, pending with current and current with its timestamp. Check active targets and condition counts separately."
+      "handling": "Check the view and reported operation. Compare catalog availability with both lists, verify defaults and pending state for targetable entries and check the active hash, version and counts. A bad view is distinct from an invalid receipt envelope."
     },
     "invalid_resource_targets_applied": {
       "category": "error",
@@ -8264,7 +8264,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The reported resource target update does not satisfy its result contract.",
+      "description": "The applied resource-target update failed a contract check. On the receipt path the host reports runtime_receipt_build_failed and the client reports runtime_receipt_invalid, rather than forwarding this validator code.",
       "common_causes": "Alias, hashes, nonzero version, conditions and validity, or the relation of previous and current versions to the replay flag is invalid.",
       "handling": "Check the full result. A replay requires the same previous version; a new update must advance any supplied previous version. Reconcile state before another update."
     },
@@ -10011,9 +10011,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The requested performance control transition violates the state rules.",
-      "common_causes": "The recorded previous and next control states do not support this transition.",
-      "handling": "Compare the previous state, next state and applicable control reason."
+      "description": "A recorded performance-control transition has an inconsistent level, reason, recovery flag or deadline disposition.",
+      "common_causes": "The previous and current levels, reason, recovery flag or presence of deadline_disposition form an invalid combination.",
+      "handling": "Check level, reason, recovery and deadline_disposition together. DeadlineConflict and ClockJump keep the level with recovery false. Only DeadlineConflict requires a disposition; all other cases forbid one. With recovery true, require reason Recovery and a lower level. Other transitions raise the level."
     },
     "performance_control_evidence_missing": {
       "category": "error",
@@ -10954,9 +10954,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The combined resource count cannot be represented.",
-      "common_causes": "Checked addition overflowed while combining disposition groups.",
-      "handling": "Check the individual counts and the accumulator width without wrapping or dropping entries."
+      "description": "A defensive sum of resource counts exceeded the 16-bit total allowed in a disposition record.",
+      "common_causes": "The counts in the accepted scope groups add up to more than 65,535. An empty group list, duplicate scopes or too many groups fail a different check first.",
+      "handling": "Compare the recorded counts by scope and recompute the total without narrowing. This guard does not indicate a configurable resource quota."
     },
     "invalid_lifecycle_native_detail": {
       "category": "error",
@@ -12375,9 +12375,9 @@
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.181",
-      "description": "Retired in 0.12.181. Through 0.11.6, the policy reason detail failed text validation. Ledger revision 3 replaced the separate detail with an outcome before 0.12.0.",
-      "common_causes": "The former reason_detail text was empty, exceeded 1,024 bytes or contained a control character.",
-      "handling": "For an old record, check the reason detail separately from its code. Current policy reasons carry an outcome; check the actual code and values. A malformed policy token has its own error."
+      "description": "Retired in 0.12.181. Through 0.11.6 this checked policy reason text. From 0.9.0 through 0.11.6 it also checked task selection outcome and verdict details. Ledger revision 3 removed these checks before 0.12.0.",
+      "common_causes": "The reported text was empty, exceeded 1,024 bytes or contained a control character. The field could be reason_detail on a policy or verdict reason, or outcome_detail on an Unknown selection outcome.",
+      "handling": "Check the field named by the historical error. For outcome_detail inspect the Unknown selection result; for reason_detail inspect the corresponding reason. A malformed reason code used the separate token check."
     },
     "invalid_catalog_hash": {
       "category": "error",
@@ -13255,7 +13255,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduled recovery lacks source links needed to identify the run or lease.",
+      "description": "The scheduled recovery contract lacks required dispatch or lease-grant links. The ledger reports scheduled_recovery_links_invalid for completion recovery or scheduled_execution_recovery_links_invalid for execution recovery instead.",
       "common_causes": "The dispatch lacks an instance, request, correlation, task or run ID, or a supplied grant lacks a lease ID.",
       "handling": "Reconcile dispatch and lease-grant records for the original run."
     },
@@ -13275,7 +13275,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduled recovery source links conflict.",
+      "description": "The dispatch and lease-grant links conflict under the scheduled recovery contract. The ledger substitutes scheduled_recovery_links_invalid for completion recovery or scheduled_execution_recovery_links_invalid for execution recovery.",
       "common_causes": "The dispatch carries an unexpected lease or frame-related link, or the grant has incompatible identities or unexpected frame links.",
       "handling": "Compare original causal and execution IDs and use the grant for that dispatch."
     },
@@ -14195,9 +14195,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A candidate identifier cannot be built or parsed.",
-      "common_causes": "The layout ID is invalid or the instance suffix is missing, malformed or outside 00 through 63.",
-      "handling": "Check the layout ID, # separator and two-digit decimal index from 00 through 63. In selection pick-order validation, a parse failure is reported as invalid_task_selection_record for picks."
+      "description": "A defensive check on construction or parsing of a candidate ID. Package admission checks the layout ID and instance bounds before normal generation. In selection records, a pick-order parse error becomes invalid_task_selection_record.",
+      "common_causes": "The layout ID is invalid, the generated index is outside 0 through 63, or a parsed identifier lacks a valid two-digit decimal suffix after #.",
+      "handling": "For generation check the admitted layout, slots and maximum instances. For a selection record inspect the picks field and the original IDs. A parser error does not by itself establish a package admission failure."
     },
     "invalid_monitor_page": {
       "category": "error",
@@ -14215,9 +14215,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A monitor page name is invalid.",
+      "description": "A monitor page name failed text validation. The setting and observation paths use different outer errors.",
       "common_causes": "The expected or supplied current page fails the monitor text rules.",
-      "handling": "Check the configured or observed page name and its byte length."
+      "handling": "Check the page name and its byte length. A ConfigureMonitor request can report invalid_runtime_monitor_policy; the host policy check uses monitor_policy_invalid and the kernel observation check uses monitor_observation_invalid."
     },
     "invalid_monitor_observation": {
       "category": "error",
@@ -14235,7 +14235,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The current page observation contradicts the monitor diagnosis.",
+      "description": "A direct monitor observation check found a page inconsistent with the diagnosis. The kernel reports monitor_observation_invalid on revalidation; the completed event check uses invalid_monitor_outcome.",
       "common_causes": "Healthy requires the expected page, UnexpectedPage a different page and standby or capture problems no current page.",
       "handling": "Check which page the original probe actually established and derive the corresponding diagnosis."
     },
@@ -14255,7 +14255,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The monitor decision is incompatible with its diagnosis.",
+      "description": "A monitor decision does not fit the diagnosis. The host maps a failed decision check to monitor_decision_invalid. The combined monitor outcome check uses invalid_monitor_outcome.",
       "common_causes": "Disposition or requested recovery does not belong to that diagnosis.",
       "handling": "Match the diagnosis with the permitted observation, recovery or blocked disposition."
     },
@@ -14275,9 +14275,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The configured monitor interval is out of range.",
+      "description": "A direct monitor policy check rejected the interval. ConfigureMonitor request validation reports invalid_runtime_monitor_policy; the host policy guard uses monitor_policy_invalid.",
       "common_causes": "It falls outside the inclusive Runtime monitor interval bounds.",
-      "handling": "Check the interval in milliseconds against the supported minimum and maximum."
+      "handling": "Check the interval in milliseconds against the supported bounds. On the Lab command path inspect validation_failed and its message; a direct library policy check can return this more specific code."
     },
     "invalid_runtime_monitor_state": {
       "category": "error",
@@ -14295,9 +14295,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The monitor history or proposed state advance is inconsistent.",
+      "description": "The monitor history or proposed update violates the state contract. The host reports monitor_state_invalid during scheduling and updates, or monitor_record_invalid during registry checks and replay. Failed receipt checks use receipt errors instead.",
       "common_causes": "RuntimeMonitorState::validate checks the next due time and consistency of the prior run. RuntimeMonitorState::advance also checks the permitted interval, a start no earlier than the due time and completion no earlier than the start.",
-      "handling": "Reconcile the run count and timestamps. A completed run needs one decision or one error."
+      "handling": "Check the due time, prior run count, interval and start and completion order. A completed run needs the required decision or error evidence. Identify the update, replay or receipt path before looking for this direct validator code."
     },
     "runtime_monitor_time_overflow": {
       "category": "error",
@@ -14315,9 +14315,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The monitor's next due time cannot be represented.",
-      "common_causes": "Adding the interval to completion time overflowed.",
-      "handling": "Check completion time and interval units without wrapping the result."
+      "description": "A defensive overflow check stopped the monitor next due time from advancing. The host reports a fatal monitor_state_invalid rather than this inner code.",
+      "common_causes": "The completion timestamp plus the validated interval would exceed the timestamp range.",
+      "handling": "Inspect the recorded completion timestamp, interval and units. A late probe is not a timestamp overflow."
     },
     "runtime_monitor_count_overflow": {
       "category": "error",
@@ -14335,9 +14335,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The monitor run counter cannot advance.",
-      "common_causes": "Adding one to the recorded count overflowed.",
-      "handling": "Verify the recorded count and preserve the history for investigation."
+      "description": "A defensive overflow check stopped the monitor run count from advancing. The host reports a fatal monitor_state_invalid rather than this inner code.",
+      "common_causes": "The checked addition of one to the stored run counter would overflow.",
+      "handling": "Inspect the prior count and recorded history at the monitor update. There is no user setting for the counter width."
     },
     "invalid_runtime_monitor_instance_status": {
       "category": "error",
@@ -14355,7 +14355,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An instance monitor status supplies only half of its configuration and state.",
+      "description": "A monitor instance has a policy without its state or a state without its policy. Host registry checks use monitor_record_invalid. Receipt checks can wrap the contract error as invalid_runtime_monitor_status before reporting a receipt failure.",
       "common_causes": "A monitor policy exists without its state or vice versa.",
       "handling": "Read policy and state from the same instance snapshot."
     },
@@ -14375,7 +14375,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The monitor registry has duplicate or unordered aliases.",
+      "description": "Monitor registry aliases are repeated or out of order. Host registry construction reports monitor_record_invalid; checking a returned registry can instead lead to a receipt error.",
       "common_causes": "An alias repeats or fails strict ascending order.",
       "handling": "Use the unique instance aliases in the required order."
     },
@@ -14415,9 +14415,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No further issuer nonce can be allocated from this process counter.",
-      "common_causes": "Incrementing the issuer nonce would overflow.",
-      "handling": "Inspect issuer creation and counter lifetime. Do not recycle a nonce to mask exhaustion."
+      "description": "A defensive check prevented the process-wide issuer nonce from wrapping.",
+      "common_causes": "Creating another identifier issuer would overflow its 64-bit nonce counter.",
+      "handling": "Check issuer creation and process lifetime at the failing site. This is not an account or per-task quota. Never reuse a nonce."
     },
     "identifier_sequence_exhausted": {
       "category": "error",
@@ -14435,9 +14435,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Identifier generation exhausted its sequence space.",
-      "common_causes": "A checked sequence advance failed.",
-      "handling": "Identify the issuing path and preserve previously issued identities. Do not wrap or reuse the sequence."
+      "description": "A defensive check prevented an identifier sequence from wrapping.",
+      "common_causes": "The next sequence number for an issuer or offline frame stream cannot be represented.",
+      "handling": "Identify whether the issuer or offline frame path was used. Check the counter history, not a configurable run limit. Never reuse an issued identifier."
     },
     "identifier_contract_invalid": {
       "category": "error",
@@ -15281,9 +15281,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Lab cannot identify the requested instance for this operation.",
-      "common_causes": "An instance lookup or selection returned a Lab device-instance error for the requested instance.",
-      "handling": "Check the actual instance registry, selector and accompanying message."
+      "description": "The Lab could not select an instance or find the chosen instance in the Runtime registry.",
+      "common_causes": "The command lacks an instance or usable game and server selection, the configuration cannot resolve the selection, or the Runtime has no registration for the alias.",
+      "handling": "Check the supplied selector and configured game and server first. If the alias is already known, compare it with the registry for the selected Runtime."
     },
     "device_error": {
       "category": "error",
@@ -15301,9 +15301,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Lab reported a device-side problem for an instance operation.",
-      "common_causes": "A Lab device error was constructed for a problem with the selected backend or device operation.",
-      "handling": "Inspect the original device diagnostic, connection and prior effects before further input."
+      "description": "The Lab could not complete an operation or process its output. This error class does not by itself identify a device fault.",
+      "common_causes": "Examples include a backend failure, capture output that could not be written, a semantic record that could not be serialized, a regression result count mismatch or a relayed Runtime failure.",
+      "handling": "Check the operation, detail and any underlying outcome first. For output or recording failures inspect the path or data. Verify any prior device effect before considering another action."
     },
     "ppocr_diagnostic_report_identity_invalid": {
       "category": "error",
@@ -16098,9 +16098,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scheduled policy run was settled as interrupted when Runtime operation ended or the run was stopped before execution.",
-      "common_causes": "The host recorded a severe interruption for an unfinished scheduled dispatch, including reconciliation of outstanding runs.",
-      "handling": "Check the scheduled execution and settlement evidence. An interrupted summary can omit the original cause. Inspect the recorded effects and lease state before deciding whether any work remains."
+      "description": "A scheduled run was settled as interrupted. This can happen during startup reconciliation, at shutdown before a worker takes the run, or online after an abandoned run loses its lease without a terminal result.",
+      "common_causes": "Startup or online reconciliation found an outstanding run with no terminal after its lease ended. A run still waiting for a worker at shutdown can also receive a live interrupted settlement.",
+      "handling": "Check the dispatch, terminal and lease-end records, including online reconciliation and worker failures. An interruption does not prove a restart or the absence of earlier effects. Reconcile the recorded effects before scheduling more work."
     },
     "type_mismatch": {
       "category": "error",
@@ -16318,9 +16318,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The material read cannot account for the selected length.",
-      "common_causes": "The collected bytes disagree with the selected count or a length cannot be represented in the required integer type.",
-      "handling": "Compare the selection, byte count and actual read length before using the material."
+      "description": "The forensic reader found a byte-count mismatch on a complete read or could not represent a chunk length.",
+      "common_causes": "A complete read returned a length different from the selected byte count or not representable as u64. The u32 conversion for one chunk is defensive: a normal request is limited to 192 KiB.",
+      "handling": "For a complete read compare the selected identity and byte count with the verified material. For a chunk check the reader and its returned length, not a configurable integer width."
     },
     "material_read_reference_changed": {
       "category": "error",
@@ -16439,9 +16439,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A performance measurement cannot represent its process count.",
-      "common_causes": "An increment, coverage total or conversion of the process or high-load count overflowed.",
-      "handling": "Inspect sampled, unconfirmed and high-load counts at the failing conversion. Do not wrap the result."
+      "description": "A defensive process-count calculation overflowed in Windows sampling or host performance accounting. The host treats failure of its high-load count conversion as fatal.",
+      "common_causes": "The Windows sampler guards an increment, a coverage total and conversion to a 32-bit count. The host conversion to 16 bits is guarded by a configured top list of 1 to 32 entries, truncation and sample validation.",
+      "handling": "Identify the reporting stage. Check the Windows count and coverage inputs or the validated sample path. A host conversion failure is reported with runtime_halted; verify host state rather than increasing the list limit."
     },
     "policy_catalog_approval_invalid": {
       "category": "error",
@@ -18040,7 +18040,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The performance view or its enclosing receipt is inconsistent.",
+      "description": "Performance status data or the enclosing receipt failed a contract check. Host receipt construction reports runtime_receipt_build_failed and the Runtime client reports runtime_receipt_invalid instead of this validator code.",
       "common_causes": "RuntimePerformanceStatus::validate checks fields including measurement bounds, pacing and instance data. The enclosing status receipt must be Completed without a terminal.",
       "handling": "Inspect the reported measurements, timing and instance rows. Check the original receipt for completion and absence of a terminal before using the status."
     },
@@ -18170,7 +18170,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.19",
-      "description": "The startup report or its enclosing receipt is inconsistent.",
+      "description": "A startup report or its receipt violates the contract. A failed host receipt build produces runtime_receipt_build_failed and a failed Runtime client check produces runtime_receipt_invalid. Neither alone proves that startup failed.",
       "common_causes": "RuntimeStartReport::validate checks values including the phase total, start and ready times and bounded name lists. Its read receipt must be Completed with no terminal.",
       "handling": "Compare the open duration with its phases, check timestamps and name lists and verify that the completed response has no terminal."
     },
@@ -18343,9 +18343,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The player hold result or its receipt is not a valid completed acquire or release response.",
+      "description": "The contract rejected an acquire or release result for a player hold. The current host returns not_implemented for those requests and does not produce these success results.",
       "common_causes": "Checks include the acquired or released hold evidence for the operation. RuntimeReceipt::validate also requires a Completed receipt for either result.",
-      "handling": "Reconcile the original attempt through status and its request ID. Do not resend a hold request just to obtain a different receipt."
+      "handling": "Check the responding build and request kind. For a supplied receipt inspect its state and hold or release evidence. Do not repeat an acquire or release based on a malformed receipt alone."
     },
     "invalid_runtime_instance_control": {
       "category": "error",
@@ -18824,9 +18824,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "The external runner's stream does not meet the proxy protocol.",
-      "common_causes": "Framing, length, payload shape, ordering, handshake or stream termination violates the protocol.",
-      "handling": "Inspect the reported protocol stage and runner diagnostics. Keep other output off the protocol stream and reconcile earlier actions before any restart."
+      "description": "The external step reported a proxy protocol violation after the ready reply, or a defensive check failed while the host encoded a protocol message.",
+      "common_causes": "A subsequent frame can violate size, framing, payload or ordering rules. Before ready, a stream violation is a handshake failure. Host encoding of begin and answer has separate defensive paths to this code.",
+      "handling": "Find the ready reply and check the first rejected frame and reason. For a bad initial reply inspect external_run_handshake_failed. Reconcile any earlier actions before restarting the runner."
     },
     "external_proxy_request_unsupported": {
       "category": "warning",
