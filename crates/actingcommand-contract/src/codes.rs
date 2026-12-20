@@ -231,6 +231,8 @@ crate::outcome_codes! {
         RenewLiveViewCompleted => "request_renew_live_view_completed": success / none,
         CloseLiveViewCompleted => "request_close_live_view_completed": success / none,
         LiveViewStatusCompleted => "request_live_view_status_completed": success / none,
+        // A pause lifted by hand (since 0.12.183; `runtime-client` 36).
+        LiftTaskPauseCompleted => "request_lift_task_pause_completed": success / none,
     }
 }
 
@@ -1488,6 +1490,9 @@ crate::outcome_locations! {
         RunContainedTask => "run_contained_task",
         SampleCapacity => "sample_capacity",
         SubscribeRuntimeEvents => "subscribe_runtime_events",
+        /// A pause lifted by hand (since 0.12.183; `runtime-client` 36): a `LiftTaskPause`, as the
+        /// client's request, the host's handling of it and the Lab's row name it.
+        TaskPauseLift => "task_pause_lift",
         WriteStateDocument => "write_state_document",
         InstanceDiscoveryUnsupported => "instance_discovery_unsupported",
         ApplicationForegroundUnsupported => "application_foreground_unsupported",

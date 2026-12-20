@@ -1359,6 +1359,14 @@ tests = [
 ]
 incident = ["live view S0"]
 
+# A pause lifted by hand (0.12.183; runtime-client 36; the coordinator's rulings of 12-20 on lifting a pause by hand, items 1, 4 and 11; contracts/component-interfaces.md, the runtime-client row of revision 36), the contract: LiftTaskPause is a general instruction on the UI list with its own success code; on the wire it is {operation: lift_task_pause, instance_alias, task_id, reason} without a decision and carries decision_id when given; the word checked is the default; a word of no list and an unknown member are refused; an empty, overlong or control-character task or decision id is refused by the request's validation; the answer TaskPauseLifted round-trips, leaves failure_code out when absent and refuses an unknown member (c1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::task_pause_lift::tests::task_lift_c1_the_request_and_its_answer_take_the_closed_words_only",
+]
+incident = ["TASK-LIFT"]
+
 # Workflow #515 NAMED-TAP (the coordinator's work order of 12-17, items 2 and 9; runtime-client 31, which FOCUS-READ opened; contracts/application-lifecycle.md, "The foreground gate", "A named tap"; contracts/component-interfaces.md, the runtime-client row of revision 31), the contract: an Input without named_application_id encodes byte for byte as under revision 30 (its token and its action) and revision 30's bytes decode into it; one with it round-trips it, alone and in its envelope, naming it once (n1); a long tap, a swipe, a key, a text and a reset that name a package are invalid_input_named_action, the same inputs naming none validate, and a named package that is no Android package name (empty, one segment, an empty segment, a leading digit, a hyphen, past 256 bytes) is invalid_input_named_application (n2)
 [[gate]]
 coverage = "Y"

@@ -75,11 +75,12 @@ use serde_json::{Map, Value};
 /// POOL-VIEW its row `pools` (slice `POOL-VIEW`), since #517 TAKEOVER its rows `takeover` and
 /// `handback` (slice `517-TAKEOVER`), since Workflow #515 FOCUS-READ its row `foreground` (slice
 /// `515-FOCUS`), since Realtime S4 its row `takeover mode` (slice `REALTIME-S4`), since Realtime
-/// S5 its rows `realtime pause`, `realtime resume` and `realtime step` (slice `REALTIME-S5`), and
-/// since the console's live view's probe its row `live-view probe` (slice `LIVE-VIEW-PROBE`).
+/// S5 its rows `realtime pause`, `realtime resume` and `realtime step` (slice `REALTIME-S5`),
+/// since a pause lifted by hand its row `task lift` (slice `TASK-LIFT`), and since the console's
+/// live view's probe its row `live-view probe` (slice `LIVE-VIEW-PROBE`).
 /// The rescue module's rows are those `crates/lab-rescue` serves (Workflow #434 LAB-3:
 /// [`rescue_served`]); a reserved row comes with the slice that opens it.
-pub(crate) const BUILT_SLICES: [&str; 28] = [
+pub(crate) const BUILT_SLICES: [&str; 29] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -108,6 +109,7 @@ pub(crate) const BUILT_SLICES: [&str; 28] = [
     "REC-ARCH",
     "RPT-1",
     "SP-ADOPT",
+    "TASK-LIFT",
 ];
 
 /// Workflow #434 LAB-5G4c (register §1.287, "Slice LAB-5G4c"): the planned rows of a slice this

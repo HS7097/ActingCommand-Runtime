@@ -162,6 +162,10 @@ pub mod runtime_facts;
 // `takeover mode`.
 pub mod takeover;
 
+// A pause lifted by hand (0.12.183; `runtime-client` 36): `task lift`, a person's lift of the pause
+// that holds a pair, asked only of a Runtime that serves it, which `core_ops` serves.
+pub mod task_lift;
+
 // The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of 12-20 on
 // the probe): `live-view probe`, one view of a device opened, its surface read for some seconds and
 // the view closed, answered in numbers and words only, which `core_ops` serves.
@@ -186,6 +190,10 @@ mod gate_434_lab5g1b;
 // (`core_reads`): each held equal to its row, the command lines held to their parsers.
 #[cfg(test)]
 mod gate_434_lab5b1;
+// Test-only: the coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): actinglab's
+// `frame --out <file>` writes that file; `observe --export <dir>` and MCP's directory as before.
+#[cfg(test)]
+mod gate_frame_out;
 // Test-only: Workflow #438 HELD-1, the diagnose half of `held_t9` (the instance's held rows and
 // the mark on its `not_run` rows).
 #[cfg(test)]

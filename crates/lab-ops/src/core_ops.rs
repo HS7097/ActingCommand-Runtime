@@ -54,7 +54,7 @@ use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, live_view_probe, material, material_export,
     observe_export, overview, packs, perf_preset, pools, remedy, report, routine_summary,
-    run_evidence, run_list, run_show, schedule, scheduling, shutdown, takeover, targets,
+    run_evidence, run_list, run_show, schedule, scheduling, shutdown, takeover, targets, task_lift,
     unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
@@ -64,6 +64,7 @@ use actingcommand_contract::{
     LiveViewEdge, MAX_LIVE_VIEW_FPS, MAX_LIVE_VIEW_MAX_EDGE, MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
     MIN_LIVE_VIEW_MAX_EDGE, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RealtimeMode, RequestId,
     RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation, SchedulingPauseReason,
+    TaskPauseLiftReason,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
@@ -125,7 +126,10 @@ pub struct Caller<'a> {
     /// (each cuts it; `pools` is never exported) and of
     /// `facts`, `config`, `packs`, `remedy` and `summary` (each writes it whole through the
     /// budget's export and answers its header, `answer_exported` the line's one warning,
-    /// [`budget::line_members`]). Every other row answers whole whatever the budget.
+    /// [`budget::line_members`]). Every other row answers whole whatever the budget. The
+    /// coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `frame` with `out`
+    /// writes into `out` as a directory with a budget (MCP's export directory), else to `out` as
+    /// a file, or into it when it is a folder that exists ([`frame_export`]).
     pub budget: Option<&'a Budget<'a>>,
     /// Workflow #434 LAB-5G1b: the binding of the cursors `events` issues and takes and of the
     /// cursor of `diagnose`'s errors page: a session and a connection generation (actinglab: a
@@ -237,6 +241,13 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     // mode before it connects, as `takeover` refuses its mode.
     if name == takeover::TAKEOVER || name == takeover::HANDBACK || name == takeover::TAKEOVER_MODE {
         return match takeover_line(name, params, &located, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
+    // A pause lifted by hand (0.12.183): `task lift` refuses its word before it connects, and is
+    // asked only of a Runtime that serves it.
+    if name == task_lift::ROW {
+        return match task_lift_line(params, &located, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
         };
     }
@@ -442,6 +453,45 @@ fn takeover_line(
     })
 }
 
+/// A pause lifted by hand (0.12.183; `runtime-client` 36; [`task_lift`]): `task lift <inst>
+/// <task> [--decision <id>] [--reason <word>]`, `LiftTaskPause`. The word (`checked` when absent)
+/// is refused when it is no text (`wrong_type`) or not one of its closed list (`not_recognised`),
+/// and the row is refused unless the install root's Runtime serves it
+/// ([`task_lift::lift_served`]), both before the Runtime is reached. Then one status read resolves
+/// the instance and the request is sent. The answer is the pause lifted beside the request's
+/// success code; a refusal is the refused receipt beside its outcome.
+fn task_lift_line(
+    params: Params<'_>,
+    place: &Place,
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<Exit, Exit> {
+    let reason = match params.get("reason") {
+        None => TaskPauseLiftReason::DEFAULT,
+        Some(Value::String(word)) => TaskPauseLiftReason::named(word)
+            .ok_or_else(|| usage("--reason", ArgumentProblem::NotRecognised))?,
+        Some(_) => return Err(usage("--reason", ArgumentProblem::WrongType)),
+    };
+    let selector = required_text(params, "instance")?;
+    let task = required_text(params, "task")?;
+    let decision = text(params, "decision");
+    task_lift::lift_served(place.root.as_deref())
+        .map_err(|outcome| cli_line::refused(&outcome, Some(task_lift::UNSERVED_TEXT)))?;
+    let client = connect(state_root, connection)?;
+    let alias = alias_of(&client, selector)?;
+    let lifted = match client.lift_task_pause(&alias, task, decision, reason) {
+        Ok(lifted) => lifted,
+        Err(error) => return receipt_refused(error),
+    };
+    let members = serde_json::to_value(lifted)
+        .map(|value| cli_line::members(value, RESULT_MEMBER))
+        .map_err(|error| output_failed(&error))?;
+    Ok(cli_line::success(
+        members,
+        &Outcome::new(ReceiptCode::LiftTaskPauseCompleted),
+    ))
+}
+
 /// #517 TAKEOVER fix round 1: the takeover id of `handback` and (Realtime S4) `takeover mode`:
 /// absent is `required`, text that is no takeover id `not_recognised`.
 fn takeover_id(params: Params<'_>) -> Result<takeover::TakeoverId, Exit> {
@@ -621,7 +671,9 @@ fn dispatched_with_state_root(
         // Workflow #434 LAB-5G1b: the read within the caller's budget; `remedy lift` has none.
         "remedy" => remedy::dispatch_within(&argv, detail, connection, budget),
         "remedy lift" => remedy::dispatch_on(&argv, detail, connection),
-        "frame" => observe_export::dispatch_on(&argv, connection),
+        // The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `out` is the
+        // file to write, or MCP's export directory ([`frame_export`]).
+        "frame" => observe_export::dispatch_to(&argv, connection, frame_export(budget)),
         "preset" | "preset set" => perf_preset::dispatch_on(&argv, detail, connection),
         "evidence read" => evidence_read::dispatch_on(&argv, detail, connection),
         // Reads no Runtime: the state root's binding file and adb.
@@ -629,6 +681,20 @@ fn dispatched_with_state_root(
         _ => return None,
     };
     Some(dispatched(exit))
+}
+
+/// The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): where `frame` with
+/// `out` writes its frame, by its caller. A caller that gives an answer budget is the Lab's MCP
+/// server, which gives `out` itself (its export directory; `ac_frame` takes no `out`): the frame
+/// goes into that directory as `<sha256 hex>.png`, as before. Every other caller gives none
+/// (actinglab's command line and `serve --stdio`), and `out` is the path its user gave: the frame
+/// is written to that file, or (the change of 12-20) into it as before when it is a folder that
+/// exists (`observe_export::written`).
+pub fn frame_export(budget: Option<&Budget<'_>>) -> observe_export::ExportTo {
+    match budget {
+        Some(_) => observe_export::ExportTo::Directory,
+        None => observe_export::ExportTo::File,
+    }
 }
 
 /// Workflow #434 LAB-5C: the words a row LAB-1 moved with its parsing gives its command in
@@ -2003,7 +2069,7 @@ pub fn material_read(params: &Map<String, Value>) -> Result<MaterialRead<'_>, Ex
 }
 
 /// Workflow #434 LAB-5C: `material --out`: the whole material's `bytes`, whose `sha256` the read
-/// verified, written into `out` as `<hex>.<extension>` by the writer `frame --out` and MCP share
+/// verified, written into `out` as `<hex>.<extension>` by the writer MCP's exports share
 /// (`material_export::write`); the line names the file, `{path, sha256, size}` beside
 /// `lab_operation_completed`. A failed write is the writer's `material_export_failed`.
 pub fn material_written(out: &Path, sha256: &str, extension: &str, bytes: &[u8]) -> Exit {

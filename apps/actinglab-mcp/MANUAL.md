@@ -112,7 +112,12 @@ naming this file.
   size answers the same base form (below, "Offline scenes of another size"). `ac_frame` is one
   frame of the instance as the device gives it, of the device's size (3840×2160 on such a
   display), and the device commands (`ac_tap`, `ac_swipe`, `ac_long_tap`) take the device's own
-  pixels.
+  pixels. From 0.12.183 (the owner's direction of 12-20) with `record` they take the recording's
+  coordinates instead: on a display that is a pure scale of the recording's base, the base's (the
+  pixels of the frames the recording stores, reduced as they arrive), each point sent where the
+  package the recording makes would press it, and the answer's `record.sent_on_device` (`{space:
+  "recording", frame, point, to_point?}`) names the device pixels sent; on a display of the base
+  size the two are one and the answer is as before.
 
 ## 4 Jobs, handles and cursors
 
@@ -349,6 +354,14 @@ naming this file.
   again; each answers `realtime` and `look` the same way. Under a normal takeover, and without one,
   every press answers as before; so does every press where the installed Runtime does not declare
   `runtime-client` 35, which judges nothing.
+- `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
+  holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
+  `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or
+  `repaired_elsewhere`. Give `decision` (the paused dispatch `ac_diagnose` or `actingd suspended`
+  shows) to lift that pause only: a later pause is refused (`policy_task_pause_decision_mismatch`).
+  The answer names the dispatch, its `pause_cause`, its `failure_code`, the word and `recorded`
+  (`false`: lifted before). The same failure afterwards pauses the task again. A Runtime whose
+  root does not declare `runtime-client` 36 refuses it before anything is sent.
 
 ### 6.2 A live view probe: numbers, never an image (the console's live view)
 
@@ -583,7 +596,15 @@ naming this file.
   train of DA-5ab and DA-5cd: every tool that records (`ac_tap`, `ac_swipe` and `ac_long_tap` with
   `record`, `ac_do` and `ac_lab_observe` with `record`) judges the recording and the frame it took
   before it sends or writes anything, with these codes and `record_frame_size_mismatch` for a
-  frame of another size than the recording already has; nothing is pressed first.
+  frame of another size than the recording already has; nothing is pressed first. From 0.12.183
+  (the owner's direction of 12-20; `contracts/lab-recording.md`, "On a display that is a pure scale
+  of the base") a display that is a pure scale of the base (1920x1080, 2560x1440, 1600x900,
+  1334x750) is recorded on: each frame is stored reduced to 1280x720 with `scaled_from`, the bytes
+  `ac_lab_observe` with `with_frame` writes; the recording must name its game (`ac_record_start`
+  with `game`, else `record_game_missing`), and the start and the first frame ask the Runtime the
+  display layout rule in effect, a translation refused `display_map_unresolved`
+  (`translation_unsupported`); a change of display is `record_frame_size_mismatch` by the device's
+  size. `record_display_not_base` is then a display that is neither.
   #463 S2-7 (0.12.68; `contracts/lab-recording.md`, "Transitions", "Steps, frames and
   remediation"): in `request_json`, a page transition (`transition` `{"kind": "page", …}`) takes
   `frame_id` in place of `frame` and `sample_frame_ids` beside `samples`: frames the recording

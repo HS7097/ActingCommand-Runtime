@@ -2178,6 +2178,31 @@ actingcommand_contract::outcome_codes! {
         /// daemon's log say so (keys `task_id`, `instance_id` the alias, `decision_id`).
         PolicyTaskPauseUnread => "policy_task_pause_unread": info / none,
         // ---- PAUSE-LOUD: end
+        // ---- A pause lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"; the
+        // coordinator's rulings of 12-20 on lifting a pause by hand): begin
+        /// Info (since 0.12.183). A person lifted the pause that held the pair (task, instance) by
+        /// the dispatch `decision_id` (`LiftTaskPause`): written once per paused dispatch as a
+        /// `goal_missed` planning signal `signal:task_pause:released:<hex>`, the `<hex>` of the
+        /// pause's `signal:task_pause:held:` record, and a line of the daemon's log (keys
+        /// `task_id`, `instance_id` the alias, `decision_id`, `pause_cause`, `failure_code`,
+        /// `lift_reason`). The pair is admitted again at its next due evaluation.
+        PolicyTaskPauseReleased => "policy_task_pause_released": info / none,
+        /// A `LiftTaskPause` names a pair no pause holds now (no failure paused it, a later run
+        /// cleared it, or the first interrupted settlement in a row, which the restart lifted):
+        /// refused, nothing written (keys `task_id`, `instance_id`).
+        PolicyTaskPauseNotHeld => "policy_task_pause_not_held": error / none,
+        /// A `LiftTaskPause` names a dispatch whose pause is not the one that holds the pair now:
+        /// refused, nothing written (keys `task_id`, `instance_id`, `decision_id` the dispatch
+        /// whose pause holds it).
+        PolicyTaskPauseDecisionMismatch => "policy_task_pause_decision_mismatch": error / none,
+        /// A `LiftTaskPause` names the fact refresh, whose pair no pause holds: refused, nothing
+        /// written (keys `task_id`, `instance_id`).
+        PolicyTaskPauseFactRefresh => "policy_task_pause_fact_refresh": error / none,
+        /// A `LiftTaskPause` names a pair whose pause the dispatch journal cannot tie to the
+        /// execution record that paused it, so why it paused is not known: refused, nothing
+        /// written (keys `task_id`, `instance_id`, `decision_id`).
+        PolicyTaskPauseUnidentified => "policy_task_pause_unidentified": error / none,
+        // ---- A pause lifted by hand: end
         // ---- RESUME-DEFER (`contracts/scheduling-pause.md`, "Resume"): begin
         /// Info (since 0.12.164). The resume of a member of a device group of several whose
         /// reconnect claim was not granted within its wait while another member held the device:
@@ -3320,6 +3345,9 @@ pub(crate) mod test_spellings {
     actingcommand_contract::outcome_codes! {
         /// Test-only codes of injected and scaffolding failures.
         pub(crate) enum TestCode {
+            // Workflow #522 BOOK-B3: a read of the rules of a run's readings made to fail, as a
+            // catalog that cannot be read fails it.
+            BookRulesUnreadForTest => "book_rules_unread_for_test": error / none,
             ContainedTaskCheckpointTestHookAlreadyInstalled => "contained_task_checkpoint_test_hook_already_installed": error / none,
             // Workflow #453 S12: a hand-over of `actingd claim-state-root` stopped after one of
             // its steps, as a process that died there would.
@@ -3469,6 +3497,9 @@ pub(crate) mod test_spellings {
             // Workflow #437 MAPP-1c: a test reads the queue-order lock of an instance's device.
             QueueOrderLockForTest => "queue_order_lock_for_test",
             ReadContainedTaskCheckpointTestControl => "read_contained_task_checkpoint_test_control",
+            // Workflow #522 BOOK-B3: a test makes the next read of the rules of a run's readings
+            // fail.
+            RefuseBookRulesForTest => "refuse_book_rules_for_test",
             ReadFailureDetailForTest => "read_failure_detail_for_test",
             // #71 FLK-07: the test client takes a handle to the Runtime's fatal state.
             ReadFatalStateForTest => "read_fatal_state_for_test",
@@ -4077,6 +4108,15 @@ actingcommand_contract::outcome_codes! {
         /// integer): nothing of the run is booked and the key's row ends (`underflow`, the word for
         /// either side). Keys `alias`, `fact_key`, `booked_runs`; never an amount.
         Underflow => "resource_book_underflow": warning / none,
+        /// Warning (Workflow #522 BOOK-B3; the coordinator's rulings of 12-20 on B3, rulings 20 to
+        /// 24). A real reading a run published of a key whose row was in force on the record it
+        /// replaced lay outside what the book expected: the row ends (`drift`) resting on the
+        /// reading, so no row opens on it; the next real reading opens one as before. Under the
+        /// run's links. Keys `alias`, `fact_key`, `booked_runs`, `base_observed_at_unix_ms`,
+        /// `book_as_of_unix_ms`, `first_run_id`, `last_run_id` and `drift_by` (how far outside:
+        /// positive above, negative below); never the reading or the expectation, and the daemon's
+        /// log line names no number.
+        Drift => "resource_book_drift": warning / none,
     }
 }
 

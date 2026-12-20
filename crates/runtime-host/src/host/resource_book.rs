@@ -53,19 +53,42 @@
 //! an underflow is one Warning `resource_book_underflow`. A fatal failure (a broken store, ledger
 //! or lock, which every other path meets too) latches the Runtime as every fact publication's does,
 //! after the run's terminal is committed. No record or log line names an amount.
+//!
+//! Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3; `contracts/resource-readings.md`,
+//! "Reconciliation"): a successful run's end compares each real reading it publishes with the row
+//! in force of the key, planned by `crate::resource_booking` in the same write as its book:
+//!
+//! - **Before the first record is published** ([`HostShared::book_reconciliation_bases`]): of the
+//!   keys the run reads, the instance's book is read and, for each key whose row is in force, the
+//!   event of the key's record, which the run's first record of the key replaces. Nothing more is
+//!   read where no such row is in force (ruling 20).
+//! - **Before the gate** ([`HostShared::run_book_before_gate`]): for each key whose first record was
+//!   such a reading, how it is compared, from the catalog in force under the policy lock
+//!   ([`HostShared::book_rules`]): exactly, or in a range by the one rule of regeneration of its
+//!   pools of exactly the instance's scope and the capacity an evaluation holds them to now.
+//! - **After the terminal** ([`HostShared::record_book_notes`]): one Warning `resource_book_drift`
+//!   per reading that did not match, under the run's links, naming how far outside its expectation
+//!   it lay; the daemon's log line names no number (ruling 23).
+//!
+//! What goes wrong on this path (a lock, the catalog, the clock) is one Warning
+//! `resource_book_unwritten` caused by it, and nothing of it is compared; the readings, the run's
+//! terminal, its records and the host go on as they would without it (ruling 26).
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
 use super::*;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
-    BookBase, KeyTrail, RunBooking, TrailRoot, book_run, catalog_book_keys, stop_book,
+    BookBase, BookDrift, BookReading, BookRule, KeyRegeneration, KeyTrail, RunBooking, RunTrails,
+    TrailRoot, book_run, catalog_book_keys, fact_capacity, key_regeneration, stop_book,
 };
 use actingcommand_contract::{
     RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY, ResourceBook, ResourceBookDefect,
     ResourceBookEndReason, ResourceBookProblem, ResourceBookState, ResourceBookWrite,
     ResourceBookingDeclaration, resource_book_snapshot_id,
 };
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 
 /// The record's `schema_version`; the book's own version is in its header row.
 const RESOURCE_BOOK_RECORD_SCHEMA: &str = "fact.v1";
@@ -78,6 +101,20 @@ const RESOURCE_BOOK_RECORD_SCHEMA: &str = "fact.v1";
 #[derive(Debug, Default)]
 pub(super) struct BookUse {
     since_unix_ms: AtomicU64,
+    /// Workflow #522 BOOK-B3, test only: how many times the comparison of readings read an
+    /// instance's book (the coordinator's rulings of 12-20 on B3, ruling 30: never while books are
+    /// not in use).
+    #[cfg(test)]
+    reconciliation_book_reads: AtomicUsize,
+    /// Workflow #522 BOOK-B3, test only: how many keys the comparison of readings read a record or
+    /// a rule of (the coordinator's rulings of 12-20 on B3, ruling 20: none where no row is in
+    /// force).
+    #[cfg(test)]
+    reconciliation_reads: AtomicUsize,
+    /// Workflow #522 BOOK-B3, test only: the next read of the rules of a run's readings fails, as
+    /// a catalog that cannot be read does.
+    #[cfg(test)]
+    rules_refused: AtomicBool,
 }
 
 impl BookUse {
@@ -97,6 +134,34 @@ impl BookUse {
             Ordering::AcqRel,
             Ordering::Acquire,
         );
+    }
+
+    /// Workflow #522 BOOK-B3: the comparison of readings read a key's record or rule (counted in
+    /// tests only).
+    fn note_reconciliation_read(&self) {
+        #[cfg(test)]
+        self.reconciliation_reads.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Workflow #522 BOOK-B3: the comparison of readings read an instance's book (counted in tests
+    /// only).
+    fn note_reconciliation_book_read(&self) {
+        #[cfg(test)]
+        self.reconciliation_book_reads
+            .fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Workflow #522 BOOK-B3, test only: the failure of a read of the rules a test asked for.
+    #[cfg(test)]
+    fn refused_rules_for_test(&self) -> RuntimeHostResult<()> {
+        if self.rules_refused.swap(false, Ordering::AcqRel) {
+            return Err(RuntimeHostError::request(
+                crate::codes::test_spellings::TestCode::BookRulesUnreadForTest,
+                crate::codes::test_spellings::TestLocation::RefuseBookRulesForTest,
+                RuntimeErrorCode::InvalidRequest,
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -205,6 +270,8 @@ pub(super) struct BookEdit {
     pub(super) subject: String,
     pub(super) underflows: Vec<(String, u32)>,
     pub(super) unwritten: Vec<String>,
+    /// Workflow #522 BOOK-B3: the readings of the run that did not match their rows.
+    pub(super) drifts: Vec<BookDrift>,
 }
 
 /// What one write of a book met, recorded once the gate is released
@@ -220,6 +287,10 @@ pub(super) struct BookNotes {
     unwritten: Vec<String>,
     /// Why a confirmation of the run could not be counted.
     uncounted: Option<Outcome>,
+    /// Workflow #522 BOOK-B3: the readings of the run that did not match their rows, and the run's
+    /// links their warnings are recorded under ([`Self::on_run`]).
+    drifts: Vec<BookDrift>,
+    links: Option<EventLinksDraft>,
 }
 
 impl BookNotes {
@@ -232,6 +303,8 @@ impl BookNotes {
             underflows: Vec::new(),
             unwritten: Vec::new(),
             uncounted: None,
+            drifts: Vec::new(),
+            links: None,
         }
     }
 
@@ -240,6 +313,16 @@ impl BookNotes {
             refused: Some(error),
             ..Self::new(alias, operation)
         }
+    }
+
+    /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 23): the notes of
+    /// the run whose records carry `links`: a reading of it that did not match is told under them,
+    /// with the run's other records.
+    pub(super) fn on_run(mut self, links: &EventLinksDraft) -> Self {
+        if !self.drifts.is_empty() {
+            self.links = Some(links.clone());
+        }
+        self
     }
 }
 
@@ -291,6 +374,7 @@ impl HostShared {
                         subject: subject.to_owned(),
                         underflows: Vec::new(),
                         unwritten: Vec::new(),
+                        drifts: Vec::new(),
                     })
                 },
             )
@@ -394,6 +478,7 @@ impl HostShared {
             Some(edited) => {
                 notes.underflows = edited.underflows;
                 notes.unwritten = edited.unwritten;
+                notes.drifts = edited.drifts;
                 match edited.write {
                     Some(write) => (write, edited.subject),
                     None if read.unreadable => (replace.0, replace.1.to_owned()),
@@ -470,12 +555,15 @@ impl HostShared {
     /// rulings of 12-20, ruling 19 ([`Self::note_unbooked_run_end`]). Ruling 12: a dispatch's
     /// catalog task's keys;
     /// rulings 2 and 6: for a run that books, the instants after which a reading may open a row.
+    /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): for the readings
+    /// to compare, if any, how each is compared ([`Self::book_rules`]); a catalog or a clock that
+    /// cannot be read compares none of them.
     /// Nothing fails here: what could not be read is told once and books nothing.
     pub(super) fn run_book_before_gate(
         &self,
         request_id: RequestId,
         instance_id: InstanceId,
-        trails: BTreeMap<String, KeyTrail>,
+        trails: RunTrails,
     ) -> Option<RunBookNotes> {
         let since_unix_ms = self.book_use.since()?;
         let control = match lock(&self.contained_runs, ResourceBookLocation::BookRun) {
@@ -517,7 +605,7 @@ impl HostShared {
                     // The coordinator's rulings of 12-20, ruling 19: no book is made for a run
                     // that books nothing; a reading of its own it may have changed after is
                     // kept from opening a row by a move at its end.
-                    self.note_unbooked_run_end(&notes, &trails, instance_id);
+                    self.note_unbooked_run_end(&notes, &trails.keys, instance_id);
                     return None;
                 }
                 Err(error) => {
@@ -526,7 +614,14 @@ impl HostShared {
                 }
             }
         }
-        notes.booking.trails = trails;
+        if !trails.readings.is_empty() {
+            match self.book_rules(&alias, &trails.readings) {
+                Ok(rules) => notes.booking.rules = rules,
+                Err(error) => failed(error),
+            }
+        }
+        notes.booking.trails = trails.keys;
+        notes.booking.readings = trails.readings;
         if let Some(task_id) = &notes.catalog_task {
             match self.run_catalog_keys(task_id, &alias) {
                 Ok(keys) => notes.booking.catalog = keys,
@@ -578,6 +673,145 @@ impl HostShared {
                     .unwrap_or_default()
             })
         })
+    }
+
+    /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): of `keys`,
+    /// those a successful run is about to publish readings of on the instance `alias`, each key
+    /// whose row is in force on the instance's book, with the event of the key's record now (its
+    /// text), which the run's first record of the key replaces. Read once, before the run's first
+    /// record is published: the book's record, and nothing more where it holds no row in force of
+    /// those keys. A book the format cannot read compares nothing (the run's end tells it), and a
+    /// store that cannot be read is told and compares nothing. Nothing fails here.
+    pub(super) fn book_reconciliation_bases(
+        &self,
+        alias: &str,
+        keys: &BTreeSet<String>,
+    ) -> BTreeMap<String, String> {
+        if keys.is_empty() {
+            return BTreeMap::new();
+        }
+        let facts = match lock(&self.facts, ResourceBookLocation::BookRun) {
+            Ok(facts) => facts,
+            Err(error) => {
+                self.record_book_notes(BookNotes::failed(
+                    alias,
+                    ResourceBookLocation::BookRun,
+                    error,
+                ));
+                return BTreeMap::new();
+            }
+        };
+        let scope = FactScope::Instance {
+            instance_id: alias.to_owned(),
+        };
+        self.book_use.note_reconciliation_book_read();
+        let Some(Ok(book)) = facts
+            .active_record(&scope, RESOURCE_BOOK_FACT_KEY)
+            .map(|record| ResourceBook::read_content(&record.content, alias))
+        else {
+            return BTreeMap::new();
+        };
+        keys.iter()
+            .filter(|fact_key| {
+                book.row(fact_key)
+                    .is_some_and(|row| row.state == ResourceBookState::InForce)
+            })
+            .filter_map(|fact_key| {
+                self.book_use.note_reconciliation_read();
+                let (_, _, event_id) = facts.active_revision(&scope, fact_key)?;
+                Some((fact_key.clone(), book_identifier_text(&event_id)?))
+            })
+            .collect()
+    }
+
+    /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): how the run's
+    /// reading of each key of `readings` on the instance `alias` is compared, read from the catalog
+    /// in force under the policy lock, before the fact write gate ([`key_regeneration`]): exactly
+    /// where no pool that regenerates reads the key; in a range ([`BookRule::Regenerating`]) where
+    /// one rule of regeneration does, its pools all of exactly the instance's scope, with the
+    /// capacity an evaluation holds them to now (a number the catalog writes, or its capacity fact
+    /// read as the evaluation reads it). A key that pools of different rules or of a wider scope
+    /// regenerate, one whose capacity fact gives no capacity, and every key while no catalog is in
+    /// force are left out: they are not compared. A catalog or a clock that cannot be read fails
+    /// the whole, and nothing is compared.
+    fn book_rules(
+        &self,
+        alias: &str,
+        readings: &BTreeMap<String, BookReading>,
+    ) -> RuntimeHostResult<BTreeMap<String, BookRule>> {
+        #[cfg(test)]
+        self.book_use.refused_rules_for_test()?;
+        let policy = lock(self.policy()?, ResourceBookLocation::BookRun)?;
+        let Some(catalog) = policy.active_loaded() else {
+            return Ok(BTreeMap::new());
+        };
+        let pools = &catalog.compiled().catalog().pools.pools;
+        let mut rules = BTreeMap::new();
+        let mut now = None;
+        for fact_key in readings.keys() {
+            self.book_use.note_reconciliation_read();
+            let rule = match key_regeneration(pools, alias, fact_key) {
+                KeyRegeneration::Never => Some(BookRule::Exact),
+                KeyRegeneration::By { pool, projection } => {
+                    self.regeneration_rule(alias, pool, projection, &mut now)?
+                }
+                KeyRegeneration::Unknown => None,
+            };
+            if let Some(rule) = rule {
+                rules.insert(fact_key.clone(), rule);
+            }
+        }
+        Ok(rules)
+    }
+
+    /// Workflow #522 BOOK-B3 (ruling 22): the range rule of a key the pool `pool` of the instance
+    /// `alias` regenerates by `projection`, with the capacity an evaluation holds the pool to at
+    /// `now` (the Runtime clock, sampled once when a capacity is read from its fact). `None` for a
+    /// projection of no period, and for a capacity fact that gives no capacity.
+    fn regeneration_rule(
+        &self,
+        alias: &str,
+        pool: &actingcommand_policy::PoolSpec,
+        projection: &actingcommand_policy::RegenProjection,
+        now: &mut Option<EvaluationTime>,
+    ) -> RuntimeHostResult<Option<BookRule>> {
+        let Some(per_ms) = std::num::NonZeroU64::new(projection.per_ms) else {
+            return Ok(None);
+        };
+        let capacity = match &pool.capacity {
+            actingcommand_policy::PoolCapacity::Constant(capacity) => Some(*capacity),
+            actingcommand_policy::PoolCapacity::Fact(reference) => {
+                let time = match *now {
+                    Some(time) => time,
+                    None => {
+                        let sample = self.runtime_clock_sample()?;
+                        let time = EvaluationTime {
+                            unix_ms: sample.unix_ms,
+                            monotonic_ms: sample.monotonic_ms,
+                        };
+                        *now = Some(time);
+                        time
+                    }
+                };
+                self.book_use.note_reconciliation_read();
+                let record = lock(&self.facts, ResourceBookLocation::BookRun)?
+                    .active_record(
+                        &FactScope::Instance {
+                            instance_id: alias.to_owned(),
+                        },
+                        &reference.fact_key,
+                    )
+                    .cloned();
+                // The coordinator's rulings of 12-20 on B3, ruling 29: as an evaluation reads it,
+                // through `actingcommand_policy::pool_capacity_with`.
+                fact_capacity(pool, record.as_ref(), time)
+            }
+        };
+        Ok(capacity.map(|capacity| BookRule::Regenerating {
+            amount: projection.amount,
+            per_ms,
+            capacity,
+        }))
     }
 
     /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 19): the end of a run
@@ -692,6 +926,7 @@ impl HostShared {
                         subject: booking.run.clone(),
                         underflows: write.underflows,
                         unwritten: write.unwritten,
+                        drifts: write.drifts,
                     }
                 })
             },
@@ -734,6 +969,7 @@ impl HostShared {
                         subject: subject.to_owned(),
                         underflows: Vec::new(),
                         unwritten,
+                        drifts: Vec::new(),
                     })
                 },
             )
@@ -908,6 +1144,9 @@ impl HostShared {
         if let Some(defect) = &notes.unreadable {
             self.record_resource_book_unreadable(&notes.alias, defect);
         }
+        for drift in &notes.drifts {
+            self.record_resource_book_drift(notes.links.clone(), &notes.alias, operation, drift);
+        }
         for (fact_key, runs) in &notes.underflows {
             self.record_resource_book_warning(
                 Outcome::new(ResourceBookCode::Underflow)
@@ -980,6 +1219,68 @@ impl HostShared {
             )
         });
         self.fatal.report_warning(&outcome);
+        if let Err(error) = recorded {
+            self.fatal.report_warning(&error.outcome());
+        }
+    }
+
+    /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 23): one Warning
+    /// `runtime.failed` `resource_book_drift` under `links`, the links of the run whose reading it
+    /// was (system links without them), for the reading of `drift`'s key on the instance `alias`
+    /// that lay outside what its book expected: the key, the runs its row had booked, its base's
+    /// and its `as_of` instants, its first and latest runs and how far outside it lay (`drift_by`),
+    /// never the reading or the expectation. The daemon's log line names the code, the operation,
+    /// the instance and the key alone, no number. A warning the ledger cannot take is still in the
+    /// log, beside the failure that kept it out.
+    fn record_resource_book_drift(
+        &self,
+        links: Option<EventLinksDraft>,
+        alias: &str,
+        location: ResourceBookLocation,
+        drift: &BookDrift,
+    ) {
+        let logged = Outcome::new(ResourceBookCode::Drift)
+            .operation(location)
+            .alias(alias)
+            .fact_key(drift.fact_key.as_str());
+        let mut outcome = logged
+            .clone()
+            .booked_runs(drift.runs)
+            .base_observed_at_unix_ms(drift.base_observed_at_unix_ms)
+            .book_as_of_unix_ms(drift.as_of_unix_ms)
+            .drift_by(drift.by);
+        if let Some(run) = &drift.first_run {
+            outcome = outcome.first_run_id(run.as_str());
+        }
+        if let Some(run) = &drift.last_run {
+            outcome = outcome.last_run_id(run.as_str());
+        }
+        let links = match links {
+            Some(links) => Ok(links),
+            None => self.events.system_links(),
+        };
+        let recorded = links.and_then(|links| {
+            self.append_event_raw(
+                EventSeverity::Warning,
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+                links,
+                RuntimePayloadDraft::failed(
+                    DiagnosticCode::RuntimeDiagnostic,
+                    EffectDisposition::NotPerformed,
+                    outcome,
+                    DiagnosticDetailDraft::new(
+                        "resource_book",
+                        HostLocation::CommitFact,
+                        "runtime_host",
+                        location.as_str(),
+                    ),
+                    AuditInput::new(),
+                ),
+            )
+        });
+        self.fatal.report_warning(&logged);
         if let Err(error) = recorded {
             self.fatal.report_warning(&error.outcome());
         }
@@ -1132,6 +1433,26 @@ impl RuntimeHost {
         self.shared_ref(ResourceBookLocation::Stop)?
             .book_use
             .begin(at_unix_ms);
+        Ok(())
+    }
+
+    /// Workflow #522 BOOK-B3, test only: how many times the comparison of readings has read an
+    /// instance's book on this host, and how many keys it has read a record or a rule of.
+    pub(crate) fn book_reconciliation_reads_for_test(&self) -> RuntimeHostResult<(usize, usize)> {
+        let book_use = &self.shared_ref(ResourceBookLocation::BookRun)?.book_use;
+        Ok((
+            book_use.reconciliation_book_reads.load(Ordering::Acquire),
+            book_use.reconciliation_reads.load(Ordering::Acquire),
+        ))
+    }
+
+    /// Workflow #522 BOOK-B3, test only: the next read of the rules of a run's readings fails, as a
+    /// catalog that cannot be read does.
+    pub(crate) fn refuse_book_rules_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(ResourceBookLocation::BookRun)?
+            .book_use
+            .rules_refused
+            .store(true, Ordering::Release);
         Ok(())
     }
 }

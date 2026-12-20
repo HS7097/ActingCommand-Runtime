@@ -782,6 +782,26 @@
       "type": "integer",
       "description": "How many runs a resource book's row of one key had booked on its base when the event the outcome reports met it (Workflow #522 BOOK-B2); never an amount."
     },
+    "base_observed_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When the real reading a resource book's row of one key opened on was observed (its base_observed_at; Workflow #522 BOOK-B3)."
+    },
+    "book_as_of_unix_ms": {
+      "type": "unix_ms",
+      "description": "When a resource book's row of one key last set its value, on the Runtime clock (its as_of; Workflow #522 BOOK-B3)."
+    },
+    "first_run_id": {
+      "type": "id",
+      "description": "The first run a resource book's row of one key booked on its base, its identifier's text (its first_run; Workflow #522 BOOK-B3)."
+    },
+    "last_run_id": {
+      "type": "id",
+      "description": "The latest run a resource book's row of one key booked on its base, its identifier's text (its last_run; Workflow #522 BOOK-B3)."
+    },
+    "drift_by": {
+      "type": "integer",
+      "description": "How far a real reading of a key lay outside what the instance's resource book expected (Workflow #522 BOOK-B3): the reading less the upper bound of the expectation when above it (positive), less the lower bound when below it (negative); never 0, and neither the reading nor the expectation itself."
+    },
     "frame_indices": {
       "type": "list<integer>",
       "description": "The frames of a contained task's fields report (their frame_index) that a field list's miss names: the unresolved frames, every frame that holds a repeated key, the first frame (start not seen) or the last frame (end not seen), in ascending order; at most 64 kept, frame_indices_total past that (Workflow #450 FL-1b, contracts/resource-readings.md \"Lists from fields\")."
@@ -3284,6 +3304,10 @@
     "realtime_limit": {
       "type": "vocab:realtime_limit",
       "description": "The bound that ended a realtime judgement without its verdict, on realtime_not_pressed and realtime_unconfirmed; absent where a frame or a failure after a press ended it (Realtime S3, the coordinator's rulings of 12-20 on S3, items 3 and 4; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+    },
+    "lift_reason": {
+      "type": "vocab:lift_reason",
+      "description": "The closed word of why a person lifted a pause, on policy_task_pause_released (a pause lifted by hand; contracts/policy-suspension.md \"Lifting (R19)\", since 0.12.183)."
     }
   },
   "vocabularies": {
@@ -12037,25 +12061,25 @@
       },
       "tokens": {
         "severe_failure": {
-          "description": "The failure is one that pauses its task at the first occurrence. The pause lifts when the package changes; there is no manual lift."
+          "description": "The failure is one that pauses its task at the first occurrence. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "unrecorded_screen": {
-          "description": "The package met a screen it never recorded. The pause lifts when the package changes; there is no manual lift."
+          "description": "The package met a screen it never recorded. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "runtime_budget_exceeded": {
-          "description": "The run took longer than its runtime budget. The pause lifts when the package changes; there is no manual lift."
+          "description": "The run took longer than its runtime budget. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "interrupted_again": {
-          "description": "The run was cut short by the Runtime's own end twice in a row (the restart lifts only the first). The pause lifts when the package changes; there is no manual lift."
+          "description": "The run was cut short by the Runtime's own end twice in a row (the restart lifts only the first). The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "sensitive_task": {
-          "description": "A task marked sensitive failed; it pauses at once. The pause lifts when the package changes; there is no manual lift."
+          "description": "A task marked sensitive failed; it pauses at once. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "repeated_failure": {
-          "description": "The same failure repeated up to the task's threshold. The pause lifts when the package changes; there is no manual lift."
+          "description": "The same failure repeated up to the task's threshold. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "retries_exhausted": {
-          "description": "The task used up its retries and is set to pause on failure. The pause lifts when the package changes; there is no manual lift."
+          "description": "The task used up its retries and is set to pause on failure. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         }
       }
     },
@@ -12971,6 +12995,28 @@
         },
         "total": {
           "description": "The request's own bound passed (RealtimeAction::judging_bound_ms, the format's longest times for its action): the frames took longer than the declared times allow."
+        }
+      }
+    },
+    "lift_reason": {
+      "description": "Why a person lifted a pause (a pause lifted by hand, since 0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand, item 4): the value lift_reason of policy_task_pause_released and the word of LiftTaskPause and of the Lab's task lift, a closed list, never free text.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/task_pause_lift.rs",
+        "enum": "TaskPauseLiftReason"
+      },
+      "tokens": {
+        "checked": {
+          "description": "The evidence was checked and nothing was found wrong; the word when the request gives none."
+        },
+        "screen_passed": {
+          "description": "The screen that held the pair has passed."
+        },
+        "person_dealt_with": {
+          "description": "A person dealt with it in the game."
+        },
+        "repaired_elsewhere": {
+          "description": "The fault was repaired outside the main package."
         }
       }
     }

@@ -57,6 +57,7 @@
     {"kind": "RenewLiveView", "class": "read", "console_today": false},
     {"kind": "CloseLiveView", "class": "read", "console_today": false},
     {"kind": "LiveViewStatus", "class": "read", "console_today": false},
+    {"kind": "LiftTaskPause", "class": "write", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
     {"kind": "ReleasePlayerHold", "class": "write", "console_today": false},
@@ -444,7 +445,7 @@
       "module": "core",
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
-        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame there"}
+        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame there: given a file, the frame is that file, its folder made, a file of that name replaced; given a folder that exists, a file named <sha256 hex>.png in it, as before (0.12.183); the Lab's MCP server gives its export directory, the frame <sha256 hex>.png in it"}
       ],
       "help": "Captures one frame of one instance now, read only, and answers its material ref, size and coordinate system.",
       "output": "one frame: its reference, size and coordinate system, and the file written",
@@ -1087,6 +1088,27 @@
       "notes": "#429 R-6 first slice (0.12.53): a client's direct run; #429 R-6b (since 0.12.55, register 1.314 and 1.316, with ledger 8): a policy run too, a fact refresh read included, settled as a stop, neither a success nor a failure of its task; only a run the Runtime started for itself is refused, with run_origin host. A stop ends this run only: a task whose trigger still holds is dispatched again once its cooldown has passed, at the next evaluation when the stopped run outlasted it; a closing row (pack-schedule set) or a pause keeps it from running. Requests add Status, the read that resolves <inst>"
     },
     {
+      "name": "task lift",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
+        {"name": "task", "form": "positional", "type": "string", "required": true, "note": "the paused pair's task id, as actingd suspended and ac_diagnose name it"},
+        {"name": "decision", "form": "option", "type": "string", "required": false, "note": "the paused dispatch's decision_id; given, only that pause is lifted and any other is refused; absent: the pause that holds the pair now"},
+        {"name": "reason", "form": "option", "type": "enum:checked|screen_passed|person_dealt_with|repaired_elsewhere", "required": false, "note": "the word of why; absent: checked; another word is refused before the Runtime is reached"}
+      ],
+      "help": "Lifts the pause that holds a task on an application once a person checked it; the same failure afterwards pauses it again.",
+      "output": "the lift (TaskPauseLifted): instance_alias, task_id, decision_id, pause_cause, failure_code (absent for a spelling the catalog does not register), lift_reason and recorded (false: lifted before, with that lift's word)",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LiftTaskPause", "Status"],
+      "new": "a pause lifted by hand (LiftTaskPause; the owner's direction of 12-20, the coordinator's rulings of 12-20 on lifting a pause by hand)",
+      "slice": "TASK-LIFT",
+      "status": "planned",
+      "notes": "0.12.183 (runtime-client 36): requests add Status, the read that resolves <inst>. The Runtime records the lift once per paused dispatch (policy.planning_signal_observed, signal:task_pause:released:<hex>, policy_task_pause_released) and admits the pair again at its next due evaluation, as a changed package lifts it; a second lift of the same pause records nothing and answers recorded false. Refused, nothing written: a pair no pause holds (policy_task_pause_not_held), the fact refresh (policy_task_pause_fact_refresh), a decision that is not the pause's (policy_task_pause_decision_mismatch, decision_id the one that holds it), a pause the dispatch journal cannot tie to its execution record (policy_task_pause_unidentified). A root whose manifest does not declare runtime-client 36, or no root, is refused runtime_operation_unsupported (operation task_pause_lift) before anything is sent"
+    },
+    {
       "name": "pack-schedule",
       "module": "core",
       "params": [
@@ -1330,7 +1352,7 @@
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line only --instance <x> (actinglab's own command reads no positional instance)"},
         {"name": "x", "form": "positional", "type": "integer", "required": true},
         {"name": "y", "form": "positional", "type": "integer", "required": true},
-        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the tap is a step of the instance's recording, a box of one pixel at the point, with the screen before it and the screen after it; no dry run"},
+        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the tap is a step of the instance's recording, a box of one pixel at the point, with the screen before it and the screen after it; no dry run. With record the point is in the recording's coordinates: on a display that is a pure scale of the recording's base (1920x1080 for 1280x720) the base's, not the device's, and record.sent_on_device names the device pixel sent (0.12.183)"},
         {"name": "after_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-1, with record, and #517 LOOK, with look: 0 to 60000, default 100 (#463 S1-2): the wait between the press and the first capture of the screen after it"},
         {"name": "interval_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 20 to 1000, default 100 (with look 200): from the start of one capture of the screen after the press to the start of the next (at once after a slower capture)"},
         {"name": "still_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 0 to 5000, default 300: the screen is still when it has not changed for still_ms, however long a capture takes: the newest capture and the unbroken run of captures before it within the Runtime's frame-change bound of the newest hold an earlier one, and the newest started at least still_ms after the run's first; 0: the first capture is the screen after it, untested"},
@@ -1361,7 +1383,7 @@
         {"name": "x2", "form": "positional", "type": "integer", "required": true},
         {"name": "y2", "form": "positional", "type": "integer", "required": true},
         {"name": "duration_ms", "form": "positional", "type": "integer", "required": true},
-        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the swipe is a step of the instance's recording, a drag between boxes of one pixel at its two points, with the screen before it and the screen after it; no dry run"},
+        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the swipe is a step of the instance's recording, a drag between boxes of one pixel at its two points, with the screen before it and the screen after it; no dry run. With record the points are in the recording's coordinates: on a display that is a pure scale of the recording's base (1920x1080 for 1280x720) the base's, not the device's, and record.sent_on_device names the device pixels sent (0.12.183)"},
         {"name": "after_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-1, with record, and #517 LOOK, with look: 0 to 60000, default 100 (#463 S1-2): the wait between the press and the first capture of the screen after it"},
         {"name": "interval_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 20 to 1000, default 100 (with look 200): from the start of one capture of the screen after the press to the start of the next (at once after a slower capture)"},
         {"name": "still_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 0 to 5000, default 300: the screen is still when it has not changed for still_ms, however long a capture takes: the newest capture and the unbroken run of captures before it within the Runtime's frame-change bound of the newest hold an earlier one, and the newest started at least still_ms after the run's first; 0: the first capture is the screen after it, untested"},
@@ -1389,7 +1411,7 @@
         {"name": "x", "form": "positional", "type": "integer", "required": true},
         {"name": "y", "form": "positional", "type": "integer", "required": true},
         {"name": "duration_ms", "form": "positional", "type": "integer", "required": true},
-        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the long press is a step of the instance's recording, a box of one pixel at the point held for duration_ms (1 to 60000), with the screen before it and the screen after it; no dry run"},
+        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the long press is a step of the instance's recording, a box of one pixel at the point held for duration_ms (1 to 60000), with the screen before it and the screen after it; no dry run. With record the point is in the recording's coordinates: on a display that is a pure scale of the recording's base (1920x1080 for 1280x720) the base's, not the device's, and record.sent_on_device names the device pixel sent (0.12.183)"},
         {"name": "after_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-1, with record, and #517 LOOK, with look: 0 to 60000, default 100 (#463 S1-2): the wait between the press and the first capture of the screen after it"},
         {"name": "interval_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 20 to 1000, default 100 (with look 200): from the start of one capture of the screen after the press to the start of the next (at once after a slower capture)"},
         {"name": "still_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 0 to 5000, default 300: the screen is still when it has not changed for still_ms, however long a capture takes: the newest capture and the unbroken run of captures before it within the Runtime's frame-change bound of the newest hold an earlier one, and the newest started at least still_ms after the run's first; 0: the first capture is the screen after it, untested"},
@@ -1478,7 +1500,7 @@
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line only --instance <x> (actinglab's own command reads no positional instance)"}
       ],
-      "help": "Opens the Runtime's input proxy of an instance and closes it again without touching the screen, to see that input works.",
+      "help": "Sends one reset, which presses nothing, under a lease of its own, so that the Runtime opens the instance's touch; answers by the reset's receipt.",
       "output": "as today's command",
       "writes": true,
       "irreversible": false,
@@ -1487,7 +1509,8 @@
       "requests": ["AcquireLease", "QueueLease", "PollQueuedLease", "CancelQueuedLease", "RenewLease", "ReleaseLease", "Input"],
       "source": ["actinglab touch-probe"],
       "slice": "LAB-2",
-      "status": "planned"
+      "status": "planned",
+      "notes": "the coordinator's rulings of 12-20 on the kept session, item 7 (0.12.183): one Input, the reset, under the probe's own lease; the lease is released after it whatever it answered. A committed reset answers status available, action_executed true, action {type: reset} and input_outcome with the receipt. A reset that failed fails the line with the receipt's own code, its values in details.outcome; nothing then says available. A lease or a release that fails is answered as before"
     },
     {
       "name": "recover",

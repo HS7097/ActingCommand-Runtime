@@ -101,7 +101,7 @@ use crate::install::hold::{self, DeadlinePauses, HoldInputs, OwnedHold};
 use crate::install::host::{Host, SystemHost};
 use crate::install::journal::{self, Operation, StepKind, StepState};
 use crate::install::lock::WriterLock;
-use crate::install::manifest::Half;
+use crate::install::manifest::{Half, MANIFEST_FILE};
 use crate::install::plan::{self, Loaded};
 use crate::install::programs::{self, Deadline};
 use crate::install::runtime::{Drained, PauseFailed, Resumed};
@@ -892,6 +892,16 @@ fn kept_commit(loaded: &Loaded, target: &str) -> Option<String> {
         .flatten()
 }
 
+/// DEPLOY-READ slice 3 (the coordinator's ruling of 12-20): whether the kept build `commit` is on
+/// the disk, its folder holding the manifests of both halves. Only whether they are there: no
+/// time, no size, nothing hashed; what they hold the plan verifies.
+fn kept_on_disk(paths: &Paths, commit: &str) -> bool {
+    let build = paths.build(commit);
+    Half::TOOLS_FIRST
+        .into_iter()
+        .all(|half| build.join(half.dir()).join(MANIFEST_FILE).is_file())
+}
+
 /// The Runtime of the root: `Some` while one answers. A status that cannot be read is
 /// `processes_unreadable` of `operation`.
 fn running(
@@ -1129,11 +1139,12 @@ fn alive_and_release(
 }
 
 /// `deploy <tag|commit> [--dir <dir>] [--plan] [--detach]` (§7): stage (from `--dir`, its
-/// `release-facts.json` when present; without `--dir` a kept build), plan (a preview while a
-/// Runtime runs), then with a Runtime running the composite update (stop with hold, apply, start
-/// and its checks) followed by `alive` and the release, without one the update alone. `--plan`
-/// answers the plan only; `--detach` runs it detached. The hold's reason is always the module's
-/// own `lab-deploy-<ms>` (LAB-3 fix 1: the table's `--reason` is gone, as §7's form has none).
+/// `release-facts.json` when present, unless the target is kept already; without `--dir` a kept
+/// build), plan (a preview while a Runtime runs), then with a Runtime running the composite update
+/// (stop with hold, apply, start and its checks) followed by `alive` and the release, without one
+/// the update alone. `--plan` answers the plan only; `--detach` runs it detached. The hold's reason
+/// is always the module's own `lab-deploy-<ms>` (LAB-3 fix 1: the table's `--reason` is gone, as
+/// §7's form has none).
 fn deploy(context: &Context<'_>, params: Params<'_>) -> Exit {
     const DEPLOY: InstallLocation = InstallLocation::Deploy;
     let target = text(params, "target").unwrap_or_default().to_owned();
@@ -1155,9 +1166,21 @@ fn deploy(context: &Context<'_>, params: Params<'_>) -> Exit {
         Ok(found) => found,
         Err(outcome) => return cli_line::failure(&outcome, None),
     };
-    // 1. stage.
+    // 1. stage. DEPLOY-READ slice 3 (0.12.183, the coordinator's ruling of 12-20): a target kept
+    // already, by the one match the form without `--dir` makes, and whose kept folder holds both
+    // manifests ([`kept_on_disk`]), is staged as that form stages it, and `--dir` is not read (the
+    // step says so, `dir_read` false): the plan verifies the kept build whole, under the writer
+    // lock again, and refuses it broken. A broken archive in `--dir` is then reported by no one,
+    // since it is not what is installed. A target not kept, or whose folder or manifests are gone,
+    // is staged from `--dir` as before.
+    let kept = kept_commit(&loaded, &target);
     let commit = match text(params, "dir") {
-        Some(dir) if !plan_only => {
+        Some(dir)
+            if !plan_only
+                && !kept
+                    .as_deref()
+                    .is_some_and(|commit| kept_on_disk(&paths, commit)) =>
+        {
             let mut words = vec![
                 "release".to_owned(),
                 "stage".to_owned(),
@@ -1197,14 +1220,17 @@ fn deploy(context: &Context<'_>, params: Params<'_>) -> Exit {
             ));
             commit
         }
-        _ => {
-            let commit = kept_commit(&loaded, &target);
+        dir => {
+            let mut members = json!({"kept": kept});
+            if dir.is_some() && !plan_only {
+                members["dir_read"] = Value::Bool(false);
+            }
             steps.push(step(
                 "stage",
                 &install::done(InstallLocation::ReleaseStage).installation_changed(false),
-                json!({"kept": commit}),
+                members,
             ));
-            commit
+            kept
         }
     };
     let Some(commit) = commit else {

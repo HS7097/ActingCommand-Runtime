@@ -108,6 +108,10 @@ pub use realtime::*;
 // close, status), their answers and the words of a view's state.
 mod live_view;
 pub use live_view::*;
+// A pause lifted by hand (`runtime-client` 36, since 0.12.183): the request `LiftTaskPause`'s word
+// of why and its answer.
+mod task_pause_lift;
+pub use task_pause_lift::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -211,7 +215,10 @@ pub use live_view::*;
 // S3, since 0.12.182): a realtime takeover's judgement, the answer members
 // `RealtimeControlAnswer.judgement`, `resumed` and `ran_ms` (`realtime.rs`) and a failed
 // `RealtimeControl` receipt that carries its answer, which only the kind of 33 gets and no client
-// of 33 or 34 sends (no Lab operation sends it); `min` stays 18, declared [18, 35].
+// of 33 or 34 sends (no Lab operation sends it); `min` stays 18, declared [18, 35]. Revision 36
+// (since 0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand): the request kind
+// `LiftTaskPause` with its result `TaskPauseLifted` (`task_pause_lift.rs`), which no client of 35
+// sends; every earlier request is answered as before; `min` stays 18, declared [18, 36].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4960,6 +4967,20 @@ pub enum RuntimeOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view_id: Option<u64>,
     },
+    // A pause lifted by hand (since 0.12.183; `runtime-client` 36; `task_pause_lift.rs`; the
+    // coordinator's rulings of 12-20 on lifting a pause by hand): a request no client of revision
+    // 35 sends.
+    /// Lifts the pause that holds the pair (`task_id`, the application `instance_alias`)
+    /// (`LiftTaskPause`): with `decision_id`, only while the pause is that dispatch's; `reason` is
+    /// the closed word of why. The Runtime records the lift once, and the pair is admitted again at
+    /// its next due evaluation. A general instruction; on the UI list.
+    LiftTaskPause {
+        instance_alias: String,
+        task_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision_id: Option<String>,
+        reason: TaskPauseLiftReason,
+    },
 }
 
 impl RuntimeOperation {
@@ -5094,6 +5115,27 @@ impl RuntimeOperation {
             }
             Self::RenewLiveView { .. } | Self::CloseLiveView { .. } | Self::LiveViewStatus { .. } => {
                 Ok(())
+            }
+            // A pause lifted by hand: the alias, the task and the dispatch when given (each 1 to
+            // `MAX_TASK_PAUSE_LIFT_ID_BYTES` bytes without a control character, else
+            // `invalid_arguments`); the word is one of its closed list by its type. Which pause
+            // holds the pair only the Runtime knows.
+            Self::LiftTaskPause {
+                instance_alias,
+                task_id,
+                decision_id,
+                ..
+            } => {
+                validate_instance_alias(instance_alias)?;
+                if task_pause_lift_id_valid(task_id)
+                    && decision_id
+                        .as_deref()
+                        .is_none_or(task_pause_lift_id_valid)
+                {
+                    Ok(())
+                } else {
+                    Err(RuntimeContractError::new(SharedCode::InvalidArguments))
+                }
             }
             Self::ReadMaterial { request } => request.validate(),
             Self::ProjectInterface { request } => request.validate().map_err(|_| {
@@ -5617,6 +5659,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::RenewLiveView { .. } => "RuntimeOperation::RenewLiveView(<view>)",
             Self::CloseLiveView { .. } => "RuntimeOperation::CloseLiveView(<view>)",
             Self::LiveViewStatus { .. } => "RuntimeOperation::LiveViewStatus(<view>)",
+            Self::LiftTaskPause { .. } => "RuntimeOperation::LiftTaskPause(<redacted>)",
         })
     }
 }
@@ -6648,6 +6691,10 @@ pub enum RuntimeResult {
     /// `LiveViewStatus`: the views read.
     LiveViewStatusRead {
         status: LiveViewStatusRead,
+    },
+    /// A pause lifted by hand (`runtime-client` 36): `LiftTaskPause`: the pause lifted.
+    TaskPauseLifted {
+        lifted: TaskPauseLift,
     },
 }
 

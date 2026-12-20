@@ -2911,6 +2911,118 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
+# Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20, 22, 24 and 25; contracts/resource-readings.md, "Reconciliation"), the plan of a run's end: a reading of a key no pool regenerates that equals the row's value writes and tells nothing and a row opens on it as before; a reading above or below ends the row (ended, drift, end_by the run) resting on the reading with its sums kept and tells how far outside it lay (3, -9) with the row's runs, base and as_of instants and first and latest runs; a run that books the key opens nothing on that reading and opens a row on the next real reading
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p1_a_key_that_does_not_regenerate_reads_exactly_its_value",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 21): a run that books the key and reads it expects the row's value with its own changes confirmed on or before the reading's frame; the change confirmed after it is booked on the row the reading opens; a reading that holds none of the run's changes, or all of them, drifts and books nothing of the run
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p2_a_run_that_books_and_reads_the_key_expects_its_changes_before_the_frame",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 20): a row that rests on an adjustment's write is compared, at the next real reading that replaces that write, with its own value (a match tells nothing, 5 above drifts); a reading that replaced another record than the one the row rests on is not compared
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p3_a_row_resting_on_an_adjustment_s_write_is_compared_with_its_value",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (rulings 22 and 28): a regenerating key reads within a range walked forward from as_of: the lower bound regenerates whole periods from the row's value, the upper bound starts above it by what could have regenerated between the base and as_of and one period more and regenerates each stretch's periods rounded up (54 to 66); regeneration stops at the capacity and a value at or above it does not regenerate (99 to 100, 100 to 100, 120 to 122); the time between the base and as_of widens the upper bound alone (54 to 58 without it); within the range nothing is told, one below or above drifts by how far (-1, 1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p4_a_regenerating_key_reads_within_a_range",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 22): which pools give a key of one instance its rule: none that regenerates, exactly; regenerating pools all of exactly the instance's scope and one rule, that rule's range; pools of different amounts or capacities and a pool of a server's scope leave the key not compared; another instance's pool, a static snapshot pool and a pool of another key are left out; a key with no rule and a run whose confirmation could not be counted are not compared and tell nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p5_which_pools_give_a_rule_and_which_keys_are_not_compared",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 20): only a reading that is the run's first record of a key whose row is in force is kept to be compared; a reading after the run's own adjustment write of the key and a key with no row in force are not; a key read twice is compared on its first reading, which the second supersedes; a drifted reading the run read again after is told and the run books on the later reading
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p6_a_run_s_first_reading_of_a_key_in_force_is_the_one_compared",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 28): a key that regenerates to its capacity after as_of before the run spends from it (100 booked, 1 every six minutes up to 120, three hours on the run spends 30 and a minute later reads 90) is expected at 90 to 91, the regeneration held to the capacity before the spending: no drift
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p7_a_key_full_before_the_run_spends_from_it_does_not_drift",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 28): a booked gain that took the value past the capacity after the key regenerated (90 read, ten periods to 100, a gain of 60 booked: 150, the reading 160) is expected at 150 to 161, the upper bound's start not held to the capacity: no drift and the row as it was
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p8_a_gain_past_the_capacity_after_regeneration_does_not_drift",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 29): a capacity the catalog reads from a fact, as the host reads it for a key's rule through actingcommand_policy::pool_capacity_with (the evaluation's pool_bound): the fact's integer with the pool's offset (120); none without a record, with another key's record, below the pool's least confidence, past the record's expiry, or with no positive capacity; the capacity it gives stops the range's regeneration
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_p9_a_capacity_read_from_its_fact",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (rulings 20 to 26), end to end on a manual Runtime clock whose instants the fake device stamps its frames with, the key's pool not regenerating: a direct run that reads the key and gains 5 of it matches (no warning, a row on its reading, the comparison having read the book once, the key's record and its rule), then drifts above (one Warning resource_book_drift under that run, drift_by 7 with the row's runs, instants and runs and no other value, the reading published as it reads, the run a success, the row ended drift on that reading with its sums kept); a run that only books opens nothing on that reading; the next reading opens a row; a later one drifts below (-15); no resource_book_unwritten, nothing latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e1_a_run_s_own_reading_matches_or_drifts_and_the_next_reading_opens_a_row",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (rulings 22 and 28), end to end on a manual Runtime clock: the rule of the catalog in force (the key's pool regenerating 1 every six minutes up to 120) gives a range walked forward: 43 read where 40 to 45 is expected (40 booked a quarter of an hour after its base) tells nothing and a row opens on it; a second past that run's end, 60 read where 48 to 51 is expected drifts by 9
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_force",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (rulings 20, 26 and 30), end to end on a manual Runtime clock: books in use and no row in force (an ended one), a run that reads the key reads the instance's book once and no key's record or rule for the comparison, and tells nothing; with a row in force, a run that only reads the key is compared (drift_by 5; the book, the key's record and its rule read); a client's own PublishFact of the key replaces the row's record and is not compared, the row as it was
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e3_a_reading_run_is_compared_a_client_s_publication_is_not_and_no_row_reads_nothing",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 26), end to end on a manual Runtime clock: the rules of the run's reading cannot be read (as a catalog that cannot be read): one Warning resource_book_unwritten caused by that failure, no drift, the run a success on done with no outcome, its reading published as it reads and its row opened on its own reading as before; nothing latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e4_a_rule_that_cannot_be_read_compares_nothing_and_changes_nothing_of_the_run",
+]
+incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B3 (ruling 30), end to end on a manual Runtime clock: books not in use on the host (no book in the store, no package that books prepared), a run whose package books nothing publishes its reading of the key as it reads and the comparison reads no instance's book and no key's record or rule; books stay out of use, no book is stored, nothing is told
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e5_while_books_are_not_in_use_a_reading_reads_no_book",
+]
+incident = ["#522 BOOK-B3"]
+
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
 coverage = "Y"
@@ -6615,6 +6727,17 @@ tests = [
 ]
 incident = ["PAUSE-LOUD"]
 
+# A pause lifted by hand (0.12.183; runtime-client 36; the coordinator's rulings of 12-20 on lifting a pause by hand; contracts/policy-suspension.md, "A lift by hand"): LiftTaskPause lifts the pause that holds a pair now, writing once a goal_missed planning signal signal:task_pause:released:<hex> (<hex> the pause's held record's), outcome policy_task_pause_released (info: task_id, instance_id, decision_id, pause_cause, failure_code, lift_reason) at the Runtime clock's time, checked against the planning-signal projection first, one daemon log line, no runtime.failed; the pair is then admitted again as a changed package lifts it, its value record untouched. On gate_469_h2's budget fixture (fresh starts per run, a reporter as the daemon's log): l1, each of the seven pause_cause words lifted on a connection bound to ui, with and without the dispatch named, answers the dispatch, the word, the failure's code and the lift's word, one record and one log line of those values, and the pair dispatched and admitted a day later with no policy_task_paused; l2, a pause settled without its PAUSE-LOUD record, lifted with person_dealt_with: the seeding start and the loading start after it dispatch the pair, write and tell nothing of the pause, hold the replay's value record (the pair still paused by its dispatch there), and actingd suspended lists the pair under lifted (lifted_by manual, effective next_evaluation, lift_reason) and nothing under suspended; l3, under escalation_threshold 2, a second lift writes nothing and answers the first lift's word, the same failure after the lift pauses again at once (counts 3 and 3) under a new dispatch recorded and told once more, the old lift lifting nothing of it, a lift naming the old dispatch refused policy_task_pause_decision_mismatch with the new one, and a lift of the new one its own record; l4, a pair no pause holds (policy_task_pause_not_held), the fact refresh (policy_task_pause_fact_refresh) and another dispatch than the pause's (policy_task_pause_decision_mismatch, the pause's decision_id) are Denied, nothing written or logged, the pair still paused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l1_each_pause_cause_is_lifted_once_and_the_pair_is_admitted",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l2_both_starts_and_the_offline_report_take_the_pair_as_lifted",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l3_the_same_failure_after_a_lift_pauses_again_under_a_new_dispatch",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l4_a_pair_not_held_the_fact_refresh_and_another_dispatch_are_refused",
+]
+incident = ["TASK-LIFT"]
+
 # RESUME-DEFER (the coordinator's rulings RD1 to RD9 and its tests T1 to T6; contracts/scheduling-pause.md, "A member whose device another member holds"): the resume of a member of a device group of several whose reconnect claim another member's lease keeps past its wait lifts the pause (and with person_dealt_with ends the wait), answers Completed with scheduling_resume_reconnect_deferred (info: holder_kind, timeout_ms) as its cause and writes that row's record, and queues the reconnect on a resume_reconnect claim of the Runtime's own that keeps the member's routine gate closed until it is granted; a fenced member and an instance alone on its device are refused lease_queue_expired as before. On gate_437_g1's shape (A and B one group, C alone, manual clock, stuck recovery off, a startup package on B only); the holder is A's own resume whose reconnect waits in its first input open (the ruling's fallback: the fixture has no catalog to hold a scheduled run of A). T1: B deferred, no pause, nothing prepared under the resume, one record; B's first lease is the reconnect's and every other lease of B, its startup package's included, follows its preparation by ledger sequence. T2: B fenced is refused, its pause unmoved. T3: C alone behind a person's lease is refused, its pause unmoved. T4: B deferred while A's resume reconnects; B's reconnect follows A's. T5: a failed deferred reconnect cancels B's startup claim and keeps the lift. T6: a resume with a person's word ends the wait and defers the reconnect. No existing test changes its expectations
 [[gate]]
 coverage = "Y"
@@ -6978,6 +7101,23 @@ tests = [
     "actingcommand-actinglab-architecture::workspace_guards::live_view_hub_and_tap_reach_no_file_store_or_record",
 ]
 incident = ["live view S2"]
+
+# gate_live_view_s3: the console's live view, slice S3 (since 0.12.182; the coordinator's rulings of 12-20 on S3; contracts/live-view.md, "The stream"), the hub following a device's stream on a real host with a fake device whose capture backend hands a fake stream, the Runtime's manual clock and the surface crate's reader (Windows only); an observation takes a frame first, so the session's worker hands the stream to the tap point, and each picture is published while the cap holds it back and the clock then moved past it: a view opened on a streaming device answers source stream, is live and off every tap point of the device; its pictures are on the surface numbered on, source stream with the stream's own numbers, the session's alias and the picture's time, frames_delivered counting them; a run meanwhile copies nothing for the view, which stays off the tap and shows the stream alone (h1); two hosts whose devices stream run the same observation and task, one with a streaming view opened before the run and renewed, read and closed after it: each whole ledger, normalised as gate_live_view_s2 normalises it (task_timing not compared, a JSON artifact's shard normalised), is the same record by record and no record names a request of the view (h2); the session ends and its worker withdraws the stream: the view goes back to S2's words (paused backend_not_streaming) and onto the tap, a run's frames reach it again as work frames, and a stream the backend hands later makes it live again on the same surface, the view never ending (h3); the stream ends by itself: the same fall back, a frame another reader takes is shown again, the view goes on (h4); a still stream: the heartbeat follows the clock, last_frame_age_ms grows, still live (h5); at a cap of 10 a picture every 10 ms for one second after the first: 10 more written, the 90 pictures between them counted in frames_dropped, header and status alike (h6); the host's level of no frames: paused host_busy with cap 0, a new picture not read, the view still off the tap (h7); an application fenced while its stream lives: still live, its pictures keep coming (h8); no stream, no work, an application whose open selects scrcpy: paused session_closed (h9); an original view opened while the device streams is sized by the stream's video size, not by the latest frame the session took, and a larger picture ends it geometry_outgrew (h10). The architecture guard of S2 (live_view_hub_and_tap_reach_no_file_store_or_record) covers the device crate's stream handle too.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h1_a_view_of_a_streaming_device_is_live_from_the_stream_and_off_the_tap",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h2_the_same_run_records_the_same_with_a_streaming_view_open_or_without",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h3_a_withdrawn_stream_hands_the_view_back_to_the_tap_and_a_new_one_makes_it_live",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h4_a_stream_that_ends_hands_the_view_back_to_the_tap_and_the_view_goes_on",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h5_a_still_stream_keeps_its_heartbeat_and_stays_live_as_its_last_frame_ages",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h6_at_a_cap_of_n_at_most_n_pictures_a_second_are_written_the_skipped_dropped",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h7_at_the_level_of_no_frames_the_stream_is_not_read_and_the_view_pauses_host_busy",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h8_an_application_fenced_while_its_stream_lives_stays_live",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h9_with_no_stream_and_no_work_a_scrcpy_application_pauses_session_closed",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s3::s3_h10_an_original_view_takes_the_streams_video_size_and_a_larger_picture_outgrows_it",
+]
+incident = ["live view S3"]
 
 # Workflow #515 NAMED-TAP (the coordinator's work order of 12-17, items 1, 3, 5 and 9; actingd-config 56, ledger 18; contracts/application-lifecycle.md, "The foreground gate", "A named tap"; contracts/runtime-config.md, "The named_tap section"), through the host's own request entry on a fake Android handset: with the list at its default the named tap is denied application_named_tap_not_allowed (alias, application_id) with neither the resumed activity nor the window focus read, nothing sent, no intent and one command.rejected, the lease kept (t1); listed, the instance's application resumed and the named package's window holding display 0's focus (display 2's passed over), the tap is sent, its input backend handed the named package, its intent naming the package and the window's Android user, and an ordinary tap after it names none, its intent's bytes without the member (t2); the named package's own activity resumed and its window in focus: sent (t3); the instance's application in focus, a system window, no focus and no block of display 0 are each denied application_not_foreground, a failed focus read application_foreground_unknown (fix round 1), each detail naming expected= the named package, nothing sent (t4); a third package resumed is denied application_not_foreground at the resumed activity, the focus not read (t5); an emulator instance and a bound iOS handset are denied application_named_tap_not_android_handset with nothing read (no foreground or focus query, no acib child) (t6); a long tap and a swipe that name a package are refused by the request's validation, invalid_input_named_action, nothing sent (t7); fix round 1: a focus read whose adb child is left unconfirmed fences the instance (one instance_resources_fenced record caused by application_foreground_unknown, the status naming that cause), the tap denied with the fence, its runtime.failed application_foreground_unknown naming focus_failed= and expected= the named package, no application_not_foreground, nothing sent and no intent (t8). The section's key: named_tap.allowed_application_ids parses as a list of Android package names, defaults to [] and allows nothing then, refuses a value that is no list, an entry that is no string, a malformed entry, seventeen entries and one listed twice (sixteen pass), refuses an instance's own application at the assembly's check and is not settable (k1)
 [[gate]]

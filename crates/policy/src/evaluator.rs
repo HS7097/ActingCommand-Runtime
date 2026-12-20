@@ -1706,6 +1706,27 @@ pub(crate) fn pool_bound(
     }
 }
 
+/// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): the capacity `pool`
+/// is held to at `time`, read as an evaluation reads it ([`pool_bound`]): the number its catalog
+/// writes, or the one its capacity fact gives, `capacity_fact` being that fact's record in the
+/// pool's own scope when the caller's store holds one. `None` when the fact gives no capacity.
+pub fn pool_capacity_with(
+    pool: &PoolSpec,
+    capacity_fact: Option<ObservedFact>,
+    time: EvaluationTime,
+) -> Option<u64> {
+    let facts = EvaluationFacts {
+        ledger_position: 0,
+        fact_snapshot_id: String::new(),
+        facts: capacity_fact.into_iter().collect(),
+        outcomes: Vec::new(),
+        tasks: Vec::new(),
+        instances: Vec::new(),
+        priority_offsets: Vec::new(),
+    };
+    pool_bound(pool, &facts, time).ok().map(PoolBound::capacity)
+}
+
 /// A pool's value at one evaluation: its snapshot and (#386 CF-5) the capacity it is held to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PoolReading<'a> {

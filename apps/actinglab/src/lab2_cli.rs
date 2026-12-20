@@ -6,7 +6,7 @@ use actingcommand_contract::{
     RuntimeDebugOperation, RuntimeEventQueryPageRequest, RuntimeReceipt, RuntimeResult,
 };
 use actingcommand_lab::{
-    AttachFrameRequest, DriveDraw, OpaqueJson, record_attach_frame, record_frame_preflight,
+    AttachFrameRequest, DriveDraw, OpaqueJson, record_attach_frame_judged, record_frame_preflight,
 };
 use actingcommand_ledger::{
     EvidenceStore, IdIssuer, IdKind, ProjectionRequest, ProjectionVerbosity, error_projection,
@@ -549,12 +549,26 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
         // `record_size_not_base`, `record_frame_size_mismatch` when the display changed during
         // the recording); the observation's terminal is then `rejected`, as a failed `do` closes
         // its own (`finish_runtime_debug_result`).
+        // The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a
+        // scaled display, item 6): and a frame of a display that is not the base size whose
+        // projection the Runtime made on a translation's scale frame is refused here too, before
+        // anything is stored or written ([`recorded_projection_check`]).
         if let Some(lock) = record_lock.as_ref()
             && let Err(refused) = actingcommand_lab::record_frame_check(
                 lock,
                 (observed.frame.width(), observed.frame.height()),
                 "the Runtime observation's frame",
             )
+            .and_then(|()| {
+                recorded_projection_check(
+                    package_base,
+                    (observed.frame.width(), observed.frame.height()),
+                    (
+                        observed.projection.frame.width,
+                        observed.projection.frame.height,
+                    ),
+                )
+            })
         {
             session
                 .record_event(RuntimeDebugEvent::rejected(
@@ -654,8 +668,11 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
                 warnings,
             });
         }
+        // The owner's direction of 12-20: the recording's first frame of a display that is a pure
+        // scale of its base asks the Runtime its display layout rule first; such a frame is stored
+        // reduced to the base, the bytes `--with-frame` writes.
         let recorded = match &record_lock {
-            Some(lock) => Some(record_attach_frame(
+            Some(lock) => Some(record_attach_frame_judged(
                 lock,
                 AttachFrameRequest {
                     png: verified.png().to_vec(),
@@ -674,6 +691,7 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
                     ),
                     freshness: None,
                 },
+                &mut crate::commands::judge_recorded_display,
             )?),
             None => None,
         };
@@ -691,6 +709,39 @@ fn run_runtime_observe(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcome<V
         Ok(projected)
     })();
     super::contained_resources::finish_package_use(result, reader.close())
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, item 6; `contracts/lab-recording.md`, "A recording's size"): `observe --capture
+/// --record` on a device frame of `device` size that is not the base size, whose projection the
+/// Runtime made on a frame of `projection` size other than the package's base `base` (a
+/// translation's scale frame, `ProjectionSpace`), is refused `display_map_unresolved`
+/// (`translation_unsupported`) at `display_map_build` with the frame's and the base's sizes,
+/// before anything is stored or written: a recording holds frames of the base, which a run does
+/// not read there. On a device frame of the base size nothing is judged here, as before.
+pub(super) fn recorded_projection_check(
+    base: (u32, u32),
+    device: (u32, u32),
+    projection: (u32, u32),
+) -> CliOutcome<()> {
+    if actingcommand_lab::is_base_size(device.0, device.1) || projection == base {
+        return Ok(());
+    }
+    let refused = actingcommand_lab::client_translation_refused(base, device);
+    Err(CliError::new(
+        ErrorKind::DeviceInstance,
+        refused.code().as_str(),
+        format!(
+            "the Runtime projected the frame of {}x{} on a scale frame of {}x{}, a translation \
+             onto the package's base of {}x{} under the display layout rule in effect, which a \
+             recording does not take: a run reads such a frame on its scale frame, not on the \
+             base a recording holds (its display_problem is in details); nothing was recorded or \
+             written",
+            device.0, device.1, projection.0, projection.1, base.0, base.1
+        ),
+        &["device"],
+    )
+    .with_details(Value::Object(refused.values().clone())))
 }
 
 /// `do --capture --dry-run`, the client form of `do` on Runtime captures: it plans on the frame set

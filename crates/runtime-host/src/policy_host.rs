@@ -8179,6 +8179,54 @@ impl PolicyHost {
             .collect()
     }
 
+    /// A pause lifted by hand (the coordinator's rulings of 12-20 on lifting a pause by hand): the
+    /// pause that holds the pair (`task_id`, `instance_id`) now
+    /// ([`PolicyControlState::pair_pause`]).
+    pub(crate) fn pair_pause(
+        &self,
+        task_id: &str,
+        instance_id: &str,
+    ) -> Option<crate::policy_control::PairPause> {
+        self.control.pair_pause(task_id, instance_id)
+    }
+
+    /// A pause lifted by hand: the pause of the dispatch `decision_id` is lifted, its record
+    /// written or found ([`PolicyControlState::note_pause_lifted`]).
+    pub(crate) fn note_pause_lifted(&mut self, decision_id: &str) {
+        self.control.note_pause_lifted(decision_id);
+    }
+
+    /// A pause lifted by hand (the coordinator's rulings of 12-20 on lifting a pause by hand, item
+    /// 8): at a start, each pause the restored decision memory holds whose
+    /// `signal:task_pause:released:` record the planning-signal projection holds is lifted again,
+    /// the projection read by the record's id, which the pair and its paused dispatch give. The
+    /// projection holds every planning signal of the ledger's history (each start recovers it
+    /// through the ledger's head first, a loading start and a seeding one alike), so a lift of any
+    /// age is found. A read that fails without stopping the Runtime leaves that pause held and is
+    /// handed to `skipped`; a fatal one is returned.
+    pub(crate) fn restore_lifted_pauses(
+        &mut self,
+        mut skipped: impl FnMut(RuntimeHostError),
+    ) -> RuntimeHostResult<()> {
+        let store = &self.store;
+        self.control
+            .restore_lifted_pauses(|task_id, instance_id, decision_id| {
+                let signal_id = crate::policy_control::pause_released_signal_id(
+                    task_id,
+                    instance_id,
+                    decision_id,
+                );
+                match store.load_planning_signal(&signal_id) {
+                    Ok(found) => Ok(found.is_some()),
+                    Err(error) if !error.is_fatal() => {
+                        skipped(error);
+                        Ok(false)
+                    }
+                    Err(error) => Err(error),
+                }
+            })
+    }
+
     pub(crate) fn planning_signal(
         &self,
         signal_id: &str,
@@ -8326,6 +8374,8 @@ impl PolicyHost {
         // from their latest value records (a root's second start seeds, so without this its
         // break-ins were lost there and in every record the seeding wrote).
         control.restore_break_ins(recorded_break_ins(ledger)?);
+        // A pause lifted by hand: no dispatch record holds a lift; the lifts in memory stay.
+        control.keep_lifted_pauses(&mut self.control);
         self.pinned_dispatches = self.pinned_of(&journal.seen)?;
         self.seen_dispatches = journal.seen;
         self.dispatch_order = journal.order;
@@ -8387,6 +8437,8 @@ impl PolicyHost {
             )?;
         }
         journal.prune(Some(self.values_through));
+        // A pause lifted by hand: no record holds a lift; the lifts in memory stay.
+        control.keep_lifted_pauses(&mut self.control);
         self.pinned_dispatches = self.pinned_of(&journal.seen)?;
         self.seen_dispatches = journal.seen;
         self.dispatch_order = journal.order;

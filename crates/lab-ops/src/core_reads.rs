@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 41] = [
+pub static READ_HERE: [Reads; 42] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -167,6 +167,8 @@ pub static READ_HERE: [Reads; 41] = [
     reads("shutdown", &["wait"]),
     reads("wake-test", &["channel", "instance"]),
     reads("task stop", &["instance", "request", "wait"]),
+    // A pause lifted by hand (0.12.183): the pair's pause lifted by a person, with its word.
+    reads("task lift", &["instance", "task", "decision", "reason"]),
     reads("pack-schedule", &["instance"]),
     reads(
         "pack-schedule set",

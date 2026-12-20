@@ -986,6 +986,14 @@ impl HostShared {
             RuntimeOperation::LiveViewStatus { view_id } => {
                 self.live_view_status(connection_id, *view_id)
             }
+            // A pause lifted by hand (`runtime-client` 36; `task_lift.rs`): the pair's pause, the
+            // one the request names, recorded once as lifted and lifted in memory.
+            RuntimeOperation::LiftTaskPause {
+                instance_alias,
+                task_id,
+                decision_id,
+                reason,
+            } => self.lift_task_pause(instance_alias, task_id, decision_id.as_deref(), *reason),
         }
     }
 }
