@@ -1307,10 +1307,12 @@ fn warnings_of(host: &RuntimeHost, code: &str) -> Vec<Outcome> {
 // The smallest number read as an instant: what a frame's capture or the clock writes.
 const INSTANT_FLOOR: u64 = 1_000_000_000_000;
 
-// `value` with each identifier and digest named by where it first appears in `names`, each
-// instant and each `*_ms` or `*_us` member's number (a span) masked: two hosts that took the same
-// steps read alike,
-// whatever identifiers they issued and whenever their frames were captured.
+// `value` with each identifier and digest named by where it first appears in `names` (one that
+// names a file too, its extension kept), and masked: each instant, the two parts of a wall-clock
+// instant (`secs_since_epoch`, `nanos_since_epoch`), the whole value of each `*_ms` or `*_us`
+// member that is a number or an object (a span, or a measured span with its state), and
+// `package_load_bytes`. Two hosts that took the same steps read alike, whatever identifiers they
+// issued, whenever their frames were captured and however long each step took.
 fn normalized(value: &Value, names: &mut BTreeMap<String, String>) -> Value {
     match value {
         Value::String(text) => Value::String(normalized_text(text, names)),
@@ -1323,19 +1325,27 @@ fn normalized(value: &Value, names: &mut BTreeMap<String, String>) -> Value {
         Value::Object(members) => Value::Object(
             members
                 .iter()
-                .map(|(member, item)| {
-                    let item = if (member.ends_with("_ms") || member.ends_with("_us"))
-                        && item.is_number()
-                    {
-                        Value::String("<ms>".to_owned())
-                    } else {
-                        normalized(item, names)
-                    };
-                    (member.clone(), item)
-                })
+                .map(|(member, item)| (member.clone(), normalized_member(member, item, names)))
                 .collect(),
         ),
         other => other.clone(),
+    }
+}
+
+// The member `member` holding `item`, read as [`normalized`] reads it.
+fn normalized_member(member: &str, item: &Value, names: &mut BTreeMap<String, String>) -> Value {
+    match member {
+        "secs_since_epoch" | "nanos_since_epoch" => Value::String("<instant>".to_owned()),
+        // The two hosts' packages differ by their declarations alone (in the first pass one books
+        // and one does not), so each loads its own number of bytes: a difference the slice makes,
+        // not one the run does.
+        "package_load_bytes" => Value::String("<package bytes>".to_owned()),
+        _ if (member.ends_with("_ms") || member.ends_with("_us"))
+            && (item.is_number() || item.is_object()) =>
+        {
+            Value::String("<ms>".to_owned())
+        }
+        _ => normalized(item, names),
     }
 }
 
@@ -1355,13 +1365,29 @@ fn normalized_text(text: &str, names: &mut BTreeMap<String, String>) -> String {
     out
 }
 
-fn name_of(token: &str, names: &mut BTreeMap<String, String>) -> String {
+// An identifier the host issued or a digest: eight or more hexadecimal digits, alone or after a
+// lowercase kind and `_` (`run_…`, `artifact_…`).
+fn opaque(token: &str) -> bool {
     let hex = |part: &str| part.len() >= 8 && part.chars().all(|letter| letter.is_ascii_hexdigit());
-    let opaque = hex(token)
+    hex(token)
         || token.split_once('_').is_some_and(|(kind, rest)| {
             !kind.is_empty() && kind.chars().all(|letter| letter.is_ascii_lowercase()) && hex(rest)
-        });
-    if !opaque {
+        })
+}
+
+fn name_of(token: &str, names: &mut BTreeMap<String, String>) -> String {
+    // An identifier that names a file (an artifact's object key, `artifact_….png`): the identifier
+    // is named as anywhere else and its extension kept.
+    if let Some((stem, extension)) = token.rsplit_once('.')
+        && opaque(stem)
+        && !extension.is_empty()
+        && extension
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric())
+    {
+        return format!("{}.{extension}", name_of(stem, names));
+    }
+    if !opaque(token) {
         return token.to_owned();
     }
     let next = names.len();
@@ -1395,7 +1421,7 @@ fn run_content(
         let event_id = terminal.get("event_id").cloned();
         let place = events
             .iter()
-            .position(|event| serde_json::to_value(&event.event_id).ok() == event_id)
+            .position(|event| serde_json::to_value(event.event_id).ok() == event_id)
             .expect("the terminal among the run's records");
         assert!(
             terminal.remove("sequence").is_some(),
@@ -2412,27 +2438,21 @@ fn key_a_catalog() -> CatalogSources {
 }
 
 // A dispatch of `fixture.observe` on the policy instance, evaluated at the Runtime clock's
-// `POLICY_NOW_UNIX_MS` with the pool read at 100, and admitted as the scheduler admits it (capacity
-// sampled, its approval recorded) with the request of the package at `package`.
+// `POLICY_NOW_UNIX_MS` with the pool read from the real reading of `resource.neutral_a` the caller
+// published (100), and admitted as the scheduler admits it (capacity sampled, its approval
+// recorded) with the request of the package at `package`. The pool reads a `ledger_fact`, so the
+// evaluation's inputs hold no reading of the pool and no fact of its key: either would be a second
+// authority beside the store (`policy_pool_authority_conflict`).
 fn admitted_key_a_run(
     host: &RuntimeHost,
     package: &Path,
 ) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
-    let mut facts = policy_facts();
-    facts.facts.push(ObservedFact {
-        scope: ScopeSelector::Instance {
-            instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
-        },
-        fact_key: KEY_A.to_owned(),
-        value: FactValue::Integer(100),
-        observed_at_unix_ms: POLICY_NOW_UNIX_MS,
-        expires_at_unix_ms: Some(POLICY_NOW_UNIX_MS + HOUR_MS),
-        confidence_milli: 1_000,
-    });
+    let mut resources = policy_resources();
+    resources.pools.clear();
     let evaluation = host
         .evaluate_policy_cycle_with_test_inputs(
-            &facts,
-            &policy_resources(),
+            &policy_facts(),
+            &resources,
             EvaluationTime {
                 unix_ms: POLICY_NOW_UNIX_MS,
                 monotonic_ms: POLICY_NOW_UNIX_MS,
@@ -2935,7 +2955,10 @@ fn book_b2_e12_an_unbooked_run_s_own_reading_opens_no_row_where_no_book_is() {
         .find(|record| record.key == KEY_A)
     };
 
-    // The scheduled run reads the key (0 on `home`) and taps on.
+    // The pool's reading the evaluation reads (observed as books came into use, not after, so no
+    // row opens on it); the scheduled run reads the key (0 on `home`) and taps on.
+    host.publish_fact(policy_reading(KEY_A, 100, POLICY_NOW_UNIX_MS))
+        .expect("the reading of a");
     let (context, request) = admitted_key_a_run(&host, &reading);
     next_run();
     let receipt = host
