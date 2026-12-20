@@ -32,11 +32,27 @@
 //   the resume ends the update and the tree verifies;
 // - t10: `config replace` (no `verify_tree`) with no Runtime: its stage looks at its part and the
 //   file first, then checks its part; its swap looks at the file first and checks it right after.
+// Slice 3 (0.12.183; contracts/install-cli.md, "The composites"): the rescue module's `deploy <c>
+// --dir <dir>` of a target kept already reads nothing of `--dir`; the plan verifies the kept build:
+// - t11: on a root that keeps `C2`, `deploy C2 --dir <the folder it was staged from>` (its
+//   release-facts file beside, as the download leaves it) answers its stage as `deploy C2` does,
+//   the kept build, with `dir_read` false, hands no `release stage` on
+//   and opens no stage; up to the plan's first check-config only the plan's own files are hashed
+//   (both trees' listed files once, four manifests), and every step after hashes what it hashes in
+//   `deploy C2` on a twin root, item by item;
+// - t12: an archive of that folder broken: the deploy installs the kept build all the same, says
+//   it did not read `--dir`, and hashes no file of the folder;
+// - t13: the kept build damaged: the plan refuses it (`build_invalid`), the stage step saying it
+//   did not read `--dir`; nothing changed, no operation opened;
+// - t14: a target not kept: `release stage` stages it from `--dir` as before (each archive and
+//   `SHA256SUMS` hashed once), and the deploy hashes as many files as `release stage` and then
+//   `deploy C2` hash on a twin root.
 // The files hashed are noted by `files::hashed`, in test builds only; the host's hooks (the first
 // check-config of a plan, the end of each step) sort them by what hashed them. No device, no sleep.
 
 use super::files::hashed;
-use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, word, write_json};
+use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, tree, word, write_json};
+use crate::rescue::installed;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -785,4 +801,309 @@ fn deploy_read_t10_a_configuration_swap_is_checked_right_after_as_before() {
     );
     // The swap looks at the file first and checks it right after its renames.
     assert_eq!(seen.steps[1].1, [file, file], "{:?}", seen.steps[1]);
+}
+
+/// The release folder [`prepared`] stages `C2` from for the root `name`.
+fn release_of(base: &Path, name: &str) -> PathBuf {
+    base.join(format!("{name}-release"))
+}
+
+/// Writes beside the archives of `release`, a release folder of `C2`, the release-facts file the
+/// download leaves there, of the folder as it is now.
+fn with_facts(release: &Path) {
+    write_json(
+        &release.join("release-facts.json"),
+        &BuildSpec::new(C2).facts(release),
+    );
+}
+
+/// The rescue module's `deploy` of `C2` on `root`, from `dir` when given: its line, its exit code,
+/// and the installer commands it handed on, each by its first two words.
+fn deploy_c2(host: &FakeHost, root: &Path, dir: Option<&Path>) -> (Value, u8, Vec<String>) {
+    let mut params = json!({"target": C2});
+    if let Some(dir) = dir {
+        params["dir"] = json!(word(dir));
+    }
+    installed::take();
+    let (line, exit) = super::gate_479_inst_h::rescue_line(host, root, "deploy", params);
+    let handed = installed::take()
+        .iter()
+        .map(|words| {
+            words
+                .iter()
+                .take(2)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    (line, exit, handed)
+}
+
+/// The members of the step `name` of the composite's answer `line`.
+fn step_result<'a>(line: &'a Value, name: &str) -> &'a Value {
+    line["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["step"] == name))
+        .map(|step| &step["result"])
+        .unwrap_or_else(|| panic!("no step {name}: {line}"))
+}
+
+/// The names of the steps of the composite's answer `line`, in order.
+fn step_names(line: &Value) -> Vec<&str> {
+    line["steps"]
+        .as_array()
+        .map(|steps| {
+            steps
+                .iter()
+                .filter_map(|step| step["step"].as_str())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// How many journals of the kind `kind` the root keeps.
+fn journals_of(root: &Path, kind: &str) -> usize {
+    fs::read_dir(root.join("install").join("operations"))
+        .expect("the journals")
+        .map(|entry| entry.expect("a journal").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .filter(|path| {
+            let journal: Value =
+                serde_json::from_slice(&fs::read(path).expect("a journal")).expect("journal JSON");
+            journal["kind"] == kind
+        })
+        .count()
+}
+
+/// What the plan of an update from `C1` to `C2` hashes up to its first check-config, sorted: every
+/// listed file of the live tree and of the kept build once, and the two manifests of each.
+fn plan_hashes() -> Vec<String> {
+    let kept = format!("install/builds/{C2}/");
+    let mut planned = listed_under("");
+    planned.extend(listed_under(&kept));
+    for half in ["runtime", "tools"] {
+        planned.push(format!("{half}/BUILD-MANIFEST.json"));
+        planned.push(format!("{kept}{half}/BUILD-MANIFEST.json"));
+    }
+    sorted(planned)
+}
+
+/// `files` with every run of digits written `#`: the files an operation names after the clock
+/// (its parts), the same on two twin roots whatever their clocks read.
+fn masked(files: &[String]) -> Vec<String> {
+    files
+        .iter()
+        .map(|file| {
+            let mut written = String::new();
+            for character in file.chars() {
+                if !character.is_ascii_digit() {
+                    written.push(character);
+                } else if !written.ends_with('#') {
+                    written.push('#');
+                }
+            }
+            written
+        })
+        .collect()
+}
+
+// t11: `deploy C2 --dir <dir>` of a kept build stages it as `deploy C2` does, reading nothing of
+// `--dir`; nothing is hashed before the plan, and from the plan on it hashes what `deploy C2` does.
+#[test]
+fn deploy_read_t11_a_deploy_with_dir_of_a_kept_build_hashes_as_one_without_dir() {
+    let temp = TempDir::new().expect("tempdir");
+    let mut runs = Vec::new();
+    for with_dir in [false, true] {
+        let name = if with_dir { "with-dir" } else { "without-dir" };
+        let host = FakeHost::new(&temp.path().join(format!("work-{name}")));
+        let root = prepared(temp.path(), name, &host);
+        let release = release_of(temp.path(), name);
+        with_facts(&release);
+        let seen = watch(&host, &root);
+        let (line, exit, handed) = deploy_c2(&host, &root, with_dir.then_some(release.as_path()));
+        let after = unwatch(&host, &root);
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(line["outcome"]["code"], "install_command_done", "{line}");
+        assert_eq!(line["outcome"]["values"]["commit_sha"], C2, "{line}");
+        assert_eq!(step_names(&line), ["stage", "plan", "apply"], "{line}");
+        assert!(verifies_as_target(&root), "{name}");
+
+        // The stage: the kept build, and with `--dir` that it was not read; no `release stage`
+        // handed on, no stage opened (the one `prepared` opened alone).
+        let mut stage = json!({"kept": C2});
+        if with_dir {
+            stage["dir_read"] = json!(false);
+        }
+        assert_eq!(step_result(&line, "stage"), &stage, "{line}");
+        assert_eq!(handed, ["update plan", "update apply"], "{name}");
+        assert_eq!(journals_of(&root, "release_stage"), 1, "{name}");
+
+        // Up to the plan's first check-config only the plan's own files: the stage hashed none.
+        let seen = seen.borrow();
+        assert_eq!(sorted(seen.plan.clone()), plan_hashes(), "{name}");
+        let steps = seen
+            .steps
+            .iter()
+            .map(|(n, files)| (*n, masked(files)))
+            .collect::<Vec<_>>();
+        runs.push((sorted(seen.plan.clone()), steps, masked(&after)));
+    }
+    // From the plan on, the deploy with `--dir` hashed what the one without it hashed, item by
+    // item: the plan, each step of the apply (its plan under the writer lock in its first), after.
+    assert_eq!(runs[1], runs[0]);
+}
+
+// t12: an archive in `--dir` broken, the build kept: the deploy installs the kept build all the
+// same, says it did not read `--dir`, and hashes no file of it.
+#[test]
+fn deploy_read_t12_a_broken_archive_in_dir_is_not_read_and_the_kept_build_is_installed() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = prepared(temp.path(), "broken", &host);
+    let release = release_of(temp.path(), "broken");
+    with_facts(&release);
+    let archive = release.join(BuildSpec::new(C2).runtime_zip_name());
+    fs::write(&archive, b"not an archive").expect("break the archive");
+
+    hashed::take();
+    let (line, exit, handed) = deploy_c2(&host, &root, Some(release.as_path()));
+    let in_release = hashed::take_paths()
+        .iter()
+        .filter(|file| file.starts_with(&release))
+        .count();
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["outcome"]["code"], "install_command_done", "{line}");
+    assert_eq!(
+        line["outcome"]["values"]["operation"], "install_deploy",
+        "{line}"
+    );
+    assert_eq!(line["outcome"]["values"]["commit_sha"], C2, "{line}");
+    assert_eq!(
+        step_result(&line, "stage"),
+        &json!({"kept": C2, "dir_read": false}),
+        "{line}"
+    );
+    assert_eq!(handed, ["update plan", "update apply"]);
+    assert_eq!(in_release, 0, "no file of `--dir` hashed");
+    assert_eq!(journals_of(&root, "release_stage"), 1);
+    // What is installed is the kept build: the live tree verifies as `C2`; the archive as it was.
+    assert!(verifies_as_target(&root));
+    assert_eq!(fs::read(&archive).expect("the archive"), b"not an archive");
+}
+
+// t13: the kept build damaged: the plan refuses it, the stage step saying `--dir` was not read;
+// nothing changed and no operation opened.
+#[test]
+fn deploy_read_t13_a_damaged_kept_build_is_refused_by_the_plan_and_nothing_changes() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = prepared(temp.path(), "spoilt", &host);
+    let release = release_of(temp.path(), "spoilt");
+    with_facts(&release);
+    fs::write(
+        at(&root, &format!("install/builds/{C2}/runtime/actingctl.exe")),
+        b"damaged after its stage",
+    )
+    .expect("damage the kept build");
+    let before = tree(&root);
+
+    let (line, exit, handed) = deploy_c2(&host, &root, Some(release.as_path()));
+    assert_eq!(exit, 1, "{line}");
+    let outcome = &line["outcome"];
+    assert_eq!(outcome["code"], "install_command_refused", "{line}");
+    assert_eq!(
+        outcome["values"]["install_refusal"], "build_invalid",
+        "{line}"
+    );
+    assert_eq!(
+        outcome["values"]["operation"], "install_update_plan",
+        "{line}"
+    );
+    assert_eq!(outcome["values"]["commit_sha"], C2, "{line}");
+    assert_eq!(outcome["values"]["count"], 1, "{line}");
+    assert_eq!(step_names(&line), ["stage"], "{line}");
+    assert_eq!(
+        step_result(&line, "stage"),
+        &json!({"kept": C2, "dir_read": false}),
+        "{line}"
+    );
+    assert_eq!(handed, ["update plan"]);
+    // Nothing changed and no operation opened: the root byte for byte as it was.
+    assert_eq!(tree(&root), before);
+}
+
+// t14: `deploy C2 --dir <dir>` of a build not kept: `release stage` stages it from `--dir` as
+// before, and the deploy hashes as many files as `release stage` and then `deploy C2` on a twin.
+#[test]
+fn deploy_read_t14_a_deploy_with_dir_of_a_build_not_kept_stages_it_as_before() {
+    let temp = TempDir::new().expect("tempdir");
+    let mut totals = Vec::new();
+    for staged_first in [true, false] {
+        let name = if staged_first {
+            "staged-first"
+        } else {
+            "staged-by-deploy"
+        };
+        let host = FakeHost::new(&temp.path().join(format!("work-{name}")));
+        let root = live_root(temp.path(), name, &BuildSpec::new(C1));
+        let adopted = run(&host, &["adopt", "--root", word(&root)]);
+        assert_eq!(code(&adopted), "install_command_done", "{adopted:?}");
+        let release = release_of(temp.path(), name);
+        let target = BuildSpec::new(C2);
+        target.write_release(&release);
+        let facts = release.join("release-facts.json");
+        write_json(&facts, &target.facts(&release));
+
+        hashed::take();
+        if staged_first {
+            let staged = run(
+                &host,
+                &[
+                    "release",
+                    "stage",
+                    "--root",
+                    word(&root),
+                    "--dir",
+                    word(&release),
+                    "--facts",
+                    word(&facts),
+                    "--expect-commit",
+                    C2,
+                ],
+            );
+            assert_eq!(code(&staged), "install_command_done", "{staged:?}");
+        }
+        let dir = (!staged_first).then_some(release.as_path());
+        let (line, exit, handed) = deploy_c2(&host, &root, dir);
+        let files = hashed::take_paths();
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(line["outcome"]["code"], "install_command_done", "{line}");
+        assert!(verifies_as_target(&root), "{name}");
+        // `release stage` read the folder: each archive and `SHA256SUMS` hashed once.
+        let in_release = files
+            .iter()
+            .filter(|file| file.starts_with(&release))
+            .count();
+        assert_eq!(in_release, 3, "{name}: {files:?}");
+        assert_eq!(journals_of(&root, "release_stage"), 1, "{name}");
+        if staged_first {
+            assert_eq!(handed, ["update plan", "update apply"], "{name}");
+        } else {
+            // The stage step is `release stage`'s answer, the build staged anew, as before.
+            assert_eq!(
+                handed,
+                ["release stage", "update plan", "update apply"],
+                "{name}"
+            );
+            let stage = step_result(&line, "stage");
+            assert_eq!(stage["unchanged"], json!(false), "{line}");
+            assert!(stage.get("dir_read").is_none(), "{line}");
+        }
+        totals.push(files.len());
+    }
+    assert_eq!(totals[1], totals[0], "`release stage` then `deploy C2`");
 }
