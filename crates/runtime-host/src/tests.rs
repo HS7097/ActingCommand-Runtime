@@ -670,6 +670,9 @@ mod gate_signal_slow_s1;
 // Since 0.12.179 (`actingd-config` 60): a signal judged slow on an emulator instance scores no
 // host responsiveness for the controller until it recovers.
 mod gate_signal_slow_s2;
+// Since 0.12.181: a run that ends on a step it did not confirm names the span of the last input
+// that step committed (`touch_response_us`).
+mod gate_signal_slow_s3;
 // Workflow #427-B: the shared run limits bind in every pacing mode through the policy cycle, and
 // the schedule explanation read answers their numbers.
 mod gate_427b;
