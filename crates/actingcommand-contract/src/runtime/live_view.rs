@@ -177,15 +177,6 @@ pub enum LiveViewSource {
 impl LiveViewSource {
     /// Every word, in the contract's order.
     pub const ALL: [Self; 3] = [Self::Work, Self::Stream, Self::Idle];
-
-    /// The word's spelling on the wire.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Work => "work",
-            Self::Stream => "stream",
-            Self::Idle => "idle",
-        }
-    }
 }
 
 /// A view's state (`state`).
@@ -206,16 +197,6 @@ pub enum LiveViewState {
 impl LiveViewState {
     /// Every word, in the contract's order.
     pub const ALL: [Self; 4] = [Self::Live, Self::FollowingWork, Self::Paused, Self::Ended];
-
-    /// The word's spelling on the wire.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Live => "live",
-            Self::FollowingWork => "following_work",
-            Self::Paused => "paused",
-            Self::Ended => "ended",
-        }
-    }
 }
 
 /// Why a view is paused (`pause`). A device another application on it holds is no pause: the view
@@ -247,18 +228,6 @@ impl LiveViewPause {
         Self::BackendNotStreaming,
         Self::CaptureFailed,
     ];
-
-    /// The word's spelling on the wire.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::HostBusy => "host_busy",
-            Self::InstanceFenced => "instance_fenced",
-            Self::DeviceLent => "device_lent",
-            Self::SessionClosed => "session_closed",
-            Self::BackendNotStreaming => "backend_not_streaming",
-            Self::CaptureFailed => "capture_failed",
-        }
-    }
 }
 
 /// Why a view ended (`end`).
@@ -295,20 +264,6 @@ impl LiveViewEnd {
         Self::GeometryOutgrew,
         Self::InternalFailure,
     ];
-
-    /// The word's spelling on the wire.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Closed => "closed",
-            Self::Expired => "expired",
-            Self::ConnectionClosed => "connection_closed",
-            Self::InstanceRemoved => "instance_removed",
-            Self::RuntimeStopping => "runtime_stopping",
-            Self::StreamFailed => "stream_failed",
-            Self::GeometryOutgrew => "geometry_outgrew",
-            Self::InternalFailure => "internal_failure",
-        }
-    }
 }
 
 /// Why a view's frame-rate cap is what it is (`fps_cap_reason`). A lower cap is no pause.
@@ -333,16 +288,6 @@ impl LiveViewFpsCapReason {
         Self::PerformanceLevel,
         Self::WorkCadence,
     ];
-
-    /// The word's spelling on the wire.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Requested => "requested",
-            Self::Backend => "backend",
-            Self::PerformanceLevel => "performance_level",
-            Self::WorkCadence => "work_cadence",
-        }
-    }
 }
 
 /// The shared memory surface of an opened view: its name, its size in bytes and the layout's slots

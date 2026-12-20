@@ -627,14 +627,6 @@ fn live_view_s0_c4_the_words_are_the_contracts_and_a_held_device_is_no_pause() {
     spelled(&LiveViewEnd::ALL, &ENDS);
     spelled(&LiveViewFpsCapReason::ALL, &CAP_REASONS);
     spelled(&LiveViewSource::ALL, &SOURCES);
-    assert_eq!(LiveViewState::ALL.map(LiveViewState::as_str), STATES);
-    assert_eq!(LiveViewPause::ALL.map(LiveViewPause::as_str), PAUSES);
-    assert_eq!(LiveViewEnd::ALL.map(LiveViewEnd::as_str), ENDS);
-    assert_eq!(
-        LiveViewFpsCapReason::ALL.map(LiveViewFpsCapReason::as_str),
-        CAP_REASONS
-    );
-    assert_eq!(LiveViewSource::ALL.map(LiveViewSource::as_str), SOURCES);
     assert!(serde_json::from_value::<LiveViewPause>(json!("device_held_by_member")).is_err());
     assert!(serde_json::from_value::<LiveViewState>(json!("stopped")).is_err());
     assert!(serde_json::from_value::<LiveViewEnd>(json!("lost")).is_err());
