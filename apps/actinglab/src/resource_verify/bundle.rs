@@ -76,6 +76,11 @@
 //! read-back and the installed root carry it, and the zip then declares `package` 53
 //! (`REALTIME_PACKAGE_REVISION`; `standard-pack build` by its revision table). A repository without
 //! it is verified as before.
+//!
+//! Workflow #522 C2a (the coordinator's rulings of 12-20 on the first-run calibration): so is a
+//! repository's `display-calibration.json` (`--display-calibration`), held to the bundle's page
+//! list and feature packages; the zip then declares `package` 56
+//! (`DISPLAY_CALIBRATION_PACKAGE_REVISION`). A repository without it is verified as before.
 
 use super::revision::content_revision;
 use super::steps::{
@@ -91,8 +96,9 @@ use actingcommand_contract::codes::{ContractCode, SharedCode};
 use actingcommand_contract::outcome::{IoOp, Outcome, OutcomeEnvelope, RawSource};
 use actingcommand_contract::{
     BundleIndex, BundleMaintenance, BundleSource, CatalogScheduleFacts,
-    GOAL_TABLES_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
-    REALTIME_PACKAGE_REVISION, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
+    DISPLAY_CALIBRATION_PACKAGE_REVISION, GOAL_TABLES_PACKAGE_REVISION, GOALS_PACKAGE_REVISION,
+    NOTICES_PACKAGE_REVISION, REALTIME_PACKAGE_REVISION, STANDARD_PACK_BUNDLE_FILE,
+    STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_DISPLAY_CALIBRATION_FILE,
     STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_NOTICES_DIRECTORY,
     STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE,
     STANDARD_PACK_TABLES_DIRECTORY, StandardPackRegistry, catalog_package_revision,
@@ -125,8 +131,9 @@ pub(super) const ZIP_DIRECTORY: &str = "out";
 /// The standard-pack root files `package bundle` lays beside `bundle.json` (ROUT-L RL-1a:
 /// `schedule.json` too; Workflow #392 DA-4: `display-layout.json` too; Workflow #407 LOAD-1:
 /// `loading.json` too, given as `--loading`, with its templates in `loading/`; Realtime S1:
-/// `realtime.json` too, given as `--realtime`).
-const ROOT_FILES: [&str; 7] = [
+/// `realtime.json` too, given as `--realtime`; Workflow #522 C2a: `display-calibration.json` too,
+/// given as `--display-calibration`).
+const ROOT_FILES: [&str; 8] = [
     "pages.json",
     "interrupts.json",
     "navigation.json",
@@ -134,6 +141,7 @@ const ROOT_FILES: [&str; 7] = [
     "display-layout.json",
     LOADING_FILE,
     STANDARD_PACK_REALTIME_FILE,
+    STANDARD_PACK_DISPLAY_CALIBRATION_FILE,
 ];
 /// Workflow #407 LOAD-1: the game's loading pages, and the directory of their templates beside it.
 const LOADING_FILE: &str = "loading.json";
@@ -227,8 +235,10 @@ pub(super) fn bundle(inputs: &BundleInputs<'_>) -> StepRun {
 /// the contract crate's `NOTICES_PACKAGE_REVISION` when it carries the notices directory
 /// (Workflow #444 NOTICES-3), (Workflow #455 GOALS-PACK-1) `GOALS_PACKAGE_REVISION` when its root
 /// files (`root_files`) hold `goals.json` and (Workflow #455 RR1) `GOAL_TABLES_PACKAGE_REVISION`
-/// when they hold `goal-tables.json`, and (Realtime S1) `REALTIME_PACKAGE_REVISION` when they hold
-/// `realtime.json`. What its packs need is read by `standard-pack build` only (`revision.rs`).
+/// when they hold `goal-tables.json`, (Realtime S1) `REALTIME_PACKAGE_REVISION` when they hold
+/// `realtime.json`, and (Workflow #522 C2a) `DISPLAY_CALIBRATION_PACKAGE_REVISION` when they hold
+/// `display-calibration.json`. What its packs need is read by `standard-pack build` only
+/// (`revision.rs`).
 fn package_revision(notices: bool, root_files: &[&str]) -> u64 {
     let mut revision = PACKAGE_REVISION;
     if notices {
@@ -242,6 +252,9 @@ fn package_revision(notices: bool, root_files: &[&str]) -> u64 {
     }
     if root_files.contains(&STANDARD_PACK_REALTIME_FILE) {
         revision = revision.max(REALTIME_PACKAGE_REVISION);
+    }
+    if root_files.contains(&STANDARD_PACK_DISPLAY_CALIBRATION_FILE) {
+        revision = revision.max(DISPLAY_CALIBRATION_PACKAGE_REVISION);
     }
     revision
 }
@@ -300,6 +313,10 @@ fn lay_out(
             // Realtime S1: `realtime.json` is held to the packages it names by `package bundle`
             // itself, a refused file failing the step with its first problem.
             realtime: root_file(STANDARD_PACK_REALTIME_FILE),
+            // Workflow #522 C2a: `display-calibration.json` is held to the bundle's page list and
+            // feature packages by `package bundle` itself, a refused file failing the step with its
+            // first problem.
+            display_calibration: root_file(STANDARD_PACK_DISPLAY_CALIBRATION_FILE),
         },
     })
     .map_err(|error| lab_failure(&error))?;

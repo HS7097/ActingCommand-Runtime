@@ -2231,6 +2231,17 @@ impl RecognitionEvaluator {
         })
     }
 
+    /// Workflow #522 C2a (the coordinator's rulings of 12-20 on the first-run calibration, item
+    /// 3): the size, `(width, height)`, of the image the template target `target` is read from
+    /// ([`Self::read_template`]), decoded as recognition decodes it. The tools' check of a game
+    /// root's `display-calibration.json` reads it to tell where a mark's template lies in its box;
+    /// no run reads it.
+    pub fn template_size(&self, target: &TemplateTarget) -> RecognitionPackResult<(u32, u32)> {
+        let png = self.read_template(target)?;
+        let image = Scene::from_png(&png).map_err(|err| primitive_error(&target.id, err))?;
+        Ok((image.width(), image.height()))
+    }
+
     /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): this evaluator as
     /// it reads `scene`. A scene of base pixels (every scene but one the display adapter brought
     /// from a translated frame) and a scene of the layout this evaluator was placed for are read

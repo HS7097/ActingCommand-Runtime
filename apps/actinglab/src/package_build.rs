@@ -43,6 +43,9 @@ pub(crate) const BUNDLE_READS: crate::flag_args::reads::FlagReads =
                 "--goal-tables",
                 // Realtime S1: the game's realtime battles and how each is paused.
                 "--realtime",
+                // Workflow #522 C2a: what the first-run calibration of a wide display measures
+                // against.
+                "--display-calibration",
             ],
             switches: &[],
             refused: &[],
@@ -65,7 +68,8 @@ pub(crate) const BUNDLE_READS: crate::flag_args::reads::FlagReads =
 /// `--goal-tables` names the game's `goal-tables.json`, read and laid the same way, its pools held
 /// to the bundle's, and the tables a `records` entry of `--goals` names. Realtime S1:
 /// `--realtime` names the game's `realtime.json`, held to the packages it names and laid the same
-/// way.
+/// way. Workflow #522 C2a: `--display-calibration` names the game's `display-calibration.json`,
+/// held to the bundle's page list and feature packages and laid the same way.
 ///
 /// Workflow #434 LAB-5B3: whether a flag was given is read through `FlagArgs::given`.
 pub(super) fn run_bundle(flags: &FlagArgs) -> CliOutcome<Value> {
@@ -131,6 +135,7 @@ pub(super) fn run_bundle(flags: &FlagArgs) -> CliOutcome<Value> {
             goals: root_file("--goals")?,
             goal_tables: root_file("--goal-tables")?,
             realtime: root_file("--realtime")?,
+            display_calibration: root_file("--display-calibration")?,
         },
     };
     let mut lab = super::env_detection::build_readonly_lab()?;

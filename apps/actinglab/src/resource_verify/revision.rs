@@ -162,18 +162,24 @@
 //! - **A task's bookings**, 54 (Workflow #522 BOOK-B2): the member `resource_bookings` of a task
 //!   file, whatever it holds, in a pack of either mode, a row of [`ROWS`]; a task file without it
 //!   keeps its revision.
+//! - **The game's calibration declaration**, 56 (Workflow #522 C2a; revision 55 is another
+//!   slice's): `display-calibration.json` at the root, by its presence, as the installer's `place`
+//!   reads it, whatever it holds (what it declares is `package bundle --display-calibration`'s
+//!   check, not the table's).
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
 
 use super::bundle::PACKAGE_REVISION;
 use actingcommand_contract::{
-    GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
-    REALTIME_PACKAGE_REVISION, STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE,
-    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
-    STANDARD_PACK_REALTIME_FILE, SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema,
-    VARIABLES_PACKAGE_REVISION, applications_write_system_ids, catalog_package_revision,
-    goal_tables_package_revision, notice_relative_path,
+    DISPLAY_CALIBRATION_PACKAGE_REVISION, GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION,
+    GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION, REALTIME_PACKAGE_REVISION,
+    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_DISPLAY_CALIBRATION_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
+    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_REALTIME_FILE,
+    SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema, VARIABLES_PACKAGE_REVISION,
+    applications_write_system_ids, catalog_package_revision, goal_tables_package_revision,
+    notice_relative_path,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1233,6 +1239,12 @@ fn entry_revision(
     // such root file refuses the zip at its `package` edge.
     if name == STANDARD_PACK_REALTIME_FILE {
         return REALTIME_PACKAGE_REVISION;
+    }
+    // Workflow #522 C2a: `display-calibration.json`, 56 (`DISPLAY_CALIBRATION_PACKAGE_REVISION`),
+    // by its name at the zip's root, as the installer's `place` reads it, whatever it holds: an
+    // installer that knows no such root file refuses the zip at its `package` edge.
+    if name == STANDARD_PACK_DISPLAY_CALIBRATION_FILE {
+        return DISPLAY_CALIBRATION_PACKAGE_REVISION;
     }
     // Workflow #477 PC-1 fix round 1: `pack-catalog.json`, 16 (`CATALOG_PACKAGE_REVISION`), by its
     // name at the zip's root, so that an installer that knows no such root file refuses the zip at

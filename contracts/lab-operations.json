@@ -2668,7 +2668,8 @@
         {"name": "notices", "form": "option", "type": "dir", "required": false},
         {"name": "goals", "form": "option", "type": "file", "required": false},
         {"name": "goal_tables", "form": "option", "type": "file", "required": false, "note": "a game's goal-tables.json"},
-        {"name": "realtime", "form": "option", "type": "file", "required": false, "note": "a game's realtime.json"}
+        {"name": "realtime", "form": "option", "type": "file", "required": false, "note": "a game's realtime.json"},
+        {"name": "display_calibration", "form": "option", "type": "file", "required": false, "note": "a game's display-calibration.json"}
       ],
       "help": "Lays out a bundle of standard packs from an applications file and a packs directory in a new directory, checking its root files.",
       "output": "as today's command",
@@ -2680,7 +2681,7 @@
       "source": ["actinglab package bundle"],
       "slice": "LAB-2",
       "status": "planned",
-      "notes": "Workflow #455 RR1 (0.12.92; contracts/standard-pack-goal-tables.md): goal_tables names the game's goal-tables.json, read after the composition with goals by the one goal check (its items' pools held to the bundle's, its tables the ones a records entry of goals names) and laid beside bundle.json byte for byte; a refused file refuses the bundle as a refused goals.json does (standard_pack_root_invalid with its first problem), goals.json's refusal first. Realtime S1 (0.12.181): realtime names the game's realtime.json, held after the cross-check to the recognize_only package each server names (its listing, game, server, pages, targets and boxes) and laid beside bundle.json byte for byte; a refused file refuses the bundle the same way, and an accepted one adds package_bundle_realtime_consensus or package_bundle_realtime_model to warnings for a package that recognises over several frames or with a model"
+      "notes": "Workflow #455 RR1 (0.12.92; contracts/standard-pack-goal-tables.md): goal_tables names the game's goal-tables.json, read after the composition with goals by the one goal check (its items' pools held to the bundle's, its tables the ones a records entry of goals names) and laid beside bundle.json byte for byte; a refused file refuses the bundle as a refused goals.json does (standard_pack_root_invalid with its first problem), goals.json's refusal first. Realtime S1 (0.12.181): realtime names the game's realtime.json, held after the cross-check to the recognize_only package each server names (its listing, game, server, pages, targets and boxes) and laid beside bundle.json byte for byte; a refused file refuses the bundle the same way, and an accepted one adds package_bundle_realtime_consensus or package_bundle_realtime_model to warnings for a package that recognises over several frames or with a model. Workflow #522 C2a (0.12.183): display_calibration names the game's display-calibration.json, held after the cross-check to the bundle's page list and to every feature package's template targets and laid beside bundle.json byte for byte; a refused file refuses the bundle the same way"
     },
     {
       "name": "package loading",

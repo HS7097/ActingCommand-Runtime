@@ -8870,7 +8870,7 @@
           "description": "The game root holds interrupts.json, navigation.json, pages.json, (Workflow #392 DA-4) display-layout.json, (Workflow #357 DB-1) a tables directory or, for the readers of pack-catalog.json (Workflow #477 PC-1, since 0.12.68; before it of ui.json, Workflow #429 R-11), pack-catalog.json but no bundle.json."
         },
         "pages_missing": {
-          "description": "The game root holds interrupts.json or navigation.json but no pages.json."
+          "description": "The game root holds interrupts.json or navigation.json but no pages.json; since 0.12.183 (Workflow #522 C2a) also display-calibration.json, whose pages are pages of pages.json, on the whole document."
         },
         "page_id_invalid": {
           "description": "A page id is not 1-64 bytes of [a-z][a-z0-9_]*."
@@ -9204,6 +9204,33 @@
         },
         "realtime_undeclared": {
           "description": "A bundle zip carries realtime.json and declares a package interface maximum below 53. Refused by the installer's place at interfaces.json, as goal_undeclared is (Realtime S1, since 0.12.181)."
+        },
+        "display_calibration_out_of_limits": {
+          "description": "display-calibration.json is larger than 64 KiB, or its pages (1 to 4), a page's marks (2 to 8), a page id (1 to 64 bytes) or a mark (1 to 128 bytes) is outside its bound, at the pointer of what exceeds (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_duplicate": {
+          "description": "A page of display-calibration.json, or a mark within one page, is written a second time, at the later (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_page_unknown": {
+          "description": "A page of display-calibration.json is no page of the root's pages.json, at the page (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_mark_unknown": {
+          "description": "A mark of display-calibration.json is no recognition target of a feature package of pages.json, at the mark (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_mark_not_template": {
+          "description": "A mark of display-calibration.json names a target of a feature package that is no template target (a colour, colour digest, OCR, NN, click-only, composite or value test target), at the mark (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_mark_scaled": {
+          "description": "A mark's template is searched at other factors than 1000 alone (its target declares scales), which flattens a calibration's score over the factor, at the mark (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_mark_unboxed": {
+          "description": "A mark's template is searched within no rectangle of the base (over the whole frame, or relative to another target), at the mark (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_mark_unplaced": {
+          "description": "A mark's rectangle does not tell where its template lies in the base on both axes (it is not the box the Lab's recording grows around a crop, 48 pixels on each side held to the base), and its target declares no display_anchor, at the mark (Workflow #522 C2a, since 0.12.183)."
+        },
+        "display_calibration_undeclared": {
+          "description": "A bundle zip carries display-calibration.json and declares a package interface maximum below 56. Refused by the installer's place at interfaces.json, as goal_undeclared is (Workflow #522 C2a, since 0.12.183)."
         }
       }
     },

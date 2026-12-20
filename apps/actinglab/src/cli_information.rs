@@ -168,7 +168,8 @@ pub(super) fn help_data() -> Value {
                 "--notices <directory> (the package author's notice texts: every file held to the notices rules before anything is written, laid byte for byte into notices/ beside bundle.json; not listed in bundle.json)",
                 "--goals <goals.json> (the goal entries the game offers: read after the composition and held to the bundle's pools, rules and packages, laid beside bundle.json; a refused file refuses the bundle)",
                 "--goal-tables <goal-tables.json> (the game's rules for raising, whose tables a records entry names: read after the composition and held to the bundle's pools, laid beside bundle.json; a refused file refuses the bundle)",
-                "--realtime <realtime.json> (the game's realtime battles and how each is paused: held to the recognize_only package each server names, its pages, targets and boxes, laid beside bundle.json; a refused file refuses the bundle, a package that recognises over several frames or with a model is warned of)"
+                "--realtime <realtime.json> (the game's realtime battles and how each is paused: held to the recognize_only package each server names, its pages, targets and boxes, laid beside bundle.json; a refused file refuses the bundle, a package that recognises over several frames or with a model is warned of)",
+                "--display-calibration <display-calibration.json> (what the first-run calibration of a wide display measures against: its pages held to the page list, its marks to every feature package's template targets, laid beside bundle.json; a refused file refuses the bundle)"
             ],
             "package loading": [
                 "--root-file <loading.json> (the game's loading pages; their templates in the loading/ directory beside it)",

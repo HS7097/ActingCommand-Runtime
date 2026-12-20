@@ -379,6 +379,10 @@ mod gate_503_noise_b;
 // declares [3, 53], and `resource validate` reads the file in its family.
 #[path = "gate_realtime_s1.rs"]
 mod gate_realtime_s1;
+// Workflow #522 C2a: the revision table counts a root `display-calibration.json` as `package` 56,
+// this build declares [3, 56], and `resource validate` reads the file in its family.
+#[path = "gate_522_c2a.rs"]
+mod gate_522_c2a;
 // Workflow #503 FACT-P: the Lab's `facts` of an instance reads every page of a view larger than
 // one frame, and `remedy get` and `lift` ask the remedy key's records alone; fix round 1: a view
 // that changed between its pages is answered with its warning.
