@@ -16,14 +16,10 @@
 //!   RGB picture likewise; a size that does not fit writes nothing.
 
 use super::h264::Yuv420Picture;
+// The instant every time here is counted from: the module's tests' own (`tests::counted_from`),
+// taken once and never used to measure anything; this gate reads no clock of its own.
+use super::tests::counted_from as origin;
 use super::*;
-use std::sync::OnceLock;
-
-/// The instant every time here is counted from: taken once, never to measure anything.
-fn origin() -> Instant {
-    static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    *ORIGIN.get_or_init(Instant::now)
-}
 
 fn ms(value: u64) -> Duration {
     Duration::from_millis(value)
@@ -107,7 +103,9 @@ fn picture(waited: LiveStreamWait) -> LiveStreamPicture {
 
 /// The opaque RGBA8 of the RGB8 `rgb`.
 fn opaque(rgb: &[u8]) -> Vec<u8> {
-    rgb.chunks_exact(3)
+    rgb.as_chunks::<3>()
+        .0
+        .iter()
         .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], u8::MAX])
         .collect()
 }
@@ -165,7 +163,13 @@ fn s3_d1_the_handle_reads_each_newer_picture_once_the_newest_when_several_came()
     assert!(newest.sequence() > first);
     let mut pixels = vec![0; 8 * 16 * 4];
     assert!(newest.write_rgba8(8, 16, &mut pixels));
-    assert!(pixels.chunks_exact(4).all(|pixel| pixel == [4, 4, 4, 255]));
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == [4, 4, 4, 255])
+    );
     assert!(matches!(
         stream.wait_newer(last, Duration::ZERO),
         LiveStreamWait::Unchanged

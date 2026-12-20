@@ -150,8 +150,10 @@ fn streaming_state() -> (Arc<FakeState>, Arc<FakeStream>) {
 fn all_of(frame: &LiveFrame, value: u8) -> bool {
     frame
         .pixels
-        .chunks_exact(4)
-        .all(|pixel| pixel == [value, value, value, u8::MAX])
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| *pixel == [value, value, value, u8::MAX])
 }
 
 /// A host whose device streams, observed once (its session handed the stream), and a view of it

@@ -12,7 +12,16 @@ use actingcommand_contract::{
 };
 use std::cell::{Cell, RefCell};
 use std::io::{self, Cursor, Write};
+use std::sync::OnceLock;
 use std::sync::mpsc;
+
+/// One instant for the gates of this module to count their own clocks' times from: an `Instant`
+/// has no other source than the system's, so it is taken here once; nothing is measured against
+/// it.
+pub(super) fn counted_from() -> Instant {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    *ORIGIN.get_or_init(Instant::now)
+}
 
 /// A decoder that turns every media packet into a picture of `size` whose pixels repeat the
 /// packet's first byte; config packets (first byte 0) give none; a packet starting with 0xEE

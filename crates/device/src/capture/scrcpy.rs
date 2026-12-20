@@ -513,9 +513,9 @@ pub(crate) fn sample_rgba8(
         // `source_column` is `column × source_width / width` and `remainder` what that division
         // leaves, kept exact as the column moves on by one.
         let (mut source_column, mut remainder) = (0_usize, 0_usize);
-        for target in line.chunks_exact_mut(4) {
+        for target in line.as_chunks_mut::<4>().0 {
             let [red, green, blue] = pixel(source_column, source_row);
-            target.copy_from_slice(&[red, green, blue, u8::MAX]);
+            *target = [red, green, blue, u8::MAX];
             remainder += source_width;
             while remainder >= width {
                 remainder -= width;
