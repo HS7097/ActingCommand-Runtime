@@ -11,8 +11,8 @@
 //! The stdout line also carries `outcome` (Workflow #378 A5): `instance_frame_exported`, or the
 //! failure alone. The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183):
 //! actinglab's own `frame --out <file>` hands the same words, and [`dispatch_to`] then writes the
-//! frame to that file itself ([`ExportTo::File`]); `--export <dir>` and MCP's export directory are
-//! as before ([`ExportTo::Directory`]).
+//! frame to that file itself ([`ExportTo::File`]), or into it as before when it is a folder that
+//! exists; `--export <dir>` and MCP's export directory are as before ([`ExportTo::Directory`]).
 
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, MaterialLimit, MaterialState};
@@ -36,8 +36,8 @@ use std::time::{Duration, Instant};
 
 pub(crate) const USAGE: &str = "usage: actinglab frame <instance> --out <directory>";
 /// The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): the developer text of
-/// a refused `frame --out <file>` of actinglab's own command line.
-pub(crate) const FILE_USAGE: &str = "usage: actinglab frame <instance> --out <file>";
+/// a refused `frame --out` of actinglab's own command line, which takes a file or a folder.
+pub(crate) const FILE_USAGE: &str = "usage: actinglab frame <instance> --out <file or folder>";
 /// How long the CLI reads the frame back; every exchange is also bounded by the client's own
 /// I/O timeout. Workflow #434 LAB-5C: actinglab's `material --out` reads a material back within
 /// it too.
@@ -61,7 +61,8 @@ pub enum ExportTo {
     /// Into the directory `<path>`, as `<sha256 hex>.png`: `--export <dir>` and MCP's export
     /// directory, as before.
     Directory,
-    /// To the file `<path>` itself: actinglab's own `frame --out <file>`.
+    /// To the file `<path>` itself: actinglab's own `frame --out <file>`; into `<path>` as
+    /// [`Self::Directory`] does when it is a folder that exists (the change of 12-20).
     File,
 }
 
@@ -260,7 +261,9 @@ fn run(arguments: &[OsString], connection: Connection<'_>, to: ExportTo) -> Resu
 /// The frame's `bytes`, whose `sha256` the read verified, written as `to` says at `path`: into
 /// the directory as `<hex>.<extension>` (`material_export::write`, as before), or to the file
 /// itself (`material_export::write_file`; the coordinator's rulings of 12-20 on the kept session,
-/// item 8, 0.12.183). Either answers `{path, sha256, size}`.
+/// item 8, 0.12.183). The change of that item of 12-20: with [`ExportTo::File`] a `path` that is a
+/// folder that exists is written into as a directory, byte for byte as before. Either answers
+/// `{path, sha256, size}`.
 pub(crate) fn written(
     to: ExportTo,
     path: &Path,
@@ -269,8 +272,10 @@ pub(crate) fn written(
     bytes: &[u8],
 ) -> Result<Value, WriteFailure> {
     match to {
-        ExportTo::Directory => material_export::write(path, sha256, extension, bytes),
-        ExportTo::File => material_export::write_file(path, sha256, bytes),
+        ExportTo::File if !path.is_dir() => material_export::write_file(path, sha256, bytes),
+        ExportTo::Directory | ExportTo::File => {
+            material_export::write(path, sha256, extension, bytes)
+        }
     }
 }
 

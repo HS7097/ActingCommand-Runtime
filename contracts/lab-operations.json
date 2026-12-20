@@ -448,7 +448,7 @@
       "module": "core",
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
-        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame to this file, its folder made, a file of that name replaced, a folder refused (0.12.183); the Lab's MCP server gives its export directory instead, the frame <sha256 hex>.png in it"}
+        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame there: given a file, the frame is that file, its folder made, a file of that name replaced; given a folder that exists, a file named <sha256 hex>.png in it, as before (0.12.183); the Lab's MCP server gives its export directory, the frame <sha256 hex>.png in it"}
       ],
       "help": "Captures one frame of one instance now, read only, and answers its material ref, size and coordinate system.",
       "output": "one frame: its reference, size and coordinate system, and the file written",

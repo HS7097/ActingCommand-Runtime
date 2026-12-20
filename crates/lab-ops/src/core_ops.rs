@@ -126,7 +126,7 @@ pub struct Caller<'a> {
     /// [`budget::line_members`]). Every other row answers whole whatever the budget. The
     /// coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `frame` with `out`
     /// writes into `out` as a directory with a budget (MCP's export directory), else to `out` as
-    /// a file ([`frame_export`]).
+    /// a file, or into it when it is a folder that exists ([`frame_export`]).
     pub budget: Option<&'a Budget<'a>>,
     /// Workflow #434 LAB-5G1b: the binding of the cursors `events` issues and takes and of the
     /// cursor of `diagnose`'s errors page: a session and a connection generation (actinglab: a
@@ -539,7 +539,8 @@ fn dispatched_with_state_root(
 /// server, which gives `out` itself (its export directory; `ac_frame` takes no `out`): the frame
 /// goes into that directory as `<sha256 hex>.png`, as before. Every other caller gives none
 /// (actinglab's command line and `serve --stdio`), and `out` is the path its user gave: the frame
-/// is written to that file.
+/// is written to that file, or (the change of 12-20) into it as before when it is a folder that
+/// exists (`observe_export::written`).
 pub fn frame_export(budget: Option<&Budget<'_>>) -> observe_export::ExportTo {
     match budget {
         Some(_) => observe_export::ExportTo::Directory,

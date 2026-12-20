@@ -3602,7 +3602,7 @@ tests = [
 ]
 incident = ["REALTIME-S5"]
 
-# The coordinator's rulings of 12-20 on the kept session, items 7 and 8 (0.12.183; contracts/device-binding.md, "The ACIPB backends", "Keys and text"; contracts/lab-operations.json, the rows touch-probe and frame): on a scripted Runtime, touch-probe sends exactly one input, the reset, under the lease granted, then releases it; a committed reset answers available with action the reset and input_outcome its receipt (p1); a reset the Runtime failed (device_in_use, acipb_problem writer_busy) fails with that code and its values in details.outcome, its line exit 1 with that code and no status available, the lease still released after the one reset (p2). actinglab's frame --out <file> writes the frame to that file, its folder made, nothing left beside it, a file of that name replaced, answering {path, sha256, size}, a path naming a folder refused material_export_failed with nothing written (t1); into a directory the frame goes as <hex>.png, byte for byte as the directory writer gives it (t2); a caller without a budget (actinglab) writes a file and one with a budget (MCP) its export directory, the row hands observe --export <out> as before, and a refused line is the same line either way, its developer text naming a file or a directory (t3)
+# The coordinator's rulings of 12-20 on the kept session, items 7 and 8 (0.12.183; contracts/device-binding.md, "The ACIPB backends", "Keys and text"; contracts/lab-operations.json, the rows touch-probe and frame): on a scripted Runtime, touch-probe sends exactly one input, the reset, under the lease granted, then releases it; a committed reset answers available with action the reset and input_outcome its receipt (p1); a reset the Runtime failed (device_in_use, acipb_problem writer_busy) fails with that code and its values in details.outcome, its line exit 1 with that code and no status available, the lease still released after the one reset (p2). actinglab's frame --out <file> writes the frame to that file, its folder made, nothing left beside it, a file of that name replaced, answering {path, sha256, size} (t1); into a directory the frame goes as <hex>.png, byte for byte as the directory writer gives it (t2); a caller without a budget (actinglab) writes a file and one with a budget (MCP) its export directory, the row hands observe --export <out> as before, and a refused line is the same line either way, its developer text naming a file or a directory (t3); the change of 12-20: a caller without a budget whose out is a folder that exists gets the frame in it as <hex>.png, name, bytes and answer those of the directory writer, as before (t4)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3611,6 +3611,7 @@ tests = [
     "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t1_the_command_line_writes_the_file_it_names",
     "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t2_a_directory_takes_the_frame_as_before",
     "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t3_the_caller_decides_and_the_words_are_unchanged",
+    "actingcommand-lab-ops::lib::gate_frame_out::frame_out_s0_t4_an_existing_folder_takes_the_frame_as_before",
 ]
 incident = ["ACIPB-S0"]
 

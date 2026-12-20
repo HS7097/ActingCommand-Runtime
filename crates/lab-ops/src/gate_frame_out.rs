@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): actinglab's own
-//! `frame --out <file>` writes the file it is given; `observe --export <dir>` and MCP's export
+//! The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183, and its change of
+//! 12-20): actinglab's own `frame --out <file>` writes the file it is given, and `--out` naming a
+//! folder that exists writes into it as before; `observe --export <dir>` and MCP's export
 //! directory are as before.
 //! - `frame_out_s0_t1_the_command_line_writes_the_file_it_names`: the frame's bytes go to the
 //!   file itself, its folder made first, nothing else left beside it; a file of that name is
-//!   replaced; the answer is `{path, sha256, size}`; a path that names a folder is refused
-//!   (`material_export_failed`), nothing written.
+//!   replaced; the answer is `{path, sha256, size}`.
 //! - `frame_out_s0_t2_a_directory_takes_the_frame_as_before`: into a directory the frame goes as
 //!   `<hex>.png`, the answer and the file those of the directory writer.
 //! - `frame_out_s0_t3_the_caller_decides_and_the_words_are_unchanged`: a caller without a budget
 //!   (actinglab) writes a file, one with a budget (MCP) its directory; the row hands `observe
 //!   --export <out>` as before, and a refused line is the same line either way, its developer
 //!   text naming a file or a directory.
+//! - `frame_out_s0_t4_an_existing_folder_takes_the_frame_as_before`: a caller without a budget
+//!   whose `out` is a folder that exists gets the frame in it as `<hex>.png`, its name, bytes and
+//!   answer those of the directory writer, nothing else written.
 //!
 //! Made-up bytes in a temporary folder; no Runtime, no device.
 
 use crate::budget::Budget;
 use crate::cli_line::Exit;
-use crate::codes::ActingctlCode;
 use crate::core_ops::{frame_export, handed_words};
 use crate::front::Connection;
 use crate::material_export;
@@ -81,13 +83,33 @@ fn frame_out_s0_t1_the_command_line_writes_the_file_it_names() {
         .expect("the file is written again");
     assert_eq!(fs::read(&file).expect("the file"), other);
     assert_eq!(names(&folder), ["neutral.png"]);
+}
 
-    // A path that names a folder is refused before anything is written.
-    let refused = observe_export::written(ExportTo::File, &folder, &sha256, "png", FRAME)
-        .expect_err("a folder is no file");
-    assert!(refused.outcome().is(ActingctlCode::MaterialExportFailed));
+#[test]
+fn frame_out_s0_t4_an_existing_folder_takes_the_frame_as_before() {
+    let temp = TempDir::new().expect("a temporary folder");
+    let folder = temp.path().join("shots");
+    fs::create_dir_all(&folder).expect("the folder");
+    let (sha256, hex) = digest();
+
+    // The command line's `--out` names a folder that exists: the frame goes into it as before.
+    let answer = observe_export::written(ExportTo::File, &folder, &sha256, "png", FRAME)
+        .expect("the frame is written into the folder");
+    let file = folder.join(format!("{hex}.png"));
+    assert_eq!(
+        answer,
+        json!({"path": file.display().to_string(), "sha256": sha256, "size": FRAME.len()})
+    );
+    assert_eq!(fs::read(&file).expect("the file"), FRAME);
+    assert_eq!(names(&folder), [format!("{hex}.png")], "no partial file");
     assert_eq!(names(temp.path()), ["shots"], "nothing beside the folder");
-    assert_eq!(names(&folder), ["neutral.png"], "nothing in it");
+
+    // Name, bytes and answer are the directory writer's, byte for byte.
+    let before = observe_export::written(ExportTo::Directory, &folder, &sha256, "png", FRAME)
+        .expect("written as before");
+    assert_eq!(before.to_string(), answer.to_string());
+    assert_eq!(fs::read(&file).expect("the file"), FRAME);
+    assert_eq!(names(&folder), [format!("{hex}.png")]);
 }
 
 #[test]
