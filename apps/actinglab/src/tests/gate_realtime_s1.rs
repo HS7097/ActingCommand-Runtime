@@ -108,8 +108,9 @@ fn validate(repo: &Path, paths: &[&str]) -> CliResult {
 }
 
 // The revision table counts `realtime.json` at the zip's root as 53, whatever it holds, and a zip
-// without it stays at 3; the same name inside a pack counts nothing. This build's range, [3, 53],
-// holds 53, and one that ends at 52, every earlier build's, does not.
+// without it stays at 3; the same name inside a pack counts nothing. This build's range, [3, 54]
+// (Workflow #522 BOOK-B2 raised it from [3, 53]), holds 53, and one that ends at 52, every earlier
+// build's, does not.
 #[test]
 fn realtime_s1_the_file_needs_package_53_and_this_build_declares_it() {
     let declared = serde_json::to_vec(&realtime("neutral")).expect("JSON");
@@ -135,7 +136,7 @@ fn realtime_s1_the_file_needs_package_53_and_this_build_declares_it() {
     );
 
     let own = own_package_range();
-    assert_eq!(own, [3, 53]);
+    assert_eq!(own, [3, 54]);
     assert!(package_edge_holds(own, [53, 53]));
     assert!(!package_edge_holds([3, 52], [53, 53]));
 }

@@ -1501,6 +1501,18 @@ path writes it outside the tests yet, so no instance holds one and every evaluat
 - **Load and projection.** An ordinary tagged record, which the start loads with every other one.
   It is never a fact of an evaluation or of a forward projection ("Left out of the projection"),
   and the instance fact read shows it as it is.
+- **Writers** (Workflow #522 BOOK-B2, since 0.12.182). A run's end by its package's
+  `resource_bookings` and its adjustments (`resource_book:booked:<run>`, or the reason of the row
+  it stopped), the start (`restart`, every book the store holds), a client's pause of the instance
+  (`takeover`) and every input no run sent on it (`outside_input`), each through the write above
+  ([resource-readings.md](resource-readings.md), "Bookings"). Only booked: no evaluation reads the
+  book yet. A row's `base_event` is the record it rests on now: the reading it opened on, or the
+  latest adjustment write of the key whose change it booked (the coordinator's rulings of 12-20,
+  rulings 1 and 5); `base_value` and `base_observed_at` stay that reading's. A write the book's path
+  cannot make is the Warning `resource_book_unwritten`, an underflow `resource_book_underflow`
+  (`booked_runs`); neither names an amount. Each of these writers replaces a record it cannot read
+  as the next write above does, an empty book when it writes nothing else, so the record is told
+  once (the coordinator's rulings of 12-20, the second fix round's ruling 14).
 
 ## Application update facts (UPD-1, since 0.12.30)
 

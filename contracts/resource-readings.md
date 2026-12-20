@@ -688,6 +688,116 @@ at least the OCR target's `minimum_confidence`.
   [instance-fact-store.md](instance-fact-store.md)); a key without such a record, or whose
   record is newer than the confirmation, is left as it is.
 
+## Bookings
+
+Workflow #522 BOOK-B2 (since 0.12.182; `package` revision 54; the owner's plan for v1.0.0, the
+coordinator's rulings of 12-20). A package whose spending and gaining are fixed declares what a run
+that succeeded changed, and the Runtime books it on the instance's resource book `session.book`
+([instance-fact-store.md](instance-fact-store.md), "Resource book facts"), never on the reading key
+itself. Only booked in this revision: no reader of an evaluation, a spending gate or the scheduler
+reads the book.
+
+```json
+"resource_bookings": [
+  {"id": "spent", "fact_key": "resource.neutral_a", "direction": "consume", "amount": 30,
+   "per": {"operation_id": "confirm"}, "on_outcomes": ["done"], "max_runs": 8},
+  {"id": "got", "fact_key": "inventory.neutral_b", "direction": "gain", "amount": 1,
+   "per": "run", "on_outcomes": ["done"], "max_runs": 8}
+]
+```
+
+- **Declaration.** Task schema `0.9` and a `scheduling_outcome`; 1 to 16 entries, each of exactly
+  these members: `id` (the mark's identifier rule, distinct from the task's marks', adjustments'
+  and lists' ids), `fact_key` (the mark's key rule, not a completion time's key), `direction`
+  (`consume` or `gain`), `amount` (a constant, `1..=2^53-1`: an object's members are unknown),
+  `per` (`"run"`, or `{"operation_id"}` naming one operation that is no `read_list` and no `wait`
+  step), `on_outcomes` (1 to 8 distinct keys of the task's mappings that are not `busy`) and
+  `max_runs` (`1..=1000`, the most runs booked on one reading). Two bookings of one key counted
+  alike are refused (`booking_key_duplicate`), and so is a booking counted on an operation that
+  adjusts its key (`booking_adjustment_overlap`). The declaration gate refuses at the member
+  (`resource_declaration_invalid`), admission with `contained_task_resource_reading_invalid` and
+  `<id>:<member>` or `<id>:<rule>`, by one rule (`validate_resource_bookings`). A recognition
+  maintenance package that books is no reader (`reader_problem` `bookings`); a startup package or
+  a ladder rung that books is refused (`contained_task_resource_reading_run_kind_unsupported`), and
+  so is a layer that books (a prerequisite or return-home package, a request's entry recovery
+  package: the layer's own refusal, the word `resource_bookings`), never admitted with its bookings
+  left unbooked.
+- **Counting.** A confirmation is an adjustment's: the operation's step finished on its arrival
+  (`ResourceBookingConfirmed`, in memory only, on the frame it finished on); a linear step that
+  arrives on an ending page confirms nothing. A confirmation that does not match its frame is the
+  book's alone: the run goes on, its own bookings book nothing and their rows stop.
+- **Booking.** A run whose terminal is a success on an outcome every booking of the key lists books
+  its changes in the order they were confirmed (a booking of the run at the run's end) on the row
+  in force that rests on the record the key held before the run. A run counts once even with no
+  change. Past the fewest `max_runs` of the key's bookings the row ends (`max_runs`); a step out of
+  range, below 0 or past the largest integer, ends it (`underflow`, Warning
+  `resource_book_underflow`). A booking `per` `"run"` is booked at the run's end, after every
+  reading of the run: a package that reads the key after the effect it books (a page that shows the
+  balance once the claim is made) opens its row on a reading that already holds that change and
+  books it twice; such a key is booked per confirmation of the operation before the reading, or
+  not at all.
+- **Adjustments** (the coordinator's rulings of 12-20, rulings 1 and 5). An adjustment writes its
+  key exactly as without a book. When the key's row in force rests on the record it adjusted, its
+  change (the amount the screen showed) is booked on the row too, whichever package adjusts and
+  whether it books or not, and the row then rests on the write; its base stays the reading it
+  opened on. A write is never a reading: no row opens on it and no reading is compared with it. A
+  key its run's catalog task changes, or a run of no catalog task, stops the row instead.
+- **Opening a row** (rulings 2 and 6). With no such row, a run that books the key opens one only on
+  a real reading (a reading mark's record the Runtime published, never an adjustment's write or a
+  client's publication) that has not expired: the run's own reading of the key (only the changes
+  confirmed after it are booked), or a reading observed after everything else that moved on the
+  instance (this start, the begin of every other run and activity on it, the last input no run
+  sent and the last takeover, until its resume, or its deadline when no resume came before it:
+  the second fix round's ruling 13) while no takeover holds it, and after books came into use on
+  this host. Otherwise the run books nothing and runs as without a book. A run's own reading of a
+  key it did not book, when the run may have changed the key after it (it books the key, its
+  catalog task consumes or produces it, it adjusts it, or it is a run submitted from outside),
+  gets an ended row on the run's last record of the key (`run_unbooked`), so no other run opens a
+  row on that reading (the second fix round's ruling 11); a recognition maintenance package's
+  reading opens rows as before. When such a run books nothing and its instance holds no book, no
+  book is made for it: its end is a move of the instance instead, in memory, at the end and never
+  before that reading, so no reading observed until then opens a row and the next real reading
+  opens one as before (the coordinator's rulings of 12-20, ruling 19).
+- **Stopping.** Every other end (a failure, a cancellation, an end by a condition, a reading the
+  store refused, an outcome a booking does not list), a run of a scheduled task whose catalog task
+  consumes or produces the key's pool with no booking of it (ruling 12) and an adjustment of a key
+  with no booking whose run cannot book it ends the row in force that rests on the record the key
+  held before the run (`run_unbooked`). A run of no catalog task submitted from outside (a
+  client's, the Lab's `run start`) ends every row in force of a key its package does not book
+  (ruling 3). A run the Runtime starts itself (a startup package, a return home when idle or on a
+  ladder, a ladder's other rungs) books nothing and stops nothing, as a layer of a scheduled run
+  does not (the second fix round's ruling 12): such a package may not book, so it is taken to
+  change no resource, and a change it makes all the same shows as drift at the next reading. A run
+  that failed at its entry (it checked its entry and its main package never started) changes
+  nothing.
+  The start ends every row in force of every book the store holds, its instance's device attached
+  or not (`restart`, rulings 7 and 11); a client's pause of the instance (`takeover`) and every
+  input no run sent on it, a client's `Input` and a Lab operation's alike (`outside_input`), end
+  its rows in force.
+- **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
+  the book holds only what was booked, never an amount or a bound the package declared. Nothing of
+  the book's path changes a run's terminal, its records or its readings: a write it cannot make
+  (the store's refusal, a lock, the clock, a confirmation that could not be counted, a row past
+  the format's bound) is a Warning `resource_book_unwritten` naming its cause, and only a fatal
+  failure that every other path meets too (a broken store, ledger or lock) latches the Runtime,
+  as every fact publication's does, once the run's terminal is committed. No record or log line
+  names an amount. A clock that cannot be read when a package that books is first prepared is a
+  Warning `resource_book_unwritten` too: books stay out of use, that run books nothing, and the
+  next preparation of a package that books tries again (the second fix round's ruling 15). A row
+  whose stop could not be written stays in force in the store: a reader that uses the book (a
+  later slice) takes a Warning `resource_book_unwritten` of a stop as that row's end (the second
+  fix round's ruling 18). A stored book the format cannot read is told once: the first path that
+  meets it (a run's end, a stop, the start) replaces it whole by the book it writes, an empty one
+  when it writes nothing else, with one Warning `resource_book_record_unreadable` (the second fix
+  round's ruling 14).
+- **Cost.** Until a book is in the store or a package that books is prepared, nothing of a book is
+  noted, read or written. A run of a package that books nothing on an instance that holds no book
+  reads that it holds none and nothing more, but when it read a key itself it may have changed
+  after: then it reads its catalog task's keys when it must and notes the move of ruling 19, and
+  still writes nothing. An input no run sent and a takeover read the
+  instance's book and stop there unless it holds a row in force (the second fix round's ruling
+  16).
+
 ## Scheduling connection
 ## Scheduling connection
 
@@ -1649,5 +1759,7 @@ one end and one key per tab or category; a list maximum reads 1 to 16 lists), no
 `produces` amounts, effective weights, gaps and any other amount the policy computes are never
 written back. Workflow #384 D2-S3: an adjustment's amount comes only from live recognition after
 its operation is confirmed (a mark read after it, or the change the screen shows), never from
-the policy or a constant in the package. No event type, no persisted field and no diagnostic
-record kind is added.
+the policy or a constant in the package. Workflow #522 BOOK-B2: this holds for every reading key;
+a package's constant amount is only booked on the instance's `session.book` ("Bookings"), never
+written to a reading key. No event type, no persisted field and no diagnostic record kind is
+added.

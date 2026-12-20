@@ -692,3 +692,8 @@ fn d2s3_t40_a_change_read_after_its_operation_is_read_before_and_after_it() {
     assert_eq!(adjustment.amount, None);
     assert!(device.adjustment_evaluations.is_empty());
 }
+
+// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20): a booking's admission and the
+// confirmations a run counts for it, on this file's device, pack and packages.
+#[path = "gate_522_book_b2.rs"]
+mod gate_522_book_b2;

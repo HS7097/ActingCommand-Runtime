@@ -104,7 +104,7 @@ fn s3_an_external_step_of_a_linear_steps_pack_needs_revision_47_and_nothing_else
         "the member in a page-graph pack"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 53]);
+    assert_eq!(own, [3, 54]);
     assert!(package_edge_holds(own, [47, 47]));
     assert!(!package_edge_holds([3, 46], [47, 47]));
 }

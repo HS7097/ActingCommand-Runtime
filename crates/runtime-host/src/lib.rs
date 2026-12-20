@@ -98,6 +98,8 @@ pub use remedy::{
 };
 // Workflow #384 D2-S3.
 mod resource_adjustment;
+// Workflow #522 BOOK-B2: what a run's end books on its instance's resource book.
+mod resource_booking;
 // Workflow #429 R-12: the routine summary's health statistics of this owner epoch (memory only).
 mod routine_summary;
 // SCH-M ED-2: the instance store record `health.run_duration` (the run-duration samples).
