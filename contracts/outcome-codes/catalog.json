@@ -782,6 +782,26 @@
       "type": "integer",
       "description": "How many runs a resource book's row of one key had booked on its base when the event the outcome reports met it (Workflow #522 BOOK-B2); never an amount."
     },
+    "base_observed_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When the real reading a resource book's row of one key opened on was observed (its base_observed_at; Workflow #522 BOOK-B3)."
+    },
+    "book_as_of_unix_ms": {
+      "type": "unix_ms",
+      "description": "When a resource book's row of one key last set its value, on the Runtime clock (its as_of; Workflow #522 BOOK-B3)."
+    },
+    "first_run_id": {
+      "type": "id",
+      "description": "The first run a resource book's row of one key booked on its base, its identifier's text (its first_run; Workflow #522 BOOK-B3)."
+    },
+    "last_run_id": {
+      "type": "id",
+      "description": "The latest run a resource book's row of one key booked on its base, its identifier's text (its last_run; Workflow #522 BOOK-B3)."
+    },
+    "drift_by": {
+      "type": "integer",
+      "description": "How far a real reading of a key lay outside what the instance's resource book expected (Workflow #522 BOOK-B3): the reading less the upper bound of the expectation when above it (positive), less the lower bound when below it (negative); never 0, and neither the reading nor the expectation itself."
+    },
     "frame_indices": {
       "type": "list<integer>",
       "description": "The frames of a contained task's fields report (their frame_index) that a field list's miss names: the unresolved frames, every frame that holds a repeated key, the first frame (start not seen) or the last frame (end not seen), in ascending order; at most 64 kept, frame_indices_total past that (Workflow #450 FL-1b, contracts/resource-readings.md \"Lists from fields\")."
