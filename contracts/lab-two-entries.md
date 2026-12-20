@@ -784,13 +784,14 @@ sentence fails that test.
   whose next positional is not required (`targets set <inst> [<file>]`) a lone word beside the
   flag is that positional (`targets set <file> --instance <inst>`), and the two spellings are
   refused when the file is given too. A line without `--instance` is read as before; a line
-  with `--via` that begins with `--instance` stays actinglab's own, as before. The 23 rows
+  with `--via` that begins with `--instance` stays actinglab's own, as before. The 27 rows
   actinglab's own
   command serves under the row's own name (`tap`, `swipe`, `long-tap`, `key`, `text`,
   `touch-probe`, `do`, `ensure`, `wait`, `tap-target`, `navigate`, `observe`, the nine `record`
   rows that take an instance, `record archive` and `record reopen` among them since Workflow #449
-  REC-ARCH, `locate`, and `standard-pack trial` since Workflow #463 S3-10) take the instance on the
-  command line only as `--instance`, as before (their
+  REC-ARCH, `locate`, `standard-pack trial` since Workflow #463 S3-10, `look` since #517 LOOK-2,
+  and `realtime pause`, `realtime resume` and `realtime step` since Realtime S5) take the instance
+  on the command line only as `--instance`, as before (their
   note: "on the command line only --instance <x> …"); none gains a positional instance (for `do`,
   `ensure`, `wait` and `text` it would be read as the target, the page or the text). `remedy set`
   and `wake-test` declare `instance` as an option of their own and read `--instance` as that
@@ -1315,7 +1316,7 @@ sentence fails that test.
     whether it writes, is irreversible and needs the Runtime; each parameter with its form, type,
     whether it is required or repeats, its default and its note. The instance is written as the
     first rule of this section says: `<instance>` (`[<instance>]` when optional) on a row of the
-    CLI module or of an own command under other words, `--instance <instance>` on the 23 rows
+    CLI module or of an own command under other words, `--instance <instance>` on the 27 rows
     actinglab's own command serves under the row's name and on the two that take it as an option.
     Words beyond a command's own (its positionals) are left out; words that begin no command are
     refused as `help`'s unknown word (`validation_failed`, `argument_problem` `unknown`).
@@ -1372,7 +1373,7 @@ sentence fails that test.
     The global options a person gives are those `help` lists but `--via`, `--instances`,
     `--profile` and `--quiet`.
   - An instance, wherever a row's parameter is one (the positional, `--instance` before or after
-    the words, or the instance option of `remedy set` and `wake-test`; on the 23 rows actinglab's
+    the words, or the instance option of `remedy set` and `wake-test`; on the 27 rows actinglab's
     own command serves under the row's name only `--instance`, never in a positional's place):
     the aliases of the running Runtime, asked with `Status`, the read that resolves `<instance>`
     today, on one Lab connection whose every exchange ends by the wait (`--wait-ms`, default 500
@@ -1536,7 +1537,62 @@ expiry").
   (`runtime_operation_unsupported`, operation `realtime_control`), and a realtime takeover of an
   application held by another party's pause without a deadline, which it would only borrow, is
   refused (`lab_realtime_hold_borrowed`). `handback` and the deadline resume nothing in the game:
-  it is left as it is, paused or not.
+  it is left as it is, paused or not. A declaration whose receipt did not come in time
+  (`runtime_receipt_timeout`) is of a result not known: the holds it would release may be kept
+  (`kept`), each ending at the deadline or by `handback` given the takeover id.
+- **After a press** (Realtime S5, since 0.12.182; the coordinator's rulings of 12-20 on S5). A
+  press is `tap`, `swipe` and `long-tap` without `record`, every `key`, and (fix round, item 10)
+  `do --capture` without `dry_run` and `record`; `text` is none. The one status read a press
+  makes first also shows whether its application's pause is a takeover's (its reason a takeover
+  id, its deadline that id's); a press whose path reads no status (a key other than back, `do
+  --capture`) makes one such read just before it, which records nothing: the exception item 10
+  makes to "nothing more is read", so that no press of a realtime takeover goes without its
+  pause. Where the install root's manifest does not declare `runtime-client` 35 or later (or
+  cannot be read, or there is no root) a press reads and asks nothing more and answers as before
+  (item 12). Once a press under a takeover was sent, one `RealtimeControl`
+  `after_press` under the takeover id asks what follows it: a normal takeover is answered at once
+  and the press's answer is byte for byte as before; a realtime one is judged, the Runtime
+  pressing the battle's pause and confirming it, and the answer gains `realtime` (the judgement)
+  and `look`, made from the judgement's last frame (a battle's screen is never still), or taken
+  until still from there on where no battle is on (`not_in_battle`). A judgement that fell short
+  (`realtime_not_pressed`, `realtime_unconfirmed`) fails the press (exit 1) with that code,
+  `details` holding `press` (its answer: it was sent, never send it again), `realtime` and `look`;
+  so does a judgement with no answer of the Runtime's, with its own code (`result_unknown` where it
+  may have been sent, `runtime_receipt_timeout`), without `realtime`. A refusal after which one
+  status read shows the takeover's hold gone (it ended or was displaced between the two reads)
+  answers the press as before with the refusal in `warnings`; a status read that failed answers it
+  as before with `lab_realtime_status_unread` in `warnings` (whether the takeover is realtime is
+  not known: look). `after_ms`, `interval_ms`, `still_ms` and `still_max_ms` (a look taken until
+  still) are refused `conflicting` before anything is sent under a realtime takeover, which one
+  read of the application's `host.realtime_holds` row tells, made only for a press that gives one
+  of them under a takeover. Not in a takeover, nothing more is read or sent but that one read.
+  A press that fails after its input went out, or may have (second fix round, item 14: the
+  Runtime took the input and failed it, or its receipt did not come; a `do` whose operation
+  record does not say `not_performed`: an arrival that timed out, a check after the press), is
+  judged all the same: it fails as before, its code, its class and every member of its details
+  as they were, its details gaining `realtime` and `look` where the Runtime judged, and
+  `realtime_outcome` (the outcome in full) where the judgement fell short, got no answer or was
+  refused, or the status was not read: a member of its own, so that the press's own
+  `details.outcome` stays its. A press surely not sent (refused before its input, no lease, the
+  Runtime's refusal of the input) asks nothing, as before. That a press not under a takeover
+  answers byte for byte as before is pinned by the gates on the seam after the press
+  (`gate_realtime_s5`); no golden of a press on the command line runs from an install root
+  (item 16). `resume_first` is not taken (an open point of the owner's).
+- **The realtime rows** (Realtime S5). `realtime pause` (judge now and pause a running battle,
+  pressing nothing else), `realtime resume` and `realtime step --ms <n>` (run the battle `n`
+  milliseconds, 1 to 10000, and pause it again), actinglab's own commands of the debugging module,
+  entry `lab` only, each taking `--instance` alone (and `--ms`): refused before anything is read
+  or sent unless the install root's manifest declares `runtime-client` 35 or later, and `ms` out of
+  range or no whole number; the takeover id is the application's pause's, from one status read
+  (none: `lab_realtime_takeover_missing`, nothing sent); one `RealtimeControl` (`after_press`,
+  `resume`, `step`) answers `{instance, realtime, look}`; `realtime pause` under a normal takeover
+  (the Runtime answers its mode, judging nothing) fails, exit 1, with `realtime_not_declared`,
+  the contract's code the Runtime fails `resume` and `step` with there (fix round, item 11),
+  `details{instance, outcome}`; failures as a press's, the Runtime's refusals (`realtime_hold_missing`,
+  `realtime_not_declared`) answered as they are, a request whose result is not known with
+  `request_sent` and `result_unknown`. No dry run. Through MCP the image of `look` is attached
+  beside the line whenever a line names one, a failure's `details.look` too; it never enters the
+  line, an export or the ledger.
 
 ### 9.4 Changing the table
 

@@ -814,29 +814,50 @@ pub(crate) fn run_direct_touch(
     if flags.bool("--record") {
         return run_recorded_touch(global, &config, &flags, &command);
     }
+    // Realtime S5: the press's instance and state root, then its one status read (whether it is
+    // sent on a frame, and its application's pause), before anything is sent.
+    let place = press_place(global, &config).map_err(input_not_submitted)?;
+    let (status, seen) = press_status(&place, &command.action());
+    // Realtime S5 fix round (item 12): nothing more where the Runtime judges no realtime takeover.
+    let seen =
+        crate::realtime::press_seen(&place, crate::realtime::program_root().as_deref(), seen);
+    // Realtime S5 (the coordinator's rulings of 12-20 on S5, item 4): the timings of a look taken
+    // until still conflict with a realtime takeover; read only when one is given under a takeover.
+    if look.is_some() {
+        crate::realtime::refuse_settle_timings(
+            &place,
+            &seen,
+            crate::realtime::settle_timing(&flags),
+        )
+        .map_err(input_not_submitted)?;
+    }
     // #517 LOOK fix round 1 (G2): with `--look`, the pins of the frames the press is sent on.
     let mut press_frames = Vec::new();
+    let mut sent = false;
     let pressed = send_direct_touch_command(
-        global,
-        &config,
+        &place,
+        &status,
         PlainPress::Touch(&command),
         named.as_deref(),
         "direct_trusted_manual",
         "not_required_for_manual_control",
         look.is_some().then_some(&mut press_frames),
+        &mut sent,
     );
+    // Realtime S5: once the press answered, under a takeover, the Runtime's judgement after it;
+    // item 14: after one that failed once its input went out, or may have, too.
+    let judged = crate::realtime::judged_after(sent, &place, &seen);
     // #517 LOOK: the screen after a press that was sent; a press that was not is answered as it
     // is, nothing captured. Fix round 1 (G2): the pins of the frames it was sent on are released
-    // either way, once it answered.
-    match look {
-        None => pressed,
-        Some(look) => {
-            let pins = crate::look::press_frame_pins(press_frames);
-            crate::look::after_press(pressed, pins, |pins| {
-                crate::look::look_after_press(global, &config, &look, pins)
-            })
-        }
-    }
+    // either way, once it answered (none without `--look`). Realtime S5: under a realtime takeover
+    // the look is the judgement's (`realtime::answer_after_press`).
+    let pins = crate::look::press_frame_pins(press_frames);
+    crate::realtime::answer_after_press(
+        pressed,
+        crate::realtime::PressLook { asked: look, pins },
+        judged,
+        &mut crate::realtime::RuntimeLookPorts::new(&place),
+    )
 }
 
 /// Workflow #515 NAMED-TAP: the package `--named-application-id` names, `None` when the flag is not
@@ -925,40 +946,37 @@ impl PlainPress<'_> {
 /// its caller to release once the press answered; every other passes `None`, its captures as
 /// before. Workflow #515 NAMED-TAP: a `tap` that names the package of the window it is for passes
 /// `named`, which each send of the press carries (`RuntimeInputProxy::input_named`) and its answer
-/// names beside its words; every other press and a key pass `None`, sent as before.
+/// names beside its words; every other press and a key pass `None`, sent as before. Realtime S5:
+/// its caller resolves the instance and the state root (`place`, [`press_place`]) and makes the
+/// status read ([`press_status`]) before it, which it sends by as before. Realtime S5, item 14 of
+/// the coordinator's rulings of 12-20 on S5: `sent` says, once it answered, whether its input
+/// went out or may have (`realtime::may_have_been_sent`): false for every failure before the
+/// input, and for the Runtime's refusal of it.
+#[allow(clippy::too_many_arguments)]
 fn send_direct_touch_command(
-    global: &GlobalOptions,
-    config: &UserConfig,
+    place: &crate::realtime::PressPlace,
+    status: &PressStatus,
     command: PlainPress<'_>,
     named: Option<&str>,
     control_mode: &str,
     safety_gate: &str,
     mut press_frames: Option<&mut Vec<runtime_capture_backend::LabPinTarget>>,
+    sent: &mut bool,
 ) -> CliOutcome<Value> {
-    let instance_alias = resolve_instance_id(global, config).map_err(input_not_submitted)?;
-    let state_root = runtime_state_root().map_err(input_not_submitted)?;
-    let (needs_frame, warnings) =
-        match press_needs_frame(&state_root, &instance_alias, &command.action()) {
-            Ok(needs_frame) => (needs_frame, Vec::new()),
-            Err(unread) => (
-                false,
-                vec![format!(
-                    "the instance's status could not be read ({unread}), so the press is sent \
-                     without a frame; an input that presses only on one refuses it"
-                )],
-            ),
-        };
-    let warned = |error: CliError| with_touch_backend_warnings(error, &warnings);
+    let instance_alias = place.instance.clone();
+    let state_root = &place.state_root;
+    let warnings = &status.warnings;
+    let warned = |error: CliError| with_touch_backend_warnings(error, warnings);
     let endpoint = runtime_capture_backend::RuntimeCaptureEndpoint::new(
         instance_alias.clone(),
         state_root.clone(),
     );
-    let mut frame = if needs_frame {
+    let mut frame = if status.needs_frame {
         Some(press_frame(&endpoint, press_frames.as_deref_mut()).map_err(input_not_submitted)?)
     } else {
         None
     };
-    let client = RuntimeClient::connect(crate::lab_client_config(&state_root))
+    let client = RuntimeClient::connect(crate::lab_client_config(state_root))
         .map_err(|error| warned(input_not_submitted(CliError::device(error.to_string()))))?;
     // The lease's failure is answered as `open_cli_runtime_input_proxy` answers it.
     let mut proxy = RuntimeInputProxy::connect(client, &instance_alias).map_err(|error| {
@@ -994,6 +1012,12 @@ fn send_direct_touch_command(
             }
         }
     }
+    // Realtime S5 (the coordinator's rulings of 12-20 on S5, item 14): whether the input went out,
+    // or may have: what follows a press that then fails is judged all the same.
+    *sent = match &operation {
+        Ok(_) => true,
+        Err(error) => crate::realtime::may_have_been_sent(error),
+    };
     let close = proxy.close().map_err(runtime_input_backend::device_error);
     let input_outcome = finish_direct_input(
         operation.map_err(runtime_input_backend::device_error),
@@ -1028,23 +1052,25 @@ fn send_direct_touch_command(
 /// backend, `contracts/actinglab-capabilities.md`), and the press needs a frame when it is the
 /// Nemu input, as the Runtime decides (`runtime-host` `host/nemu_input.rs`, `nemu_input_check`).
 /// An instance the status lists without a capability table needs none. `Err` with the read's
-/// failure, which the caller answers by sending the press without a frame.
+/// failure, which the caller answers by sending the press without a frame. Realtime S5: beside it
+/// what the same read shows of the application's pause (`realtime::Seen::of_status`), and
+/// `NotRead` for an action no read is made for (no frame on any input: a key other than back).
 fn press_needs_frame(
     state_root: &std::path::Path,
     instance: &str,
     action: &InputAction,
-) -> Result<bool, RuntimeClientError> {
+) -> Result<(bool, crate::realtime::Seen), RuntimeClientError> {
     let Some(capability) = press_capability(action) else {
-        return Ok(false);
+        return Ok((false, crate::realtime::Seen::NotRead));
     };
     if NemuInputSupport::of(action) != NemuInputSupport::InFrame {
-        return Ok(false);
+        return Ok((false, crate::realtime::Seen::NotRead));
     }
     let client = RuntimeClient::connect(crate::lab_client_config(state_root))?;
     let status = client.status()?;
     // Workflow #479 IOS-RUN: an iOS handset's touch (`acib_touch`) presses only on a frame too.
     // Workflow #515 ACIPB-WIRE: and so does an Android handset's through ACIPB (`acipb`).
-    Ok(status
+    let needs_frame = status
         .instances()
         .iter()
         .find(|row| row.instance_alias() == instance)
@@ -1054,7 +1080,63 @@ fn press_needs_frame(
             evidence == TouchBackendChoice::NemuIpc.as_str()
                 || evidence == actingcommand_contract::ACIB_TOUCH_BACKEND
                 || evidence == TouchBackendChoice::Acipb.as_str()
-        }))
+        });
+    Ok((
+        needs_frame,
+        crate::realtime::Seen::of_status(&status, instance),
+    ))
+}
+
+/// Realtime S5: what the one status read before a plain press found for its sending
+/// ([`press_status`]).
+struct PressStatus {
+    /// Whether the press is sent on a frame ([`press_needs_frame`]).
+    needs_frame: bool,
+    /// The warning of a status read that failed, which the press's answer (or its failure's
+    /// details) carries as `touch_backend_warnings`; none when the read answered or was not made.
+    warnings: Vec<String>,
+}
+
+/// Realtime S5: the instance of a plain press (actinglab's `--instance`, or the user
+/// configuration's) and the Runtime's state root, resolved as the press resolved them before.
+fn press_place(
+    global: &GlobalOptions,
+    config: &UserConfig,
+) -> CliOutcome<crate::realtime::PressPlace> {
+    Ok(crate::realtime::PressPlace {
+        instance: resolve_instance_id(global, config)?,
+        state_root: runtime_state_root()?,
+    })
+}
+
+/// Realtime S5: the one status read before a plain press on `place` ([`press_needs_frame`]), and
+/// fix round 1 of #434 LW-1's answer to a read that fails: the press is sent without a frame, the
+/// warning that the status was not read beside it, and (Realtime S5) whether its application is
+/// taken over is not known (`realtime::Seen::Unread`, its failure). Beside it what the read showed
+/// of the application's pause.
+fn press_status(
+    place: &crate::realtime::PressPlace,
+    action: &InputAction,
+) -> (PressStatus, crate::realtime::Seen) {
+    match press_needs_frame(&place.state_root, &place.instance, action) {
+        Ok((needs_frame, seen)) => (
+            PressStatus {
+                needs_frame,
+                warnings: Vec::new(),
+            },
+            seen,
+        ),
+        Err(unread) => (
+            PressStatus {
+                needs_frame: false,
+                warnings: vec![format!(
+                    "the instance's status could not be read ({unread}), so the press is sent \
+                     without a frame; an input that presses only on one refuses it"
+                )],
+            },
+            crate::realtime::Seen::Unread(unread.outcome()),
+        ),
+    }
 }
 
 /// Workflow #434 LW-1 (register §1.435): the frame a plain press is sent on: one capture through
@@ -1660,16 +1742,29 @@ pub(crate) fn run_direct_input(
     // Workflow #463 KB-1 (register §1.447; the coordinator's ruling 2 of 11-16): `key` is sent by
     // the path of a plain press, which captures a frame first where the instance's input sends
     // the key only on one; `text` stays as it was.
+    // Realtime S5 (the coordinator's rulings of 12-20 on S5, item 1: a key is a press, a text is
+    // not): after a key that was sent, under a takeover, the Runtime's judgement as after a tap;
+    // `key` takes no look of its own. Fix round (item 10): every key, the back key by the status
+    // read of its own path and any other by one status read before it (`realtime::press_seen`),
+    // none where the Runtime judges no realtime takeover (item 12).
     if let DirectInputCommand::Key(_) = &command {
-        return send_direct_touch_command(
-            global,
-            &config,
+        let place = press_place(global, &config).map_err(input_not_submitted)?;
+        let (status, seen) = press_status(&place, &command.action());
+        let seen =
+            crate::realtime::press_seen(&place, crate::realtime::program_root().as_deref(), seen);
+        let mut sent = false;
+        let pressed = send_direct_touch_command(
+            &place,
+            &status,
             PlainPress::Key(&command),
             None,
             "direct_trusted_manual",
             "not_required_for_manual_control",
             None,
+            &mut sent,
         );
+        // Item 14: a key that failed once it went out, or may have, is judged too.
+        return crate::realtime::answer_unlooked(pressed, Some((place, seen)), sent);
     }
     let (mut backend, instance_alias) =
         open_cli_runtime_input_proxy(global, &config).map_err(input_not_submitted)?;

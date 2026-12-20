@@ -273,6 +273,10 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     ("touch-probe", UNSUPPORTED),
     // #517 LOOK-2: it releases its frames' pins and writes its image; `frame` reads only.
     ("look", UNSUPPORTED),
+    // Realtime S5: each may press the battle's pause or resume; there is no read-only form.
+    ("realtime pause", UNSUPPORTED),
+    ("realtime resume", UNSUPPORTED),
+    ("realtime step", UNSUPPORTED),
     ("record start", UNSUPPORTED),
     ("record step", UNSUPPORTED),
     ("record amend", UNSUPPORTED),
