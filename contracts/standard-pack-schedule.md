@@ -474,6 +474,73 @@ two dispatches. The Runtime's scheduling does not change; the files tell it befo
   while after such an end is told alike: it waits on what changes (a clock, an edge, a reading) or
   a run-count bound.
 
+### A time a rule's trigger fixes
+
+TIME-LINT (since 0.12.181; no interface revision). The owner's direction: the software is driven by
+goals, and a time is a trigger that is given, planned from a goal and its grounds, never written
+first. A rule whose trigger waits on a written time is due at that time whatever the application's
+state; the files tell it (what is told is the coordinator's ruling of 12-20). The Runtime's
+scheduling does not change, and a rule told is composed and dispatched as before.
+
+- **A fixed clock**: a `clock` of a rule's `trigger`, held or not, reached from the trigger's root
+  through `all` and `any` (nothing under a `not`), whose `schedule` is an `interval` or an `at`, or
+  a `daily`, `weekly` or `monthly` minute that is not an occurrence of a timeline event of the kind
+  `reset` of the same file on the same clock source (its kind, zone and offsets alike, whatever the
+  event's `server` and `validity`): each minute of a `daily` clock is a minute of a `daily` reset;
+  the minute of a `weekly` or `monthly` clock is a minute of a `daily` reset, or the weekday (day)
+  and minute of a `weekly` (`monthly`) reset. A clock at the game's refresh, the instant its reset
+  event writes, is the form of "once each game day" and is not told. A `feedback_stop`'s clock is
+  not judged.
+- **The comparison** is one function of the policy crate (`standard_pack_fixed_clocks`) over each
+  rule's trigger as the composer hands it to the compiler; a trigger that does not read as a
+  predicate is not judged here.
+- **`actinglab standard-pack check`** lists one `standard_pack_rule_clock_fixed` per such clock among
+  its warnings, after STOP-LINT's, with `game`, `path` the file, `json_pointer` the clock's
+  `schedule` (for example `/rules/0/trigger/predicates/1/schedule`) and `task_id` the rule;
+  **`package bundle --schedule`** lists the same after STOP-LINT's; **the Runtime's scheduler
+  workbench** records the rule's first such clock once per rule while its trigger holds one. Each is
+  a warning: the root is checked, the bundle written and the generation activated as without it.
+  It names no package, so no readiness row carries it; the readiness answer's `warnings` do.
+- **What to write instead**, case by case (the time follows from a state or a goal):
+
+| Written today | Write instead |
+|---|---|
+| Stamina or energy spent every N hours, or at fixed hours | The pool's `projection`, its capacity reading, `trigger_line` and `stop_line` and a valuation; the rule's `consumes` and a `resource_projection` trigger, no clock |
+| Collecting what finishes at a time (a dispatch, a build) | `fact_time_reached` on the completion time the package reads, with `once_per_reading`; no clock |
+| Once a day, the count left readable | A `fact` on the `resource.` key of the count left, `greater_than_or_equal` 1, with `"on_unknown": "probe"`, beside a reset event that invalidates the key |
+| Once a day, nothing readable | One `daily` clock at the reset event's minute, on its clock source |
+| B after A | `dependency_completed` on A with `"since_own_run": true` |
+| Running to gather something | The rule's `produces`, the pool's `target_defaults`; the user's resource goal and the net benefit decide |
+| A long `cooldown_ms` against repeats | The derived `feedback_stop` on the rule's own ends and the no-progress guard; `cooldown_ms` of a debounce's size |
+| A second clock the same day as a retry | A state trigger: a failure then waits its pacing (one minute, doubling to thirty with the shipped values) within the window |
+| Only while an event is open | `timeline_active` on the event of the kind `activity` |
+| Only in some hours of the day | Nothing in the pack: the user's blackout or pack schedule closes those hours |
+
+### A server without an activity profile
+
+PROFILE-LINT (since 0.12.181; no interface revision; the coordinator's ruling of 12-20). Every
+instance needs an activity profile its scope matches. An instance of a server for which the file
+declares none matches no composed profile, so every candidate of its rules, and every reading
+refresh there, waits `activity_profile_missing` and is never dispatched, while the reader, the
+composer, the compiler and the readiness say nothing.
+
+- **The comparison** is one function of the policy crate (`standard_pack_servers_without_profile`)
+  over the file and the game root's registry: every server some rules belong to, held or not (the
+  server of each rule's package in `bundle.json`), for which no `activity` entry is for every server
+  (no `server`) or names that server, in the order of each server's first rule. A rule of a package
+  the registry does not list is the composer's to refuse and is not counted. The check and the
+  bundle bind one instance per server as always ("Tools").
+- **`actinglab standard-pack check`** lists one `standard_pack_activity_profile_missing` per such
+  server among its warnings, after the fixed clocks, with `game`, `path` the file, `json_pointer`
+  `/activity`, `server` and `count` the number of its rules; **`package bundle --schedule`** lists
+  the same; **the Runtime's scheduler workbench** records it once per server while the file has no
+  profile for it. Each is a warning, as above.
+- **The readiness** judges no new item (its thirteen items are as they were): the warning names no
+  package, so no row carries it, and the readiness answer's `warnings`, the check's, do.
+- The profile to write: its window the game's day, from the reset's minute to the minute before
+  it ([scheduling-blackout.md](scheduling-blackout.md), "Activity profiles become bookkeeping
+  days"); a limit to some hours is the user's blackout or pack schedule.
+
 ### A run's consumption read from a fact
 
 SCHED-C1f (register §1.303; SCHED-C1f1, since 0.12.54; the coordinator's work order of 11-11 and the

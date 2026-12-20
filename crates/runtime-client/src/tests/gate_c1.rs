@@ -25,8 +25,7 @@ fn r6_class(code: RuntimeErrorCode) -> RuntimeClientErrorClass {
     match code {
         RuntimeErrorCode::InvalidRequest
         | RuntimeErrorCode::InstanceUnknown
-        | RuntimeErrorCode::PackageInvalid
-        | RuntimeErrorCode::ReadonlyCapabilityInvalid => Usage,
+        | RuntimeErrorCode::PackageInvalid => Usage,
         RuntimeErrorCode::LeaseBusy
         | RuntimeErrorCode::LeaseCooldown
         | RuntimeErrorCode::LeaseExpired
@@ -85,7 +84,6 @@ fn gate_every_runtime_error_code_has_its_r6_disposition() {
         RuntimeErrorCode::InstanceMismatch,
         RuntimeErrorCode::HolderMismatch,
         RuntimeErrorCode::ConnectionMismatch,
-        RuntimeErrorCode::ReadonlyCapabilityInvalid,
         RuntimeErrorCode::CaptureFailed,
         RuntimeErrorCode::RecognitionFailed,
         RuntimeErrorCode::BackendOpenFailed,

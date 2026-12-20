@@ -116,8 +116,9 @@ use actingcommand_policy::{
     STANDARD_PACK_OPERATION_ID, STANDARD_PACKS_CATALOG_ID, StandardPackBinding,
     StandardPackCompileWarning, StandardPackComposeInput, StandardPackComposition,
     StandardPackGameFiles, StandardPackRuleIssue, VariableTable, compose_standard_pack_rules,
-    standard_pack_ends_not_stopped, standard_pack_maximum_not_opted_in,
-    standard_pack_schedule_takes_catalog, standard_pack_undeclared_outcomes,
+    standard_pack_ends_not_stopped, standard_pack_fixed_clocks, standard_pack_maximum_not_opted_in,
+    standard_pack_schedule_takes_catalog, standard_pack_servers_without_profile,
+    standard_pack_undeclared_outcomes,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -651,6 +652,13 @@ const MAXIMUM_NOT_OPTED_IN_KEY: &str = "maximum-not-opted-in:";
 /// bounded by nothing of its own, does not stop on is recorded once, the rule's id and the end's
 /// key after it; cleared when the game is composed without it.
 const END_NOT_STOPPED_KEY: &str = "end-not-stopped:";
+/// TIME-LINT: the prefix of the key under which a rule whose trigger waits on a clock that fixes a
+/// time no reset of the file gives is recorded once, the rule's id after it; cleared when the game
+/// is composed without it.
+const CLOCK_FIXED_KEY: &str = "clock-fixed:";
+/// PROFILE-LINT: the prefix of the key under which a server of a game's rules without an activity
+/// profile is recorded once, the server after it; cleared when the game is composed with one.
+const PROFILE_MISSING_KEY: &str = "profile-missing:";
 
 /// Workflow #463 V2 fix round 1: the workbench's variable table as the policy cycle holds it,
 /// shared with the workbench until its next read of a root replaces it.
@@ -2005,6 +2013,16 @@ impl HostShared {
                     files,
                     schedules.get(game).map(Vec::as_slice),
                 )?;
+                // TIME-LINT: and a rule whose trigger waits on a clock that fixes a time no reset
+                // of the file gives, once per rule; PROFILE-LINT: and a server of the rules
+                // without an activity profile, once per server.
+                self.report_time_lints(
+                    state,
+                    root,
+                    game,
+                    files,
+                    schedules.get(game).map(Vec::as_slice),
+                )?;
             }
         }
         if !failed_roots.is_empty() {
@@ -2689,6 +2707,67 @@ impl HostShared {
         state.reported.retain(|(reported, key)| {
             reported != game || !key.starts_with(END_NOT_STOPPED_KEY) || named.contains(key)
         });
+        Ok(())
+    }
+
+    /// TIME-LINT and PROFILE-LINT (`contracts/standard-pack-schedule.md`, "A time a rule's trigger
+    /// fixes", "A server without an activity profile"): of `game`'s composed `schedule.json`
+    /// (`schedule`, its bytes; the root `files` as this check read it, below `root`), by the policy
+    /// crate's two functions: one `standard_pack_rule_clock_fixed` per rule, held or not, whose
+    /// trigger waits on a clock that fixes a time no reset of the file gives (its first such
+    /// clock), and one `standard_pack_activity_profile_missing` per server of `files`' registry
+    /// some rules belong to without an activity profile; each recorded once while it stays so
+    /// ([`Self::report_once`]), and again only after a composition of the game without it.
+    /// Warnings: nothing is refused, the generation is activated as without them, and every rule
+    /// is dispatched as before. Neither needs the packages' declarations.
+    fn report_time_lints(
+        &self,
+        state: &mut WorkbenchState,
+        root: &Path,
+        game: &str,
+        files: &ScheduleGame,
+        schedule: Option<&[u8]>,
+    ) -> RuntimeHostResult<()> {
+        let Some(bytes) = schedule else {
+            return Ok(());
+        };
+        let Ok(schedule) = parse_standard_pack_schedule(bytes) else {
+            return Ok(());
+        };
+        let path = root.join(game).join(STANDARD_PACK_SCHEDULE_FILE);
+        let mut named = BTreeSet::new();
+        for clock in standard_pack_fixed_clocks(&schedule) {
+            let key = format!("{CLOCK_FIXED_KEY}{}", clock.task_id);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackRuleClockFixed)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(clock.pointer)
+                .task_id(clock.task_id);
+            self.report_once(state, game, &key, outcome)?;
+        }
+        for missing in standard_pack_servers_without_profile(&schedule, &files.root.registry) {
+            let key = format!("{PROFILE_MISSING_KEY}{}", missing.server);
+            if !named.insert(key.clone()) {
+                continue;
+            }
+            let outcome = Outcome::new(SharedCode::StandardPackActivityProfileMissing)
+                .operation(HostLocation::StandardPackRead)
+                .game(game)
+                .path(&path)
+                .json_pointer(missing.file_pointer())
+                .server(missing.server)
+                .count(missing.rules);
+            self.report_once(state, game, &key, outcome)?;
+        }
+        let ours =
+            |key: &str| key.starts_with(CLOCK_FIXED_KEY) || key.starts_with(PROFILE_MISSING_KEY);
+        state
+            .reported
+            .retain(|(reported, key)| reported != game || !ours(key) || named.contains(key));
         Ok(())
     }
 

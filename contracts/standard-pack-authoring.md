@@ -65,20 +65,25 @@ rule is derived ("What is derived"). A member it does not list is refused at its
 The classes refuse the members they do not take: `business` takes no `uses` and no `held`;
 `maintenance` no `value`, `limited`, `realization` or `held`; `held` nothing but `held`.
 
-A business rule with its value, daily on the local clock:
+A business rule with its value, due while the count left that its own package reads (a key of one
+of its reading marks) is at least one; while that reading is unknown the probe lets one run read it
+(adopt adds `fact_unknown_probe` to `requires`, and the check holds the key to the package's marks,
+[standard-pack-schedule.md](standard-pack-schedule.md), "Self-read fact probes"). Beside a reset
+event that invalidates the key, it runs again after each refresh. A trigger is driven by state,
+not by a written time ([standard-pack-schedule.md](standard-pack-schedule.md), "A time a rule's
+trigger fixes"):
 
 ```json
 {
   "schema_version": "actingcommand.pack-decision.v1",
   "class": "business",
   "trigger": {
-    "kind": "clock",
-    "schedule": {
-      "kind": "interval",
-      "clock_source": {"kind": "local"},
-      "every_ms": 86400000,
-      "anchor_ms": 0
-    }
+    "kind": "fact",
+    "fact_key": "resource.example.left",
+    "comparison": "greater_than_or_equal",
+    "value": {"type": "integer", "value": 1},
+    "max_age_ms": null,
+    "on_unknown": "probe"
   },
   "value": {"fixed_value_milli": 9000, "origin": "pack"}
 }
@@ -92,13 +97,12 @@ given, "A pending value"):
   "schema_version": "actingcommand.pack-decision.v1",
   "class": "business",
   "trigger": {
-    "kind": "clock",
-    "schedule": {
-      "kind": "interval",
-      "clock_source": {"kind": "local"},
-      "every_ms": 86400000,
-      "anchor_ms": 0
-    }
+    "kind": "fact",
+    "fact_key": "resource.example.left",
+    "comparison": "greater_than_or_equal",
+    "value": {"type": "integer", "value": 1},
+    "max_age_ms": null,
+    "on_unknown": "probe"
   },
   "value": "pending"
 }

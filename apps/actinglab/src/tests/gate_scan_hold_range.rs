@@ -8,7 +8,7 @@
 // takes the `package` revision 52, which `standard-pack build`'s revision table
 // (`apps/actinglab/src/resource_verify/revision.rs`) counts for it in a scan's advance, reposition
 // or drag within a sought page, in a pack of either mode; a whole number keeps the pack's revision.
-// This build declares [3, 52]. The zip entries are built in memory as the table reads them; every
+// This build declares [3, 53]. The zip entries are built in memory as the table reads them; every
 // name is made up.
 
 use actingcommand_contract::package_edge_holds;
@@ -97,7 +97,7 @@ fn revision_of(entries: &[Entry]) -> u64 {
 // T6: a scan whose advance, reposition or drag within a sought page writes `pause_ms` as a range
 // needs 52, in a pack of either mode; the same scan whose pause is a whole number, `null` or absent
 // keeps the pack's revision: 3 in a page-graph pack, row 13's select step in a `linear_steps` one,
-// and row 42's drag within a sought page beside its seek. This build's range, [3, 52], holds 52,
+// and row 42's drag within a sought page beside its seek. This build's range, [3, 53], holds 52,
 // and one that ends at 51, every earlier build's, does not.
 #[test]
 fn hold_range_t6_a_range_needs_revision_52_and_a_whole_number_keeps_its_revision() {
@@ -136,7 +136,7 @@ fn hold_range_t6_a_range_needs_revision_52_and_a_whole_number_keeps_its_revision
     }
 
     let own = own_package_range();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 53]);
     assert!(package_edge_holds(own, [52, 52]));
     assert!(!package_edge_holds([3, 51], [52, 52]));
 }
