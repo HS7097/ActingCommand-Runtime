@@ -468,6 +468,8 @@ runtime_operation_kinds! {
     RenewLiveView,
     CloseLiveView,
     LiveViewStatus,
+    // A pause lifted by hand (`runtime-client` 36).
+    LiftTaskPause,
 }
 
 impl RuntimeOperationKind {
@@ -558,7 +560,10 @@ impl RuntimeOperationKind {
             | Self::ApplicationLifecycle
             // Workflow #513 B1-1a: the Runtime reads its own configuration again and changes one
             // instance by it, as `ConfigureSettings` changes a setting; not on the UI list.
-            | Self::ApplyInstanceChange => GENERAL_INSTRUCTION,
+            | Self::ApplyInstanceChange
+            // A pause lifted by hand (`runtime-client` 36): the Runtime records the lift and
+            // admits the pair again; on the UI list.
+            | Self::LiftTaskPause => GENERAL_INSTRUCTION,
             // Option one, authoring: the agent planning session and the packaging tools (Workflow
             // #513 A3 retired the agent dispatcher's three instructions and its read).
             Self::PromoteProposal
@@ -615,7 +620,9 @@ impl RuntimeOperationKind {
 /// runs by the run index, which the operations `runs`, `diagnose` and `report export` send, so
 /// that each of them stays whole on this entry. The console's live view, S0 (0.12.181; the
 /// coordinator's rulings of 12-20): `OpenLiveView`, `RenewLiveView`, `CloseLiveView` and
-/// `LiveViewStatus` join it, the four requests of a view, before the console sends them.
+/// `LiveViewStatus` join it, the four requests of a view, before the console sends them. A pause
+/// lifted by hand (0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand):
+/// `LiftTaskPause` joins it before the console sends it.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -677,6 +684,10 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             | Kind::RenewLiveView
             | Kind::CloseLiveView
             | Kind::LiveViewStatus
+            // A pause lifted by hand (`runtime-client` 36; the coordinator's rulings of 12-20 on
+            // lifting a pause by hand, item 11): a write on the list before the console sends it,
+            // so that a button of the console needs no change of the Runtime.
+            | Kind::LiftTaskPause
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -816,6 +827,8 @@ impl RuntimeOperationKind {
             Self::RenewLiveView => Some(ReceiptCode::RenewLiveViewCompleted.code()),
             Self::CloseLiveView => Some(ReceiptCode::CloseLiveViewCompleted.code()),
             Self::LiveViewStatus => Some(ReceiptCode::LiveViewStatusCompleted.code()),
+            // A pause lifted by hand (`runtime-client` 36).
+            Self::LiftTaskPause => Some(ReceiptCode::LiftTaskPauseCompleted.code()),
         }
     }
 }
@@ -921,6 +934,7 @@ impl RuntimeOperation {
             Self::RenewLiveView { .. } => Kind::RenewLiveView,
             Self::CloseLiveView { .. } => Kind::CloseLiveView,
             Self::LiveViewStatus { .. } => Kind::LiveViewStatus,
+            Self::LiftTaskPause { .. } => Kind::LiftTaskPause,
         }
     }
 
@@ -1103,6 +1117,9 @@ mod tests {
             K::RenewLiveView => (General, Some(Read), false),
             K::CloseLiveView => (General, Some(Read), false),
             K::LiveViewStatus => (General, Some(Read), false),
+            // A pause lifted by hand (`runtime-client` 36): a general instruction recorded through
+            // G14.
+            K::LiftTaskPause => (General, Some(Instruction), true),
         }
     }
 

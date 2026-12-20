@@ -234,6 +234,11 @@ mod gate_realtime_s4;
 // fails it; `realtime pause|resume|step` answer their judgement and look.
 #[path = "gate_realtime_s5.rs"]
 mod gate_realtime_s5;
+// A pause lifted by hand (0.12.183): `task lift` sends one `LiftTaskPause` with its word (`checked`
+// when none is given) to a Runtime that serves it; a word of no list and a Runtime that does not
+// serve it are refused before anything is sent.
+#[path = "gate_task_lift.rs"]
+mod gate_task_lift;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;

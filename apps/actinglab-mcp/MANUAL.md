@@ -354,6 +354,14 @@ naming this file.
   again; each answers `realtime` and `look` the same way. Under a normal takeover, and without one,
   every press answers as before; so does every press where the installed Runtime does not declare
   `runtime-client` 35, which judges nothing.
+- `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
+  holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
+  `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or
+  `repaired_elsewhere`. Give `decision` (the paused dispatch `ac_diagnose` or `actingd suspended`
+  shows) to lift that pause only: a later pause is refused (`policy_task_pause_decision_mismatch`).
+  The answer names the dispatch, its `pause_cause`, its `failure_code`, the word and `recorded`
+  (`false`: lifted before). The same failure afterwards pauses the task again. A Runtime whose
+  root does not declare `runtime-client` 36 refuses it before anything is sent.
 
 ## 7 What is listed and what is refused
 

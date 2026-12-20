@@ -124,7 +124,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// process (`lab_ops::core_ops`).
 /// Realtime S5 (`REALTIME-S5`): its rows `realtime pause`, `realtime resume` and `realtime step`
 /// (`ac_realtime_pause`, `ac_realtime_resume`, `ac_realtime_step`), through a `serve` child.
-pub(crate) const ACTINGLAB_SLICES: [&str; 27] = [
+/// A pause lifted by hand (`TASK-LIFT`): its row `task lift` (`ac_task_lift`), served in this
+/// process (`lab_ops::core_ops`).
+pub(crate) const ACTINGLAB_SLICES: [&str; 28] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -152,6 +154,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 27] = [
     "REC-ARCH",
     "RPT-1",
     "SP-ADOPT",
+    "TASK-LIFT",
 ];
 /// The slice whose planned rows this server offers itself (§9.2): `record draft`, `mcp config`,
 /// `mcp entries` and, since LAB-5G5b, `mcp plan` (Workflow #434 LAB-5G2b, second part: the three

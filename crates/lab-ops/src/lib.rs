@@ -162,6 +162,10 @@ pub mod runtime_facts;
 // `takeover mode`.
 pub mod takeover;
 
+// A pause lifted by hand (0.12.183; `runtime-client` 36): `task lift`, a person's lift of the pause
+// that holds a pair, asked only of a Runtime that serves it, which `core_ops` serves.
+pub mod task_lift;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]

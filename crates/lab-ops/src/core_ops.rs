@@ -53,7 +53,8 @@ use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, material, material_export, observe_export, overview,
     packs, perf_preset, pools, remedy, report, routine_summary, run_evidence, run_list, run_show,
-    schedule, scheduling, shutdown, takeover, targets, unresolved_readings, wait, wake_test,
+    schedule, scheduling, shutdown, takeover, targets, task_lift, unresolved_readings, wait,
+    wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -61,7 +62,7 @@ use actingcommand_contract::{
     ContainedTaskPrerequisitePath, ContainedTaskRecoveryBinding, ContainedTaskRequest,
     MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RealtimeMode,
     RequestId, RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation,
-    SchedulingPauseReason,
+    SchedulingPauseReason, TaskPauseLiftReason,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
@@ -228,6 +229,13 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     // mode before it connects, as `takeover` refuses its mode.
     if name == takeover::TAKEOVER || name == takeover::HANDBACK || name == takeover::TAKEOVER_MODE {
         return match takeover_line(name, params, &located, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
+    // A pause lifted by hand (0.12.183): `task lift` refuses its word before it connects, and is
+    // asked only of a Runtime that serves it.
+    if name == task_lift::ROW {
+        return match task_lift_line(params, &located, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
         };
     }
@@ -424,6 +432,45 @@ fn takeover_line(
         }
         Err(refusal) => refusal.into_exit(),
     })
+}
+
+/// A pause lifted by hand (0.12.183; `runtime-client` 36; [`task_lift`]): `task lift <inst>
+/// <task> [--decision <id>] [--reason <word>]`, `LiftTaskPause`. The word (`checked` when absent)
+/// is refused when it is no text (`wrong_type`) or not one of its closed list (`not_recognised`),
+/// and the row is refused unless the install root's Runtime serves it
+/// ([`task_lift::lift_served`]), both before the Runtime is reached. Then one status read resolves
+/// the instance and the request is sent. The answer is the pause lifted beside the request's
+/// success code; a refusal is the refused receipt beside its outcome.
+fn task_lift_line(
+    params: Params<'_>,
+    place: &Place,
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<Exit, Exit> {
+    let reason = match params.get("reason") {
+        None => TaskPauseLiftReason::DEFAULT,
+        Some(Value::String(word)) => TaskPauseLiftReason::named(word)
+            .ok_or_else(|| usage("--reason", ArgumentProblem::NotRecognised))?,
+        Some(_) => return Err(usage("--reason", ArgumentProblem::WrongType)),
+    };
+    let selector = required_text(params, "instance")?;
+    let task = required_text(params, "task")?;
+    let decision = text(params, "decision");
+    task_lift::lift_served(place.root.as_deref())
+        .map_err(|outcome| cli_line::refused(&outcome, Some(task_lift::UNSERVED_TEXT)))?;
+    let client = connect(state_root, connection)?;
+    let alias = alias_of(&client, selector)?;
+    let lifted = match client.lift_task_pause(&alias, task, decision, reason) {
+        Ok(lifted) => lifted,
+        Err(error) => return receipt_refused(error),
+    };
+    let members = serde_json::to_value(lifted)
+        .map(|value| cli_line::members(value, RESULT_MEMBER))
+        .map_err(|error| output_failed(&error))?;
+    Ok(cli_line::success(
+        members,
+        &Outcome::new(ReceiptCode::LiftTaskPauseCompleted),
+    ))
 }
 
 /// #517 TAKEOVER fix round 1: the takeover id of `handback` and (Realtime S4) `takeover mode`:

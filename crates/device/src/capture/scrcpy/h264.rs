@@ -7,7 +7,7 @@
 //! gets Android's default for its size (the codec's default colour aspects): BT.2020 from 4K,
 //! BT.601 up to 720x576, BT.709 in between, limited range.
 
-use super::{StreamDecoder, StreamEnd, StreamPicture};
+use super::{StreamDecoder, StreamEnd, StreamPicture, sample_rgba8};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 
@@ -126,17 +126,80 @@ impl Yuv420Picture {
             let chroma_row = (row / 2) * chroma_width;
             for (column, luma) in luma_row.iter().enumerate() {
                 let chroma = chroma_row + column / 2;
-                let luma = (i32::from(*luma) - coefficients.luma_offset) * coefficients.luma;
-                let blue = i32::from(self.blue[chroma]) - 128;
-                let red = i32::from(self.red[chroma]) - 128;
-                rgb.push(channel(luma + coefficients.red_from_red * red));
-                rgb.push(channel(
-                    luma - coefficients.green_from_blue * blue - coefficients.green_from_red * red,
+                rgb.extend_from_slice(&coefficients.rgb(
+                    *luma,
+                    self.blue[chroma],
+                    self.red[chroma],
                 ));
-                rgb.push(channel(luma + coefficients.blue_from_blue * blue));
             }
         }
         rgb
+    }
+
+    /// The console's live view, S3 (the coordinator's rulings of 12-20 on S3, item 9): the picture
+    /// resampled to a `width` × `height` RGBA8 picture in `out` ([`sample_rgba8`]), each pixel
+    /// converted from its own luma and chroma samples exactly as [`Self::to_rgb8`] converts it, so
+    /// the result is `to_rgb8`'s picture made opaque and resampled, with no whole RGB picture made
+    /// first. `false` when a size or `out` does not fit, or a plane is shorter than the picture
+    /// needs.
+    pub(super) fn write_rgba8(&self, width: u32, height: u32, out: &mut [u8]) -> bool {
+        let source_width = self.width as usize;
+        let source_height = self.height as usize;
+        let chroma_width = self.chroma_width as usize;
+        let chroma_bytes = chroma_width.checked_mul(source_height.div_ceil(2));
+        if source_width.checked_mul(source_height) != Some(self.luma.len())
+            || chroma_width < source_width.div_ceil(2)
+            || chroma_bytes.is_none_or(|bytes| self.blue.len() < bytes || self.red.len() < bytes)
+        {
+            return false;
+        }
+        let coefficients = Coefficients::of(self.colour);
+        sample_rgba8(
+            self.width,
+            self.height,
+            width,
+            height,
+            out,
+            |column, row| {
+                let chroma = (row / 2) * chroma_width + column / 2;
+                coefficients.rgb(
+                    self.luma[row * source_width + column],
+                    self.blue[chroma],
+                    self.red[chroma],
+                )
+            },
+        )
+    }
+}
+
+/// Tests (the console's live view, S3): a picture whose planes vary over it, every byte value met.
+#[cfg(test)]
+impl Yuv420Picture {
+    /// A `width` × `height` picture, BT.709 limited range, or BT.601 full range when `full_range`.
+    pub(super) fn patterned(width: u32, height: u32, full_range: bool) -> Self {
+        let (luma_width, luma_height) = (width as usize, height as usize);
+        let (chroma_width, chroma_height) = (luma_width.div_ceil(2), luma_height.div_ceil(2));
+        let plane = |length: usize, step: usize, offset: usize| {
+            (0..length)
+                .map(|index| ((index * step + offset) % 256) as u8)
+                .collect::<Vec<_>>()
+        };
+        Self {
+            width,
+            height,
+            chroma_width: chroma_width as u32,
+            luma: plane(luma_width * luma_height, 37, 3),
+            blue: plane(chroma_width * chroma_height, 53, 17),
+            red: plane(chroma_width * chroma_height, 71, 200),
+            colour: StreamColour {
+                matrix: if full_range {
+                    ColourMatrix::Bt601
+                } else {
+                    ColourMatrix::Bt709
+                },
+                full_range,
+            },
+        }
     }
 }
 
@@ -169,6 +232,18 @@ struct Coefficients {
 }
 
 impl Coefficients {
+    /// One pixel's red, green and blue from its luma and its two chroma samples.
+    fn rgb(&self, luma: u8, blue: u8, red: u8) -> [u8; 3] {
+        let luma = (i32::from(luma) - self.luma_offset) * self.luma;
+        let blue = i32::from(blue) - 128;
+        let red = i32::from(red) - 128;
+        [
+            channel(luma + self.red_from_red * red),
+            channel(luma - self.green_from_blue * blue - self.green_from_red * red),
+            channel(luma + self.blue_from_blue * blue),
+        ]
+    }
+
     fn of(colour: StreamColour) -> Self {
         let (luma_offset, luma) = if colour.full_range {
             (0, 256)

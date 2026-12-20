@@ -212,6 +212,9 @@ pub(super) struct FakeState {
     // Workflow #479 IOS-BLACK fix round 1: how many of the next captures answer a black picture as
     // above, each one taking one; 0, none.
     black_next: AtomicUsize,
+    // The console's live view, S3: while set, the live stream the instance's capture backend hands
+    // (`CaptureBackend::live_stream`); unset, it keeps none, as a snapshot backend.
+    live_stream: std::sync::Mutex<Option<actingcommand_device::LiveStream>>,
 }
 
 /// Workflow #437 MAPP-1c: one device's session log, shared by its members' fake states: each
@@ -776,6 +779,14 @@ impl CaptureBackend for FakeCapture {
             });
         }
         Ok(frame)
+    }
+
+    fn live_stream(&self) -> Option<actingcommand_device::LiveStream> {
+        self.state
+            .live_stream
+            .lock()
+            .expect("fake live stream")
+            .clone()
     }
 
     fn observe_geometry(

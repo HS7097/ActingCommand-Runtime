@@ -15385,7 +15385,7 @@
       "since": "0.12.0",
       "description": "A scheduled dispatch of a pair (task, instance) is refused, or its candidate deferred, because a failure paused the pair and no lift check found a package it recorded changed (contracts/policy-suspension.md \"Lifting (R19)\"): the host's admission and every evaluation that finds the pair due run the lift check first (operation reserve_policy_budget, a request error, runtime_code invalid_request). Workflow #469 V0 (since 0.12.62): pause_cause, when present, says why the failure paused the task, and failure_code is that failure's code (left out for a spelling the catalog does not register; contracts/policy-suspension.md \"Why a pair is paused\"). A package the lift check could not measure keeps the pause and is linked as a lift_check_hash_unmeasured note. The deferral has no wake: no time lifts it. A clock occurrence it holds back is recorded as clock_slot_refused with gate_code policy_task_paused. A pair of the fact refresh is never held by it. Not fatal; nothing ran.",
       "common_causes": "The pair's latest settled run paused it (pause_cause names which): a severe failure at its first occurrence (a run past its runtime budget, policy_runtime_budget_exceeded; a screen the package never recorded during its break-in), a sensitive task's failure, the same failure repeated up to the rule's escalation_threshold, retries used up under on_failure pause, or a second interrupted settlement of the pair in a row.",
-      "handling": "actingd suspended (and ac_diagnose's suspended rows) shows the pair's failure, its pause_cause, the package hashes at the pause and now, and lifts_when; ac_schedule shows the candidate's row. Fix the package and put it in place: a changed content hash of the main package, or of a prerequisite or return-home layer its failure identity recorded, lifts the pause at the pair's next due evaluation, without a restart. There is no manual lift; actinglab run start is not gated by the pause and does not lift it."
+      "handling": "actingd suspended (and ac_diagnose's suspended rows) shows the pair's failure, its pause_cause, the package hashes at the pause and now, and lifts_when; ac_schedule shows the candidate's row. Fix the package and put it in place: a changed content hash of the main package, or of a prerequisite or return-home layer its failure identity recorded, lifts the pause at the pair's next due evaluation, without a restart. A person who checked the pair and found nothing wrong lifts it by hand (since 0.12.183: task lift, ac_task_lift, a closed word of why; policy_task_pause_released), the same failure afterwards pausing it again; actinglab run start is not gated by the pause and does not lift it."
     },
     "policy_task_request_invalid": {
       "category": "error",
@@ -25097,6 +25097,34 @@
       "common_causes": "A package's resource_bookings declares a larger amount or more counts than the game spends; the base reading the row rests on was misread; another system spent the key between the reading and the run.",
       "handling": "Compare the package's declared amounts with what the screen shows for one confirmation, and the base reading with the screen. Fix the declaration; the next reading of the key opens a new row."
     },
+    "resource_book_drift": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "fact_key": "required",
+        "booked_runs": "optional",
+        "base_observed_at_unix_ms": "optional",
+        "book_as_of_unix_ms": "optional",
+        "first_run_id": "optional",
+        "last_run_id": "optional",
+        "drift_by": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20 to 24; contracts/resource-readings.md, Reconciliation): a real reading a successful run published of fact_key on the instance alias (a package's reading mark, a recognition maintenance package's, a direct run's), whose resource book row was in force on the very record the reading replaced, lay outside what the book expected (operation write_run_resource_book). The expectation is the row's value with the run's own booked changes confirmed on or before the reading's frame; a key one rule of regeneration of exactly the instance's scope reads is expected in a range walked forward from the row's as_of through the run's changes to the reading (a value below the capacity regenerates up to it: whole periods for the lower bound; periods rounded up for the upper bound, which starts above the row's value by what could have regenerated between its base and as_of and one period more, not held to the capacity; the coordinator's rulings of 12-20 on B3, ruling 28), any other key exactly. The row ends (end_reason drift) resting on the reading, so no row opens on that reading; the next real reading of the key opens one as before. Nothing else of the run changes. One runtime.failed record under the run's links: booked_runs, base_observed_at_unix_ms and book_as_of_unix_ms of the row, first_run_id and last_run_id its runs, and drift_by how far outside the expectation the reading lay (positive above, negative below); never the reading or the expectation, which stay out of every failure record. The daemon's log line names the code, the operation, alias and fact_key alone, no number, so its numbered values are optional.",
+      "common_causes": "A package's resource_bookings declares an amount or a count other than what the game changes; the key changed by something no booking declares: a gift, the mail, a login or daily reward, another system of the game; a page that shows the balance after the effect, read by a package that books the effect per run, so the change is booked twice; a run the Runtime starts itself (a startup package, a return home) that changed the resource; a misread base or reading.",
+      "handling": "Compare the drifted key's declared bookings with what the screen shows for one confirmation, and with what else of the game changes the key. Fix the declaration, or leave a key that changes by itself unbooked; a booking per run on a key read after its effect is booked per confirmation before the reading instead. Nothing needs undoing: the next real reading of the key opens a new row."
+    },
     "contained_task_application_update_required": {
       "category": "warning",
       "ladder_class": "planned_stop",
@@ -26369,7 +26397,7 @@
       "since": "0.12.163",
       "description": "PAUSE-LOUD (contracts/policy-suspension.md, \"Telling a pause\"): the result: a settlement held a pair (task_id, instance_id the instance's alias) paused, its disposition paused_task whatever its pause_cause, so it waits for a person (not a pair of the fact refresh, which no pause holds, nor the first interrupted settlement in a row, which the restart lifts); the operation: the host's record of the pause. Written once per paused dispatch (decision_id) as a goal_missed planning signal signal:task_pause:held:<hex>, <hex> the lowercase SHA-256 of the task, the alias and decision_id joined by NUL bytes, as a remedy round's, checked against the planning-signal projection first, so once across restarts too; and, where that record is new, told: the daemon's log and one runtime.failed record of the same outcome under the instance's links, asked at warning severity. failure_code is the failure's code (left out for a spelling the catalog does not register), artifact_id the failure's frame when it names one. The live settlement and a reconciliation's settlement write it; a start writes it for a pair it restores paused whose record is missing (a pause settled before 0.12.163, or one a stop cut off before its record). A lift is not told.",
       "common_causes": "A failure the pair's rules pause at once (a screen the package never recorded during its break-in, a severe failure, a sensitive task's failure, a run past its runtime budget), the same failure repeated up to escalation_threshold, retries used up under on_failure pause, or a second interrupted settlement in a row.",
-      "handling": "Look at the pair: actingd suspended (or ac_diagnose's suspended rows) shows its failure, pause_cause, the frame and what lifts it; read the frame (artifact_id) before it is cleaned. Fix the package and put it in place: a changed content hash of a package the failure identity recorded lifts the pause at the pair's next due evaluation."
+      "handling": "Look at the pair: actingd suspended (or ac_diagnose's suspended rows) shows its failure, pause_cause, the frame and what lifts it; read the frame (artifact_id) before it is cleaned. Fix the package and put it in place: a changed content hash of a package the failure identity recorded lifts the pause at the pair's next due evaluation. Found nothing wrong: lift it by hand (since 0.12.183: task lift with decision_id, ac_task_lift)."
     },
     "policy_task_pause_unread": {
       "category": "info",
@@ -26393,6 +26421,122 @@
       "description": "PAUSE-LOUD (contracts/policy-suspension.md, \"Telling a pause\"): the result: a start restored a pair (task_id, instance_id the instance's alias) paused by the dispatch decision_id whose signal:task_pause:held: record the planning-signal projection lacks, and the dispatch journal holds no execution record of that dispatch to write the record from, so nothing of the pause is written or told; the operation: the start's telling of the pauses it restored. One info runtime.failed record under the instance's links, also handed to the daemon's log, at each start that finds it so.",
       "common_causes": "A pause settled before 0.12.163 that a package change lifted since, after which runs a condition ended kept the pair's streak while the journal let the paused dispatch go.",
       "handling": "actingd suspended lists the pair from the ledger. Nothing to repair: the pair's next settlement replaces its streak."
+    },
+    "policy_task_pause_released": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "instance_id": "required",
+        "decision_id": "required",
+        "pause_cause": "required",
+        "lift_reason": "required",
+        "failure_code": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "A pause lifted by hand (contracts/policy-suspension.md, \"Lifting (R19)\"; the coordinator's rulings of 12-20 on lifting a pause by hand): the result: a person lifted the pause that held the pair (task_id, instance_id the instance's alias) by the dispatch decision_id, its pause_cause and failure_code (left out for a spelling the catalog does not register) the pause's, lift_reason the closed word of why; the operation: the Runtime's record of a LiftTaskPause. Written once per paused dispatch as a goal_missed planning signal signal:task_pause:released:<hex>, <hex> the one of the pause's signal:task_pause:held: record, checked against the planning-signal projection first, so once across restarts too, and handed to the daemon's log; no runtime.failed. The pair is admitted again at its next due evaluation, as a changed package lifts it; the same failure afterwards pauses it again under a new dispatch, which this record does not lift.",
+      "common_causes": "A person checked a paused pair (its frame, its failure) and found nothing wrong, saw the screen that held it pass, dealt with it in the game, or repaired it outside the main package, and sent task lift (ac_task_lift) or the console's equivalent.",
+      "handling": "Nothing to do; watch the pair's next run. If the same failure comes back the pair is paused again and told: look at it before lifting again."
+    },
+    "policy_task_pause_not_held": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "instance_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "A pause lifted by hand: the result: a LiftTaskPause named a pair (task_id, instance_id the alias) that no pause holds now, so nothing was lifted and nothing written; the operation: task_pause_lift, a request error (runtime_code invalid_request), Denied.",
+      "common_causes": "The pair never failed, a later run succeeded or failed without pausing it, the first interrupted settlement in a row (the restart lifts it), a task or alias spelled otherwise than actingd suspended shows them.",
+      "handling": "Read actingd suspended or ac_diagnose: lift only a pair listed under suspended, by its task_id and instance_id as written there."
+    },
+    "policy_task_pause_decision_mismatch": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "instance_id": "required",
+        "decision_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "A pause lifted by hand: the result: a LiftTaskPause named a dispatch whose pause is not the one that holds the pair (task_id, instance_id the alias) now, decision_id the dispatch whose pause does, so nothing was lifted and nothing written: a lift of an old pause never lifts a newer one; the operation: task_pause_lift, a request error (runtime_code invalid_request), Denied.",
+      "common_causes": "The pair ran again after the pause the person checked and paused again by another dispatch, or the decision was copied from another pair.",
+      "handling": "Look at the pause decision_id names (actingd suspended's paused.decision_id, its frame) before lifting it; send the lift with that decision, or without one."
+    },
+    "policy_task_pause_fact_refresh": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "instance_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "A pause lifted by hand: the result: a LiftTaskPause named the fact refresh's task, whose pair no pause holds (its rest after failures is its own gate), so nothing was lifted and nothing written; the operation: task_pause_lift, a request error (runtime_code invalid_request), Denied.",
+      "common_causes": "The fact refresh's task id was given as the task to lift.",
+      "handling": "Nothing to lift: the fact refresh's own gate ends its rest by itself."
+    },
+    "policy_task_pause_unidentified": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "task_id": "required",
+        "instance_id": "required",
+        "decision_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.183",
+      "description": "A pause lifted by hand: the result: a LiftTaskPause named a pair (task_id, instance_id the alias) paused by the dispatch decision_id whose execution record the dispatch journal does not hold, so why it paused is not known and nothing was lifted or written; the operation: task_pause_lift, a request error (runtime_code invalid_request), Denied.",
+      "common_causes": "A start loaded the pair's streak from its value record after a lift by a package change and runs a condition ended, while the journal let the paused dispatch go (as policy_task_pause_unread).",
+      "handling": "actingd suspended shows the pair from the ledger. A changed package lifts the pause; the pair's next settlement replaces its streak."
     },
     "scheduling_resume_reconnect_deferred": {
       "category": "info",
