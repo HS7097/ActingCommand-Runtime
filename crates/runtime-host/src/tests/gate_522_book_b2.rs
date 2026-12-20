@@ -1326,9 +1326,10 @@ const INSTANT_FLOOR: u64 = 1_000_000_000_000;
 // `value` with each identifier and digest named by where it first appears in `names` (one that
 // names a file too, its extension kept), and masked: each instant, the two parts of a wall-clock
 // instant (`secs_since_epoch`, `nanos_since_epoch`), the whole value of each `*_ms` or `*_us`
-// member that is a number or an object (a span, or a measured span with its state), and
-// `package_load_bytes`. Two hosts that took the same steps read alike, whatever identifiers they
-// issued, whenever their frames were captured and however long each step took.
+// member that is a number or an object (a span, or a measured span with its state), a run's
+// `task_timing` and `package_load_bytes`. Two hosts that took the same steps read alike, whatever
+// identifiers they issued, whenever their frames were captured, however long each step took and
+// however their threads met.
 fn normalized(value: &Value, names: &mut BTreeMap<String, String>) -> Value {
     match value {
         Value::String(text) => Value::String(normalized_text(text, names)),
@@ -1356,6 +1357,12 @@ fn normalized_member(member: &str, item: &Value, names: &mut BTreeMap<String, St
         // and one does not), so each loads its own number of bytes: a difference the slice makes,
         // not one the run does.
         "package_load_bytes" => Value::String("<package bytes>".to_owned()),
+        // A run's timing: besides its spans it says, in words, what the ledger's writer thread was
+        // doing when each of the run's records reached it (`TaskTimingWriterObservation`: the
+        // command before, and whether that work ended before the send or began after it). That is
+        // how two threads met on the real clock, so two hosts that took the same steps differ by
+        // it at random; a book changes nothing of it (`gate_live_view_s2` leaves it out alike).
+        "task_timing" => Value::String("<task timing>".to_owned()),
         _ if (member.ends_with("_ms") || member.ends_with("_us"))
             && (item.is_number() || item.is_object()) =>
         {

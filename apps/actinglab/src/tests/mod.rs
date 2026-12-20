@@ -220,6 +220,11 @@ mod gate_pause_expiry;
 // pause without one, refuses another's with one and undoes itself; `handback` releases only its own.
 #[path = "gate_517_takeover.rs"]
 mod gate_517_takeover;
+// Realtime S4: a takeover declared realtime once every member is held, and switched by `takeover
+// mode`; a declaration that does not stand undoes the takeover, one that fell short stands with a
+// warning; a Runtime too old and a borrowed application are refused before anything is held.
+#[path = "gate_realtime_s4.rs"]
+mod gate_realtime_s4;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;
