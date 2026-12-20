@@ -24935,6 +24935,33 @@
       "common_causes": "The instance's emulator stopped answering its vendor's stop (a hung guest) and its own emulator process could not be ended: several or none found, a process that could not be read, emulator_control.end_unstoppable_instance false, or the system refused the end; or another failure of the stop (a busy fence, a refused renewal).",
       "handling": "Read the failed stop's emulator_control_wait_timeout (its instance_process_problem) or other failure under the instance. A person may restart the instance's emulator (actinglab emu restart, which ends a hung emulator's own process), or set idle.action to keep it running; the check stops it again after next_eligible_unix_ms."
     },
+    "instance_idle_rest_withheld": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "idle_action": "required",
+        "idle_hold": "required",
+        "at_unix_ms": "required",
+        "idle_hold_alias": "optional",
+        "task_id": "optional",
+        "next_occurrence_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Workflow #526 rest withheld (the coordinator's ruling of 12-20; contracts/runtime-config.md \"The idle section\"): the result: the instance's idle action in effect rests it (idle_action return_home, or auto on an instance with no startup package, which can only rest), it has been free since its idle stretch began (at_unix_ms) for at least idle.return_home_min_gap_ms in effect, and the idle check has not decided a rest; idle_hold says what held it, one word for each way the idle planner decides no rest. Recorded at the check (operation check_idle_instances) once per idle stretch, and once more each time the word changes within it; the details beside the word do not count as a change. Work on the instance (a lease, a queued request, keyless work, which the check reads as in use), or a rest or an action decided, ends the stretch; a stretch a handset gave up keeps handset_unready. On a device group of several the device's stretch is recorded once, under the member in front when its idle action is return_home, otherwise under the device's first member in id order whose idle action is return_home; idle_hold_alias names the member the word is about (the member in front, a member held by a player or fenced, the member whose plan holds the device), task_id the task due with task_due, next_occurrence_unix_ms the plan's next task or reading. Nothing of an account is carried. Nothing changes whether the instance rests: the record only says why it did not. A device_state_observed record under the instance and the same report line.",
+      "common_causes": "The production case: a plan whose next work is always closer than idle.return_home_min_gap_ms (next_work_close); a pause, a player's hold, a person's wait, a fence or a blackout on the instance or on a member of its device; a device group whose member in front is unknown after a start, or names idle.action none; a plan not made since the start or not counting the device's last work.",
+      "handling": "Read idle_hold first, then the instance's schedule explanation for the time next_occurrence_unix_ms names, or the member idle_hold_alias names. The operation: end what holds the instance (a resume, the end of the player's hold or the person's wait, the fence's lift), switch the device's member in front by running one of its tasks, or lower idle.return_home_min_gap_ms; or set idle.action to none to stop the rest and this record."
+    },
     "run_duration_key_reserved": {
       "category": "error",
       "ladder_class": "none",

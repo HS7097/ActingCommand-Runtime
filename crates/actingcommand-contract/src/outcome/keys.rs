@@ -1018,6 +1018,11 @@ outcome_keys! {
     // ---- #484 IDLE-W2 (register §1.488): why an idle instance's wake was queued
     // (`instance_idle_action`, operation `queue_idle_wake`); kept in codes mode. ----
     idle_wake_cause: vocab(idle_wake_cause),
+    // ---- Workflow #526 rest withheld (0.12.181): what held an instance whose idle action rests it
+    // from a rest, and the member of its device of several that word names
+    // (`instance_idle_rest_withheld`); the word kept in codes mode. ----
+    idle_hold: vocab(idle_hold),
+    idle_hold_alias: name,
     // ---- Workflow #490 ENTRY-A fix round 1 (register §1.494): how an entry-blocked instance's own
     // recovery ended without recovering, and the trigger item it was admitted under
     // (`instance_entry_blocked_recovery_failed`); kept in codes mode. ----

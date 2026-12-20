@@ -151,8 +151,9 @@ fn manifest(x: InstanceId, action: &str) -> RuntimeConfigManifest {
 }
 
 /// A start of the Runtime on `root` with X alone under the idle action `action`, on `clock`, with
-/// the standard-pack root `packs` when given; X's stuck recovery off.
-fn start_x(
+/// the standard-pack root `packs` when given; X's stuck recovery off. Workflow #526 rest withheld:
+/// shared with `gate_526_rest_withheld`.
+pub(super) fn start_x(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
     x: InstanceId,

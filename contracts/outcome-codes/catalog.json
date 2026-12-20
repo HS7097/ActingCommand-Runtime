@@ -3116,6 +3116,14 @@
       "type": "vocab:idle_wake_cause",
       "description": "Why an idle instance's wake was queued, on instance_idle_action with operation queue_idle_wake: a task of the instance due that can be dispatched now (with task_id), the idle action in effect changed, a wake the start owed, or the planned wake time reached (#484 IDLE-W2, contracts/runtime-config.md \"What wakes an idle instance\", since 0.12.75); with operation check_idle_instances, an instance asleep after stop_emulator found with its emulator running and turned awake with no wake (#503 IDLE-AWAKE, since 0.12.113)."
     },
+    "idle_hold": {
+      "type": "vocab:idle_hold",
+      "description": "What held an instance whose idle action rests it (return_home, or auto that can only rest) from a rest it had been free long enough for, on instance_idle_rest_withheld: one word for each way the idle check decides no rest (Workflow #526 rest withheld, contracts/runtime-config.md \"The idle section\", since 0.12.181)."
+    },
+    "idle_hold_alias": {
+      "type": "name",
+      "description": "The member of a device group of several that the idle_hold of instance_idle_rest_withheld names: the member in front, a member held by a player or fenced, or the member whose plan holds the device's rest (Workflow #526 rest withheld, since 0.12.181)."
+    },
     "entry_recovery_end": {
       "type": "vocab:entry_recovery_end",
       "description": "How an entry-blocked instance's own recovery ended without recovering, on instance_entry_blocked_recovery_failed: its recovery ladder ended exhausted, the game's update dialog ended a rung's run, or the worker that climbed it panicked (Workflow #490 ENTRY-A, contracts/policy-suspension.md \"A failure at the entry\", since 0.12.77)."
@@ -12440,6 +12448,70 @@
         },
         "emulator_running": {
           "description": "#503 IDLE-AWAKE (since 0.12.113), with operation check_idle_instances and no wake queued: the instance slept after stop_emulator, its wake not owed to the start, and its emulator, which the Runtime knew stopped in that sleep (its own stop, or a check that read it not running), runs again as the Runtime's registry shows it (on, its endpoint bound), so the check turned it awake; at_unix_ms is the wake it no longer owes."
+        }
+      }
+    },
+    "idle_hold": {
+      "description": "What held an instance whose idle action rests it (return_home, or auto that can only rest) from a rest it had been free for idle.return_home_min_gap_ms, the value idle_hold of instance_idle_rest_withheld: one word for each way the idle planner decides no rest, in the order it reads them; the words of a pause and of a device's member in front are the host's reading of what holds the instance (Workflow #526 rest withheld, the coordinator's ruling of 12-20, contracts/runtime-config.md \"The idle section\", since 0.12.181).",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "IdleHold"
+      },
+      "tokens": {
+        "paused": {
+          "description": "A scheduling pause holds the instance: its own (any stage), the global pause, or its resume's reconnect that still waits in its queue. The resume ends it."
+        },
+        "player_held": {
+          "description": "A player holds the instance or, on a device group of several, a member of its device (idle_hold_alias names it). The end of the player's hold ends it."
+        },
+        "person_wait": {
+          "description": "A person's wait holds the instance or another member of its device (a page only a person can deal with). A person's resume with person_dealt_with ends it."
+        },
+        "fenced": {
+          "description": "A resource fence holds the instance or, on a device group of several, a member of its device (idle_hold_alias names it). The preparation that lifts the fence ends it."
+        },
+        "blackout": {
+          "description": "A blackout covers the instance (complete silence): no idle step runs inside it. Its end ends it."
+        },
+        "emulator_off": {
+          "description": "The instance's emulator does not run as the Runtime last read it (on, its endpoint bound); a handset has none and never reads so."
+        },
+        "front_unknown": {
+          "description": "A device group of several: no member is known in front of the device (after a start or a failed switch, until the next switch), so none rests. The record goes under the device's first member in id order whose idle action is return_home."
+        },
+        "other_in_front": {
+          "description": "A device group of several: the member in front (idle_hold_alias) names an idle action that rests nothing, and the device rests only by its member in front. The record goes under the device's first member in id order whose idle action is return_home."
+        },
+        "no_plan": {
+          "description": "No evaluated plan yet since the start: of the instance or, on a device group of several, of a member whose plan its rest reads (idle_hold_alias)."
+        },
+        "run_uncounted": {
+          "description": "The plan does not count the end of a run the policy dispatched on the instance or on such a member (idle_hold_alias): a dispatch was still open as the evaluation read its inputs, or one was opened since."
+        },
+        "plan_outdated": {
+          "description": "The plan (on a device group of several, the earliest-evaluated member's, idle_hold_alias) was evaluated before the last idle check that found the instance in use; the next evaluation brings a plan that counts that work."
+        },
+        "task_due": {
+          "description": "A task is due that can be dispatched now (task_id; on a device group of several the member's, idle_hold_alias); next_occurrence_unix_ms is the evaluation's time."
+        },
+        "reading_due": {
+          "description": "A fact-refresh reading of the instance (or of such a member, idle_hold_alias) is due."
+        },
+        "next_work_close": {
+          "description": "The next task or reading (next_occurrence_unix_ms; on a device group of several the earliest member's, idle_hold_alias) is closer than idle.return_home_min_gap_ms."
+        },
+        "device_cannot_rest": {
+          "description": "A handset under auto: only return_home rests a handset, so auto takes no step on it."
+        },
+        "handset_unready": {
+          "description": "A handset that may not rest now (unbound, a device-link or device-state hold, its stored self-check failed, a fence, or an Android screen not known awake and fresh), as the check that would have rested it or the rest's key read it: it gave the idle stretch up, and nothing rests in it."
+        },
+        "failed_stop_hold": {
+          "description": "The hold of a failed idle stop of the instance holds its idle actions back, the rest among them, until its end (instance_idle_held_after_failed_stop names it)."
+        },
+        "abandoned_on_key": {
+          "description": "A rest decided in this stretch was given up on its claim's key (a pause, a blackout, a queued request, a later plan, or the device's member in front changed between the check and the key), and the next check decided it again: the stretch's rests are decided and given up in turn."
         }
       }
     },
