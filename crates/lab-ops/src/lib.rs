@@ -158,7 +158,8 @@ pub mod runtime_facts;
 
 // #517 TAKEOVER (0.12.170): `takeover` and `handback`, an agent's hold of every application of a
 // device that the Runtime lifts by itself at its deadline, and its release, which `core_ops`
-// serves.
+// serves. Realtime S4 (0.12.182): the takeover's mode, declared at the takeover and switched by
+// `takeover mode`.
 pub mod takeover;
 
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,

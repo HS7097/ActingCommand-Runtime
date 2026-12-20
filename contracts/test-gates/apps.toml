@@ -3547,6 +3547,21 @@ tests = [
 ]
 incident = ["517-TAKEOVER"]
 
+# Realtime S4 (0.12.182; the coordinator's rulings of 12-20; contracts/lab-two-entries.md §9.3, "Taking an application over"): on a scripted Runtime, from a made-up install root whose manifest declares runtime-client 35, takeover --mode realtime holds every member, then sends one RealtimeControl declaring the application named realtime under the takeover id, and a completed receipt answers mode and realtime (the declaration and its judgement) (r1); a declaration refused (a failed receipt without the Runtime's answer) releases every hold the call made by the pause each status shows and fails the call with the Runtime's code, released naming them, no member named (r2); a failed receipt carrying the Runtime's answer (realtime_not_pressed) leaves the declaration standing, the takeover answered exit 0 with realtime saying what fell short and warnings holding the receipt's outcome, no hold released (r3); takeover mode switches to normal (not judged) and back to realtime (judged), one status read and one RealtimeControl under the takeover id each, and a switch the Runtime refuses fails with its code, sending nothing more (r4); takeover mode without its takeover id, with no takeover id, without its mode, with another word or no text for it, and takeover with a mode of another word or no text, are refused before any connection, and the row's tool is ac_takeover_mode (r5); from a root whose manifest declares 34, one without a manifest, one whose manifest is no JSON (caused by install_build_manifest_unreadable) and no root (caused by install_root_unresolved), takeover --mode realtime and takeover mode are refused runtime_operation_unsupported, operation realtime_control, before any connection (r6); takeover --mode realtime of an application a person's pause holds, alone or beside a free member, is refused lab_realtime_hold_borrowed after the two reads, nothing held or declared (r7); takeover without a mode and with --mode normal, from a root declaring 34, answer the same line byte for byte, today's members in today's order with mode normal beside them, no RealtimeControl sent (r8)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r1_a_realtime_takeover_declares_once_every_member_is_held",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r2_a_declaration_refused_releases_every_hold_and_fails_with_the_runtimes_code",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r3_a_judgement_that_fell_short_stands_with_a_warning_and_keeps_the_holds",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r4_takeover_mode_switches_back_and_forth_and_a_refusal_changes_nothing",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r5_a_missing_or_wrong_takeover_id_or_mode_is_refused_before_the_runtime",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r6_a_runtime_too_old_is_refused_before_anything_is_held",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r7_a_borrowed_application_is_refused_before_anything_is_sent",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_s4::realtime_s4_r8_a_normal_takeover_answers_as_before_with_mode_alone",
+]
+incident = ["REALTIME-S4"]
+
 # Workflow #515 T3 (contracts/device-binding.md, "The application commands of an Android handset"; contracts/device-group.md, "The configuration form"; actingd-config 54): an Android handset's entry takes android_user_id and launch_component and its registration carries the user (0 when it names none); a launch component of another form is instance_config_invalid; an emulator or an iOS handset that names either is device_config_invalid android_handset_member, a fixture fixture_device_fields_forbidden; in one device group two members of one package under two Android users assemble and under one user (named or not) are application_shared on application_id. The Lab's instance add writes both beside --handset android, after the device, and names them in added; beside an emulator's three parameters or --handset ios either is conflicting, nothing written
 [[gate]]
 coverage = "Y"
