@@ -39,7 +39,7 @@
 
 use super::device_link::PendingLinkRestore;
 use super::emulator_autostart::PendingAutostart;
-use super::idle::PendingIdleAction;
+use super::idle::{IdleEndWatch, PendingIdleAction};
 use super::pause_expiry::PendingPauseExpiry;
 use super::recovery_ladder::PendingRecoveryLadder;
 use super::resource_close::{PendingDeferredResumeReconnect, PendingHeldStartPreparation};
@@ -374,6 +374,16 @@ fn instance_worker_loop(
             } => Some(PendingRecoveryLadder::clone(pending)),
             _ => None,
         };
+        // Workflow #526 rest plan (0.12.180): an idle action or a rest whose payload ends before it
+        // told the idle planner its end is told for it, so its instance is not left acting or
+        // resting.
+        let idle = match &job {
+            WorkerJob::HostClaim {
+                work: HostClaimWork::IdleAction(pending),
+                ..
+            } => Some(pending.end_watch()),
+            _ => None,
+        };
         // Fix 2 (re-review L-3): the lane is taken out first, so a failure to issue the failure
         // links (a global fault) still ends a policy run's registration, left abandoned for the
         // reconciliation, never working, and the Runtime is marked fatal.
@@ -400,6 +410,7 @@ fn instance_worker_loop(
                     lane,
                     probe,
                     ladder,
+                    idle,
                 };
                 if let Err(error) = shared.contain_worker_failure(error, instance, links, ends) {
                     let error = error.into_fatal();
@@ -441,7 +452,12 @@ fn instance_worker_loop(
                         crate::codes::EntryRecoveryEnd::WorkerPanicked,
                     )
                 });
-                let ended = probe_ended.and(ladder_ended);
+                // Workflow #526 rest plan (0.12.180): a panicked idle action or rest that did not
+                // tell the idle planner its end is told for it; its failure is kept as the probe's.
+                let idle_ended = idle
+                    .as_ref()
+                    .map_or(Ok(()), |idle| shared.end_untold_idle_action(idle));
+                let ended = probe_ended.and(ladder_ended).and(idle_ended);
                 let words = WorkerPanic::of(panic.as_ref());
                 shared.record_worker_panic(category, links.clone(), &words)?;
                 // #503 ISO-A: after the panic's ends and its record, a lock of the instance the
@@ -484,11 +500,13 @@ fn instance_worker_loop(
 
 /// #503 ISO-A (R-A1-2): what a payload its worker did not finish leaves to end, by its kind, as
 /// a panic ends it: a policy run's lane, a probe's step of an unavailable instance, a recovery
-/// ladder an entry block may wait for.
+/// ladder an entry block may wait for; Workflow #526 rest plan (0.12.180): an idle action or a
+/// rest whose end the idle planner was not told.
 struct PayloadEnds {
     lane: Option<super::policy_lanes::PolicyLane>,
     probe: Option<(InstanceId, u32)>,
     ladder: Option<PendingRecoveryLadder>,
+    idle: Option<IdleEndWatch>,
 }
 
 /// Spec §7: a worker's panic as its `panic_caught` carries it: the worker thread and the panic
@@ -693,7 +711,9 @@ impl HostShared {
     /// told the run was dropped, a probe's unavailability tells a person with the error's code
     /// and probes no more, and a recovery ladder of an entry block is noted ended by its worker's
     /// contained error (fix round 1: `worker_failed`, whose effect is a panicked worker's: nothing
-    /// climbs again in that block). Any other `Err` is a failure of those records or ends, which
+    /// climbs again in that block), and (Workflow #526 rest plan, 0.12.180) an idle action or a
+    /// rest whose end the idle planner was not told is told it as not performed
+    /// (`end_untold_idle_action`). Any other `Err` is a failure of those records or ends, which
     /// its caller marks fatal.
     fn contain_worker_failure(
         &self,
@@ -722,7 +742,11 @@ impl HostShared {
         let ladder_ended = ends.ladder.as_ref().map_or(Ok(()), |ladder| {
             self.note_entry_recovery_failed(ladder, crate::codes::EntryRecoveryEnd::WorkerFailed)
         });
-        probe_ended.and(ladder_ended)
+        let idle_ended = ends
+            .idle
+            .as_ref()
+            .map_or(Ok(()), |idle| self.end_untold_idle_action(idle));
+        probe_ended.and(ladder_ended).and(idle_ended)
     }
 
     /// #503 ISO-A (R-A1-3, R-A1-5): fences `instance` after its worker's panic for `fault`, an

@@ -6,7 +6,7 @@ column means. 157 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `actingd_discover_completed` | success | none | 0.12.59 | active | pending | written | actingd discover listed this machine's emulator instances without a Runtime (Workflow #453 S10, contracts/emulator-control.md, "Offline instance discovery"): it… |
+| `actingd_discover_completed` | success | none | 0.12.59 | active | settled | written | The daemon completed its offline emulator discovery command and produced the discovery report. |
 | `actingd_fallback_log_failed` | warning | none | 0.12.0 | active | settled | written | A start refusal could not be appended to the fallback log %LOCALAPPDATA%\ActingCommand\logs: path names the folder or file, variable is set when LOCALAPPDATA is… |
 | `adb_install_mismatch` | fatal | none | 0.12.0 | active | settled | written | actingd refused the install root's adb (Workflow #337): a distributed platform-tools binary under \<install root>\tools\platform-tools differs from the SHA-256… |
 | `adb_install_missing` | fatal | none | 0.12.0 | active | settled | written | actingd refused the install root's adb (Workflow #337): a distributed platform-tools binary under \<install root>\tools\platform-tools is missing or cannot be… |
@@ -21,8 +21,8 @@ column means. 157 codes.
 | `catalog_transition_invalid` | error | none | 0.12.0 | active | settled | written | policy.catalog_transition's expected_active_catalog_hash is not sha256: followed by 64 lowercase hex digits. |
 | `catalog_transition_kind_unknown` | error | none | 0.12.0 | active | settled | written | policy.catalog_transition names a kind other than replace, the only transition kind. |
 | `check_config_config_missing` | error | none | 0.12.0 | active | settled | written | actingd check-config was given no --config. |
-| `check_config_install_root_invalid` | error | none | 0.12.12 | active | pending | written | actingd check-config --install-root (and, since 0.12.59, actingd discover --install-root, Workflow #453 S10) named a directory that is not an install root: it… |
-| `check_config_instructions_invalid` | error | none | 0.12.117 | active | pending | written | actingd check-config --instructions (Workflow #479 INST-H fix round 1, contracts/actingd-check-config.md, Invocation) named a file that cannot be read (the… |
+| `check_config_install_root_invalid` | error | none | 0.12.12 | active | settled | written | The installation root supplied to check-config or discovery could not be verified as an installation. |
+| `check_config_instructions_invalid` | error | none | 0.12.117 | active | settled | written | The daemon could not use the instruction snapshot supplied to check-config. |
 | `check_config_option_invalid` | error | none | 0.12.0 | active | settled | written | actingd check-config was given an option other than --config, --config twice, an empty value, or a dangling argument. |
 | `check_config_passed` | success | none | 0.12.0 | active | settled | written | actingd check-config passed (check-config v2): the configuration loads, assembles and validates as a start would, and the catalog plan was previewed from the… |
 | `check_config_report_encode_failed` | error | none | 0.12.0 | active | settled | written | actingd check-config could not encode its report as JSON; the report line then carries only this outcome; exit 1. |
@@ -32,22 +32,22 @@ column means. 157 codes.
 | `config_manifest_invalid` | error | none | 0.12.0 | active | settled | written | actingd could not build its configuration manifest: a value the configuration mechanism resolved has another type than the assembly expects, or a member could… |
 | `config_manifest_value_out_of_range` | error | none | 0.12.0 | active | settled | written | actingd could not put a configured integer or duration into its configuration manifest, because it does not fit the manifest's value range. |
 | `config_size_invalid` | error | none | 0.12.0 | active | settled | written | actingd's configuration file is not a regular file, is empty, or is larger than the bound actingd reads. |
-| `config_subsystem_always_on` | info | none | 0.12.0 | active | pending | TBD | The configuration manifest reports a subsystem the Runtime always runs; count is the number of allowed client identities when the governance subsystem restricts… |
-| `config_subsystem_configured` | info | none | 0.12.0 | active | pending | TBD | The configuration manifest reports a subsystem the configuration file configures: its flag is on or its section is present. |
-| `config_subsystem_configured_off` | info | none | 0.12.0 | active | pending | TBD | The configuration manifest reports a subsystem the configuration file turns off with its flag; an env_overrides subsystem carries each ignored ACTINGCOMMAND_*… |
-| `config_subsystem_discovery_bound` | info | none | 0.12.0 | active | pending | TBD | The configuration manifest reports a discovery subsystem on: count instances are bound by instance_index or instance_name. |
-| `config_subsystem_discovery_unbound` | info | none | 0.12.0 | active | pending | TBD | The configuration manifest reports a discovery subsystem off: no instance is bound by instance_index or instance_name. |
-| `config_subsystem_flag_absent` | info | none | 0.12.0 | active | pending | TBD | The configuration manifest reports a subsystem whose flag the configuration file does not name, so its default applies; an env_overrides subsystem carries each… |
-| `config_subsystem_section_absent` | info | none | 0.12.0 | active | pending | TBD | The configuration manifest reports a subsystem off because the configuration file has no section for it. |
+| `config_subsystem_always_on` | info | none | 0.12.0 | active | settled | written | The manifest identifies a subsystem that the Runtime always provides. |
+| `config_subsystem_configured` | info | none | 0.12.0 | active | settled | written | The configuration manifest reports the subsystem as configured. |
+| `config_subsystem_configured_off` | info | none | 0.12.0 | active | settled | written | The manifest reports an explicitly disabled subsystem. |
+| `config_subsystem_discovery_bound` | info | none | 0.12.0 | active | settled | written | The manifest reports configured instance bindings for discovery. |
+| `config_subsystem_discovery_unbound` | info | none | 0.12.0 | active | settled | written | The manifest reports no configured instance discovery binding. |
+| `config_subsystem_flag_absent` | info | none | 0.12.0 | active | settled | written | The manifest reports that the subsystem's controlling flag is absent. |
+| `config_subsystem_section_absent` | info | none | 0.12.0 | active | settled | written | The manifest reports the subsystem as off because its configuration section is absent. |
 | `config_unavailable` | error | none | 0.12.0 | active | settled | written | actingd cannot read the metadata of its configuration file: the path given with --config (or the configuration the install selection names) does not exist or… |
-| `device_acib_missing` | warning | none | 0.12.75 | active | pending | written | check-config's note that the configuration names an iOS handset (aliases, in configuration order) and acib, the project's iOS device bridge, is not where those… |
+| `device_acib_missing` | warning | none | 0.12.75 | active | settled | written | Configuration checking could not find the required iOS bridge program for the declared handset configuration. |
 | `device_binding_file_invalid` | error | none | 0.12.0 | active | settled | written | actingd refused the private binding file \<state root>\private\device-bindings.json (#398 R1 RD-1b): it cannot be read, breaks its shape or schema, or binds an… |
-| `device_binding_ignored` | warning | none | 0.12.74 | active | pending | written | At a start, the private binding file's row of the handset alias names is of another device system than its configuration names (device_binding_problem… |
+| `device_binding_ignored` | warning | none | 0.12.74 | active | settled | written | The startup configuration and a handset's saved private binding name different device systems. |
 | `device_binding_missing` | error | none | 0.12.0 | active | settled | written | The private binding file \<state root>\private\device-bindings.json binds no device to a handset instance (alias names it, #398 R1 RD-1b). |
 | `device_binding_unused` | info | none | 0.12.0 | active | settled | written | The private binding file binds an alias (alias names it) that no handset instance of the configuration has (#398 R1 RD-1b). |
 | `device_config_invalid` | error | none | 0.12.0 | active | settled | written | An instance's device fields do not fit its device kind (#398 R1): for example a handset that names an endpoint, a serial or a discovery key, or selects a… |
-| `device_group_assembled` | info | none | 0.12.56 | active | pending | written | actingd's daemon line at a start, one per device group of several, written once the provider startup has registered the instances (Workflow #437 MAPP-1,… |
-| `device_group_config_invalid` | error | none | 0.12.56 | active | pending | written | The instances[] entries that share one device break a rule of device groups (Workflow #437 MAPP-1, contracts/device-group.md, "The configuration form"). |
+| `device_group_assembled` | info | none | 0.12.56 | active | settled | written | Provider startup reported a device group containing multiple registered aliases. |
+| `device_group_config_invalid` | error | none | 0.12.56 | active | settled | written | The configuration violates a device-group declaration or sharing rule. |
 | `device_path_invalid` | error | none | 0.12.0 | active | settled | written | A device_paths entry (nemu_folder, nemu_ipc_dll, droidcast_apk, minitouch_path or maatouch_path) is empty, not absolute, or names no existing file or folder. |
 | `emulator_capability_admission_refused` | error | none | 0.12.0 | active | settled | written | Provider startup refused the emulator capability profile built from MuMuManager discovery: the inventory or status read the Runtime needs is not available. |
 | `env_override_ignored` | warning | none | 0.12.0 | active | settled | written | An ACTINGCOMMAND_* environment variable (variable names it) is set but not read, because allow_env_overrides is off. |
@@ -60,9 +60,9 @@ column means. 157 codes.
 | `governance_allowed_clients_invalid` | error | none | 0.12.0 | active | settled | written | actingd rejected governance.allowed_clients while constructing its governance policy. |
 | `governance_capability_retired` | error | none | 0.12.0 | active | settled | written | actingd's configuration names the retired governance capability member, which this build no longer accepts. |
 | `host_conflict` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under instance_discovery_conflict when a discovery-bound instance's declared host differs from the host discovery reports:… |
-| `host_process_priority_applied` | info | none | 0.12.28 | active | pending | written | At start, right after the configuration is read and before the ledger opens, actingd set its own memory priority and I/O priority to the levels of… |
-| `host_process_priority_failed` | warning | none | 0.12.28 | active | pending | written | At start a call setting or reading back actingd's own memory or I/O priority failed, or a level read back is not the one asked for (RB-2). |
-| `host_stdio_inheritance_failed` | warning | none | 0.12.28 | active | pending | written | At start, before any child process is started, actingd could not make its own standard output or standard error handle not inheritable (WD-MT, Workflow #421). |
+| `host_process_priority_applied` | info | none | 0.12.28 | active | settled | written | The daemon reported that the requested process priority settings were applied without a detected error or readback mismatch. |
+| `host_process_priority_failed` | warning | none | 0.12.28 | active | settled | written | Setting or reading back the daemon's memory or I/O priority encountered an error or a mismatch. |
+| `host_stdio_inheritance_failed` | warning | none | 0.12.28 | active | settled | written | The daemon could not clear inheritance on a standard output or error handle during startup. |
 | `install_held_input_invalid` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): Actingd's --install-held start went with InstallTransition; a start that names the option is usage_invalid. |
 | `install_provider_retired` | error | none | 0.12.0 | active | settled | written | The install selection actingd runs under still names a vision provider file, which the vision root replaced (Workflow #360). |
 | `instance_binding_key_invalid` | error | none | 0.12.0 | active | settled | written | An instance's discovery binding key is invalid: both instance_index and instance_name are set, instance_name is blank, too long or holds a control character, or… |
@@ -70,7 +70,7 @@ column means. 157 codes.
 | `instance_discovery_ambiguous` | error | none | 0.12.0 | active | settled | written | Provider startup found more than one discovered emulator instance with the declared instance_name: alias names the configured instance, instance_name the key… |
 | `instance_discovery_conflict` | error | none | 0.12.0 | active | settled | written | Provider startup failed because a declared endpoint value of a discovery-bound instance disagrees with what discovery reported; the recorded failure is… |
 | `instance_discovery_no_match` | error | none | 0.12.0 | active | settled | written | Provider startup found no discovered emulator instance for an instance's binding key: alias names the configured instance and instance_index or instance_name… |
-| `instance_discovery_retried` | warning | none | 0.12.0 | active | pending | written | A startup discovery attempt found instance discovery unavailable (its failure is the caused_by link: instance_discovery_unavailable over the device failure),… |
+| `instance_discovery_retried` | warning | none | 0.12.0 | active | settled | written | The startup sequence scheduled another instance discovery attempt after a failure. |
 | `instance_registration_invalid` | error | none | 0.12.0 | active | settled | written | The execution backend registration of a device instance refused its declaration: the alias, instance id, application identity, touch or capture settings,… |
 | `invalid_pressure_samples` | error | none | 0.12.0 | active | settled | written | A performance pressure streak (performance.monitor.pressure_start_samples or pressure_end_samples) is an integer outside 1 to 30. |
 | `ledger_maintenance_completed` | success | none | 0.12.0 | active | settled | written | An actingd ledger-maintenance pass completed: the report holds the receipt, whose status names the operation's result (for verify, which ledger was verified). |
@@ -85,79 +85,79 @@ column means. 157 codes.
 | `nemu_app_index_invalid` | error | none | 0.12.0 | active | settled | written | A device instance that pairs Nemu touch with Nemu capture names a nemu_app_index outside the range the Nemu input accepts (since 0.12.39, #402 HS-1, an emulator… |
 | `nemu_paired_input_configuration_missing` | error | none | 0.12.0 | retired, replaced by `nemu_input_requires_paired_capture` | settled | written | Retired (#402 HS-1, actingd-config revision 26). |
 | `path_encoding_invalid` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under vision_provider_path_encoding_invalid: a vision path is not valid UTF-8. |
-| `policy_bootstrap_state_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd's policy bootstrap and its first cycle disagree. |
+| `policy_bootstrap_state_invalid` | error | none | 0.12.0 | active | settled | written | After reporting readiness, actingd detected an inconsistent policy and initial-cycle pair and entered the failure and host-close path. |
 | `policy_catalog_approval_mismatch` | error | none | 0.12.0 | active | settled | written | policy.catalog_approval_ids is empty, too long, holds duplicates, differs from the approval references the policy catalog documents name, or holds an id the… |
 | `policy_catalog_document_size_invalid` | error | none | 0.12.0 | active | settled | written | A policy catalog document is not a regular file, is empty, or is larger than the per-document bound. |
 | `policy_catalog_path_invalid` | error | none | 0.12.0 | active | settled | written | A policy.catalog document path (tasks, pools, activity or timeline) is empty. |
-| `policy_catalog_plan_changed` | error | none | 0.12.0 | active | pending | TBD | The activated catalog generation differs from the planned one. |
+| `policy_catalog_plan_changed` | error | none | 0.12.0 | active | settled | written | The activated policy catalog is not the generation that was planned. |
 | `policy_catalog_read_failed` | error | none | 0.12.0 | active | settled | written | Reading a policy catalog document failed after its metadata was read. |
 | `policy_catalog_size_invalid` | error | none | 0.12.0 | active | settled | written | The four policy catalog documents (tasks, pools, activity, timeline) are larger together than the bound actingd reads. |
-| `policy_cycle_yield_report_failed` | error | none | 0.12.0 | active | pending | TBD | actingd could not write the line of a policy cycle that reached its budget. |
-| `policy_driver_panicked` | error | none | 0.12.0 | active | pending | TBD | actingd's policy driver thread panicked. |
-| `policy_driver_reference_leaked` | error | none | 0.12.0 | active | pending | TBD | A reference to the Runtime host outlived the policy driver at close. |
-| `policy_driver_signal_poisoned` | error | none | 0.12.0 | active | pending | TBD | The policy driver's signal lock is poisoned. |
-| `policy_driver_spawn_failed` | error | none | 0.12.0 | active | pending | TBD | actingd could not start its policy driver thread. |
-| `policy_driver_stopped` | error | none | 0.12.0 | active | pending | TBD | actingd's policy driver thread ended while the monitor ran. |
-| `policy_driver_time_overflow` | error | none | 0.12.0 | active | pending | TBD | A policy driver deadline overflowed. |
-| `policy_driver_wake_missing` | error | none | 0.12.0 | active | pending | TBD | The policy driver woke without work. |
+| `policy_cycle_yield_report_failed` | error | none | 0.12.0 | active | settled | written | The daemon could not report that a policy cycle yielded at its budget. |
+| `policy_driver_panicked` | error | none | 0.12.0 | active | settled | written | The policy driver thread panicked. |
+| `policy_driver_reference_leaked` | error | none | 0.12.0 | active | settled | written | The daemon could not recover sole ownership of the Runtime host at policy shutdown. |
+| `policy_driver_signal_poisoned` | error | none | 0.12.0 | active | settled | written | The policy driver's synchronization state was poisoned. |
+| `policy_driver_spawn_failed` | error | none | 0.12.0 | active | settled | written | The daemon could not start the policy driver thread. |
+| `policy_driver_stopped` | error | none | 0.12.0 | active | settled | written | The policy driver finished while its monitor was still running. |
+| `policy_driver_time_overflow` | error | none | 0.12.0 | active | settled | written | The policy driver could not represent a deadline as Unix milliseconds. |
+| `policy_driver_wake_missing` | error | none | 0.12.0 | active | settled | written | The policy driver woke without work and without a timeout. |
 | `policy_instance_host_unknown` | error | none | 0.12.0 | active | settled | written | A policy instance names a host_id that policy.resources.hosts does not list. |
 | `policy_instance_set_mismatch` | error | none | 0.12.0 | active | settled | written | The instances the policy facts declare differ from the aliases of the configured instances. |
 | `policy_monitor_config_invalid` | error | none | 0.12.0 | retired | settled | written | Retired (Workflow #513 A2, actingd-config revision 45): the section policy.monitor is retired, so no value of it is checked; a configuration that still names… |
-| `policy_monitor_request_retried` | warning | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A2): the policy monitor's retry of its own request went with policy.monitor; since Workflow #383 AO-7 the monitor sends no request to its… |
-| `policy_monitor_retries_exhausted` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A2): the policy monitor's retry of its own request went with policy.monitor; since Workflow #383 AO-7 the monitor sends no request to its… |
-| `policy_monitor_runtime_identity_changed` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A2) with policy.monitor and the policy monitor's retry; its producer, the monitor's check of the Runtime its request reached, went with… |
-| `policy_pending_dispatch_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | A policy cycle holds more pending dispatch intents than its bound. |
-| `policy_pending_dispatch_without_evaluation` | error | none | 0.12.0 | active | pending | TBD | A policy cycle holds pending dispatch intents but no evaluation. |
-| `policy_recompute_terminal_missing` | error | none | 0.12.0 | active | pending | TBD | A scheduled run's receipt carries no terminal event for its recompute wake. |
-| `policy_recompute_trigger_missing` | error | none | 0.12.0 | active | pending | TBD | The policy driver took recompute work without its trigger. |
-| `policy_recompute_wake_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | A policy cycle produced more recompute wakes than its bound. |
-| `policy_recompute_wake_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | A recompute wake's identity differs from its run's. |
-| `policy_subscription_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | The policy monitor's first event page request is invalid. |
-| `policy_subscription_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The policy monitor's subscription request is invalid. |
+| `policy_monitor_request_retried` | warning | none | 0.12.0 | retired | settled | written | Retired in 0.12.130. |
+| `policy_monitor_retries_exhausted` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.130. |
+| `policy_monitor_runtime_identity_changed` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.130. |
+| `policy_pending_dispatch_budget_exceeded` | error | none | 0.12.0 | active | settled | written | A policy cycle retained more pending dispatch intents than allowed. |
+| `policy_pending_dispatch_without_evaluation` | error | none | 0.12.0 | active | settled | written | A policy cycle contains pending dispatch intents without their evaluation. |
+| `policy_recompute_terminal_missing` | error | none | 0.12.0 | active | settled | written | The daemon could not locate a required terminal for a recompute wake. |
+| `policy_recompute_trigger_missing` | error | none | 0.12.0 | active | settled | written | The driver had recompute work but no associated trigger. |
+| `policy_recompute_wake_budget_exceeded` | error | none | 0.12.0 | active | settled | written | The policy driver exceeded its recompute-wake allowance. |
+| `policy_recompute_wake_identity_conflict` | error | none | 0.12.0 | active | settled | written | The recompute wake or its recorded execution conflicts with the identity or ledger position expected for this work. |
+| `policy_subscription_cursor_invalid` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): since Workflow #383 AO-7, before any release, the policy monitor sends its Runtime no… |
+| `policy_subscription_request_invalid` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): since Workflow #383 AO-7, before any release, the policy monitor subscribes to nothing… |
 | `port_conflict` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under instance_discovery_conflict when a discovery-bound instance's declared port differs from the port discovery reports:… |
 | `port_unverifiable` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under instance_discovery_conflict when a discovery-bound instance declares a port but its instance is stopped, so discovery… |
-| `procedure_binding_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a procedure binding is invalid. |
-| `procedure_binding_size_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a procedure binding names too many yield points. |
-| `procedure_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: the procedure manifest is invalid. |
-| `procedure_manifest_size_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: the procedure manifest is empty or too large. |
-| `procedure_package_container_unsupported` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a procedure package container file is not supported. |
-| `procedure_package_not_regular` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a procedure package is not of the kind its reference names. |
-| `procedure_package_path_missing` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a scheduled procedure names no package path. |
-| `procedure_package_unavailable` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a procedure package path is unavailable. |
-| `procedure_task_duplicate` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a scheduled procedure is bound twice. |
-| `procedure_task_request_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a scheduled procedure request is invalid. |
+| `procedure_binding_invalid` | error | none | 0.12.0 | active | settled | written | The procedure binding did not satisfy the binding constructor. |
+| `procedure_binding_size_invalid` | error | none | 0.12.0 | active | settled | written | A procedure binding exceeds its yield-point allowance. |
+| `procedure_manifest_invalid` | error | none | 0.12.0 | active | settled | written | The procedure manifest could not be assembled from its bindings. |
+| `procedure_manifest_size_invalid` | error | none | 0.12.0 | active | settled | written | The procedure manifest's size is not valid for the selected catalog mode. |
+| `procedure_package_container_unsupported` | error | none | 0.12.0 | active | settled | written | The scheduled package points to an unsupported container file. |
+| `procedure_package_not_regular` | error | none | 0.12.0 | active | settled | written | The scheduled package path resolves to neither a file nor a directory. |
+| `procedure_package_path_missing` | error | none | 0.12.0 | active | settled | written | A scheduled procedure requires a package path but none was supplied. |
+| `procedure_package_unavailable` | error | none | 0.12.0 | active | settled | written | The daemon could not resolve or inspect the scheduled package path. |
+| `procedure_task_duplicate` | error | none | 0.12.0 | active | settled | written | Two scheduled entries bind the same procedure reference. |
+| `procedure_task_request_invalid` | error | none | 0.12.0 | active | settled | written | The daemon could not construct a contained request for the scheduled procedure. |
 | `provider_native_failed` | error | none | 0.12.0 | active | settled | written | Provider startup failed in the device layer with a failure that names no registered code of its own (no MuMu resolution reason): device_category names the… |
 | `resource_package_invalid` | error | none | 0.12.0 | active | settled | written | An instance's resource_package exists but the contained-task package loader refuses it, as task-run would (alias names the instance, path the package); the… |
 | `resource_package_missing` | error | none | 0.12.0 | active | settled | written | An instance's resource_package path does not exist (alias names the instance, path the resolved path). |
 | `runtime_ready` | success | none | 0.12.0 | active | settled | written | The Runtime started and is ready to answer requests: actingd's daemon line, with pid its process id. |
 | `runtime_stopped` | info | none | 0.12.0 | active | settled | written | The Runtime stopped. |
-| `scheduled_execution_backend_mode_mismatch` | error | none | 0.12.0 | active | pending | TBD | actingd refused a scheduled execution: the instance's backend mode differs from the binding's. |
-| `scheduled_execution_backend_mode_unavailable` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: no instance offers a scheduled binding's backend mode. |
-| `scheduled_execution_binding_missing` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a scheduled task has no execution binding. |
-| `scheduled_execution_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | actingd refused a scheduled execution: its instance is not configured. |
+| `scheduled_execution_backend_mode_mismatch` | error | none | 0.12.0 | active | settled | written | The configured instance uses a different backend mode from the scheduled execution. |
+| `scheduled_execution_backend_mode_unavailable` | error | none | 0.12.0 | active | settled | written | No configured instance offers the backend mode required for this scheduled execution. |
+| `scheduled_execution_binding_missing` | error | none | 0.12.0 | active | settled | written | A scheduled procedure has no execution binding in the assembled registry. |
+| `scheduled_execution_instance_unknown` | error | none | 0.12.0 | active | settled | written | A scheduled execution references an unconfigured instance. |
 | `start_emulator_requires_discovery_binding` | error | none | 0.12.0 | active | settled | written | An instance names start_emulator true but has no emulator the daemon can start (Workflow #369 S6a): it is a fixture, or it is not bound by instance_index or… |
-| `startup_package_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a startup package request is invalid. |
-| `startup_package_path_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: a startup package path is not absolute. |
+| `startup_package_invalid` | error | none | 0.12.0 | active | settled | written | The resolved startup package failed the remaining startup request checks. |
+| `startup_package_path_invalid` | error | none | 0.12.0 | active | settled | written | The startup package path is still not absolute after resolution against the configuration file's parent directory. |
 | `stuck_recovery_cooldown_invalid` | error | none | 0.12.0 | active | settled | written | An instance's stuck-recovery cool-down (instances[].stuck_recovery_cooldown_secs, or the recovery_ladder value it falls back to) is outside the range the… |
-| `suspended_config_missing` | error | none | 0.12.0 | active | pending | TBD | actingd suspended was given no --config. |
-| `suspended_option_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd suspended was given an unknown, repeated or empty option. |
-| `suspended_report_encode_failed` | error | none | 0.12.0 | active | pending | TBD | actingd suspended could not encode its report. |
-| `suspended_reported` | success | none | 0.12.0 | active | pending | TBD | actingd suspended produced its report (Workflow #378 A6a). |
-| `suspended_usage_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd suspended was given too many arguments. |
+| `suspended_config_missing` | error | none | 0.12.0 | active | settled | written | The suspended command has no configuration argument. |
+| `suspended_option_invalid` | error | none | 0.12.0 | active | settled | written | The suspended command rejected an option or its value. |
+| `suspended_report_encode_failed` | error | none | 0.12.0 | active | settled | written | The daemon could not encode the suspended-work report. |
+| `suspended_reported` | success | none | 0.12.0 | active | settled | written | The daemon produced its suspended-work report. |
+| `suspended_usage_invalid` | error | none | 0.12.0 | active | settled | written | The suspended command has an invalid argument count. |
 | `timeout_invalid` | error | none | 0.12.0 | active | settled | written | A device instance's timeout (command_timeout_ms, handshake_timeout_ms, shutdown_timeout_ms or tap_hold_ms) is 0 or above its upper bound. |
 | `touch_backend_invalid` | error | none | 0.12.0 | active | settled | written | A device instance's touch_backend is missing or not a backend name the Runtime knows. |
 | `touch_backend_must_be_explicit` | error | none | 0.12.0 | active | settled | written | A device instance's touch_backend is an automatic choice (auto or auto_fastest), which the daemon does not accept. |
-| `unlock_owner_actor_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd unlock-owner was given an invalid --actor. |
-| `unlock_owner_actor_missing` | error | none | 0.12.0 | active | pending | TBD | actingd unlock-owner was given no --actor. |
-| `unlock_owner_completed` | success | none | 0.12.0 | active | pending | TBD | actingd unlock-owner recorded the operator's confirmation (Workflow #378 A6a). |
-| `unlock_owner_config_missing` | error | none | 0.12.0 | active | pending | TBD | actingd unlock-owner was given no --config. |
-| `unlock_owner_option_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd unlock-owner was given an unknown, repeated or empty option. |
-| `unlock_owner_report_encode_failed` | error | none | 0.12.0 | active | pending | TBD | actingd unlock-owner could not encode its report. |
-| `unlock_owner_usage_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd unlock-owner was given too many arguments. |
+| `unlock_owner_actor_invalid` | error | none | 0.12.0 | active | settled | written | The unlock-owner actor did not pass validation. |
+| `unlock_owner_actor_missing` | error | none | 0.12.0 | active | settled | written | The unlock-owner command has no actor argument. |
+| `unlock_owner_completed` | success | none | 0.12.0 | active | settled | written | The daemon recorded the operator's unlock-owner confirmation. |
+| `unlock_owner_config_missing` | error | none | 0.12.0 | active | settled | written | The unlock-owner command has no configuration argument. |
+| `unlock_owner_option_invalid` | error | none | 0.12.0 | active | settled | written | The unlock-owner parser rejected an option or its value. |
+| `unlock_owner_report_encode_failed` | error | none | 0.12.0 | active | settled | written | The daemon could not encode the unlock-owner report. |
+| `unlock_owner_usage_invalid` | error | none | 0.12.0 | active | settled | written | The unlock-owner invocation exceeds the argument allowance. |
 | `usage_invalid` | error | none | 0.12.0 | active | settled | written | actingd was started without exactly --config \<path> (or --config \<path> --install-held \<json>). |
-| `vision_check_completed` | success | none | 0.12.60 | active | pending | written | actingd vision check --config \<file> [--install-root \<root>] [--model \<model_ref>]... |
+| `vision_check_completed` | success | none | 0.12.60 | active | settled | written | The daemon completed its vision check and returned the comparison report. |
 | `vision_config_invalid` | error | none | 0.12.0 | active | settled | written | The vision section breaks its rules: execution_provider cuda without a valid cuda_device, cpu with a cuda_device, or an empty root. |
-| `vision_manifest_reported` | success | none | 0.12.60 | active | pending | written | actingd vision manifest --provider cpu\|directml answered what a vision root of that provider must hold (Workflow #453 S7, contracts/vision-model-folders.md,… |
+| `vision_manifest_reported` | success | none | 0.12.60 | active | settled | written | The vision manifest command returned the expected file requirements for the selected provider. |
 | `vision_provider_manifest_retired` | error | none | 0.12.0 | active | settled | written | actingd's configuration names the retired vision provider manifest, which the vision root replaced (Workflow #360). |
 | `vision_provider_path_encoding_invalid` | error | none | 0.12.0 | active | settled | written | Provider startup refused a vision path (the root, a model or runtime file) that is not valid UTF-8 before recording it; the recorded failure is… |
 | `vision_provider_unavailable` | error | none | 0.12.0 | active | settled | written | Provider startup could not build the vision provider from the models the vision root lists; the vision provider's refusal is the caused_by link (relayed). |

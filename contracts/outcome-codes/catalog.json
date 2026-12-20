@@ -10548,6 +10548,10 @@
     "install_step_kind": {
       "description": "A step of an installer operation by phase; the UI draws progress by this table only (design 3.4). (Workflow #429 R-15b, since 0.12.35)",
       "review": "pending",
+      "source": {
+        "file": "crates/lab-rescue/src/install/journal.rs",
+        "enum": "StepKind"
+      },
       "tokens": {
         "extract": {
           "description": "Phase 1."
@@ -10605,6 +10609,9 @@
         },
         "vision_file": {
           "description": "One file of the rescue module's vision place: copied from the folder given to its part and checked, a file in its place kept as .old-<ms>, the part renamed in and checked again. (Workflow #453 S9, since 0.12.60)"
+        },
+        "apply_change": {
+          "description": "A config_replace's apply of the swapped-in configuration file to the running Runtime without a restart (ApplyInstanceChange), then checked by one read of its status and one of its fact snapshot: the rescue module's instance add (a handset's included) and instance remove without a restart. (Workflow #513 B1-2, since 0.12.132)"
         },
         "prune": {
           "description": "Phase 5, the last step of an update that succeeded: the kept builds beyond the 10 listed last (the live build and its rollback targets kept) set aside as install\\builds\\<commit>.pruning-<ms>, taken off the listing and removed, with any folder an earlier update set aside; the renamed program files removed but those of the update, of every operation not before it, of the live build's operation and of the newest operation before it; the listing of kept builds aligned with their folders. (#503 INST-KEEP, since 0.12.133; fix round 1)"
@@ -10895,7 +10902,7 @@
       }
     },
     "player_hold_unconfirmed_observed": {
-      "description": "What status established about an unconfirmed player hold. In-progress attempts, releases by another caller still in progress and unreadable status are not final for this read. Keep the original attempt for A9, A10 and R6 even when marked final. Settle it again if later status in the same epoch shows its request record or, for acquisition, a hold with that request ID. Never resend the request to check its effect.",
+      "description": "What status established about an unconfirmed player hold. In-progress attempts, releases still in progress under another attempt and unreadable status are not final for this read. Keep the original attempt for A9, A10 and R6 even when marked final. Settle it again if later status in the same epoch shows its request record or, for acquisition, a hold with that request ID. Never resend the request to check its effect.",
       "review": "settled",
       "tokens": {
         "in_progress": {
@@ -10920,7 +10927,7 @@
           "description": "The matching acquisition has a hold but no own operation record and is neither held nor releasing. Final for this attempt."
         },
         "not_registered": {
-          "description": "The same-epoch request may be late (timed_out or reopened, not dropped). A9 found no acquisition record or matching hold or release. R6 found the expected hold still present and not releasing; the release may still take effect. Final for this read. Keep the attempt and settle it again if later status in the same epoch shows its request record or, for acquisition, a hold with that request ID. Do not resend."
+          "description": "The same-epoch request may be late (timed_out or reopened, not dropped). A9 found no operation record at all for the instance and no hold or release matching this acquisition. R6 found no record for this release request; the expected hold is still present and not releasing. The release may still take effect. Final for this read. Keep the attempt and settle it again if later status in the same epoch shows its request record or, for acquisition, a hold with that request ID. Do not resend."
         }
       }
     },

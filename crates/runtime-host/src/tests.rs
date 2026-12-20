@@ -872,6 +872,11 @@ mod gate_526_a2;
 // member's plan read as one; none known in front, the member in front paused or under `none`, or a
 // member fenced or held by a player: nothing; another member's pause does not hold it.
 mod gate_526_a3a;
+// Workflow #526 rest plan (0.12.180): a device group of several under `return_home`, driven by the
+// policy's dispatches and its own cycles, rests its member in front once past a regenerating pool's
+// steps; a task due within the threshold keeps it from resting; a rest whose payload is lost on its
+// worker leaves the member free to rest in its next stretch.
+mod gate_526_rest;
 // Workflow #468 S4b: `QueryRuns` through runtime-client on a real host answers the ledger's page,
 // its rows the run list's field by field, its coverage, `next` and refusals as the ledger gives
 // them; the console's connection is refused, and a window past the bound refused whole.

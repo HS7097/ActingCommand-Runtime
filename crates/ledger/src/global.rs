@@ -3231,6 +3231,11 @@ impl GlobalLedger {
     /// no instance or on every instance, are counted, and more than `max_window_rows` refuses the
     /// page whole, `query_runs_window_too_wide` (`rows=` and `limit=` in its detail), not fatal.
     /// A page the index cannot answer (`unavailable`) counts none. The bound is the caller's.
+    /// Workflow #468 S4c (the coordinator's ruling of 12-20): with `task_prefix` or
+    /// `package_prefix`, on an index that starts at 1, the rows of the key index whose key starts
+    /// with the prefix are counted too, each count up to the bound plus one, and the page reads by
+    /// the fewer; only a page both counts of which are past the bound is refused (`key_rows=` in
+    /// its detail too).
     pub fn query_runs_within(
         &self,
         request: actingcommand_contract::QueryRunsRequest,

@@ -74,20 +74,20 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // The fixture's times: the window is `SINCE..UNTIL`, a run before it starts at `T`.
-const T: u64 = 1_752_147_200_000;
-const SINCE: u64 = T + 100;
-const UNTIL: u64 = T + 10_000;
+pub(super) const T: u64 = 1_752_147_200_000;
+pub(super) const SINCE: u64 = T + 100;
+pub(super) const UNTIL: u64 = T + 10_000;
 // Neutral policy task ids and packages.
-const POLICY_TASK: &str = "neutral.daily.collect";
-const OTHER_TASK: &str = "neutral.daily.other";
-const MAIN: &str = "neutral.main";
-const SIDE: &str = "neutral.side";
-const MAIN_PREFIX: &str = "neutral.ma";
+pub(super) const POLICY_TASK: &str = "neutral.daily.collect";
+pub(super) const OTHER_TASK: &str = "neutral.daily.other";
+pub(super) const MAIN: &str = "neutral.main";
+pub(super) const SIDE: &str = "neutral.side";
+pub(super) const MAIN_PREFIX: &str = "neutral.ma";
 const HOME: &str = "neutral/home";
 // A registered code of a failed terminal.
 const FAILED_CODE: &str = "capture_failed";
 // The rows of one statement: small, so a run's records take several.
-const PAGE_ROWS: usize = 2;
+pub(super) const PAGE_ROWS: usize = 2;
 // The Runtime writer's write policy and reply limit, as the reader pool's gates have them.
 const STALL_MS: u64 = 120_000;
 const PROBE_MS: u64 = 1_000;
@@ -105,23 +105,23 @@ fn registered(spelling: &'static str) -> Code {
 
 /// One run of the fixture: its identity and the links of its records.
 #[derive(Clone)]
-struct Run {
-    identity: TaskRunIdentity,
+pub(super) struct Run {
+    pub(super) identity: TaskRunIdentity,
     /// Its semantic facts': its instance and its whole identity.
     links: EventLinksDraft,
     /// Its request's alone: its origin record's.
     request_only: EventLinksDraft,
     /// Its dispatch intent's: its instance, correlation, task and run under the admission's
     /// request.
-    intent: EventLinksDraft,
+    pub(super) intent: EventLinksDraft,
     /// The same without its instance.
-    intent_unplaced: EventLinksDraft,
+    pub(super) intent_unplaced: EventLinksDraft,
     /// The same with another task.
     intent_other_task: EventLinksDraft,
 }
 
 /// The fixture's records, appended to `ledger` one by one, each at the time it is given.
-struct Records<'a> {
+pub(super) struct Records<'a> {
     ledger: &'a GlobalLedger,
     ids: IdentifierIssuer,
     fingerprinter: Sha256SecretFingerprinter,
@@ -130,7 +130,7 @@ struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    fn new(ledger: &'a GlobalLedger, at: u64) -> Self {
+    pub(super) fn new(ledger: &'a GlobalLedger, at: u64) -> Self {
         Self {
             ledger,
             ids: IdentifierIssuer::new().expect("identifier issuer"),
@@ -141,22 +141,22 @@ impl<'a> Records<'a> {
     }
 
     /// The next record's time: a millisecond after the one before.
-    fn tick(&self) -> u64 {
+    pub(super) fn tick(&self) -> u64 {
         let at = self.clock.get() + 1;
         self.clock.set(at);
         at
     }
 
     /// The next record's time is a millisecond after `at`.
-    fn set_time(&self, at: u64) {
+    pub(super) fn set_time(&self, at: u64) {
         self.clock.set(at);
     }
 
-    fn instance(&self) -> IssuedInstanceId {
+    pub(super) fn instance(&self) -> IssuedInstanceId {
         self.ids.mint_instance_id().expect("instance")
     }
 
-    fn run(&self, instance: IssuedInstanceId) -> Run {
+    pub(super) fn run(&self, instance: IssuedInstanceId) -> Run {
         let ids = &self.ids;
         let request = ids.mint_request_id().expect("request");
         let correlation = ids.mint_correlation_id().expect("correlation");
@@ -247,7 +247,7 @@ impl<'a> Records<'a> {
     }
 
     /// A `policy.dispatch_intent` of the policy task `task_id`, linked as `links` say.
-    fn intent(&self, at: u64, links: EventLinksDraft, task_id: &str) -> PersistedEvent {
+    pub(super) fn intent(&self, at: u64, links: EventLinksDraft, task_id: &str) -> PersistedEvent {
         let index = self.decisions.get() + 1;
         self.decisions.set(index);
         let intent = PolicyDispatchEventData {
@@ -278,7 +278,7 @@ impl<'a> Records<'a> {
     }
 
     /// The scheduler's receipt of `run`'s request: a scheduled run's origin.
-    fn scheduled(&self, at: u64, run: &Run) -> PersistedEvent {
+    pub(super) fn scheduled(&self, at: u64, run: &Run) -> PersistedEvent {
         self.append(
             at,
             EventOrigin::new(
@@ -292,7 +292,7 @@ impl<'a> Records<'a> {
     }
 
     /// A command line's request of `run`: a run by hand's origin.
-    fn by_hand(&self, at: u64, run: &Run) -> PersistedEvent {
+    pub(super) fn by_hand(&self, at: u64, run: &Run) -> PersistedEvent {
         self.append(
             at,
             EventOrigin::new(EventSource::Cli, OriginModule::Actingctl, EventActor::Cli),
@@ -315,7 +315,7 @@ impl<'a> Records<'a> {
     }
 
     /// An entry fact of `run` (`task.entry_preflight`).
-    fn entry(&self, at: u64, run: &Run) -> PersistedEvent {
+    pub(super) fn entry(&self, at: u64, run: &Run) -> PersistedEvent {
         self.fact(
             at,
             run,
@@ -329,7 +329,7 @@ impl<'a> Records<'a> {
     }
 
     /// `run`'s main admission of `package`.
-    fn admitted(&self, at: u64, run: &Run, package: &str) -> PersistedEvent {
+    pub(super) fn admitted(&self, at: u64, run: &Run, package: &str) -> PersistedEvent {
         self.fact(
             at,
             run,
@@ -343,12 +343,12 @@ impl<'a> Records<'a> {
         )
     }
 
-    fn started(&self, at: u64, run: &Run) -> PersistedEvent {
+    pub(super) fn started(&self, at: u64, run: &Run) -> PersistedEvent {
         self.fact(at, run, TaskSemanticFact::RunStarted)
     }
 
     /// `run`'s terminal ending as `outcome`; a failure carries `FAILED_CODE`.
-    fn ended(&self, at: u64, run: &Run, outcome: TaskOutcome) -> PersistedEvent {
+    pub(super) fn ended(&self, at: u64, run: &Run, outcome: TaskOutcome) -> PersistedEvent {
         self.fact(
             at,
             run,
@@ -726,7 +726,7 @@ fn window_runs(ledger: &GlobalLedger) -> Window {
 }
 
 /// A first page of the window `SINCE..UNTIL` on every instance, at most `limit` rows.
-fn request(limit: u16) -> QueryRunsRequest {
+pub(super) fn request(limit: u16) -> QueryRunsRequest {
     QueryRunsRequest {
         instance_id: None,
         since_unix_ms: SINCE,
@@ -766,13 +766,17 @@ fn read_page(
 }
 
 /// A page read without a budget, which the contract's check holds.
-fn whole_page(database: &RuntimeDatabase, head: u64, request: &QueryRunsRequest) -> QueryRunsPage {
+pub(super) fn whole_page(
+    database: &RuntimeDatabase,
+    head: u64,
+    request: &QueryRunsRequest,
+) -> QueryRunsPage {
     let page = read_page(database, head, request, &ReadWork::unbounded()).expect("a page");
     assert_eq!(page.validate(), Ok(()), "{page:?}");
     page
 }
 
-fn complete() -> QueryRunsCoverage {
+pub(super) fn complete() -> QueryRunsCoverage {
     QueryRunsCoverage {
         state: QueryRunsCoverageState::Complete,
         from_sequence: Some(1),
@@ -1018,7 +1022,7 @@ fn read_with_counter(
 }
 
 /// A whole run by hand on `instance` with its main admission of `package`.
-fn whole_run(
+pub(super) fn whole_run(
     records: &Records<'_>,
     instance: IssuedInstanceId,
     package: &str,
@@ -1399,7 +1403,7 @@ fn s4a_j_a_scheduled_run_whose_intent_links_another_task_refuses_the_page() {
 }
 
 /// The rows of `asked`'s pages, each read without a budget, joined, and each page's `next`.
-fn joined_pages(
+pub(super) fn joined_pages(
     database: &RuntimeDatabase,
     head: u64,
     asked: &QueryRunsRequest,
