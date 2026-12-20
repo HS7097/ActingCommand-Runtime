@@ -37,6 +37,9 @@ pub const STANDARD_PACK_PAGES_FILE: &str = "pages.json";
 pub const STANDARD_PACK_INTERRUPTS_FILE: &str = "interrupts.json";
 /// Workflow #373 NAV-5: the game's edges and recovery chain (§3.5).
 pub const STANDARD_PACK_NAVIGATION_FILE: &str = "navigation.json";
+/// Realtime S1: the game's realtime battles and how each is paused ([`crate::standard_pack_realtime`]);
+/// no root reader of the Runtime opens it.
+pub const STANDARD_PACK_REALTIME_FILE: &str = "realtime.json";
 /// The prefix of a bundle pack's `path`; the package directory is the rest (§3.1).
 pub const STANDARD_PACK_PATH_PREFIX: &str = "packs/";
 
@@ -81,7 +84,9 @@ crate::outcome_vocabulary! {
     /// whose packs declare variables `variable_undeclared`; its fix round 3, the file's sixteenth,
     /// `goal_version_retired`, of a version 1 file, the file being version 2 since. Workflow #455
     /// G-SLx (since 0.12.78): `goal_governs_irreversible` and `variable_irreversible_by_root` are
-    /// given no more and stay registered.
+    /// given no more and stay registered. Realtime S1 (since 0.12.181): the root file
+    /// `realtime.json` has the nine `realtime_*` words of its own and a bundle zip that carries it
+    /// `realtime_undeclared`.
     pub enum StandardPackProblem: "standard_pack_problem" {
         /// The file is not JSON of the file's shape and version (for a table: not canonical
         /// JSON either, that is with a floating point number, an unsafe integer or a duplicate
@@ -417,6 +422,40 @@ crate::outcome_vocabulary! {
         /// RR1: a bundle zip carries `goal-tables.json` and declares a `package` maximum below
         /// 28. Refused by the installer's `place` at `interfaces.json`, as `goal_undeclared` is.
         GoalTablesUndeclared => "goal_tables_undeclared",
+        /// Realtime S1 (since 0.12.181; [`crate::standard_pack_realtime`]): `realtime.json` is
+        /// larger than 256 KiB, or one of its lists, numbers, ids or servers is outside its bound,
+        /// at what exceeds.
+        RealtimeOutOfLimits => "realtime_out_of_limits",
+        /// Realtime S1: a server of `realtime.json`, a set id within its server, or a page within
+        /// one list, written a second time, at the later.
+        RealtimeDuplicate => "realtime_duplicate",
+        /// Realtime S1: a page of `realtime.json` in both lists of one set, or in a list of an
+        /// earlier set of the same server, at the later.
+        RealtimeRoleConflict => "realtime_role_conflict",
+        /// Realtime S1: the package a server of `realtime.json` names is listed by `bundle.json`
+        /// under another server, or its control declaration names another game or server, at the
+        /// entry's `package_id`.
+        RealtimeIdentityMismatch => "realtime_identity_mismatch",
+        /// Realtime S1: the package a server of `realtime.json` names is not `recognize_only`, at
+        /// the entry's `package_id`.
+        RealtimePackageIneligible => "realtime_package_ineligible",
+        /// Realtime S1: a page of a set of `realtime.json` is no page of the server's package, at
+        /// the page.
+        RealtimePageUnknown => "realtime_page_unknown",
+        /// Realtime S1: a click of `realtime.json` follows a target that is no recognition target
+        /// of the server's package, at its `target_id`.
+        RealtimeTargetUnknown => "realtime_target_unknown",
+        /// Realtime S1: a click of `realtime.json` follows a target of the server's package that
+        /// gives no box to press (a click-only, composite or value test target), at its
+        /// `target_id`.
+        RealtimeTargetBoxless => "realtime_target_boxless",
+        /// Realtime S1: a click's box of `realtime.json` does not fit the base of the server's
+        /// package: a `rect` box that does not lie within it (at the click), an `offset` box wider
+        /// or higher than it or moved by its width or height or more (at its `offset`).
+        RealtimeClickOutside => "realtime_click_outside",
+        /// Realtime S1: a bundle zip carries `realtime.json` and declares a `package` maximum below
+        /// 53. Refused by the installer's `place` at `interfaces.json`, as `goal_undeclared` is.
+        RealtimeUndeclared => "realtime_undeclared",
     }
 }
 
@@ -493,7 +532,8 @@ pub struct StandardPackRootIssue {
     /// [`crate::STANDARD_PACK_CATALOG_FILE`], (Workflow #407 LOAD-1)
     /// [`crate::STANDARD_PACK_LOADING_FILE`] and a pack's [`crate::PACK_LOADING_FILE`], or
     /// (Workflow #455 G-R1) [`crate::STANDARD_PACK_GOALS_FILE`], or (Workflow #455 RR1)
-    /// [`crate::STANDARD_PACK_GOAL_TABLES_FILE`].
+    /// [`crate::STANDARD_PACK_GOAL_TABLES_FILE`], or (Realtime S1)
+    /// [`STANDARD_PACK_REALTIME_FILE`].
     pub file: &'static str,
     pub problem: StandardPackProblem,
     pub pointer: String,
@@ -1299,18 +1339,22 @@ pub enum BundleRevisionNeed {
     /// A pack whose control declaration declares variables (Workflow #463 V1 fix round 1;
     /// [`control_declares_variables`]): revision 14, `variable_undeclared`.
     Variables,
+    /// Realtime S1: `realtime.json`: revision 53, `realtime_undeclared`.
+    Realtime,
 }
 
 impl BundleRevisionNeed {
     /// The `package` revision that brought what it names: [`crate::NOTICES_PACKAGE_REVISION`],
-    /// [`crate::GOALS_PACKAGE_REVISION`], [`crate::GOAL_TABLES_PACKAGE_REVISION`] or
-    /// [`crate::VARIABLES_PACKAGE_REVISION`].
+    /// [`crate::GOALS_PACKAGE_REVISION`], [`crate::GOAL_TABLES_PACKAGE_REVISION`],
+    /// [`crate::VARIABLES_PACKAGE_REVISION`] or (Realtime S1)
+    /// [`crate::REALTIME_PACKAGE_REVISION`].
     pub const fn revision(self) -> u64 {
         match self {
             Self::Notices => crate::NOTICES_PACKAGE_REVISION,
             Self::Goals => crate::GOALS_PACKAGE_REVISION,
             Self::GoalTables => crate::GOAL_TABLES_PACKAGE_REVISION,
             Self::Variables => crate::VARIABLES_PACKAGE_REVISION,
+            Self::Realtime => crate::REALTIME_PACKAGE_REVISION,
         }
     }
 
@@ -1321,6 +1365,7 @@ impl BundleRevisionNeed {
             Self::Goals => StandardPackProblem::GoalUndeclared,
             Self::GoalTables => StandardPackProblem::GoalTablesUndeclared,
             Self::Variables => StandardPackProblem::VariableUndeclared,
+            Self::Realtime => StandardPackProblem::RealtimeUndeclared,
         }
     }
 

@@ -46,7 +46,7 @@ fn own_package_range() -> [u64; 2] {
 }
 
 /// Ruling 1: a pack whose variable writes `given_by` needs 26, whatever the member holds; the same
-/// pack without the member needs 14, as before. This build's range is [3, 52] (Workflow #503
+/// pack without the member needs 14, as before. This build's range is [3, 53] (Workflow #503
 /// LIST-A raised it from this slice's [3, 26] to [3, 27], Workflow #455 RR1, register §1.535, to
 /// [3, 28], Workflow #503 LIST-B, register §1.536, to [3, 29], Workflow #503 LIST-C, register
 /// §1.541, to [3, 30], Workflow #503 LIST-D, register §1.544, to [3, 31], Workflow #455 RR4a,
@@ -85,7 +85,7 @@ fn tk1_a_variable_a_rule_gives_needs_package_26_and_an_earlier_installer_refuses
     assert_eq!(revision_of(&choice(None)), VARIABLES_PACKAGE_REVISION);
 
     let own = own_package_range();
-    assert_eq!(own, [3, 52]);
+    assert_eq!(own, [3, 53]);
     let earlier = [3, GIVEN_BY_PACKAGE_REVISION - 1];
     let rule_given = [GIVEN_BY_PACKAGE_REVISION, GIVEN_BY_PACKAGE_REVISION];
     let person_s = [VARIABLES_PACKAGE_REVISION, VARIABLES_PACKAGE_REVISION];

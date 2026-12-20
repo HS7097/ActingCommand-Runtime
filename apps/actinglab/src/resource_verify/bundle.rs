@@ -69,6 +69,13 @@
 //! laid `goal-tables.json` that writes `names` makes the zip declare 32
 //! (`GOAL_TABLE_NAMES_PACKAGE_REVISION`), read from its bytes by the contract crate's
 //! `goal_tables_package_revision`, which the revision table calls too; one without keeps 28.
+//!
+//! Realtime S1 (the coordinator's rulings of 12-20): a repository's `realtime.json` is a root file
+//! the step gives `package bundle` (`--realtime`), which holds it to the packages it names, refuses
+//! the bundle with its first problem and lays an accepted one beside `bundle.json`; the zip, the
+//! read-back and the installed root carry it, and the zip then declares `package` 53
+//! (`REALTIME_PACKAGE_REVISION`; `standard-pack build` by its revision table). A repository without
+//! it is verified as before.
 
 use super::revision::content_revision;
 use super::steps::{
@@ -85,11 +92,12 @@ use actingcommand_contract::outcome::{IoOp, Outcome, OutcomeEnvelope, RawSource}
 use actingcommand_contract::{
     BundleIndex, BundleMaintenance, BundleSource, CatalogScheduleFacts,
     GOAL_TABLES_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
-    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
-    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_NOTICES_DIRECTORY, STANDARD_PACK_RETIRED_UI_FILE,
-    STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY, StandardPackRegistry,
-    catalog_package_revision, goal_tables_package_revision, notice_relative_path,
-    parse_standard_pack_catalog_with, read_standard_pack_tables, retired_ui_outcome,
+    REALTIME_PACKAGE_REVISION, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_NOTICES_DIRECTORY,
+    STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE,
+    STANDARD_PACK_TABLES_DIRECTORY, StandardPackRegistry, catalog_package_revision,
+    goal_tables_package_revision, notice_relative_path, parse_standard_pack_catalog_with,
+    read_standard_pack_tables, retired_ui_outcome,
 };
 use actingcommand_policy::standard_pack_schedule_takes_catalog;
 use actingcommand_resource_tooling::{
@@ -116,14 +124,16 @@ pub(super) const PACKAGE_REVISION: u64 = 3;
 pub(super) const ZIP_DIRECTORY: &str = "out";
 /// The standard-pack root files `package bundle` lays beside `bundle.json` (ROUT-L RL-1a:
 /// `schedule.json` too; Workflow #392 DA-4: `display-layout.json` too; Workflow #407 LOAD-1:
-/// `loading.json` too, given as `--loading`, with its templates in `loading/`).
-const ROOT_FILES: [&str; 6] = [
+/// `loading.json` too, given as `--loading`, with its templates in `loading/`; Realtime S1:
+/// `realtime.json` too, given as `--realtime`).
+const ROOT_FILES: [&str; 7] = [
     "pages.json",
     "interrupts.json",
     "navigation.json",
     "schedule.json",
     "display-layout.json",
     LOADING_FILE,
+    STANDARD_PACK_REALTIME_FILE,
 ];
 /// Workflow #407 LOAD-1: the game's loading pages, and the directory of their templates beside it.
 const LOADING_FILE: &str = "loading.json";
@@ -217,8 +227,8 @@ pub(super) fn bundle(inputs: &BundleInputs<'_>) -> StepRun {
 /// the contract crate's `NOTICES_PACKAGE_REVISION` when it carries the notices directory
 /// (Workflow #444 NOTICES-3), (Workflow #455 GOALS-PACK-1) `GOALS_PACKAGE_REVISION` when its root
 /// files (`root_files`) hold `goals.json` and (Workflow #455 RR1) `GOAL_TABLES_PACKAGE_REVISION`
-/// when they hold `goal-tables.json`. What its packs need is read by `standard-pack build` only
-/// (`revision.rs`).
+/// when they hold `goal-tables.json`, and (Realtime S1) `REALTIME_PACKAGE_REVISION` when they hold
+/// `realtime.json`. What its packs need is read by `standard-pack build` only (`revision.rs`).
 fn package_revision(notices: bool, root_files: &[&str]) -> u64 {
     let mut revision = PACKAGE_REVISION;
     if notices {
@@ -229,6 +239,9 @@ fn package_revision(notices: bool, root_files: &[&str]) -> u64 {
     }
     if root_files.contains(&STANDARD_PACK_GOAL_TABLES_FILE) {
         revision = revision.max(GOAL_TABLES_PACKAGE_REVISION);
+    }
+    if root_files.contains(&STANDARD_PACK_REALTIME_FILE) {
+        revision = revision.max(REALTIME_PACKAGE_REVISION);
     }
     revision
 }
@@ -284,6 +297,9 @@ fn lay_out(
             // way.
             goals: None,
             goal_tables: None,
+            // Realtime S1: `realtime.json` is held to the packages it names by `package bundle`
+            // itself, a refused file failing the step with its first problem.
+            realtime: root_file(STANDARD_PACK_REALTIME_FILE),
         },
     })
     .map_err(|error| lab_failure(&error))?;

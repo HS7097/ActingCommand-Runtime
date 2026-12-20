@@ -23,7 +23,8 @@
 //! read after the composition and its references held to the bundle's root (`standard_pack_goals`,
 //! no table: the bundle holds none); a refused file refuses the bundle, and an accepted one is laid
 //! beside `bundle.json` byte for byte with the other root files. Workflow #455 RR1: so is
-//! `--goal-tables`, `goal-tables.json`, by the same check.
+//! `--goal-tables`, `goal-tables.json`, by the same check. Realtime S1: and `--realtime`,
+//! `realtime.json`, held to the packages it names (`standard_pack_realtime`).
 
 use crate::codes::ResourceToolingCode;
 use crate::notices_directory::{NoticesDirectory, bundle_source};
@@ -34,6 +35,7 @@ use crate::standard_pack_check::{
     undeclared_rule_outcomes,
 };
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
+use crate::standard_pack_realtime::realtime_findings;
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
 use crate::{PackageBundleRequest, PackageBundleResponse};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -471,6 +473,19 @@ fn write_bundle(
             if let Some(tables) = root_files.goal_tables() {
                 refuse_goals(&applications.game, &tables.path, &issues.tables)?;
             }
+        }
+        // Realtime S1 (the coordinator's rulings of 12-20): `--realtime`, held to the packages it
+        // names; a refused file refuses the bundle as a refused `goals.json` does, and an accepted
+        // one adds one warning per entry whose package recognises slowly.
+        if let Some(realtime) = root_files.realtime() {
+            let found = realtime_findings(
+                &applications.game,
+                &root,
+                &realtime.bytes,
+                &|directory: &str| packs_dir.join(directory),
+            )?;
+            refuse_goals(&applications.game, &realtime.path, &found.issues)?;
+            warnings.extend(found.warnings);
         }
     }
     write_new(&staging.join("applications.json"), applications_bytes)?;

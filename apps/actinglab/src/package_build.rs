@@ -41,6 +41,8 @@ pub(crate) const BUNDLE_READS: crate::flag_args::reads::FlagReads =
                 // Workflow #455 RR1: the game's rules for raising, whose tables a records entry
                 // names.
                 "--goal-tables",
+                // Realtime S1: the game's realtime battles and how each is paused.
+                "--realtime",
             ],
             switches: &[],
             refused: &[],
@@ -61,7 +63,9 @@ pub(crate) const BUNDLE_READS: crate::flag_args::reads::FlagReads =
 /// `--goals` names the game's `goals.json`: read after the composition and held to the bundle's
 /// root, then laid beside `bundle.json`; a refused file refuses the bundle. Workflow #455 RR1:
 /// `--goal-tables` names the game's `goal-tables.json`, read and laid the same way, its pools held
-/// to the bundle's, and the tables a `records` entry of `--goals` names.
+/// to the bundle's, and the tables a `records` entry of `--goals` names. Realtime S1:
+/// `--realtime` names the game's `realtime.json`, held to the packages it names and laid the same
+/// way.
 ///
 /// Workflow #434 LAB-5B3: whether a flag was given is read through `FlagArgs::given`.
 pub(super) fn run_bundle(flags: &FlagArgs) -> CliOutcome<Value> {
@@ -126,6 +130,7 @@ pub(super) fn run_bundle(flags: &FlagArgs) -> CliOutcome<Value> {
             notices: root_file("--notices")?,
             goals: root_file("--goals")?,
             goal_tables: root_file("--goal-tables")?,
+            realtime: root_file("--realtime")?,
         },
     };
     let mut lab = super::env_detection::build_readonly_lab()?;

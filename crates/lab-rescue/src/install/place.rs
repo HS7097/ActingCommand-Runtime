@@ -19,7 +19,8 @@
 //!   least, `goal_undeclared` otherwise, 14 since Workflow #463 V1 fix round 3 (the revision of
 //!   version 2, the version this build reads); Workflow #463 V1 fix round 1: a zip whose packs'
 //!   `control.json` declare `variables` declares `package` 14 at least, `variable_undeclared`
-//!   otherwise), the root files as every reader checks them
+//!   otherwise; Realtime S1: a zip that carries `realtime.json` declares `package` 53 at least,
+//!   `realtime_undeclared` otherwise), the root files as every reader checks them
 //!   ([`read_standard_pack_root`]), each pack's file count and size, and per item `new`,
 //!   `replace`, `unchanged` or, for a reader's root file, the notices directory or the loading
 //!   templates directory the zip no longer carries, `retire`. The notices directory is one item
@@ -160,10 +161,10 @@ use actingcommand_contract::{
     STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
     STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_DIRECTORY, STANDARD_PACK_LOADING_FILE,
     STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_NOTICES_DIRECTORY, STANDARD_PACK_PAGES_FILE,
-    STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE, SchedulingOutcomeDeclaration,
-    StandardPackProblem, StandardPackRegistry, StandardPackRoot, StandardPackRootBytes,
-    StandardPackRootIssue, StandardPackSchedule, check_notice_listing, check_notice_pack_ids,
-    check_notice_size, check_notice_text, classify_standard_pack_packages,
+    STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE,
+    SchedulingOutcomeDeclaration, StandardPackProblem, StandardPackRegistry, StandardPackRoot,
+    StandardPackRootBytes, StandardPackRootIssue, StandardPackSchedule, check_notice_listing,
+    check_notice_pack_ids, check_notice_size, check_notice_text, classify_standard_pack_packages,
     control_declares_variables, judge_root_variables, notice_relative_path, package_edge_holds,
     parse_package_variables, parse_standard_pack_catalog_with, parse_standard_pack_goals,
     parse_standard_pack_loading, parse_standard_pack_schedule, read_standard_pack_root,
@@ -221,11 +222,12 @@ const LAB_PROGRAM: &str = "actinglab.exe";
 /// `package` 28) `goal-tables.json` (its items name the schedule's pools), (Workflow #455 G-R1,
 /// `package` 12; version 2 at `package` 14 since Workflow #463 V1 fix round 3, version 3 at 28
 /// since Workflow #455 RR1) `goals.json` (its entries name the schedule's pools and rules, the
-/// variables of the bundle's packs and the tables of `goal-tables.json`) and (Workflow #477 PC-1,
-/// no revision: the Runtime reads no member of it) `pack-catalog.json` last (its entries name the
-/// bundle's packs and the schedule's pools). `ui.json` is none of them since PC-1: a zip that
-/// carries it is refused as a member no layout knows.
-const ROOT_FILES: [&str; 11] = [
+/// variables of the bundle's packs and the tables of `goal-tables.json`), (Realtime S1, `package`
+/// 53) `realtime.json` (its entries name the bundle's packs, their pages and targets) and
+/// (Workflow #477 PC-1, no revision: the Runtime reads no member of it) `pack-catalog.json` last
+/// (its entries name the bundle's packs and the schedule's pools). `ui.json` is none of them since
+/// PC-1: a zip that carries it is refused as a member no layout knows.
+const ROOT_FILES: [&str; 12] = [
     STANDARD_PACK_BUNDLE_FILE,
     STANDARD_PACK_PAGES_FILE,
     STANDARD_PACK_INTERRUPTS_FILE,
@@ -236,16 +238,19 @@ const ROOT_FILES: [&str; 11] = [
     STANDARD_PACK_SCHEDULE_FILE,
     STANDARD_PACK_GOAL_TABLES_FILE,
     STANDARD_PACK_GOALS_FILE,
+    STANDARD_PACK_REALTIME_FILE,
     STANDARD_PACK_CATALOG_FILE,
 ];
 /// The root files the Runtime's readers open and those the Tools read beside them, set aside when
 /// the new zip no longer carries them (they would be read against the new registry), in this
-/// order: (Workflow #477 PC-1) `pack-catalog.json` first, then (Workflow #455 G-R1) `goals.json`,
-/// whose entries the Tools' check holds to the placed root, then (Workflow #455 RR1)
+/// order: (Workflow #477 PC-1) `pack-catalog.json` first, then (Realtime S1) `realtime.json`,
+/// whose entries the Tools' check holds to the placed root's packs, then (Workflow #455 G-R1)
+/// `goals.json`, whose entries the Tools' check holds to the placed root, then (Workflow #455 RR1)
 /// `goal-tables.json`, whose tables `goals.json` names; PC-1: `ui.json`, which no zip carries any
 /// more, is set aside by every placement of a root that still holds it.
-const RETIRED_WHEN_ABSENT: [&str; 10] = [
+const RETIRED_WHEN_ABSENT: [&str; 11] = [
     STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_REALTIME_FILE,
     STANDARD_PACK_GOALS_FILE,
     STANDARD_PACK_GOAL_TABLES_FILE,
     STANDARD_PACK_SCHEDULE_FILE,
@@ -1895,6 +1900,10 @@ pub(crate) fn plan(
     }
     if roots.contains(STANDARD_PACK_GOAL_TABLES_FILE) {
         check_goals_declared(&zip, &game, package, BundleRevisionNeed::GoalTables)?;
+    }
+    // Realtime S1: `realtime.json` with the revision that brings it, by the same rule.
+    if roots.contains(STANDARD_PACK_REALTIME_FILE) {
+        check_goals_declared(&zip, &game, package, BundleRevisionNeed::Realtime)?;
     }
     // Workflow #463 V1 fix round 1: packs that declare variables with the revision that brings
     // them.

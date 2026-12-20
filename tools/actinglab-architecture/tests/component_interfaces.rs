@@ -362,7 +362,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   revision, so [3, 51]. A drag's pause written as a range (0.12.180) raises it to 52: a scan's
 ///   drag whose `pause_ms` is `{min_ms, max_ms}`, which every Runtime before it refuses at its
 ///   kernel's reader of the drag; a pause written as a whole number keeps its revision, so
-///   [3, 52].
+///   [3, 52]. Realtime S1 (0.12.181) raises it to 53: a game root's `realtime.json`, which every
+///   installer before it refuses as a member no layout knows; a root without it keeps its
+///   revision, so [3, 53].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -475,7 +477,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 18]),
-    ("package", [3, 52]),
+    ("package", [3, 53]),
     ("runtime-client", [18, 32]),
     ("runtime-outcomes", [1, 1]),
 ];
