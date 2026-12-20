@@ -227,7 +227,7 @@ pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
                 wanted: now.iter().collect(),
             },
         )?;
-        let answer = super::update::run(operation, &loaded)?;
+        let answer = super::update::run(operation, &loaded, super::update::Entered::Continued)?;
         Ok(super::print(crate::rescue::module_answer(context, answer)))
     };
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))

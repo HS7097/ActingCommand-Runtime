@@ -912,7 +912,7 @@ pub(crate) fn apply_command(
             Operation::open(host, &paths, opening, |ms| update_steps(&planned, ms))?
         }
     };
-    let answer = run(opened, &loaded)?;
+    let answer = run(opened, &loaded, Entered::Opened)?;
     let renamed = &planned.running.renamed;
     if !renamed.is_empty() {
         notes.push(
@@ -966,7 +966,7 @@ pub(crate) fn resume(operation: Operation<'_>) -> Result<Answer, Outcome> {
             InstallLocation::Resume,
         )?;
     }
-    run(operation, &loaded)
+    run(operation, &loaded, Entered::Continued)
 }
 
 /// Whether `path` holds `sha256`.
@@ -974,12 +974,53 @@ fn holds(path: &Path, sha256: &str) -> bool {
     files::sha256_file(path).is_ok_and(|(actual, _)| actual == sha256)
 }
 
+/// DEPLOY-READ (0.12.182; the coordinator's ruling of 12-20): how an operation came to [`run`],
+/// as its caller says; never read from the journal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entered {
+    /// `update apply` or `rollback apply` (plain, composite or detached) opened it just now, under
+    /// the writer lock its plan was recomputed under, which verified the live tree and the target
+    /// build whole: a file step its journal records as not started cannot be done already.
+    Opened,
+    /// Every other caller: `resume`, `stop`, `start`, `release-hold`, `vision place`, and the
+    /// rescue module's configuration, instance and placement commands. Each step is looked at
+    /// first, as the step table says.
+    Continued,
+}
+
+/// Whether a `verify_tree` step comes after the step `n` of `journal`: it hashes every file the
+/// target's manifests list, in place.
+fn verify_tree_after(journal: &journal::Journal, n: usize) -> bool {
+    journal
+        .steps
+        .iter()
+        .skip(n)
+        .any(|step| step.kind == StepKind::VerifyTree)
+}
+
+/// Whether `dst`, a program file a swap names relative to the root, is a half's manifest, which
+/// `verify_tree` reads and checks but does not hash.
+fn is_manifest(dst: &str) -> bool {
+    dst.split_once('/').is_some_and(|(dir, name)| {
+        name == manifest::MANIFEST_FILE
+            && Half::TOOLS_FIRST.into_iter().any(|half| half.dir() == dir)
+    })
+}
+
 /// The steps of an operation, each skipped when it is done (or reversed by an automatic
 /// rollback) or its postcondition already holds; the steps an automatic rollback plans run
 /// after the planned ones. The file steps are INST-1's; the hold, the close, the start, the
 /// post-start checks, the release and the reversal are INST-2's (`super::deploy`). The children
-/// run within the deadlines of the `install` section.
-pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answer, Outcome> {
+/// run within the deadlines of the `install` section. DEPLOY-READ (0.12.182; the coordinator's
+/// ruling of 12-20): of an operation `apply` opened just now (`entered`, [`Entered::Opened`]), a
+/// `stage_file` or `swap_file` step its journal records as not started runs without the look
+/// first, and such a swap of a listed file with a `verify_tree` step after it is not hashed again
+/// once swapped in: its part was, and `verify_tree` hashes it in place.
+pub(crate) fn run(
+    mut operation: Operation<'_>,
+    loaded: &Loaded,
+    entered: Entered,
+) -> Result<Answer, Outcome> {
     let settings = &loaded.settings;
     let paths = operation.paths().clone();
     let command = operation.journal().kind.location();
@@ -1060,6 +1101,10 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                 None,
             )));
         };
+        // DEPLOY-READ (0.12.182; the coordinator's ruling of 12-20): a step of an operation
+        // `apply` opened just now that its journal records as not started (`planned`); a step in
+        // any other state, and every step of any other caller, is looked at first.
+        let unstarted = entered == Entered::Opened && step.state == StepState::Planned;
         let mut evidence = None;
         match step.kind {
             StepKind::LedgerVerify => {
@@ -1096,7 +1141,7 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                     .map_err(|cause| operation.interrupted(cause))?;
                 let part = paths.step(&intent.part);
                 let dst = paths.step(&intent.dst);
-                if !holds(&part, &intent.sha256) && !holds(&dst, &intent.sha256) {
+                if unstarted || (!holds(&part, &intent.sha256) && !holds(&dst, &intent.sha256)) {
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
@@ -1117,7 +1162,7 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                     .map_err(|cause| operation.interrupted(cause))?;
                 let dst = paths.step(&intent.dst);
                 let part = paths.step(&intent.part);
-                if !holds(&dst, &intent.sha256) {
+                if unstarted || !holds(&dst, &intent.sha256) {
                     operation
                         .start(n)
                         .map_err(|cause| operation.interrupted(cause))?;
@@ -1128,6 +1173,13 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                     {
                         return Err(super::config_swap::swap_failed(&mut operation, n, cause));
                     }
+                    // DEPLOY-READ (0.12.182; the coordinator's ruling of 12-20): a listed file this
+                    // step swaps in is hashed by the `verify_tree` step after it, its part already
+                    // was; a manifest (read but not hashed there) and a swap of an operation without
+                    // that step are checked here, as is every swap of any other caller.
+                    let verified_later = unstarted
+                        && !is_manifest(&intent.dst)
+                        && verify_tree_after(operation.journal(), n);
                     let host = operation.host();
                     let operation_id = operation.id().to_owned();
                     let swapped = swap(
@@ -1138,7 +1190,7 @@ pub(crate) fn run(mut operation: Operation<'_>, loaded: &Loaded) -> Result<Answe
                         || host.between_renames(&operation_id, n),
                     )
                     .and_then(|()| {
-                        if holds(&dst, &intent.sha256) {
+                        if verified_later || holds(&dst, &intent.sha256) {
                             Ok(())
                         } else {
                             Err(super::refusal(command, InstallRefusal::BuildInvalid).path(&dst))
