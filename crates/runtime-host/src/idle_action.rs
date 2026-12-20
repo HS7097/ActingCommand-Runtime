@@ -215,8 +215,22 @@
 //! work on it as before); only no Stop is sent. A stop done ends the streak, and a Runtime start
 //! forgets it. The first check the hold holds back makes its one record due
 //! ([`IdlePlanner::take_failed_stop_hold`]), once per failure.
+//!
+//! Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20; production: a device
+//! set to `return_home` never rested, and with every way of not resting answered by the same
+//! nothing, two rounds of reading were needed to find why). Every way an active instance's check
+//! decides no step now says which it is ([`IdleHold`]; `decide`, `settled` and `take_rest` answer
+//! the word beside the step they answered before, which is unchanged). On an instance whose idle
+//! action in effect rests it (`return_home`, or `auto` that can only rest:
+//! [`IdleView::auto_cap`]), each idle stretch is watched (`RestWatch`): from the first check that
+//! finds the instance free, once it has been free for `idle.return_home_min_gap_ms` and a check
+//! decides no rest, one record is due naming the word ([`IdlePlanner::take_rest_withheld`]), and
+//! one more each time the word changes; a rest or an action decided ends the stretch for the watch
+//! (a rest given up on its key opens it again), and so does work, which ends the planner's idle
+//! stretch. A device group of several is watched once, by the member the host names
+//! ([`IdleView::rest_told_by_other`]). Only the record is new.
 
-use crate::codes::IdleWakeCause;
+use crate::codes::{IdleHold, IdleWakeCause};
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -261,6 +275,18 @@ pub(crate) struct IdleView {
     /// Workflow #526 A3a: the instance is a member of a device group of several, with whether the
     /// device's rest is its own to take now; none: an instance alone on its device.
     pub(crate) member: Option<MemberRest>,
+    /// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): what the host read
+    /// as holding the instance when `paused` holds it (a scheduling pause, a player's hold, a
+    /// person's wait, a fence or a blackout), else when `member` withholds the device's rest from
+    /// it (no member known in front, another member in front, a member held by a player or
+    /// fenced): the word a withheld rest's record names. None: nothing more is known (relief's
+    /// view, a test's), read as [`IdleHold::Paused`] and [`IdleHold::OtherInFront`]. It decides
+    /// nothing.
+    pub(crate) held_by: Option<IdleHold>,
+    /// Workflow #526 rest withheld: the instance is a member of a device group of several whose
+    /// withheld rest another member records (one record per device): its own check makes none
+    /// due. It decides nothing.
+    pub(crate) rest_told_by_other: bool,
 }
 
 /// Workflow #526 A3a (`contracts/device-group.md`, "Device-level actions", row 3): whether the
@@ -520,6 +546,60 @@ pub(crate) fn device_plan(members: &[(Option<IdlePlan>, bool)]) -> (Option<IdleP
     (joined, run_uncounted)
 }
 
+/// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): of the members of a
+/// device of several whose plans its rest read as one (`members`: each member's alias, plan and
+/// whether that plan fails to count its last run, as [`device_plan`] read them), the member whose
+/// plan gave `hold`, the word that held the device's rest: the first with no plan for `no_plan`,
+/// the first uncounted for `run_uncounted`, the one evaluated earliest for `plan_outdated` (the
+/// device's evaluation is the earliest), the first with a task due for `task_due`, the first with a
+/// reading due at its own evaluation for `reading_due`, and the one whose next task or reading is
+/// the earliest for `next_work_close`; none for every other word, which no plan gives.
+pub(crate) fn plan_holder<'a>(
+    members: &[(&'a str, Option<IdlePlan>, bool)],
+    hold: IdleHold,
+) -> Option<&'a str> {
+    // The first member whose plan and flag `holds` answers for.
+    let first = |holds: fn(Option<IdlePlan>, bool) -> bool| {
+        members
+            .iter()
+            .find(|&&(_, plan, uncounted)| holds(plan, uncounted))
+            .map(|&(alias, _, _)| alias)
+    };
+    // The member whose plan gives the least time `by`, the first of equals.
+    let least = |by: fn(IdlePlan) -> Option<u64>| {
+        members
+            .iter()
+            .filter_map(|&(alias, plan, _)| plan.and_then(by).map(|at| (at, alias)))
+            .min_by_key(|&(at, _)| at)
+            .map(|(_, alias)| alias)
+    };
+    match hold {
+        IdleHold::NoPlan => first(|plan, _| plan.is_none()),
+        IdleHold::RunUncounted => first(|_, uncounted| uncounted),
+        IdleHold::PlanOutdated => least(|plan| Some(plan.evaluated_at_unix_ms)),
+        IdleHold::TaskDue => first(|plan, _| plan.is_some_and(|plan| plan.due_now)),
+        IdleHold::ReadingDue => first(|plan, _| {
+            plan.is_some_and(|plan| {
+                plan.reading_due_unix_ms
+                    .is_some_and(|at| at <= plan.evaluated_at_unix_ms)
+            })
+        }),
+        IdleHold::NextWorkClose => least(|plan| plan.next_work_unix_ms()),
+        IdleHold::Paused
+        | IdleHold::PlayerHeld
+        | IdleHold::PersonWait
+        | IdleHold::Fenced
+        | IdleHold::Blackout
+        | IdleHold::EmulatorOff
+        | IdleHold::FrontUnknown
+        | IdleHold::OtherInFront
+        | IdleHold::DeviceCannotRest
+        | IdleHold::HandsetUnready
+        | IdleHold::FailedStopHold
+        | IdleHold::AbandonedOnKey => None,
+    }
+}
+
 /// IDLE-3 (#447, register §1.332): what an evaluation read of the runs the policy dispatched on
 /// one instance, kept with its plan: whether one of them was still open as it read its inputs
 /// (from its intent to its completion, whose record is what the next task of a chain reads: its
@@ -744,6 +824,9 @@ struct InstanceIdle {
     stopped_seen: bool,
     /// EMU-HANG H2: the instance's idle stops that failed in a row, while none is done since.
     failed_stops: Option<FailedStops>,
+    /// Workflow #526 rest withheld: the watch of the present idle stretch, under an idle action
+    /// that rests the instance.
+    rest_watch: RestWatch,
 }
 
 impl InstanceIdle {
@@ -758,6 +841,7 @@ impl InstanceIdle {
             readings_apart: false,
             stopped_seen: false,
             failed_stops: None,
+            rest_watch: RestWatch::new(),
         }
     }
 
@@ -767,6 +851,121 @@ impl InstanceIdle {
         self.failed_stops
             .is_some_and(|failed| now_unix_ms <= failed.hold_end(config))
     }
+}
+
+/// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): the watch of one
+/// instance's present idle stretch while its idle action in effect rests it
+/// ([`rest_threshold_ms`]). It decides nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RestWatch {
+    /// When the stretch began: the first check that found the instance free since work last held
+    /// it (or since the planner first saw it); none before.
+    free_since_unix_ms: Option<u64>,
+    /// A rest or an action was decided in the stretch: nothing more is said in it.
+    decided: bool,
+    /// The stretch was given up: a handset that may not rest, at the check that would have rested
+    /// it or on the rest's key. What holds the rest for the rest of the stretch.
+    forgone: bool,
+    /// The stretch's last rest was given up on its claim's key ([`IdlePlanner::abandoned`]).
+    abandoned: bool,
+    /// The word recorded last in the stretch.
+    said: Option<IdleHold>,
+    /// The record due for the host ([`IdlePlanner::take_rest_withheld`]).
+    due: Option<RestWithheld>,
+}
+
+impl RestWatch {
+    /// A watch with no stretch begun.
+    const fn new() -> Self {
+        Self {
+            free_since_unix_ms: None,
+            decided: false,
+            forgone: false,
+            abandoned: false,
+            said: None,
+            due: None,
+        }
+    }
+}
+
+/// Workflow #526 rest withheld: what the one record of a withheld rest says
+/// ([`IdlePlanner::take_rest_withheld`]): what held the instance, when its idle stretch began, and
+/// the next work of the plan the check read (none: no plan, or none planned).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RestWithheld {
+    pub(crate) hold: IdleHold,
+    pub(crate) since_unix_ms: u64,
+    pub(crate) next_occurrence_unix_ms: Option<u64>,
+}
+
+/// Workflow #526 rest withheld: the threshold `idle.return_home_min_gap_ms` in effect when the idle
+/// action in effect `config.action` rests the instance that shows `view`: `return_home`, or `auto`
+/// whose highest tier there is the rest ([`IdleView::auto_cap`], an instance with no startup
+/// package); none under every other action, whose stretches are not watched.
+pub(crate) fn rest_threshold_ms(config: &IdleConfig, view: IdleView) -> Option<u64> {
+    match config.action {
+        IdleAction::ReturnHome(threshold_ms) => Some(threshold_ms),
+        IdleAction::Auto(gaps) if view.auto_cap() == Tier::Rest => {
+            Some(gaps.return_home_min_gap_ms)
+        }
+        IdleAction::None
+        | IdleAction::CloseApp
+        | IdleAction::StopEmulator
+        | IdleAction::Auto(_) => None,
+    }
+}
+
+/// Workflow #526 rest withheld: what an active instance's check (`decided`: the step it decided,
+/// or the word of what held it, none when there is nothing to say) teaches the watch of its idle
+/// stretch at `now_unix_ms`, under `config` with `view` and the plan it read `plan`. The first
+/// check that finds the instance free begins the stretch; a rest or an action decided ends it for
+/// the watch. A word, once the instance has been free for the threshold
+/// ([`rest_threshold_ms`]) and none was decided, makes one record due when it is not the word said
+/// last in the stretch, unless another member of the instance's device records the device's
+/// ([`IdleView::rest_told_by_other`]). Under an action that does not rest the instance the watch is
+/// let go. It changes no step.
+fn watch_rest(
+    entry: &mut InstanceIdle,
+    config: &IdleConfig,
+    view: IdleView,
+    plan: Option<IdlePlan>,
+    now_unix_ms: u64,
+    decided: Result<IdleStep, Option<IdleHold>>,
+) {
+    let Some(threshold_ms) = rest_threshold_ms(config, view) else {
+        entry.rest_watch = RestWatch::new();
+        return;
+    };
+    let watch = &mut entry.rest_watch;
+    let since_unix_ms = *watch.free_since_unix_ms.get_or_insert(now_unix_ms);
+    let already_decided = watch.decided;
+    let hold = match decided {
+        // A rest decided again after the stretch's last one was given up on its key.
+        Ok(IdleStep::Rest { .. } | IdleStep::Act { .. }) => {
+            let hold = watch.abandoned.then_some(IdleHold::AbandonedOnKey);
+            watch.decided = true;
+            watch.abandoned = false;
+            hold
+        }
+        Ok(_) => None,
+        Err(hold) => hold,
+    };
+    let Some(hold) = hold else {
+        return;
+    };
+    if already_decided
+        || view.rest_told_by_other
+        || now_unix_ms.saturating_sub(since_unix_ms) < threshold_ms
+        || watch.said == Some(hold)
+    {
+        return;
+    }
+    watch.said = Some(hold);
+    watch.due = Some(RestWithheld {
+        hold,
+        since_unix_ms,
+        next_occurrence_unix_ms: plan.and_then(|plan| plan.next_work_unix_ms()),
+    });
 }
 
 /// EMU-HANG H2 (the coordinator's rulings of 12-06): the idle stops of an instance that failed in a
@@ -1016,24 +1215,31 @@ impl IdlePlanner {
             entry.unanswered = None;
         }
         let phase = entry.phase;
-        match phase {
+        // Workflow #526 rest withheld: an active instance's check answers the step it decides or
+        // the word of what held it (`decided`), which the watch of its stretch reads before the
+        // step is returned as before; every other phase returns its step from its own branch.
+        let decided = match phase {
             // The host reports the action's end (`finished`, `abandoned`) before the instance is
             // free again (IDLE-2: a rest's once its key is released).
-            Phase::Acting { .. } | Phase::Resting => None,
+            Phase::Acting { .. } | Phase::Resting => return None,
             // IDLE-2: work on a rested instance ends its idle stretch, as on an active one.
             Phase::Active | Phase::Failed | Phase::Rested if view.in_use() => {
                 entry.in_use_at_unix_ms = Some(now_unix_ms);
                 entry.phase = Phase::Active;
-                None
+                // Workflow #526 rest withheld: work ends the watched stretch too.
+                entry.rest_watch = RestWatch::new();
+                return None;
             }
-            Phase::Failed => None,
+            // Nothing to say: the stretch's action was decided, and work starts the next one.
+            Phase::Failed => Err(None),
             Phase::Active => decide(entry, config, view, plan, now_unix_ms, false),
             // IDLE-2: rested in this stretch: a higher tier only.
             Phase::Rested => decide(entry, config, view, plan, now_unix_ms, true),
             // #405 O-2: the wake's claims (its startup package) still hold the instance.
             Phase::Woken { .. } if view.in_use() => {
                 entry.in_use_at_unix_ms = Some(now_unix_ms);
-                None
+                entry.rest_watch = RestWatch::new();
+                return None;
             }
             // Free again: the wake's claims have ended, the startup package's run with them.
             Phase::Woken { .. } => {
@@ -1048,6 +1254,7 @@ impl IdlePlanner {
                 if view.in_use() {
                     // After the wake, an action waits for a plan made after this work.
                     entry.in_use_at_unix_ms = Some(now_unix_ms);
+                    entry.rest_watch = RestWatch::new();
                 }
                 // #503 IDLE-AWAKE: asleep after `stop_emulator`, its emulator known stopped in
                 // this sleep and running again, its wake not the start's: awake, with no wake and
@@ -1124,9 +1331,19 @@ impl IdlePlanner {
                 {
                     return act_on_restored(entry, config, view, plan, now_unix_ms);
                 }
-                step
+                return step;
             }
-        }
+        };
+        watch_rest(entry, config, view, plan, now_unix_ms, decided);
+        decided.ok()
+    }
+
+    /// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): the one record of
+    /// the withheld rest of `alias` that a check made due (what held it, when its stretch began,
+    /// the plan's next work); none otherwise, and none again for the same word in the same
+    /// stretch. The host records it (`instance_idle_rest_withheld`).
+    pub(crate) fn take_rest_withheld(&mut self, alias: &str) -> Option<RestWithheld> {
+        self.instances.get_mut(alias)?.rest_watch.due.take()
     }
 
     /// Whether the lease sweep's idle check is due at `now_ms` (monotonic): at most once per
@@ -1264,7 +1481,13 @@ impl IdlePlanner {
                 // #503 IDLE-AWAKE: nothing was stopped.
                 entry.stopped_seen = false;
             }
-            Phase::Acting { .. } | Phase::Resting => entry.phase = Phase::Active,
+            Phase::Acting { .. } | Phase::Resting => {
+                entry.phase = Phase::Active;
+                // Workflow #526 rest withheld: nothing was decided in the stretch after all, and
+                // the next rest decided in it says so.
+                entry.rest_watch.decided = false;
+                entry.rest_watch.abandoned = true;
+            }
             _ => {}
         }
         entry.readings_apart = false;
@@ -1279,6 +1502,10 @@ impl IdlePlanner {
             && entry.phase == Phase::Resting
         {
             entry.phase = Phase::Rested;
+            // Workflow #526 rest withheld: no rest was taken; the stretch is given up, which holds
+            // every rest of it.
+            entry.rest_watch.decided = false;
+            entry.rest_watch.forgone = true;
         }
     }
 
@@ -1485,7 +1712,7 @@ impl IdlePlanner {
         let unseen = InstanceIdle::new(Phase::Active, false);
         let entry = self.instances.get(alias).unwrap_or(&unseen);
         !entry.stop_failure_holds(config, now_unix_ms)
-            && settled(entry, view, plan, now_unix_ms).is_some_and(|free| !free.stop_withheld)
+            && settled(entry, view, plan, now_unix_ms).is_ok_and(|free| !free.stop_withheld)
     }
 
     /// #503 MEM-R: relief takes the idle plan's stop on `alias`, which [`Self::may_relieve`]
@@ -1731,6 +1958,11 @@ impl IdlePlanner {
 /// threshold on, never again in the stretch. Workflow #526 A2: on a handset `return_home` alone,
 /// and a handset that may not rest then gives the stretch up instead. Workflow #526 A3a: of a
 /// device group of several only the member in front ([`settled`]), on its device's plan.
+///
+/// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): no step is the word of
+/// what held the instance, one per way of deciding none ([`IdleHold`]), or none when there is
+/// nothing to say (no idle action, an action that cannot work, a wake to be answered, the stretch's
+/// rest taken already); the steps are those of before.
 fn decide(
     entry: &mut InstanceIdle,
     config: &IdleConfig,
@@ -1738,10 +1970,10 @@ fn decide(
     plan: Option<IdlePlan>,
     now_unix_ms: u64,
     rested: bool,
-) -> Option<IdleStep> {
+) -> Result<IdleStep, Option<IdleHold>> {
     let action = config.action;
     if action == IdleAction::None {
-        return None;
+        return Err(None);
     }
     // Fail Loud: an action that cannot bring the instance back never runs, and says so once.
     // IDLE-2: `auto` on an instance that cannot be brought back says so once too, and may still
@@ -1749,16 +1981,16 @@ fn decide(
     if let Some(missing) = view.missing(action) {
         if entry.unsupported.map(IdleAction::as_str) != Some(action.as_str()) {
             entry.unsupported = Some(action);
-            return Some(IdleStep::Unsupported { action, missing });
+            return Ok(IdleStep::Unsupported { action, missing });
         }
         if !matches!(action, IdleAction::Auto(_)) {
-            return None;
+            return Err(None);
         }
     }
     // Workflow #526 A2: on a handset `return_home` alone acts; every other action leaves it as it
     // was (`close_app`, the default, would stop its application).
     if view.handset.is_some() && !matches!(action, IdleAction::ReturnHome(_)) {
-        return None;
+        return Err(Some(IdleHold::DeviceCannotRest));
     }
     // #503 MEM-R fix round 1 (register §1.561, ruling 3): what relief's stop asks of the instance
     // too, in one place ([`settled`]); its callers have already left out an instance in use or in
@@ -1767,8 +1999,12 @@ fn decide(
         plan,
         stop_withheld,
     } = settled(entry, view, plan, now_unix_ms)?;
+    // A task due, or a reading due at the evaluation's time (`IdlePlan::work_due`, the two apart).
+    if plan.due_now {
+        return Err(Some(IdleHold::TaskDue));
+    }
     if plan.work_due() {
-        return None;
+        return Err(Some(IdleHold::ReadingDue));
     }
     // The gap to the instance's next work, its next task or reading (none: no work planned).
     let gap_ms = plan
@@ -1777,7 +2013,8 @@ fn decide(
     let action = match action {
         // IDLE-2: one tier by the gap, directly, no higher than the instance can take.
         IdleAction::Auto(gaps) => {
-            let mut tier = auto_tier(gaps, config.min_gap_ms, gap_ms, view.auto_cap())?;
+            let mut tier = auto_tier(gaps, config.min_gap_ms, gap_ms, view.auto_cap())
+                .ok_or(Some(IdleHold::NextWorkClose))?;
             // #486 ASLEEP-1 (ruling 6): below the emulator's stop while a wake that started it is
             // unanswered (#486 ASLEEP-3: and its hold has not passed); the lighter tiers stay as
             // they are.
@@ -1808,13 +2045,15 @@ fn decide(
         // is or with none; never a higher tier.
         IdleAction::ReturnHome(return_home_min_gap_ms) => {
             if gap_ms.is_some_and(|gap| gap < return_home_min_gap_ms) {
-                return None;
+                return Err(Some(IdleHold::NextWorkClose));
             }
             // Workflow #526 A2: a handset that may not rest as its rest is decided gives this idle
-            // stretch up: no rest, nothing recorded, none later in the stretch.
+            // stretch up: no rest, nothing recorded, none later in the stretch. Workflow #526 rest
+            // withheld: the stretch's watch keeps why.
             if view.handset == Some(HandsetRest::Unready) {
                 entry.phase = Phase::Rested;
-                return None;
+                entry.rest_watch.forgone = true;
+                return Err(Some(IdleHold::HandsetUnready));
             }
             return take_rest(
                 entry,
@@ -1828,26 +2067,26 @@ fn decide(
         // A task or a reading within the minimum gap keeps the instance as it is.
         action => {
             if gap_ms.is_some_and(|gap| gap < config.min_gap_ms) {
-                return None;
+                return Err(Some(IdleHold::NextWorkClose));
             }
             // #486 ASLEEP-1 (ruling 6): no stop of an emulator a wake started while that wake is
-            // unanswered (#486 ASLEEP-3: and its hold has not passed).
+            // unanswered (#486 ASLEEP-3: and its hold has not passed). Its own record says so.
             if action == IdleAction::StopEmulator
                 && withhold_stop(entry, stop_withheld, now_unix_ms)
             {
-                return None;
+                return Err(None);
             }
             // #486 ASLEEP-2 (ruling 3): no close of an application a wake started while that wake
             // is unanswered.
             if action == IdleAction::CloseApp && withhold_close(entry, now_unix_ms) {
-                return None;
+                return Err(None);
             }
             action
         }
     };
     // EMU-HANG H2: no action while the hold of a failed idle stop of the instance lasts.
     if failed_stop_withholds(entry, config, now_unix_ms, action.as_str()) {
-        return None;
+        return Err(Some(IdleHold::FailedStopHold));
     }
     // IDLE-1P: the wake is planned for the next task alone; a reading never sets it.
     let next_due_unix_ms = plan.next_wake_unix_ms;
@@ -1857,7 +2096,7 @@ fn decide(
         action,
         wake_at_unix_ms,
     };
-    Some(IdleStep::Act {
+    Ok(IdleStep::Act {
         action,
         next_due_unix_ms,
         wake_at_unix_ms,
@@ -1868,6 +2107,8 @@ fn decide(
 /// its run bounded by `within_ms`, for the plan `plan` read at `now_unix_ms`: none when the
 /// instance rested in this idle stretch (`rested`) or (EMU-HANG H2) while the hold of a failed idle
 /// stop of it lasts; otherwise the instance is resting until the host reports the rest's end.
+/// Workflow #526 rest withheld: none's word ([`decide`]): nothing to say of a stretch rested, but
+/// `handset_unready` for one a handset gave up.
 fn take_rest(
     entry: &mut InstanceIdle,
     config: &IdleConfig,
@@ -1875,16 +2116,16 @@ fn take_rest(
     now_unix_ms: u64,
     rested: bool,
     within_ms: u64,
-) -> Option<IdleStep> {
+) -> Result<IdleStep, Option<IdleHold>> {
     if rested {
-        return None;
+        return Err(entry.rest_watch.forgone.then_some(IdleHold::HandsetUnready));
     }
     // EMU-HANG H2: no rest either while a failed idle stop's hold lasts.
     if failed_stop_withholds(entry, config, now_unix_ms, REST_IDLE_ACTION) {
-        return None;
+        return Err(Some(IdleHold::FailedStopHold));
     }
     entry.phase = Phase::Resting;
-    Some(IdleStep::Rest {
+    Ok(IdleStep::Rest {
         next_due_unix_ms: plan.next_wake_unix_ms,
         within_ms,
     })
@@ -1903,29 +2144,43 @@ fn take_rest(
 /// work, one evaluated before the last check that found the instance in use. Then the plan, and
 /// whether an unanswered wake withholds the stop of its emulator at `now_unix_ms`
 /// ([`UnansweredWake::withholds_stop`]); none when a condition fails. It changes nothing.
+///
+/// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): a condition that fails
+/// answers its word ([`IdleHold`]), in the order of before: a pause (the host's reading of what it
+/// is, [`IdleView::held_by`]), a stopped emulator, a member not the device's to rest (the host's
+/// reading likewise), no plan, a run not counted, a plan made before the last work. Work and the
+/// phases the check deals with first answer no word: the check never reaches them here.
 fn settled(
     entry: &InstanceIdle,
     view: IdleView,
     plan: Option<IdlePlan>,
     now_unix_ms: u64,
-) -> Option<Settled> {
-    if view.in_use()
-        || !matches!(entry.phase, Phase::Active | Phase::Rested)
-        || view.paused
-        || !view.runs()
-        || view.member == Some(MemberRest::Withheld)
-    {
-        return None;
+) -> Result<Settled, Option<IdleHold>> {
+    if view.in_use() || !matches!(entry.phase, Phase::Active | Phase::Rested) {
+        return Err(None);
     }
-    let plan = plan?;
-    if view.run_uncounted
-        || entry
-            .in_use_at_unix_ms
-            .is_some_and(|at| plan.evaluated_at_unix_ms < at)
-    {
-        return None;
+    if view.paused {
+        return Err(Some(view.held_by.unwrap_or(IdleHold::Paused)));
     }
-    Some(Settled {
+    if !view.runs() {
+        return Err(Some(IdleHold::EmulatorOff));
+    }
+    if view.member == Some(MemberRest::Withheld) {
+        return Err(Some(view.held_by.unwrap_or(IdleHold::OtherInFront)));
+    }
+    let Some(plan) = plan else {
+        return Err(Some(IdleHold::NoPlan));
+    };
+    if view.run_uncounted {
+        return Err(Some(IdleHold::RunUncounted));
+    }
+    if entry
+        .in_use_at_unix_ms
+        .is_some_and(|at| plan.evaluated_at_unix_ms < at)
+    {
+        return Err(Some(IdleHold::PlanOutdated));
+    }
+    Ok(Settled {
         plan,
         stop_withheld: entry
             .unanswered
@@ -2010,7 +2265,8 @@ fn act_on_restored(
     let closed = entry.phase;
     entry.phase = Phase::Active;
     let tasks_alone = plan.map(IdlePlan::without_reading);
-    let step = decide(entry, config, view, tasks_alone, now_unix_ms, false);
+    // Workflow #526 rest withheld: the word of no step is not read here (the instance is closed).
+    let step = decide(entry, config, view, tasks_alone, now_unix_ms, false).ok();
     if matches!(step, Some(IdleStep::Act { .. })) {
         entry.owed_at_start = false;
         entry.readings_apart = true;

@@ -1608,6 +1608,33 @@ work waits in the
 device's queue (`device_group_waiting` `held`), as behind any claim of the device, and goes after
 it.
 
+A rest withheld (Workflow #526 rest withheld, since 0.12.181; the coordinator's ruling of 12-20;
+production: a device set to `return_home` never rested, and nothing said why). Under an idle action
+that rests the instance (`return_home`, or `auto` on an instance with no startup package, which
+can only rest), an idle stretch begins at the first idle check that finds the instance free (no
+lease, no queued request, no keyless work); work on it ends the stretch, and so does a rest or an
+action decided (a rest given up on its key opens it again). Once the instance has been free for
+`idle.return_home_min_gap_ms` in effect and a check decides no rest, one
+`instance_idle_rest_withheld` warning (`operation` `check_idle_instances`; a `device_state_observed`
+record under the instance and the same report line) names what held it, `idle_hold`; another comes
+in the same stretch only when the word changes. It carries `idle_action`, `at_unix_ms` (when the
+stretch began), `next_occurrence_unix_ms` (the plan's next task or reading), `idle_hold_alias` (the
+member of a device of several the word is about) and, for `task_due`, `task_id`; nothing of an
+account. A device of several is recorded once: under its member in front when that member names
+`return_home`, otherwise under its first member in id order that does. The words, one for each way
+the check decides no rest, in the order it reads them: `paused` (a scheduling pause of the instance,
+the global pause, or its resume's reconnect still waiting), `player_held` (a player holds the
+instance or a member of its device), `person_wait` (a person's wait), `fenced` (a resource fence of
+the instance or of a member), `blackout`, `emulator_off` (its emulator not running as the Runtime
+reads it), `front_unknown` (no member known in front), `other_in_front` (the member in front names
+an action that rests nothing), `no_plan`, `run_uncounted` (the plan does not count a run the policy
+dispatched), `plan_outdated` (the plan was evaluated before the last check that found the instance
+in use), `task_due`, `reading_due`, `next_work_close` (the next task or reading closer than the
+threshold), `device_cannot_rest` (a handset under `auto`), `handset_unready` (a handset that may not
+rest gave the stretch up), `failed_stop_hold` (the hold of a failed idle stop) and
+`abandoned_on_key` (a rest decided, given up on its key and decided again). The record changes
+nothing of whether or when the instance rests. No key is added.
+
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
 check takes each registered physical instance the configuration names. The action runs once when

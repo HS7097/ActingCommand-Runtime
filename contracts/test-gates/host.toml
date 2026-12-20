@@ -6915,6 +6915,28 @@ tests = [
 ]
 incident = ["idle plan first slice"]
 
+# gate_526_rest_withheld: Workflow #526 rest withheld (since 0.12.181; the coordinator's ruling of 12-20; contracts/runtime-config.md, "The idle section"), no clock read. An instance whose idle action rests it (return_home, or auto with no startup package), free for idle.return_home_min_gap_ms since its idle stretch began, that the check did not rest, gets one instance_idle_rest_withheld naming what held it (idle_hold), once per stretch and again when the word changes; whether it rests is unchanged. The planner: each of the eighteen words from its own hold, nothing before the threshold, once (p1); the same word once per stretch, a new word and the old one again told, nothing after a rest, a new stretch after work (p2); of two members of a device only the one the host leaves the record to speaks, with the member in front known and with none (p3); none, close_app, stop_emulator and auto that can close the application say nothing (p4); the hold of a failed idle stop (p5); a rest given up on its key and decided again (p6); a handset that gave its stretch up on the rest's key (p7); over a grid of 288 views (the two new readings both ways), ten plans and three stretches so far, every step and every stretch given up are the planner's of before, the rules written out (p8). The host on X of gate_526_a1 and the device group A and B of gate_526_a3a, the lease sweep's idle check spent first: X's records with their values, one per word and stretch, the task due named, nothing after its rest, again after work (h1); none known in front: one record for the device under its first member (h2); A in front under none: B's record names A (h3); B's task due: A's record names B and the task (h4); B held by a player (h5); A paused (h6); what withholds a member's rest as the check reads it, a fence included (h7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p1_each_word_once_from_its_own_hold",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p2_once_per_word_and_stretch_a_rest_ends_it_and_work_starts_the_next",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p3_one_member_speaks_for_its_device",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p4_an_action_that_does_not_rest_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p5_the_hold_of_a_failed_idle_stop",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p6_a_rest_given_up_on_its_key_and_decided_again",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p7_a_handset_that_gave_its_stretch_up_on_the_rests_key",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_p8_every_rest_is_decided_as_before_whatever_the_new_readings",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_h1_an_instance_alone_is_told_once_per_word_and_stretch",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_h2_with_none_known_in_front_one_record_for_the_device",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_h3_a_member_in_front_that_rests_nothing_is_named",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_h4_another_members_task_due_is_named_with_its_task",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_h5_a_member_held_by_a_player_is_named",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_h6_the_member_in_fronts_own_pause",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_withheld::withheld_h7_what_withholds_a_members_rest_as_the_check_reads_it",
+]
+incident = ["#526 rest withheld"]
+
 # gate_signal_slow_s2: since 0.12.179 (actingd-config 60; contracts/performance-control.md, "Responsiveness input"), a signal the slow judgment holds slow on an emulator instance scores no host responsiveness for the controller until it recovers, on a fake clock (the monitor and the controller driven as the host's performance tick drives them, a tick every 2 s; quick ticks first, then the emulator instance A's taps slow beside B's quick taps, A's quick frames and a calm host probe). Before the judgment A's taps score and raise the controller to ShutdownRequested as before; from the judgment's own tick they score nothing, the controller comes down to Normal level by level and A's slow taps raise nothing more, also through a confirmed emulator start and its perf_signal_slow_unresolved; the spans stay in A's context and the summary's maximum (t1). After perf_signal_recovered A's taps score again: slow ones raise the controller at once (t2). With A's taps judged, A's frames (only the taps were judged), A's recognition and B's taps still score with their own values and raise it (t3). The host's own probe slow too: nothing is judged and A's taps raise and hold ShutdownRequested as before (t4). slow.exempt_host_score false: the judgment is made and the controller reads the same scores and makes the same transitions, tick by tick, as with no judgment of the taps at all (t5). A handset's slow taps, which never score, judge and raise nothing with the switch on or off (t6). The runtime-config half: tc_1 of perf_tests checks the two exempt_host_score keys and their defaults
 [[gate]]
 coverage = "Y"

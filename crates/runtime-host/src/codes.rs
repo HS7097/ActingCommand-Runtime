@@ -3979,6 +3979,18 @@ actingcommand_contract::outcome_codes! {
         /// (the idle stops that failed in a row), `next_eligible_unix_ms` (the hold's end). A
         /// `device_state_observed` record under the instance and the same report line.
         HeldAfterFailedStop => "instance_idle_held_after_failed_stop": warning / none,
+        /// Warning (Workflow #526 rest withheld, since 0.12.181; the coordinator's ruling of 12-20).
+        /// The instance's idle action in effect rests it (`return_home`, or `auto` that can only
+        /// rest), it has been free for `idle.return_home_min_gap_ms` since its idle stretch began,
+        /// and the idle check has not decided a rest: `idle_hold` says what held it. Once per idle
+        /// stretch, and once more each time that word changes; a rest decided, or work on the
+        /// instance, ends the stretch. A device group of several records it once, under one member
+        /// (`operation` `check_idle_instances`). Keys `alias`, `idle_action`, `idle_hold`,
+        /// `at_unix_ms` (when the stretch began), `idle_hold_alias` (the member of a device of
+        /// several it names), `task_id` (the task due, with `task_due`), `next_occurrence_unix_ms`
+        /// (the plan's next work). A `device_state_observed` record under the instance and the same
+        /// report line.
+        RestWithheld => "instance_idle_rest_withheld": warning / none,
     }
 }
 
@@ -4565,6 +4577,64 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 // ---- #484 IDLE-W2: end ----
+
+// ---- Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// What held an instance whose idle action rests it from a rest it had been free long enough
+    /// for (vocabulary `idle_hold`, since 0.12.181): the value of `instance_idle_rest_withheld`, one
+    /// word for each way the idle planner (`idle_action::IdlePlanner`) decides no rest, in the
+    /// order it reads them.
+    pub enum IdleHold: "idle_hold" {
+        /// A scheduling pause holds the instance: its own, the global one, or its resume's
+        /// reconnect still waiting in its queue.
+        Paused => "paused",
+        /// A player holds the instance, or (a device group of several) a member of its device
+        /// (`idle_hold_alias`).
+        PlayerHeld => "player_held",
+        /// A person's wait holds the instance or another member of its device.
+        PersonWait => "person_wait",
+        /// A resource fence holds the instance, or (a device group of several) a member of its
+        /// device (`idle_hold_alias`).
+        Fenced => "fenced",
+        /// A blackout covers the instance.
+        Blackout => "blackout",
+        /// The instance's emulator does not run as the Runtime last read it (an emulator's
+        /// instance; a handset has none).
+        EmulatorOff => "emulator_off",
+        /// A device group of several: no member is known in front of the device.
+        FrontUnknown => "front_unknown",
+        /// A device group of several: another member is in front of the device (`idle_hold_alias`),
+        /// and its own idle action rests nothing.
+        OtherInFront => "other_in_front",
+        /// No evaluated plan yet: of the instance, or of a member of its device whose plan its
+        /// rest reads (`idle_hold_alias`).
+        NoPlan => "no_plan",
+        /// The plan does not count the end of a run the policy dispatched on the instance (or the
+        /// member `idle_hold_alias`).
+        RunUncounted => "run_uncounted",
+        /// The plan was evaluated before the last check that found the instance in use.
+        PlanOutdated => "plan_outdated",
+        /// A task is due (`task_id`; of the member `idle_hold_alias`).
+        TaskDue => "task_due",
+        /// A fact-refresh reading is due.
+        ReadingDue => "reading_due",
+        /// The next task or reading (`next_occurrence_unix_ms`) is closer than
+        /// `idle.return_home_min_gap_ms`.
+        NextWorkClose => "next_work_close",
+        /// A handset under `auto`: only `return_home` rests a handset.
+        DeviceCannotRest => "device_cannot_rest",
+        /// A handset that may not rest now (unbound, held, its self-check failed, fenced, or its
+        /// screen not known awake) gave the stretch up, as its check or the rest's key found it.
+        HandsetUnready => "handset_unready",
+        /// The hold of a failed idle stop of the instance holds its idle actions back.
+        FailedStopHold => "failed_stop_hold",
+        /// A rest decided in the stretch was given up on its claim's key (a pause, a queued
+        /// request, a later plan or the device's member in front changed there), and the next
+        /// check decided it again.
+        AbandonedOnKey => "abandoned_on_key",
+    }
+}
+// ---- Workflow #526 rest withheld: end ----
 
 // ---- Workflow #490 ENTRY-A fix round 1 (register §1.494): begin ----
 actingcommand_contract::outcome_vocabulary! {
