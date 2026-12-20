@@ -1257,7 +1257,8 @@ fn warnings_of(host: &RuntimeHost, code: &str) -> Vec<Outcome> {
 const INSTANT_FLOOR: u64 = 1_000_000_000_000;
 
 // `value` with each identifier and digest named by where it first appears in `names`, each
-// instant and each `*_ms` member's number masked: two hosts that took the same steps read alike,
+// instant and each `*_ms` or `*_us` member's number (a span) masked: two hosts that took the same
+// steps read alike,
 // whatever identifiers they issued and whenever their frames were captured.
 fn normalized(value: &Value, names: &mut BTreeMap<String, String>) -> Value {
     match value {
@@ -1272,7 +1273,9 @@ fn normalized(value: &Value, names: &mut BTreeMap<String, String>) -> Value {
             members
                 .iter()
                 .map(|(member, item)| {
-                    let item = if member.ends_with("_ms") && item.is_number() {
+                    let item = if (member.ends_with("_ms") || member.ends_with("_us"))
+                        && item.is_number()
+                    {
                         Value::String("<ms>".to_owned())
                     } else {
                         normalized(item, names)

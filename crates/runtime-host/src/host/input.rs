@@ -81,6 +81,16 @@ fn acipb_input_refusal(
     refused
 }
 
+/// What a committed input answers ([`HostShared::input_answer`]): the request's success and the
+/// backend's input selection, as [`HostShared::input`] answers them, and, since 0.12.181 (the
+/// coordinator's ruling of 12-19), the backend's span of the input, the one its `input.committed`
+/// records (`touch_response_us`; none where it was not measured).
+pub(super) struct InputAnswer {
+    pub(super) success: OperationSuccess,
+    pub(super) selection: Option<actingcommand_device::InputSelectionContext>,
+    pub(super) touch_response_us: Option<u64>,
+}
+
 /// Workflow #437 MAPP-2a: whose application an application command drives.
 #[derive(Clone, Copy)]
 enum ApplicationOf<'a> {
@@ -94,11 +104,6 @@ enum ApplicationOf<'a> {
 }
 
 impl HostShared {
-    /// Every input of the host: a run's (its control in `context`), a client's `Input`, a Lab
-    /// operation's, a reset. Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 7):
-    /// an input no run sent that was not denied before its device moved the instance outside any
-    /// run: its resource book stops (`outside_input`, `HostShared::book_outside_input`), here where
-    /// every such input passes. Nothing of the book changes the input's answer.
     pub(super) fn input(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -114,8 +119,38 @@ impl HostShared {
         ),
         RequestFailure,
     > {
+        self.input_answer(
+            request,
+            token,
+            action,
+            connection_id,
+            execution_provenance,
+            context,
+        )
+        .map(|answer| (answer.success, answer.selection))
+    }
+
+    /// The input of [`Self::input`], answered with the backend's span of the input beside its
+    /// success and its selection ([`InputAnswer`]). Since 0.12.181 (the coordinator's ruling of
+    /// 12-19) a contained run takes it, so that a step it does not confirm names the span of its
+    /// last committed input; every record of the input is as [`Self::input`] writes it.
+    ///
+    /// Every input of the host passes here: a run's (its control in `context`), a client's
+    /// `Input`, a Lab operation's, a reset. Workflow #522 BOOK-B2 (the coordinator's rulings of
+    /// 12-20, ruling 7): an input no run sent that was not denied before its device moved the
+    /// instance outside any run: its resource book stops (`outside_input`,
+    /// `HostShared::book_outside_input`). Nothing of the book changes the input's answer.
+    pub(super) fn input_answer(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        action: &InputAction,
+        connection_id: ConnectionId,
+        execution_provenance: ExecutionBackendProvenance,
+        context: RuntimeInputContext,
+    ) -> Result<InputAnswer, RequestFailure> {
         let outside_run = context.input_control.is_none();
-        let sent = self.send_input(
+        let answered = self.send_input(
             request,
             token,
             action,
@@ -124,15 +159,16 @@ impl HostShared {
             context,
         );
         if outside_run
-            && !sent
+            && !answered
                 .as_ref()
                 .is_err_and(|failure| failure.state == RuntimeReceiptState::Denied)
         {
             self.book_outside_input(token.instance_id(), request.request_id());
         }
-        sent
+        answered
     }
 
+    /// [`Self::input_answer`] before the book of an input no run sent.
     fn send_input(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -141,13 +177,7 @@ impl HostShared {
         connection_id: ConnectionId,
         execution_provenance: ExecutionBackendProvenance,
         context: RuntimeInputContext,
-    ) -> Result<
-        (
-            OperationSuccess,
-            Option<actingcommand_device::InputSelectionContext>,
-        ),
-        RequestFailure,
-    > {
+    ) -> Result<InputAnswer, RequestFailure> {
         let RuntimeInputContext {
             run_links,
             source_step_action_id,
@@ -520,7 +550,10 @@ impl HostShared {
                             };
                         }
                         CriticalActionReport::Succeeded {
-                            value: (outcome.selection, outcome.touch_response_us),
+                            value: (
+                                outcome.selection,
+                                self.committed_touch_response(outcome.touch_response_us),
+                            ),
                             effect: success_effect,
                         }
                     }
@@ -724,16 +757,17 @@ impl HostShared {
                 self.transfer_preempted_if_ready(token, connection_id)?;
                 self.observe_pipeline_event(receipt.outcome())
                     .map_err(RequestFailure::poison_without_terminal)?;
-                let (selection, _) = receipt.value().clone();
-                Ok((
-                    OperationSuccess {
+                let (selection, touch_response_us) = receipt.value().clone();
+                Ok(InputAnswer {
+                    success: OperationSuccess {
                         state: RuntimeReceiptState::Completed,
                         terminal: Some(terminal(receipt.outcome())),
                         result: RuntimeResult::InputCommitted { action_id },
                         failure_outcome: None,
                     },
                     selection,
-                ))
+                    touch_response_us,
+                })
             }
             Err(CriticalExecutionError::Action {
                 mut error, outcome, ..
@@ -797,6 +831,24 @@ impl HostShared {
                 critical_execution_error(&error),
             )),
         }
+    }
+
+    /// The backend's span of a committed input as the host takes it: the kernel's measurement of
+    /// the backend's action (`ExecutionInputOutcome::touch_response_us`), which its
+    /// `input.committed` records and, since 0.12.181, a contained run's step keeps. Tests only:
+    /// the next span a test scripted in its place, while one is left
+    /// (`RuntimeHost::script_touch_responses_for_test`); the record and the run take that one.
+    fn committed_touch_response(&self, measured: Option<u64>) -> Option<u64> {
+        #[cfg(test)]
+        if let Some(scripted) = self
+            .touch_responses_for_test
+            .lock()
+            .ok()
+            .and_then(|mut scripted| scripted.pop_front())
+        {
+            return Some(scripted);
+        }
+        measured
     }
 
     /// Workflow #463 KB-1 fix round 1 (the coordinator's ruling R3 of 11-16): whether the touch

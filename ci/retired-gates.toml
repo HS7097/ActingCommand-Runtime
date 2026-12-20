@@ -4086,6 +4086,21 @@ ruling = "Workflow #468 S4b (the coordinator's work order of 12-19, item 4; cont
 reason = "Renamed: the name gave the range [18, 31] and the row of revision 31, while the test asserts the declaration [18, 32] and the rows of revision 25 (its floor 18) and 32 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_32_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 32], the row of revision 25 says min is 18 and the row of revision 32 declares [18, 32]."
 
+# Realtime S2: apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e (runtime-client [18, 33]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_32"
+ruling = "Realtime S2 (the coordinator's rulings of 12-20; contracts/component-interfaces.md, the runtime-client row of revision 33: the request kind RealtimeControl with its result RealtimeControlled, declared [18, 33])"
+reason = "Renamed: the name gave the range [18, 32] the build declared at Workflow #468 S4b, while the test asserts [18, 33] since Realtime S2 (runtime-client max 33), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_33, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 33]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_32_and_its_rows_say_so"
+ruling = "Realtime S2 (the coordinator's rulings of 12-20; contracts/component-interfaces.md, the runtime-client row of revision 33: the request kind RealtimeControl with its result RealtimeControlled, declared [18, 33])"
+reason = "Renamed: the name gave the range [18, 32] and the row of revision 32, while the test asserts the declaration [18, 33] and the rows of revision 25 (its floor 18) and 33 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_33_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 33], the row of revision 25 says min is 18 and the row of revision 33 declares [18, 33]."
+
 # Workflow #515 NAMED-TAP: host.toml, the row of #503 FACT-R (ledger [3, 18]).
 [[retired]]
 fragment = "host"
@@ -4152,3 +4167,10 @@ test = "actingcommand-runtime-config::lib::gate_526_a1::a1_c2_a_device_group_mem
 ruling = "Workflow #526 A3a (the coordinator's work order of 12-19, item 1: a member of a device group of several may name return_home, actingd-config 58; the old gate that pinned its refusal is retired)"
 reason = "Removed: its whole point was the refusal of return_home on a member of a device group of several, which A3a lifts; the idle check now rests such a device by its member in front. close_app, auto and stop_emulator stay refused there."
 covered_by = "actingcommand-runtime-config::lib::gate_526_a3a::a3a_c1_a_member_takes_return_home_in_the_file_and_through_an_instruction for return_home on a member, and a3a_c2_a_member_is_refused_close_app, a3a_c3_a_member_is_refused_auto and a3a_c4_a_member_is_refused_stop_emulator for the refusals that stay, in the host.toml row of Workflow #526 A3a; an instance in no group taking return_home stays in actingcommand-runtime-config::lib::gate_526_a1::a1_c1_return_home_parses_and_revision_56_s_vocabulary_refuses_it."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_468_s4b::s4b_d_a_wrong_request_and_a_connection_bound_to_the_console_are_refused"
+ruling = "Workflow #468 S5 (the coordinator's ruling of 12-20: QueryRuns joins the UI list, so that runs, diagnose and report export stay whole on the ui entry)"
+reason = "Renamed: the name said a connection bound to the console is refused the kind, while since S5 (0.12.181) it is on the UI list and answered; the test keeps the wrong request's two refusals and checks the console's page against the Lab's."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_468_s4b::s4b_d_a_wrong_request_is_refused_and_a_connection_bound_to_the_console_answered, in the host.toml row of Workflow #468 S4b; the UI list itself in actingcommand-runtime-host::lib::tests::gate_434_lab6s3::lab6s3_gate_two_entries_ui_takes_the_handshake_and_the_ui_list_only."

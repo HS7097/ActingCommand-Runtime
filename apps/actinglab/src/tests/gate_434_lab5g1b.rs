@@ -565,8 +565,9 @@ fn lab5g1b_the_errors_page_of_diagnose_is_bound_to_the_callers_binding() {
     // `diagnose` of every instance, its window the command's own: the errors page (one made-up
     // row, more after it) is its first read; the Runtime refuses the four reads that follow it
     // (the failure records' first page, the schedule explanation and the runtime facts of
-    // `not_run`, the window's run listing), and the diagnosis answers without those parts. No
-    // instance, so no status read; no install root, so no `actingd suspended` child.
+    // `not_run`, the window's first page of the run index, Workflow #468 S5), and the diagnosis
+    // answers without those parts: two event queries. No instance, so no status read; no install
+    // root, so no `actingd suspended` child.
     let (operation, params) = called(table, &["diagnose"]);
     let row = ledger(1).remove(0);
     let script = ScriptedConnection::new()
@@ -596,7 +597,7 @@ fn lab5g1b_the_errors_page_of_diagnose_is_bound_to_the_callers_binding() {
         "{}",
         diagnosed.line
     );
-    assert_eq!(diagnosed.queries, 3, "{}", diagnosed.line);
+    assert_eq!(diagnosed.queries, 2, "{}", diagnosed.line);
     let cursor = diagnosed.line["errors_page"]["next_cursor"]
         .as_str()
         .unwrap_or_else(|| panic!("no errors page cursor: {}", diagnosed.line))

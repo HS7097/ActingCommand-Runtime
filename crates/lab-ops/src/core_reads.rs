@@ -317,6 +317,8 @@ pub static HANDED: [Handed; 16] = [
             each("since_unix_ms", "--since-unix-ms"),
             each("until_unix_ms", "--until-unix-ms"),
             each("task_prefix", "--task-prefix"),
+            // Workflow #468 S5: the runs whose main package starts with it.
+            each("package", "--package"),
             each("dispatch", "--dispatch"),
             each("state", "--state"),
             each("limit", "--limit"),

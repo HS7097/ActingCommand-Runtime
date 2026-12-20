@@ -100,6 +100,10 @@ pub use pool_view::*;
 // the answer of `ForegroundView`.
 mod foreground_view;
 pub use foreground_view::*;
+// Realtime S2 (`runtime-client` 33): a takeover's realtime state, the request `RealtimeControl` and
+// its answer.
+mod realtime;
+pub use realtime::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -193,7 +197,9 @@ pub use foreground_view::*;
 // plain tap that names the package of the window it is for sends (an `Input` without it is byte
 // for byte that of 30). Revision 32 (Workflow #468 S4b): the request kind `QueryRuns` with its
 // result `RunsQueried` (`query_runs.rs`), which no client of 31 sends; every earlier request is
-// answered as before; `min` stays 18, declared [18, 32].
+// answered as before; `min` stays 18, declared [18, 32]. Revision 33 (Realtime S2): the request
+// kind `RealtimeControl` with its result `RealtimeControlled` (`realtime.rs`), which no client of
+// 32 sends; every earlier request is answered as before; `min` stays 18, declared [18, 33].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4902,6 +4908,20 @@ pub enum RuntimeOperation {
     QueryRuns {
         request: Box<QueryRunsRequest>,
     },
+    // Realtime S2 (`runtime-client` 33; `realtime.rs`; the coordinator's rulings of 12-20): a
+    // takeover's realtime state, a request no client of revision 32 sends.
+    /// Declares the takeover of the application `instance_alias` realtime or normal, or asks what
+    /// a realtime takeover does after a press, to resume or to step (`RealtimeControl`), under the
+    /// hold whose pause reason is `hold_reason`: the application's own pause, that reason and a
+    /// deadline, or the request is refused before anything is read or written. `holder_id` is the
+    /// holder the request's own lease takes where an action presses (a later slice). A debugging
+    /// operation; not on the UI list.
+    RealtimeControl {
+        instance_alias: String,
+        holder_id: HolderId,
+        hold_reason: SchedulingPauseReason,
+        action: RealtimeAction,
+    },
 }
 
 impl RuntimeOperation {
@@ -5011,6 +5031,19 @@ impl RuntimeOperation {
             // Workflow #468 S4b: the request as its contract type checks it, a refusal
             // `invalid_query_runs`.
             Self::QueryRuns { request } => request.validate().map_err(RuntimeContractError::from),
+            // Realtime S2: the alias, the hold's reason and the action's own shape (a step's
+            // `run_ms`, `invalid_realtime_control`); what only the Runtime knows (the hold, the
+            // declaration) is the host's.
+            Self::RealtimeControl {
+                instance_alias,
+                hold_reason,
+                action,
+                ..
+            } => {
+                validate_instance_alias(instance_alias)?;
+                validate_scheduling_pause_reason(hold_reason.as_str())?;
+                action.validate()
+            }
             Self::ReadMaterial { request } => request.validate(),
             Self::ProjectInterface { request } => request.validate().map_err(|_| {
                 RuntimeContractError::new(RuntimeContractCode::InvalidProjectInterfaceRequest)
@@ -5387,7 +5420,10 @@ impl RuntimeOperation {
             | Self::ReleasePlayerHold { instance_alias, .. }
             // Workflow #515 FOCUS-READ: the read of one instance's device, whose failure the
             // request door contains against that instance as a read-only observation's.
-            | Self::ForegroundView { instance_alias } => Some(instance_alias),
+            | Self::ForegroundView { instance_alias }
+            // Realtime S2: a takeover's realtime state of one application, whose failure the
+            // request door contains against that instance.
+            | Self::RealtimeControl { instance_alias, .. } => Some(instance_alias),
             Self::RecordClientAction { action } => action.instance_alias(),
             _ => None,
         }
@@ -5522,6 +5558,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::PoolView { .. } => "RuntimeOperation::PoolView(<redacted>)",
             Self::ForegroundView { .. } => "RuntimeOperation::ForegroundView(<redacted>)",
             Self::QueryRuns { .. } => "RuntimeOperation::QueryRuns(<typed-query>)",
+            Self::RealtimeControl { .. } => "RuntimeOperation::RealtimeControl(<redacted>)",
         })
     }
 }
@@ -6530,6 +6567,11 @@ pub enum RuntimeResult {
     /// read it.
     RunsQueried {
         page: Box<QueryRunsPage>,
+    },
+    /// Realtime S2 (`runtime-client` 33): `RealtimeControl`: the application's mode under the
+    /// request's hold and, for a realtime declaration, what it declares.
+    RealtimeControlled {
+        answer: Box<RealtimeControlAnswer>,
     },
 }
 

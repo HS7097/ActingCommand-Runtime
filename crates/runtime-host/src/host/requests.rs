@@ -949,6 +949,15 @@ impl HostShared {
             RuntimeOperation::ForegroundView { instance_alias } => {
                 self.foreground_view(validated, instance_alias)
             }
+            // Realtime S2 (`runtime-client` 33; `realtime.rs`): a takeover's realtime state under
+            // its hold: a declaration written to `host.realtime_holds`, an after-press answer of a
+            // normal takeover; what a realtime takeover presses is a later slice's.
+            RuntimeOperation::RealtimeControl {
+                instance_alias,
+                hold_reason,
+                action,
+                ..
+            } => self.realtime_control(instance_alias, hold_reason, *action),
         }
     }
 }

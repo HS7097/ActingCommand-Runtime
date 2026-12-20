@@ -52,6 +52,7 @@
     {"kind": "GoalPageView", "class": "read", "console_today": false},
     {"kind": "DisplayRuleView", "class": "read", "console_today": false},
     {"kind": "PoolView", "class": "read", "console_today": false},
+    {"kind": "QueryRuns", "class": "read", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
     {"kind": "ReleasePlayerHold", "class": "write", "console_today": false},
@@ -72,7 +73,7 @@
     {"kind": "RecordDebugEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"},
     {"kind": "DisplayRuleView", "reason": "unsent", "note": "how the Runtime's frame gate judges a frame of a size on an instance (Workflow #392, runtime-client 22); on the ui list, its first reader the console; no Lab operation sends it in this slice, and the Lab's client forms that evaluate Runtime frames themselves ask it from a later slice"},
-    {"kind": "QueryRuns", "reason": "unsent", "note": "one page of a window's runs read by the ledger's run index (Workflow #468 S4b, runtime-client 32); not on the ui list; no Lab operation sends it in this slice, and the Lab's runs, diagnose and report read it from a later slice"}
+    {"kind": "RealtimeControl", "reason": "unsent", "note": "a takeover's realtime state under its hold: declare realtime or normal, after a press, resume and step (Realtime S2, runtime-client 33); not on the ui list; no Lab operation sends it in this slice, and the Lab's takeover --mode and takeover mode, the presses' automatic pause and the realtime rows send it from later slices"}
   ],
   "operations": [
     {
@@ -198,7 +199,8 @@
         {"name": "since", "form": "option", "type": "duration", "required": false},
         {"name": "since_unix_ms", "form": "option", "type": "unsigned", "required": false, "note": "absolute window start; not with since"},
         {"name": "until_unix_ms", "form": "option", "type": "unsigned", "required": false},
-        {"name": "task_prefix", "form": "option", "type": "string", "required": false},
+        {"name": "task_prefix", "form": "option", "type": "string", "required": false, "note": "only the scheduled runs whose policy task id starts with it, byte for byte (1 to 256 bytes)"},
+        {"name": "package", "form": "option", "type": "string", "required": false, "note": "only the runs whose main package starts with it, byte for byte (1 to 256 bytes); with task_prefix, the runs both keep (Workflow #468 S5)"},
         {"name": "dispatch", "form": "option", "type": "enum:manual|scheduled", "required": false},
         {"name": "state", "form": "option", "type": "enum:open|succeeded|failed|cancelled|interrupted_unterminated", "required": false},
         {"name": "limit", "form": "option", "type": "integer", "required": false, "default": "20", "note": "1 to 100"},
@@ -210,11 +212,11 @@
       "irreversible": false,
       "runtime": "required",
       "entries": ["lab", "ui"],
-      "requests": ["QueryEvents", "Status"],
+      "requests": ["QueryRuns", "QueryEvents", "Status"],
       "source": ["actinglab run list"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "#469 F1 (0.12.62): a row whose terminal outcome carries values that codes mode keeps (codes, locations, vocabulary words) has them as failure_values beside failure_code, by key; absent when there are none; Workflow #501 L-1 (ledger revision 14): after origin, a run one or more of whose steps an external runner performed has external, the tags those steps' starts recorded, each {runner, device_access}, sorted and without repeats, and no probe summary (run show and run evidence carry those); a native run has none and its row is unchanged, byte for byte"
+      "notes": "#469 F1 (0.12.62): a row whose terminal outcome carries values that codes mode keeps (codes, locations, vocabulary words) has them as failure_values beside failure_code, by key; absent when there are none; Workflow #501 L-1 (ledger revision 14): after origin, a run one or more of whose steps an external runner performed has external, the tags those steps' starts recorded, each {runner, device_access}, sorted and without repeats, and no probe summary (run show and run evidence carry those); a native run has none and its row is unchanged, byte for byte; Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20; global-ledger-query.md, \"The Lab's readers\"): a question without a cursor asks the Runtime's run index first (QueryRuns, on the ui list since this slice, so that the row stays whole on that entry); where the index covers the window the page is the index's, its rows and their order those of the run-by-run read but for the few differences global-ledger-query.md lists, and next_cursor starts r2; else (and, by the coordinator's ruling of 12-20 on the review, when the Runtime still answering denies the first page ledger_index_mismatch or writer_unavailable) the whole question is read run by run as before, next_cursor r1, with the warning run_index_not_covering (ledger_sequence, the index's first sequence when it covers the window in part; caused_by runtime_operation_unsupported from a Runtime that does not know the request, or the Runtime's denial), package kept by each row's main package then, the page reading on through the run list's pages (each of limit runs) until it keeps limit rows, cut after its limit-th with next_cursor just after it; so a page holds fewer than limit rows only at the window's end, incomplete (the deadline, checked between those pages; next_cursor where the run list was read to) or truncated; each later page of a question with package carries run_index_not_covering again, without values; an r1 cursor goes on run by run, an r2 cursor by the index, refused run_index_coverage_changed where the index no longer covers the window or the Runtime denies the page so (caused_by the denial); a window too wide for the index is refused as the Runtime refuses it (query_runs_window_too_wide)"
     },
     {
       "name": "run show",
@@ -291,10 +293,10 @@
       "irreversible": false,
       "runtime": "required",
       "entries": ["lab", "ui"],
-      "requests": ["QueryEvents", "ScheduleExplanation", "Status", "RuntimeFactSnapshot"],
+      "requests": ["QueryEvents", "ScheduleExplanation", "Status", "RuntimeFactSnapshot", "QueryRuns"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "#469 F1 (0.12.62): each runs row, a brief run status, carries failure_values in its terminal beside failure_code, absent when there are none; runs_grouped still groups by catalog_task_id, failure_code and final_page"
+      "notes": "#469 F1 (0.12.62): each runs row, a brief run status, carries failure_values in its terminal beside failure_code, absent when there are none; runs_grouped still groups by catalog_task_id, failure_code and final_page; Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20): the window's runs of runs and runs_grouped are the run index's rows (QueryRuns, on the ui list since this slice, so that the row stays whole on that entry) where it covers the window, the two sections as the run-by-run read answers them but for the few differences global-ledger-query.md lists (\"The Lab's readers\"); else (or when the Runtime still answering denies the first page ledger_index_mismatch or writer_unavailable, the coordinator's ruling of 12-20 on the review, the denial the warning's caused_by) they are read run by run as before, with the warning run_index_not_covering; a later page of the index that no longer covers the window, or that the Runtime denies so, leaves the sections it was read for incomplete with the warning run_index_coverage_changed, and a refused first page (query_runs_window_too_wide among them) leaves both with the Runtime's refusal"
     },
     {
       "name": "report export",
@@ -315,12 +317,12 @@
       "irreversible": false,
       "runtime": "required",
       "entries": ["lab", "ui"],
-      "requests": ["Status", "QueryEvents", "ReadMaterial"],
+      "requests": ["Status", "QueryEvents", "ReadMaterial", "QueryRuns"],
       "source": ["actinglab report export --last-error"],
       "new": "#467 RPT-1 (contracts/problem-report.md)",
       "slice": "RPT-1",
       "status": "planned",
-      "notes": "RPT-1 builds the view errors while the Runtime runs; the views package and run (RPT-2), the part that needs no Runtime with the log tails, the configuration and the plan (RPT-3) and an MCP tool of its own (RPT-4) come later. It replaces actinglab's placeholder report export --last-error, which RPT-1 deleted. writes is false: it changes nothing of the Runtime or the installation and writes one archive into out, as material with out writes its file"
+      "notes": "RPT-1 builds the view errors while the Runtime runs; the views package and run (RPT-2), the part that needs no Runtime with the log tails, the configuration and the plan (RPT-3) and an MCP tool of its own (RPT-4) come later. It replaces actinglab's placeholder report export --last-error, which RPT-1 deleted. writes is false: it changes nothing of the Runtime or the installation and writes one archive into out, as material with out writes its file; Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20): each instance's run listing asks the run index (QueryRuns, on the ui list since this slice, so that the row stays whole on that entry), its runs the index's rows where it covers the window, else (or when the Runtime still answering denies the first page ledger_index_mismatch or writer_unavailable, the coordinator's ruling of 12-20 on the review) listed run by run as before with the warning run_index_not_covering naming the instance (once an instance)"
     },
     {
       "name": "targets",

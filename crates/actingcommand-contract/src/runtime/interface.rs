@@ -461,6 +461,8 @@ runtime_operation_kinds! {
     // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, read by the ledger's
     // run index.
     QueryRuns,
+    // Realtime S2 (`runtime-client` 33): a takeover's realtime state.
+    RealtimeControl,
 }
 
 impl RuntimeOperationKind {
@@ -578,7 +580,10 @@ impl RuntimeOperationKind {
             | Self::RecordDebugEvent
             | Self::ReleaseLabPin
             | Self::LoadPack
-            | Self::UnloadPack => DEBUGGING_OPERATION,
+            | Self::UnloadPack
+            // Realtime S2: a takeover's realtime state, an option-two operation the Lab's takeover
+            // sends (later slices); not on the UI list.
+            | Self::RealtimeControl => DEBUGGING_OPERATION,
         }
     }
 }
@@ -594,7 +599,10 @@ impl RuntimeOperationKind {
 /// `EditGoal` join it, the goal page the console's Goals tab reads and writes. Workflow #455 RR4b-1
 /// (0.12.104): `GoalPageView` joins it, the goal page's records and options in pages. Workflow #392
 /// (0.12.137): `DisplayRuleView` joins it, how the frame gate judges a frame of a size. POOL-VIEW
-/// (`runtime-client` 23): `PoolView` joins it, an application's pools read now.
+/// (`runtime-client` 23): `PoolView` joins it, an application's pools read now. Workflow #468 S5
+/// (0.12.181; the coordinator's ruling of 12-20): `QueryRuns` joins it, one page of a window's
+/// runs by the run index, which the operations `runs`, `diagnose` and `report export` send, so
+/// that each of them stays whole on this entry.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -645,6 +653,10 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // POOL-VIEW (`runtime-client` 23): an application's pools read now, a read that
             // records nothing, whose first reader is the console's resource bar.
             | Kind::PoolView
+            // Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20): a window's runs by
+            // the run index, a read that records nothing, so that the operations `runs`,
+            // `diagnose` and `report export`, which send it, stay whole on this entry.
+            | Kind::QueryRuns
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -776,6 +788,8 @@ impl RuntimeOperationKind {
             Self::ForegroundView => Some(ReceiptCode::ForegroundViewCompleted.code()),
             // Workflow #468 S4b (`runtime-client` 32).
             Self::QueryRuns => Some(ReceiptCode::QueryRunsCompleted.code()),
+            // Realtime S2 (`runtime-client` 33).
+            Self::RealtimeControl => Some(ReceiptCode::RealtimeControlCompleted.code()),
         }
     }
 }
@@ -876,6 +890,7 @@ impl RuntimeOperation {
             Self::PoolView { .. } => Kind::PoolView,
             Self::ForegroundView { .. } => Kind::ForegroundView,
             Self::QueryRuns { .. } => Kind::QueryRuns,
+            Self::RealtimeControl { .. } => Kind::RealtimeControl,
         }
     }
 
@@ -1049,6 +1064,9 @@ mod tests {
             // Workflow #468 S4b (`runtime-client` 32): one page of a window's runs, a general read
             // that records nothing.
             K::QueryRuns => (General, Some(Read), false),
+            // Realtime S2 (`runtime-client` 33): a takeover's realtime state, an option-two
+            // operation recorded through G14.
+            K::RealtimeControl => (Lab(Debugging), Some(Operation), true),
         }
     }
 

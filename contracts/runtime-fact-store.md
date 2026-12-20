@@ -156,8 +156,9 @@ The target of [Ledger observer](ledger-observer.md) for this store (LEDG §3.1�
    `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`,
    `host.contained_settlement` (#411 A65), `host.idle_state` (#405 IDLE-1P), `host.agent_wake`
    (#432 AGT-1b, [agent-wake.md](agent-wake.md)), `host.capped_episodes` (#428 SCHED-C1d,
-   0.12.53), `host.state_root_installation` (Workflow #453 S11, 0.12.60) and
-   `host.start_pause_applied` (Workflow #453 S2, 0.12.60). Keys under
+   0.12.53), `host.state_root_installation` (Workflow #453 S11, 0.12.60),
+   `host.start_pause_applied` (Workflow #453 S2, 0.12.60) and `host.realtime_holds` (Realtime S2,
+   0.12.181). Keys under
    `ledger_observer.tag.reobserve_prefixes` (`device.`, `backend.`, `application.`, `lease.`,
    `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.`) are not
    loaded: this start observes or replays them again, so the takeover invalidation of
@@ -865,6 +866,28 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `applied_at_unix_ms`) fails the start (`invalid_runtime_state_fact`,
   operation `hold_start_instance_pause`), as a malformed `host.scheduling_pause`
   does. A build before it never reads or writes it.
+- `host.realtime_holds` (Realtime S2, 0.12.181, `runtime-client` 33; the
+  coordinator's rulings of 12-20; [runtime-interface.md](runtime-interface.md),
+  `RealtimeControl`) — runtime scope, `record_list`, no lifetime, source
+  `runtime`: the takeovers declared realtime, one row per application
+  `{instance_alias, hold_reason, hold_due_unix_ms, mode, game, server,
+  package_id, since_unix_ms}` (`mode` always `realtime`, the two times
+  `timestamp_ms`): the pause reason and the deadline of the hold the row was
+  written under, the game and server of the application's policy identity, the
+  package of their entry in the game root's `realtime.json` and when the
+  declaration was written. Only the Runtime writes it, under the pauses'
+  persist gate, when a `RealtimeControl` declares a takeover realtime (its row
+  written) or normal (its row dropped); a client cannot write a runtime fact. A
+  row counts only while the application's own pause is the hold it names: the
+  same reason and the same deadline. A hold resumed, displaced by a person's
+  pause or lifted at its deadline leaves its row counting for nothing; each
+  write drops every row that no longer counts, and nothing else cleans it up. A
+  start replays it with the program facts and restores the hold with its
+  deadline, so after a restart a row counts exactly when its hold came back. In
+  the default `tag.workbench_patterns`. A record of another shape (another
+  source, not a record list, a row this build does not write) fails the
+  request that reads it (`invalid_runtime_state_fact`, operation
+  `realtime_control`). A build before it never reads or writes it.
 
 `contracts/actingd-check-config.md` lists the subsystems and parameters
 `actingd` reports; the Lab's `facts --program` returns both records as part of
