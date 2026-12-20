@@ -53,6 +53,10 @@
     {"kind": "DisplayRuleView", "class": "read", "console_today": false},
     {"kind": "PoolView", "class": "read", "console_today": false},
     {"kind": "QueryRuns", "class": "read", "console_today": false},
+    {"kind": "OpenLiveView", "class": "read", "console_today": false},
+    {"kind": "RenewLiveView", "class": "read", "console_today": false},
+    {"kind": "CloseLiveView", "class": "read", "console_today": false},
+    {"kind": "LiveViewStatus", "class": "read", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
     {"kind": "ReleasePlayerHold", "class": "write", "console_today": false},
@@ -73,7 +77,11 @@
     {"kind": "RecordDebugEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"},
     {"kind": "DisplayRuleView", "reason": "unsent", "note": "how the Runtime's frame gate judges a frame of a size on an instance (Workflow #392, runtime-client 22); on the ui list, its first reader the console; no Lab operation sends it in this slice, and the Lab's client forms that evaluate Runtime frames themselves ask it from a later slice"},
-    {"kind": "RealtimeControl", "reason": "unsent", "note": "a takeover's realtime state under its hold: declare realtime or normal, after a press, resume and step (Realtime S2, runtime-client 33); not on the ui list; no Lab operation sends it in this slice, and the Lab's takeover --mode and takeover mode, the presses' automatic pause and the realtime rows send it from later slices"}
+    {"kind": "RealtimeControl", "reason": "unsent", "note": "a takeover's realtime state under its hold: declare realtime or normal, after a press, resume and step (Realtime S2, runtime-client 33); not on the ui list; no Lab operation sends it in this slice, and the Lab's takeover --mode and takeover mode, the presses' automatic pause and the realtime rows send it from later slices"},
+    {"kind": "OpenLiveView", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): opens a live view of a device; on the ui list, its reader the console; the Runtime answers not_implemented until a later slice serves it, and no Lab operation sends it (the coordinator's rulings of 12-20)"},
+    {"kind": "RenewLiveView", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): renews a view's lease; on the ui list, its reader the console; the Runtime answers not_implemented until a later slice serves it, and no Lab operation sends it"},
+    {"kind": "CloseLiveView", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): closes a view; on the ui list, its reader the console; the Runtime answers not_implemented until a later slice serves it, and no Lab operation sends it"},
+    {"kind": "LiveViewStatus", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): reads a view's state; on the ui list, its reader the console; the Runtime answers not_implemented until a later slice serves it, and no Lab operation sends it"}
   ],
   "operations": [
     {

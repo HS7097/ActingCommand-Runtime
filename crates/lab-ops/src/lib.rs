@@ -192,6 +192,10 @@ mod gate_434_lab6s1a;
 // (`lab_ops_ui_allows_is_the_tables_ui_kinds`).
 #[cfg(test)]
 mod gate_434_lab6s3;
+// Test-only: the console's live view, S0, the table's rows of the four requests of a view (on the
+// UI list, sent by no operation, `not_exposed` as `unsent`).
+#[cfg(test)]
+mod gate_live_view_s0;
 // Test-only: Workflow #467 RPT-1, the slice's named tests of `report export` (the summary from
 // made-up evidence, the stream filter, the frames, the output's refusals, the secrets and masks,
 // the reads, no frames, the size bound, the errors view and the table's row).

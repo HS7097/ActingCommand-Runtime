@@ -235,5 +235,11 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         Kind::QueryRuns => "query_runtime_runs",
         // Realtime S2: the contract's name of the request, the client's and the host's.
         Kind::RealtimeControl => "realtime_control",
+        // The console's live view, S0: the contract's names of the four requests, the client's
+        // and the host's.
+        Kind::OpenLiveView => "live_view_open",
+        Kind::RenewLiveView => "live_view_renew",
+        Kind::CloseLiveView => "live_view_close",
+        Kind::LiveViewStatus => "live_view_status",
     }
 }
