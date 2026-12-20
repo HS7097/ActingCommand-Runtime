@@ -2590,7 +2590,7 @@ pub(crate) fn stop_command(
     operation
         .progress(1, json!({"deferred": begun.deferred}))
         .map_err(|cause| operation.interrupted(cause))?;
-    update::run(operation, &loaded)
+    update::run(operation, &loaded, update::Entered::Continued)
 }
 
 /// Whether a start log (`actingd-<ms>.log`) newer than `since_unix_ms` lies in a log folder of
@@ -2747,7 +2747,7 @@ pub(crate) fn start_command(
     operation
         .record_guards(guards::values(&rows), &acks)
         .map_err(|cause| operation.interrupted(cause))?;
-    update::run(operation, &loaded)
+    update::run(operation, &loaded, update::Entered::Continued)
 }
 
 /// The flags `install release-hold` takes (Workflow #434 LAB-5B1c).
@@ -2823,7 +2823,7 @@ pub(crate) fn release_hold_command(
             ReleaseIntent::value(&reason, false),
         )]
     })?;
-    update::run(operation, &loaded)
+    update::run(operation, &loaded, update::Entered::Continued)
 }
 
 /// The flags `install guards` takes (Workflow #434 LAB-5B1c).

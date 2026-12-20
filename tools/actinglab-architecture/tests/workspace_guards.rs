@@ -1594,6 +1594,49 @@ fn live_view_surface_reaches_no_file_store_or_ledger() {
     );
 }
 
+/// The console's live view, slice S2 (since 0.12.182; the coordinator's rulings of 12-20;
+/// `contracts/live-view.md`): a frame of a view goes from the kernel's tap through the hub into
+/// the surface and nowhere else. The tap's and the hub's sources name no file, no frame store,
+/// artifact or capture pipeline, no record write, no export and no print.
+#[test]
+fn live_view_hub_and_tap_reach_no_file_store_or_record() {
+    let root = workspace_root();
+    let mut findings = Vec::new();
+    for file in [
+        "crates/execution-kernel/src/frame_tap.rs",
+        "crates/runtime-host/src/host/live_view.rs",
+    ] {
+        let path = root.join(file);
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        for forbidden in [
+            "std::fs",
+            "fs::",
+            "artifact_store",
+            "artifacts.",
+            "FrameStore",
+            "CapturePipeline",
+            "append_event",
+            "record_runtime_fact",
+            "persist",
+            "export",
+            "println!",
+            "eprintln!",
+            "log::",
+            "tracing::",
+        ] {
+            if source.contains(forbidden) {
+                findings.push(format!("{file} names {forbidden}"));
+            }
+        }
+    }
+    assert!(
+        findings.is_empty(),
+        "the live view's frames may reach no file, store or record:\n{}",
+        findings.join("\n")
+    );
+}
+
 #[test]
 fn persisted_event_is_opaque_and_query_matching_is_ledger_owned() {
     let root = workspace_root();

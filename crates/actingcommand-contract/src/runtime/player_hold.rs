@@ -298,7 +298,12 @@ crate::outcome_vocabulary! {
 }
 
 impl PlayerHoldUnconfirmedObserved {
-    /// Whether a later read can still settle it (R-7a §3.3.3 "final").
+    /// Whether the console need not read `Status` again on the attempt's account (R-7a §3.3.3
+    /// "final"). It does not say the request will never take effect: a final one of the same
+    /// epoch (`instance_not_listed`, `inconsistent`, `not_registered`, `superseded`) is settled
+    /// again when a later status of that epoch lists the instance and shows the attempt's own
+    /// request (`contracts/player-hold.md`, the settlement table; the coordinator's ruling of
+    /// 12-20 named the first two with the others).
     pub const fn is_final(self) -> bool {
         !matches!(
             self,
@@ -964,7 +969,9 @@ pub struct PlayerHoldView {
 
 /// The decision of one row of the settlement table (R-7a §3.3.3). `settlement_outcome` (the
 /// design's `outcome`, renamed because `outcome` is the envelope's name) when settled,
-/// `observed` when unconfirmed; `final` says whether reading again can change it.
+/// `observed` when unconfirmed; `final` says the console need not read again on the attempt's
+/// account (`PlayerHoldUnconfirmedObserved::is_final`: a final unconfirmed decision of the same
+/// epoch may still be settled again by a later status).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayerHoldDecision {

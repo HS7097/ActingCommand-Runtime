@@ -3269,6 +3269,14 @@
       "type": "vocab:realtime_problem",
       "description": "Why a game root's realtime.json, or the package its entry of the application's server names, does not serve a realtime declaration, on realtime_declaration_invalid (Realtime S2, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
     },
+    "live_view_surface_step": {
+      "type": "vocab:live_view_surface_step",
+      "description": "The step of making a live view's surface or its writer that failed, on live_view_surface_failed, with os_error beside it when a system call refused (the console's live view, S2, contracts/live-view.md \"Refusals\", since 0.12.182)."
+    },
+    "mapped_bytes": {
+      "type": "integer",
+      "description": "The bytes the surfaces of the open live views map, beside count the views, on live_view_surface_mapped and live_view_surface_released, the daemon's lines at each open and end of a view (the console's live view, S2, contracts/live-view.md, since 0.12.182)."
+    },
     "realtime_press": {
       "type": "vocab:realtime_press",
       "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
@@ -12827,6 +12835,67 @@
         }
       }
     },
+    "live_view_surface_step": {
+      "description": "The step of making a live view's surface or its writer that failed, the value live_view_surface_step of live_view_surface_failed, one word per step; each system call is a call of the surface crate's own SystemCall, and os_error is the system's code when it refused (the console's live view, S2, the coordinator's rulings of 12-20 on S2, item 10; contracts/live-view.md \"Refusals\", since 0.12.182).",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewSurfaceStep"
+      },
+      "tokens": {
+        "open_process_token": {
+          "description": "Opening the Runtime's own process token, to read whose the surface is, failed."
+        },
+        "get_token_information": {
+          "description": "Reading the token's user, to grant the surface to the Runtime's own user, failed."
+        },
+        "initialize_acl": {
+          "description": "Making the surface's access list failed."
+        },
+        "add_access_allowed_ace_ex": {
+          "description": "Adding the entries of the surface's access list failed."
+        },
+        "initialize_security_descriptor": {
+          "description": "Making the surface's security descriptor failed."
+        },
+        "set_security_descriptor_dacl": {
+          "description": "Setting the access list on the surface's security descriptor failed."
+        },
+        "set_security_descriptor_control": {
+          "description": "Protecting the surface's access list from inherited entries failed."
+        },
+        "create_file_mapping": {
+          "description": "Making the shared section the paging file backs failed: memory or the paging file exhausted, most often."
+        },
+        "open_file_mapping": {
+          "description": "Opening a section by its name failed (the reader's call; a surface the Runtime makes never opens one)."
+        },
+        "map_view_of_file": {
+          "description": "Mapping a view of the section into the Runtime's memory failed."
+        },
+        "virtual_query": {
+          "description": "Reading the size of the mapped view back failed."
+        },
+        "size": {
+          "description": "The surface's size could not be reckoned: an empty picture, an overflow of the arithmetic, or more than its limit."
+        },
+        "name": {
+          "description": "The surface's name could not be minted: the system's random source failed, or a section of the minted name exists already."
+        },
+        "initial_status": {
+          "description": "The surface refused the status it was to start with."
+        },
+        "layout": {
+          "description": "What the surface's own check read back is no surface of its layout."
+        },
+        "writer_thread": {
+          "description": "The view's writer thread did not start (os_error when the system refused it), or the host could give it no handle of itself."
+        },
+        "platform": {
+          "description": "The platform has no surface: it exists on Windows only."
+        }
+      }
+    },
     "realtime_press": {
       "description": "The click of a set a realtime judgement is about, the value realtime_press of realtime_not_pressed and realtime_unconfirmed and a judgement's press in the answer (Realtime S3; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
       "review": "pending",
@@ -14230,7 +14299,8 @@
       "runtime-host"
     ],
     "live_view_": [
-      "contract"
+      "contract",
+      "runtime-host"
     ],
     "load_": [
       "execution-kernel",

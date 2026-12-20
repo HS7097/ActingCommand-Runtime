@@ -225,6 +225,12 @@ crate::outcome_codes! {
         QueryRunsCompleted => "request_query_runs_completed": success / none,
         // Realtime S2 (`runtime-client` 33): a takeover's realtime state.
         RealtimeControlCompleted => "request_realtime_control_completed": success / none,
+        // The console's live view, S2 (since 0.12.182; `runtime-client` 34, whose four requests S0
+        // gave the shapes): a view opened, renewed, closed and read.
+        OpenLiveViewCompleted => "request_open_live_view_completed": success / none,
+        RenewLiveViewCompleted => "request_renew_live_view_completed": success / none,
+        CloseLiveViewCompleted => "request_close_live_view_completed": success / none,
+        LiveViewStatusCompleted => "request_live_view_status_completed": success / none,
     }
 }
 

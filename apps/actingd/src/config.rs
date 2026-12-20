@@ -420,6 +420,14 @@ pub(super) struct ActingdConfigFile {
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
     named_tap: Option<actingcommand_runtime_config::NamedTapFile>,
+    /// The console's live view, S2: how many views may be open, the frames a second each
+    /// performance level allows them and the original tier's largest picture (`live_view.*`), each
+    /// member optional; the defaults file holds every default.
+    // Interface anchor `actingd-config` revision 61 (contracts/component-interfaces.md): a Runtime
+    // before it refuses a file that names the section, because the file denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default)]
+    live_view: Option<actingcommand_runtime_config::LiveViewFile>,
     /// Workflow #432 AGT-1a: the Runtime's messages to registered channels (`agent_wake.*`), whole
     /// or absent, with no default anywhere. Interface anchor: see the type.
     #[serde(default)]
@@ -2355,6 +2363,8 @@ impl ActingdConfigFile {
             "store_foreground": serde_json::to_value(&self.store_foreground)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "named_tap": serde_json::to_value(&self.named_tap)
+                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "live_view": serde_json::to_value(&self.live_view)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "agent_wake": serde_json::to_value(&self.agent_wake)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,

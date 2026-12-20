@@ -4204,3 +4204,10 @@ test = "actingcommand-runtime-host::lib::tests::gate_468_s4b::s4b_d_a_wrong_requ
 ruling = "Workflow #468 S5 (the coordinator's ruling of 12-20: QueryRuns joins the UI list, so that runs, diagnose and report export stay whole on the ui entry)"
 reason = "Renamed: the name said a connection bound to the console is refused the kind, while since S5 (0.12.181) it is on the UI list and answered; the test keeps the wrong request's two refusals and checks the console's page against the Lab's."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_468_s4b::s4b_d_a_wrong_request_is_refused_and_a_connection_bound_to_the_console_answered, in the host.toml row of Workflow #468 S4b; the UI list itself in actingcommand-runtime-host::lib::tests::gate_434_lab6s3::lab6s3_gate_two_entries_ui_takes_the_handshake_and_the_ui_list_only."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_live_view_s0::live_view_s0_h1_on_ui_and_lab_each_request_is_not_implemented_and_records_nothing"
+ruling = "The console's live view, S2 (the coordinator's rulings of 12-20: S2 serves the four requests S0 answered not_implemented)"
+reason = "Removed: its whole point was that each of the four requests of a view is answered not_implemented, which S2 ends; the requests are now served."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_live_view_s2 (s2_g1 to s2_g10), in the host.toml row of live view S2, for what each request now answers, and s2_g2 for its records: no record names an open, a renew, a read or a close of a view; the four requests on the UI list stay in actingcommand-runtime-host::lib::tests::gate_434_lab6s3::lab6s3_gate_two_entries_ui_takes_the_handshake_and_the_ui_list_only and actingcommand-lab-ops::lib::gate_live_view_s0::live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_sent_by_no_operation."

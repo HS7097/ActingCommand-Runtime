@@ -3224,6 +3224,9 @@ impl HostShared {
         connection_id: ConnectionId,
         reason: LeaseReleaseReason,
     ) -> RuntimeHostResult<()> {
+        // The console's live view, S2: each view the connection opened ends `connection_closed`
+        // first; it cannot fail and takes none of the locks below.
+        self.end_live_views_of_connection(connection_id);
         // Workflow #389 U-2: the connection's channel binding leaves with it.
         self.forget_connection_channel(connection_id)?;
         // Workflow #191 ps2: a closed connection sends no further reset.

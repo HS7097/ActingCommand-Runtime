@@ -291,6 +291,13 @@ impl RuntimeDaemonReporter for DaemonReporter {
     fn ledger_index_finding(&self, outcome: &Outcome, developer: &str) {
         write_stderr(&developer_line(outcome, Some(developer)));
     }
+
+    /// The console's live view, S2: at each open and end of a view one developer line, `INFO
+    /// actingd: live_view_surface_mapped` (or `_released`) with `count` and `mapped_bytes`, the
+    /// views open and their surfaces' bytes; numbers only.
+    fn live_view_memory(&self, outcome: &Outcome) {
+        write_stderr(&developer_line(outcome, None));
+    }
 }
 
 /// The developer-line level of a category (model section 7.4): `INFO` for a success or an info.

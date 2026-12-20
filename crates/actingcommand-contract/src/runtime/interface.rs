@@ -672,7 +672,7 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             | Kind::QueryRuns
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
             // 12-20): the four requests of a view, reads that record nothing, on the list before
-            // the console sends them and before a later slice serves them.
+            // the console sends them; S2 (0.12.182) serves them.
             | Kind::OpenLiveView
             | Kind::RenewLiveView
             | Kind::CloseLiveView
@@ -810,12 +810,12 @@ impl RuntimeOperationKind {
             Self::QueryRuns => Some(ReceiptCode::QueryRunsCompleted.code()),
             // Realtime S2 (`runtime-client` 33).
             Self::RealtimeControl => Some(ReceiptCode::RealtimeControlCompleted.code()),
-            // The console's live view, S0 (`runtime-client` 34): each gets its success code with
-            // the slice that serves it; until then each is refused.
-            Self::OpenLiveView
-            | Self::RenewLiveView
-            | Self::CloseLiveView
-            | Self::LiveViewStatus => None,
+            // The console's live view (`runtime-client` 34): S0 gave the four requests their
+            // shapes, S2 (since 0.12.182) serves them, each with its success code.
+            Self::OpenLiveView => Some(ReceiptCode::OpenLiveViewCompleted.code()),
+            Self::RenewLiveView => Some(ReceiptCode::RenewLiveViewCompleted.code()),
+            Self::CloseLiveView => Some(ReceiptCode::CloseLiveViewCompleted.code()),
+            Self::LiveViewStatus => Some(ReceiptCode::LiveViewStatusCompleted.code()),
         }
     }
 }
