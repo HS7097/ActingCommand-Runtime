@@ -27,6 +27,9 @@ mod gate_515_acipb_wire;
 // Workflow #515 FREE-TOUCH: the gate of the module's free touch (exec gate map row "#515
 // FREE-TOUCH"), on this gate's scripted adb.
 mod gate_515_free_touch;
+// Workflow #515 ACIPB-KEEP: the gate of the touch's kept session (exec gate map row "#515
+// ACIPB-KEEP"), on this gate's scripted adb.
+mod gate_515_acipb_keep;
 
 use super::answer::{
     InputBridgeAdbRootState, InputBridgeAdbRootStatus, InputBridgeAnswer, InputBridgeCapabilities,
@@ -1467,9 +1470,9 @@ fn ib_s1a_5_after_the_down_only_a_cancellation_cleaned_is_known_to_have_lifted()
 /// ask's cause); three answered under another id (unreadable) end with the third's failure and no
 /// fourth ask. Never asked again, one session each: the `capabilities` refused (UNKNOWN_COMMAND,
 /// kept alive); a down refused, not executed (LAYOUT_OR_DEVICE_CHANGED as its sample gives it, the
-/// layout changed; DISPLAY_NOT_INTERACTIVE in its place), its one down sent once; and a hello whose
-/// input is not available (the phone sleeps: the layer above holds it, and the Runtime wakes no
-/// phone).
+/// layout changed; DISPLAY_NOT_INTERACTIVE in its place, since Workflow #515 ACIPB-KEEP a sleeping
+/// phone's input not available), its one down sent once; and a hello whose input is not available
+/// (the phone sleeps: the layer above holds it, and the Runtime wakes no phone).
 #[test]
 fn ib_s1a_6_only_a_transport_failure_before_the_screen_is_read_is_asked_again_up_to_three() {
     let before = InputBridgeStep::BeforeDown;
@@ -1495,7 +1498,7 @@ fn ib_s1a_6_only_a_transport_failure_before_the_screen_is_read_is_asked_again_up
         (
             layout_changed_as(InputBridgeFailureWord::DisplayNotInteractive),
             InputBridgeFailureWord::DisplayNotInteractive,
-            InputBridgeTouchProblem::TouchRejected,
+            InputBridgeTouchProblem::InputUnavailable,
         ),
     ];
     let mut scripts = vec![
