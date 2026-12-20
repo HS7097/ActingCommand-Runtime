@@ -3228,6 +3228,10 @@
     "required_measured": {
       "type": "boolean",
       "description": "Present (true) only when required_ms is the need a select step's scan took from what it measured: the longest candidate projection of its earlier viewports times execution.scan.measured_margin_milli, less than the layout's declared worst need; absent when required_ms is the declared need (SCAN-MEASURED, contracts/business-identity-consensus.md, the select step's budget, since 0.12.169)."
+    },
+    "realtime_problem": {
+      "type": "vocab:realtime_problem",
+      "description": "Why a game root's realtime.json, or the package its entry of the application's server names, does not serve a realtime declaration, on realtime_declaration_invalid (Realtime S2, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
     }
   },
   "vocabularies": {
@@ -12655,6 +12659,43 @@
           "description": "The write of the Runtime's answer to a proxy program's request on the started process's standard input failed while it ran, and the program still ran 2 s later (Workflow #501 P2, since 0.12.169)."
         }
       }
+    },
+    "realtime_problem": {
+      "description": "Why a game root's realtime.json, or the package its entry of the application's server names, does not serve a realtime declaration, the value realtime_problem of realtime_declaration_invalid, one word per cause; json_pointer names the place in the file, and standard_pack_problem the contract crate's own word where it named one (Realtime S2, the coordinator's rulings of 12-20, item 9; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
+        "enum": "RealtimeProblem"
+      },
+      "tokens": {
+        "file_invalid": {
+          "description": "The contract crate's reader refuses the file; standard_pack_problem and json_pointer are its first problem."
+        },
+        "package_not_listed": {
+          "description": "The entry's package is no package of the game root's bundle.json."
+        },
+        "package_unreadable": {
+          "description": "The entry's package cannot be read as a package: the kernel's metadata reader refused it (the detail says why)."
+        },
+        "identity_mismatch": {
+          "description": "bundle.json lists the entry's package under another server, or its control declaration names another game or server."
+        },
+        "package_ineligible": {
+          "description": "The entry's package is not recognize_only."
+        },
+        "page_unknown": {
+          "description": "A page of a set is no page of the entry's package."
+        },
+        "target_unknown": {
+          "description": "A target or offset click follows a target that is no recognition target of the entry's package."
+        },
+        "target_boxless": {
+          "description": "A target or offset click follows a target of the entry's package that gives no box to press (a click-only, composite or value test target)."
+        },
+        "click_outside": {
+          "description": "A click's box does not fit the base of the entry's package: a rect box not within it, or an offset box wider or higher than it or moved by its width or height or more."
+        }
+      }
     }
   },
   "domains": {
@@ -14630,6 +14671,10 @@
     ],
     "realization_": [
       "policy"
+    ],
+    "realtime_": [
+      "contract",
+      "runtime-host"
     ],
     "rebind_": [
       "contract",

@@ -297,6 +297,11 @@ mod read_events;
 // MARK-LOUD: a reading a successful run left unresolved, in the ledger and the daemon's log when
 // its state changed (memory only).
 mod reading_misses;
+// Realtime S2 (`runtime-client` 33): `RealtimeControl`, a takeover's realtime state: the hold
+// check, the declaration read from the game root and the runtime fact `host.realtime_holds`.
+mod realtime;
+#[cfg(test)]
+pub(crate) use realtime::reference_problem;
 // Workflow #455 RR3: the needs computed from each instance's stored records before an evaluation
 // and at an admission, under the fact write gate.
 mod record_needs;

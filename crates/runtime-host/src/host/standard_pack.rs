@@ -59,9 +59,10 @@ use super::*;
 use crate::codes::{ApplicationUpdateCode, MaintenanceCode, PersonRequiredCode};
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, StateProblem};
 use actingcommand_contract::{
-    InterruptLimitCause, InterruptResult, MAX_INTERRUPT_HANDLINGS_PER_RUN, NavigationProblem,
-    NavigationRole, RegistryProblem, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_DISPLAY_LAYOUT_FILE,
-    STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE,
+    InterruptLimitCause, InterruptResult, MAX_INTERRUPT_HANDLINGS_PER_RUN,
+    MAX_STANDARD_PACK_REALTIME_BYTES, NavigationProblem, NavigationRole, RegistryProblem,
+    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE, STANDARD_PACK_REALTIME_FILE,
     STANDARD_PACK_TABLES_DIRECTORY, StandardPackDisplayLayout, StandardPackInterrupts,
     StandardPackNavigation, StandardPackPages, StandardPackRegistry, StandardPackRootBytes,
     StandardPackRootIssue, StandardPackTableReadFailure, StandardPackTableReport,
@@ -333,6 +334,41 @@ pub(super) fn read_root_file(path: &Path) -> Result<Option<Vec<u8>>, RootFailure
             op: IoOp::Read,
         }),
     }
+}
+
+/// Realtime S2: a root file's bytes read through `most` bytes and one more, so that a larger file
+/// is its reader's refusal and is never read whole; `None` when the file does not exist.
+fn read_bounded_root_file(path: &Path, most: usize) -> Result<Option<Vec<u8>>, RootFailure> {
+    let unreadable = |error, op| RootFailure::Unreadable {
+        path: path.to_owned(),
+        error,
+        op,
+    };
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(unreadable(error, IoOp::Open)),
+    };
+    let limit = u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1);
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut io::Read::take(file, limit), &mut bytes)
+        .map_err(|error| unreadable(error, IoOp::Read))?;
+    Ok(Some(bytes))
+}
+
+/// Realtime S2 (`realtime.rs`): what a realtime declaration reads of the root of its game.
+pub(super) enum GameRealtime {
+    /// No `standard_packs.root` is set or it holds no root of the game (`path` none), or the game
+    /// root holds no `realtime.json` (`path` where it would be).
+    Absent { path: Option<PathBuf> },
+    /// The game root's `realtime.json` at `path`, read through its bound, beside the root's
+    /// directory and its registry.
+    Read {
+        path: PathBuf,
+        directory: PathBuf,
+        registry: StandardPackRegistry,
+        bytes: Vec<u8>,
+    },
 }
 
 /// Reads one game root (§3, §7): `None` when the directory holds none of the root files.
@@ -799,6 +835,33 @@ impl HostShared {
                 directory: read.directory,
                 registry: read.registry,
             }),
+            Err(failure) => Err(failure.refusal(game)),
+        }
+    }
+
+    /// Realtime S2 (`realtime.rs`; contracts/package-reference.md, "Standard package root"): the
+    /// game root of `game` as a realtime declaration reads it, now, recording nothing: its registry
+    /// as [`Self::peek_game_registry`] reads it (a broken root refuses with the root's code) and
+    /// the bytes of its `realtime.json`, read through the file's bound
+    /// ([`MAX_STANDARD_PACK_REALTIME_BYTES`]) and one byte more; a file that cannot be read refuses
+    /// with `standard_pack_root_unreadable`.
+    pub(super) fn read_game_realtime(&self, game: &str) -> Result<GameRealtime, RequestFailure> {
+        let GameRegistry::Read {
+            directory,
+            registry,
+        } = self.peek_game_registry(game)?
+        else {
+            return Ok(GameRealtime::Absent { path: None });
+        };
+        let path = directory.join(STANDARD_PACK_REALTIME_FILE);
+        match read_bounded_root_file(&path, MAX_STANDARD_PACK_REALTIME_BYTES) {
+            Ok(Some(bytes)) => Ok(GameRealtime::Read {
+                path,
+                directory,
+                registry,
+                bytes,
+            }),
+            Ok(None) => Ok(GameRealtime::Absent { path: Some(path) }),
             Err(failure) => Err(failure.refusal(game)),
         }
     }
