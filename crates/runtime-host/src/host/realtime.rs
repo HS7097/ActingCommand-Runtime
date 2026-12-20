@@ -126,7 +126,7 @@ use super::policy_dispatch::SchedulingPauseTable;
 use super::standard_pack::GameRealtime;
 use super::*;
 use crate::codes::{HostCode, RealtimeCode};
-use actingcommand_contract::codes::{ContractLocation, SanitizationCode};
+use actingcommand_contract::codes::{ContractLocation, SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::page_projection::Geometry;
 use actingcommand_contract::{
@@ -331,11 +331,11 @@ fn hold_missing(
 }
 
 /// `realtime_not_declared`: a `resume` or a `step` of `alias`, whose takeover under `hold` is
-/// normal.
+/// normal (the contract's code since the Realtime S5 fix round: actinglab answers it too).
 fn not_declared(alias: &str, hold: &Hold) -> RequestFailure {
     denied(
         RuntimeHostError::request(
-            RealtimeCode::NotDeclared,
+            SharedCode::RealtimeNotDeclared,
             OPERATION,
             RuntimeErrorCode::InvalidRequest,
         )

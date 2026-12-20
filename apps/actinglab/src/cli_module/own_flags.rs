@@ -114,8 +114,8 @@ pub(crate) const STRICT_ROWS: [&str; 38] = [
 /// Workflow #449 REC-ARCH: `record archive` and `record reopen` the same. #463 S2-1: `record
 /// ready` too. #463 S2-13: and `record frames`. #463 S2-2: and `record review`. Workflow #392
 /// DA-L0: and `layout probe`, parsed by its list from the start. #517 LOOK-2: and `look`, the
-/// same.
-pub(crate) const READ_LIST_ROWS: [&str; 32] = [
+/// same. Realtime S5: and `realtime pause`, `realtime resume` and `realtime step`, the same.
+pub(crate) const READ_LIST_ROWS: [&str; 35] = [
     "touch-probe",
     "recover",
     "tap-target",
@@ -148,6 +148,9 @@ pub(crate) const READ_LIST_ROWS: [&str; 32] = [
     "locate",
     "layout probe",
     "look",
+    "realtime pause",
+    "realtime resume",
+    "realtime step",
 ];
 
 /// The table-driven rows: the row's declared words are what reaches the code. The CLI module
@@ -507,6 +510,10 @@ pub(crate) fn reads(row: &str) -> Option<Reads> {
         "layout probe" => (&layout_cli::LAYOUT_PROBE_READS, None),
         // #517 LOOK-2.
         "look" => (&crate::look::LOOK_READS, None),
+        // Realtime S5.
+        "realtime pause" => (&crate::realtime::REALTIME_PAUSE_READS, None),
+        "realtime resume" => (&crate::realtime::REALTIME_RESUME_READS, None),
+        "realtime step" => (&crate::realtime::REALTIME_STEP_READS, None),
         _ => return None,
     };
     Some(Reads {
@@ -543,8 +550,9 @@ pub(crate) const UNROWED_READS: [&FlagReads; 4] = [
 /// `standard-pack status`, against its strict list. #463 RC-1: `resource regression` the same.
 /// Workflow #392 DA-L0: `layout probe`, by its read list. #463 SEL-F: `package fix-select`, against
 /// its strict list. Workflow #503 LIST-A3: `package list-check`, against its strict list. #517
-/// LOOK-2: `look`, by its read list.
-pub(crate) const REFUSING_COMMANDS: [&str; 73] = [
+/// LOOK-2: `look`, by its read list. Realtime S5: `realtime pause`, `realtime resume` and
+/// `realtime step`, each by its read list.
+pub(crate) const REFUSING_COMMANDS: [&str; 76] = [
     "schema",
     "touch-probe",
     "tap",
@@ -617,6 +625,10 @@ pub(crate) const REFUSING_COMMANDS: [&str; 73] = [
     "standard-pack catalog",
     // Workflow #392 DA-L0: refuses every flag off its read list and any positional.
     "layout probe",
+    // Realtime S5: each refuses every flag off its read list and any positional.
+    "realtime pause",
+    "realtime resume",
+    "realtime step",
     "runtime reset",
     "runtime observe",
     "session backend",

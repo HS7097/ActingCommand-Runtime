@@ -3375,6 +3375,39 @@
       "common_causes": "A person's pause, another tool's pause without a deadline, or a pause whose reason merely looks like a takeover id, on the application named.",
       "handling": "Have whoever made that pause resume it, then take the application over again in realtime mode; or take it over in normal mode (borrowing the pause), where no pause is pressed after a press."
     },
+    "lab_realtime_status_unread": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Realtime S5 (the coordinator's rulings of 12-20 on S5; contracts/lab-two-entries.md section 9.3, \"Taking an application over\"): the result: a press of the application (alias) was sent and answered as before, but the one status read the press makes first had failed (its failure is the cause), so the Lab could not tell whether the application is under a realtime takeover. The operation: no after-press judgement was asked and nothing was paused; if the takeover is realtime, the game may be running.",
+      "common_causes": "The Runtime did not answer the status read in time, or the connection for it failed, while the press's own connection still reached the Runtime.",
+      "handling": "Look at the screen (look). Under a realtime takeover, pause the game with realtime pause before thinking long; do not send the press again."
+    },
+    "lab_realtime_takeover_missing": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "pause_reason": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.182",
+      "description": "Realtime S5 (the coordinator's rulings of 12-20 on S5; contracts/lab-two-entries.md section 9.3, \"Taking an application over\"): the result: realtime pause, realtime resume or realtime step was asked of an application (alias) whose status shows no takeover's hold: no pause, or a pause (pause_reason) whose reason is no takeover id or whose deadline is not that id's. The row takes the takeover id from that pause alone. The operation: refused after the status read, before any RealtimeControl was sent; nothing was pressed or changed.",
+      "common_causes": "The application was never taken over, the takeover was handed back or reached its deadline, or a person's pause took the takeover's place.",
+      "handling": "Take the application over with takeover --mode realtime (or switch a takeover with takeover mode), then ask again."
+    },
     "run_index_not_covering": {
       "category": "warning",
       "ladder_class": "none",
