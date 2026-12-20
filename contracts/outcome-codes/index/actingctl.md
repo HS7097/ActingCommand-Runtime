@@ -197,7 +197,7 @@ column means. 211 codes.
 | `watchdog_run_lock_failed` | error | none | 0.12.0 | active | settled | written | The watchdog could not complete the lock operation required for its run or maintenance action. |
 | `watchdog_runtime_process_present` | info | none | 0.12.0 | active | settled | written | A possible Runtime process blocks another start without an owner lock. |
 | `watchdog_runtime_process_without_owner` | error | none | 0.12.0 | active | settled | written | The watchdog sees a possible Runtime process without the owner lock at least ten minutes after the recorded first observation. |
-| `watchdog_selection_changed` | info | none | 0.12.0 | active | settled | written | The installation selection differed on the second read. |
+| `watchdog_selection_changed` | info | none | 0.12.0 | active | settled | written | The active installation selection differs from the selection used for the start probe. |
 | `watchdog_shutdown_line_unrecognised` | warning | none | 0.12.166 | active | settled | written | The watchdog could not interpret the shutdown acceptance line needed to explain a formal close. |
 | `watchdog_start_due` | info | none | 0.12.0 | active | settled | written | The watchdog status check predicts that a normal run-once decision would start the Runtime; this is not a recorded start. |
 | `watchdog_start_failed` | error | none | 0.12.0 | active | settled | written | The watchdog could not complete its pre-start process check or its Runtime launch. |
