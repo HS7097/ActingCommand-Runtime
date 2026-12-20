@@ -10527,7 +10527,7 @@
           "description": "Unpack the release into a temporary build directory."
         },
         "copy_build": {
-          "description": "Copy a prepared build into the staging directory for a new installation."
+          "description": "Copy the listed runtime and tools files into a temporary build directory. The source is the live installation for adopt or the supplied build directory for new."
         },
         "verify_tree": {
           "description": "Check the files of a staged or live build against the expected build contents."
@@ -10566,7 +10566,7 @@
           "description": "Undo the operation's file changes during automatic rollback."
         },
         "pack_item": {
-          "description": "Place one pack, table or root file, or set aside one root file, in a single-location installation."
+          "description": "Place or replace one pack, table, root file, notices directory or loading directory under the game root. A root file or either directory can also be set aside when omitted from the bundle. The target is an absolute path and can be outside the installation root."
         },
         "write_config": {
           "description": "Prepare the first configuration from a template, check it with the new build and put it in place."
@@ -10589,7 +10589,7 @@
       }
     },
     "install_member": {
-      "description": "A component of the former A/B installation selection. The key and its vocabulary are retained for older records. No current code carries this key.",
+      "description": "A component of the former A/B installation selection: runtime, tools or ui. The A/B layout was removed in 0.12.78. The key and vocabulary remain because the key table only grows. No current outcome code carries this key.",
       "review": "settled",
       "tokens": {
         "runtime": {
