@@ -600,7 +600,7 @@ pub(crate) fn expected_range(
         let periods = if up {
             span.div_ceil(per_ms.get())
         } else {
-            span / per_ms.get()
+            span / per_ms
         };
         value
             .saturating_add(i128::from(periods).saturating_mul(i128::from(amount)))
