@@ -59,6 +59,10 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, Outcome> 
 
 /// The SHA-256 (lowercase hex) and the size of a file, read in pieces.
 pub(crate) fn sha256_file(path: &Path) -> io::Result<(String, u64)> {
+    // DEPLOY-READ (the coordinator's ruling of 12-20): test builds count every file hashed
+    // ([`hashed`]).
+    #[cfg(test)]
+    hashed::record();
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];
@@ -220,5 +224,27 @@ pub(crate) fn plain(path: &Path) -> String {
         None => text
             .strip_prefix(r"\\?\")
             .map_or_else(|| text.clone(), str::to_owned),
+    }
+}
+
+/// Test builds only (DEPLOY-READ, the coordinator's ruling of 12-20): how many files this thread
+/// asked `sha256_file` to hash, which the gates that pin a read hashing no file read. A document
+/// read whole and hashed in memory (`sha256_bytes`, the configuration's digest) is not counted.
+#[cfg(test)]
+pub(crate) mod hashed {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FILES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// One more file hashed.
+    pub(crate) fn record() {
+        FILES.set(FILES.get() + 1);
+    }
+
+    /// The files hashed since the last call.
+    pub(crate) fn take() -> usize {
+        FILES.take()
     }
 }
