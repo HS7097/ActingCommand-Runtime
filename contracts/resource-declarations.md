@@ -556,7 +556,8 @@ display the target's `click`, and every input that follows a box found of it (a 
 section 10, "Found boxes"). A loading copy's target
 (`resources/loading.json`) takes none in this slice (`UnconsumedField`). A target's `click` (a bare
 rectangle), an operation and a control point themselves, a check, a value test, a candidate layout
-and a scan keep their members, so the name there is `UnknownField` as before. A package that writes
+and a scan keep their members, so the name there is `UnknownField` as before (a candidate layout
+takes it from Workflow #522 S4e, below). A package that writes
 the member needs `package` 49 ([component-interfaces.md](component-interfaces.md)); one that does
 not keeps its revision.
 
@@ -580,6 +581,25 @@ template's source (its own template's, its verify template's or its `from` page 
 click into an offset only when the source is compiled, and the compilation refuses the member there
 (`package_invalid`, naming the operation). A package that writes either needs `package` 51; one
 that does not keeps its revision.
+
+Workflow #522 S4e (0.12.183, `package` 55; the coordinator's rulings of 12-20 on anchored scans;
+[display-adapter.md](display-adapter.md), sections 3, 4 and 8): a `candidate_layouts[]` entry of
+either kind may write `display_anchor`, one word for the whole layout: its slots' `rect`, its
+`readable_band` and its `shared_ocr` rectangle move with it, and so do the `track.area` and every
+drag of a scan of it (a select step's or a `read_list` step's). The derived recognition pack carries
+it on the layout, last; a layout without it derives byte for byte as before. A word outside the nine
+is `InvalidValue` and a value that is no text `InvalidType`, at the member; the scan's drags follow
+its tracking area, so `display_anchor` on a scan's `track`, `advance`, `reposition` or a seek's
+`within_page` is `UnconsumedField`, and on a slot, a feature or a shared read `UnknownField`, as
+before. A layout's `click`, `instance_rect` and its features' offsets keep to the found anchor.
+Fix round 1 (items 10 to 13): every tap placed from the layout or its scan is read and tapped by the
+same map: the tap of the selected candidate (a slot's `click`, or a `repeated_anchor` layout's
+`click` placed from its found anchor, which goes back to the base in the anchor's zones) and a
+scan's page flip (`advance.rect`, `advance.back_rect`, `reposition.rect`, `reposition.back_rect`)
+take the layout's anchor; each such box must lie wholly inside the scale frame where the anchor
+places it (`outside_frame` at `display_input_map`, nothing sent) and its sampling region carries
+the anchor. An operation's own click keeps the anchor it declares of its own (Workflow #522 S4d). A
+package that writes it needs `package` 55; one that does not keeps its revision.
 
 ### Pack schema `0.7` declarations
 

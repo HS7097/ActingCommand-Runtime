@@ -128,7 +128,7 @@ fn read_loud_a_list_that_only_warns_and_a_field_lists_member_need_revision_46() 
         "a select step's member of the same name"
     );
     let own = own_package_range();
-    assert_eq!(own, [3, 54]);
+    assert_eq!(own, [3, 55]);
     assert!(package_edge_holds(own, [46, 46]));
     assert!(!package_edge_holds([3, 45], [46, 46]));
 }

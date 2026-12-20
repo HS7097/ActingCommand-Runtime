@@ -136,7 +136,7 @@ fn realtime_s1_the_file_needs_package_53_and_this_build_declares_it() {
     );
 
     let own = own_package_range();
-    assert_eq!(own, [3, 54]);
+    assert_eq!(own, [3, 55]);
     assert!(package_edge_holds(own, [53, 53]));
     assert!(!package_edge_holds([3, 52], [53, 53]));
 }

@@ -82,6 +82,10 @@ mod gate_392_da4;
 // recording is refused on a display that is not the base size.
 #[path = "gate_392_da5cd.rs"]
 mod gate_392_da5cd;
+// The owner's direction of 12-20: `record start` on a display that is a pure scale of the base, and
+// `observe --capture --record`'s judgement of a projection on a translation's scale frame.
+#[path = "gate_392_record_scaled.rs"]
+mod gate_392_record_scaled;
 // Workflow #392 DA-L0: `layout probe` says where each template mark of a page went on a saved frame
 // of the base's ratio or wider; its CLI and MCP faces answer alike.
 #[path = "gate_392_dal0.rs"]
@@ -230,6 +234,15 @@ mod gate_realtime_s4;
 // fails it; `realtime pause|resume|step` answer their judgement and look.
 #[path = "gate_realtime_s5.rs"]
 mod gate_realtime_s5;
+// A pause lifted by hand (0.12.183): `task lift` sends one `LiftTaskPause` with its word (`checked`
+// when none is given) to a Runtime that serves it; a word of no list and a Runtime that does not
+// serve it are refused before anything is sent.
+#[path = "gate_task_lift.rs"]
+mod gate_task_lift;
+// The coordinator's rulings of 12-20 on the kept session, item 7: `touch-probe` sends one reset
+// under its own lease, answers by its receipt and releases the lease either way.
+#[path = "gate_probe_reset.rs"]
+mod gate_probe_reset;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;
@@ -520,6 +533,10 @@ mod gate_522_s4d;
 // is written as a range as `package` 52, in a pack of either mode, and a whole number not so.
 #[path = "gate_scan_hold_range.rs"]
 mod gate_scan_hold_range;
+// Workflow #522 S4e: the revision table counts a candidate layout's `display_anchor` as `package`
+// 55, in a pack of either mode, and the same name elsewhere by its own row.
+#[path = "gate_522_s4e.rs"]
+mod gate_522_s4e;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

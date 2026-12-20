@@ -162,7 +162,7 @@ fn s4d_an_inputs_own_anchor_needs_revision_51_and_a_pack_without_it_keeps_its_re
     }
 
     let own = own_package_range();
-    assert_eq!(own, [3, 54]);
+    assert_eq!(own, [3, 55]);
     assert!(package_edge_holds(own, [51, 51]));
     assert!(!package_edge_holds([3, 50], [51, 51]));
 }

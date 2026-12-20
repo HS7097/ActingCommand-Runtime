@@ -433,11 +433,20 @@ fn pause_unsettled(
 /// not the guard (the recording's first frame is checked against the base size its header names).
 /// Answers the `hold` member and the display the Runtime last observed (`display_last_observed`:
 /// `{width, height, observed_at_unix_ms}`, `null` when it observed none or nothing listens).
+///
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, items 3 to 5 and 11): a display that is a pure scale of the base size starts a
+/// recording too (`actingcommand_lab::recordable_display`), once the recording names its `game`
+/// (else `record_game_missing`) and the Runtime, asked on the same connection, maps such a display
+/// by a pure scale under the display layout rule in effect ([`scaled_display_start`]); each refusal
+/// fails the start before anything is written or paused. `record_display_not_base` is then a
+/// display that is neither. On a display of the base size nothing more is asked, as before.
 pub(super) fn take(
     path: &Path,
     record: &mut SessionRecordContext,
     replaced: Option<&RecordingHold>,
     before: Option<&[u8]>,
+    game: Option<&str>,
 ) -> CliOutcome<(Value, Value)> {
     let instance = record.instance.clone();
     let reason = RecordingHold::reason_for(record.started_at_unix_ms);
@@ -463,18 +472,26 @@ pub(super) fn take(
     let observed = last_observed_display(&client, &instance)
         .map_err(|error| started_nothing(&instance, &reason, error))?;
     let display_last_observed = match observed {
-        Some(seen) if !actingcommand_lab::is_base_size(seen.size.width, seen.size.height) => {
+        Some(seen) if !actingcommand_lab::recordable_display(seen.size.width, seen.size.height) => {
             return Err(started_nothing(
                 &instance,
                 &reason,
                 display_not_base(&instance, seen.size),
             ));
         }
-        Some(seen) => json!({
-            "width": seen.size.width,
-            "height": seen.size.height,
-            "observed_at_unix_ms": seen.observed_at_unix_ms
-        }),
+        Some(seen) => {
+            // The owner's direction of 12-20: a display that is a pure scale of the base starts a
+            // recording once it names its game and the Runtime maps the display by a pure scale.
+            if !actingcommand_lab::is_base_size(seen.size.width, seen.size.height) {
+                scaled_display_start(&client, &instance, game, seen.size)
+                    .map_err(|error| started_nothing(&instance, &reason, error))?;
+            }
+            json!({
+                "width": seen.size.width,
+                "height": seen.size.height,
+                "observed_at_unix_ms": seen.observed_at_unix_ms
+            })
+        }
         None => Value::Null,
     };
     let shown = scheduling::instance_pause_shown(&client, &instance).map_err(|error| {
@@ -631,7 +648,8 @@ fn display_not_base(instance: &str, display: RecordSize) -> CliError {
         format!(
             "the Runtime last observed the display of {instance} at {}x{}, in the first frame of \
              the latest task run on it, and a recording is made at the base size {}x{} that every \
-             standard package declares: record on an instance whose display is {}x{}. If this \
+             standard package declares, or on a larger display of its ratio, its frames reduced \
+             to the base: record on an instance whose display is {}x{} or such a display. If this \
              display was set to {}x{} since, the Runtime observes it only when a task runs on the \
              instance again, and an instance whose scheduling is paused runs none: resume its \
              scheduling until a task has run, or start the recording on another instance at the \
@@ -645,6 +663,46 @@ fn display_not_base(instance: &str, display: RecordSize) -> CliError {
             base.width,
             base.height
         ),
+    )
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, items 3 to 5): what `record start` asks before it starts a recording on `instance`,
+/// whose display the Runtime last observed at `display`, a pure scale of the base size: the
+/// recording names its `game` (else `record_game_missing`, nothing asked), and the Runtime, on
+/// `client`, maps such a display by a pure scale under the display layout rule in effect
+/// (`record_display::judge_recorded_display_on`: a translation, the gate's refusal and a question
+/// that cannot be answered each refuse the start).
+fn scaled_display_start(
+    client: &RuntimeClient,
+    instance: &str,
+    game: Option<&str>,
+    display: RecordSize,
+) -> CliOutcome<()> {
+    let base = RECORDING_BASE_SIZE;
+    let Some(game) = game.map(str::trim).filter(|game| !game.is_empty()) else {
+        return Err(actingcommand_lab::record_game_missing(
+            display,
+            base,
+            format!(
+                "the Runtime last observed the display of {instance} at {}x{}, a display of the \
+                 ratio of the base size {}x{} whose frames a recording reduces to the base, and \
+                 the recording names no game: the display layout rule of the game's root decides \
+                 how a run reads such a display and cannot be asked without it. Nothing was \
+                 written or paused; start the recording with the game (actinglab's --game, or the \
+                 instance's game in its configuration), or on an instance whose display is {}x{}",
+                display.width, display.height, base.width, base.height, base.width, base.height
+            ),
+        ));
+    };
+    super::record_display::judge_recorded_display_on(
+        client,
+        &actingcommand_lab::DisplayQuestion {
+            instance: instance.to_owned(),
+            game: game.to_owned(),
+            base: (base.width, base.height),
+            frame: (display.width, display.height),
+        },
     )
 }
 

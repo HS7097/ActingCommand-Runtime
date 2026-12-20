@@ -1770,7 +1770,13 @@ The rescue face:
   `deploy` and `rollback` are an `update` and a `rollback` journal): `deploy <tag|commit>` stages
   (`--dir`, with its `release-facts.json` when present, or a kept build), plans, and with a Runtime
   running applies the composite update (stop with hold, apply, start and its checks), waits for the
-  watchdog's `watchdog_alive` within `install.start.ready_timeout_ms` and releases the hold;
+  watchdog's `watchdog_alive` within `install.start.ready_timeout_ms` and releases the hold.
+  Since 0.12.183 (the coordinator's ruling of 12-20), `deploy` with `--dir` does not read `--dir`
+  when the target is kept already: `state.json` matches it as `deploy` without `--dir` does, and
+  the kept build's folder holds both manifests (looked at for presence only). Its stage step then
+  answers the kept build with `dir_read: false`, and the plan verifies that build. A broken
+  archive in `--dir` then goes unreported, since it is not what is installed. A kept build whose
+  folder or a manifest is gone is staged from `--dir` as before.
   `config replace <file>` checks the file with the live build's check-config (`--install-root`)
   before anything changes, then stops with hold, stages it as `actingd.config.json.new-<ms>.part`,
   swaps it in with the replaced file kept as `actingd.config.json.prev-<ms>`, starts, waits for
