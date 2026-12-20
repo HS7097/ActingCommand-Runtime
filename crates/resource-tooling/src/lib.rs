@@ -242,6 +242,12 @@ mod gate_479_app_sys;
 #[cfg(test)]
 mod gate_realtime_s1;
 
+// Workflow #522 C2a: package bundle --display-calibration and standard-pack check hold a game
+// root's `display-calibration.json` to its page list and feature packages and refuse or warn of
+// each problem at its pointer.
+#[cfg(test)]
+mod gate_522_c2a;
+
 // D1 (the coordinator's ruling of 12-08 on the Lab's gaps): standard-pack check refuses a root
 // whose packages' variables break the root check.
 #[cfg(test)]
@@ -265,6 +271,9 @@ mod resource_restore;
 // Workflow #477 PC-1: `standard-pack catalog`, the writer of a game root's `pack-catalog.json`.
 mod standard_pack_catalog;
 mod standard_pack_check;
+// Workflow #522 C2a: `display-calibration.json` in `package bundle --display-calibration` and
+// `standard-pack check`.
+mod standard_pack_display_calibration;
 // Workflow #455 G-R1: `goals.json` in `package bundle --goals` and `standard-pack check`.
 mod standard_pack_goals;
 // Realtime S1: `realtime.json` in `package bundle --realtime` and `standard-pack check`.

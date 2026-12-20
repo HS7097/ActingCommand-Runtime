@@ -99,8 +99,8 @@ fn refused(flag: &str, problem: &str, message: String, range: Option<(u32, u32)>
 
 /// The whole number `flag` gives, from `least` to `most`; `None` without it. Written without its
 /// value `value_missing`, no whole number `wrong_type`, outside the range `out_of_range` with
-/// `range_min` and `range_max`.
-fn whole(
+/// `range_min` and `range_max`. Workflow #522 C: `layout boxes` reads a frame's size by it too.
+pub(super) fn whole(
     flags: &FlagArgs,
     flag: &str,
     (least, most): (u32, u32),

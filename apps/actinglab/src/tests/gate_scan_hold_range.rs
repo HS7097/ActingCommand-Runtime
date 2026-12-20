@@ -136,7 +136,7 @@ fn hold_range_t6_a_range_needs_revision_52_and_a_whole_number_keeps_its_revision
     }
 
     let own = own_package_range();
-    assert_eq!(own, [3, 54]);
+    assert_eq!(own, [3, 56]);
     assert!(package_edge_holds(own, [52, 52]));
     assert!(!package_edge_holds([3, 51], [52, 52]));
 }

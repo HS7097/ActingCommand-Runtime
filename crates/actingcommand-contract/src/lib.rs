@@ -64,6 +64,9 @@ pub mod standard_pack;
 pub mod standard_pack_catalog;
 // Workflow #392 DA-4: a game root's display declaration `display-layout.json` (model 392 §4.1).
 pub mod standard_pack_display;
+// Workflow #522 C2a (since 0.12.183): what a game root's first-run calibration of a wide display
+// measures against, `display-calibration.json`.
+pub mod standard_pack_display_calibration;
 // Workflow #455 RR1 (since 0.12.92): a game root's table of the game's rules for raising,
 // `goal-tables.json`, which a `records` entry of `goals.json` names.
 pub mod standard_pack_goal_tables;
@@ -130,6 +133,7 @@ pub use runtime_observation::*;
 pub use standard_pack::*;
 pub use standard_pack_catalog::*;
 pub use standard_pack_display::*;
+pub use standard_pack_display_calibration::*;
 pub use standard_pack_goal_tables::*;
 pub use standard_pack_goals::*;
 pub use standard_pack_loading::*;

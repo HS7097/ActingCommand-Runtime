@@ -390,6 +390,9 @@ pub(crate) mod external_step;
 mod switch;
 pub use switch::ApplicationSwitch;
 mod task_diagnostic;
+// A pause lifted by hand (`runtime-client` 36): `LiftTaskPause` records a person's lift of a pair's
+// pause once and lifts it; a start lifts again the pauses it restores whose lift is recorded.
+mod task_lift;
 // PAUSE-LOUD: a pair a settlement holds paused is written once as a planning signal and told, and
 // a start tells the pauses it restores whose record is missing.
 mod task_pause;
@@ -3200,6 +3203,10 @@ impl RuntimeHost {
             shared
                 .record_pause_signals()
                 .map_err(RuntimeHostError::into_fatal)?;
+            // A pause lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"): each
+            // pause the restored decision memory holds whose lift is recorded is lifted again,
+            // before the pauses are told, so a lifted pause is neither held nor told.
+            shared.restore_lifted_pauses_on_start()?;
             shared
                 .tell_held_pauses_on_start()
                 .map_err(RuntimeHostError::into_fatal)?;

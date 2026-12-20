@@ -112,7 +112,12 @@ naming this file.
   size answers the same base form (below, "Offline scenes of another size"). `ac_frame` is one
   frame of the instance as the device gives it, of the device's size (3840×2160 on such a
   display), and the device commands (`ac_tap`, `ac_swipe`, `ac_long_tap`) take the device's own
-  pixels.
+  pixels. From 0.12.183 (the owner's direction of 12-20) with `record` they take the recording's
+  coordinates instead: on a display that is a pure scale of the recording's base, the base's (the
+  pixels of the frames the recording stores, reduced as they arrive), each point sent where the
+  package the recording makes would press it, and the answer's `record.sent_on_device` (`{space:
+  "recording", frame, point, to_point?}`) names the device pixels sent; on a display of the base
+  size the two are one and the answer is as before.
 
 ## 4 Jobs, handles and cursors
 
@@ -349,6 +354,31 @@ naming this file.
   again; each answers `realtime` and `look` the same way. Under a normal takeover, and without one,
   every press answers as before; so does every press where the installed Runtime does not declare
   `runtime-client` 35, which judges nothing.
+- `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
+  holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
+  `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or
+  `repaired_elsewhere`. Give `decision` (the paused dispatch `ac_diagnose` or `actingd suspended`
+  shows) to lift that pause only: a later pause is refused (`policy_task_pause_decision_mismatch`).
+  The answer names the dispatch, its `pause_cause`, its `failure_code`, the word and `recorded`
+  (`false`: lifted before). The same failure afterwards pauses the task again. A Runtime whose
+  root does not declare `runtime-client` 36 refuses it before anything is sent.
+
+### 6.2 A live view probe: numbers, never an image (the console's live view)
+
+- `ac_live_view_probe` (a debugging tool, since 0.12.183) opens one live view of the device of
+  `instance`, reads its shared memory surface for `seconds` (1 to 30, default 5), renews it each
+  third of its lease and closes it. `max_fps` (1 to 60) and `edge` (`original`, or a scaled
+  picture's longest edge, 320 to 1280, as text) default to the view's own (60, scaled 1280).
+- It answers numbers and words only, and no image is attached or written: `frames_seen`,
+  `fps_milli` (frames a second in thousandths), `sizes`, `session_aliases`, `states` with the ms
+  of each (`paused` with its pause word is no failure), the cap and its reason, `source`,
+  `capture_backend`, the close's counts, `heartbeat_max_gap_ms`, `torn_reads`, `surface_bytes`,
+  `renewals`, `view` (the Runtime's own read of the view), and `end` when the view ended during the
+  read.
+- A call longer than the call budget runs on as a job (section 4). A surface this server cannot
+  map, most often because it runs in another logon session than the Runtime, is
+  `lab_live_view_surface_unreadable` with `live_view_probe_step` and `os_error`; the view is closed
+  then, as after every failure once it was opened.
 
 ## 7 What is listed and what is refused
 
@@ -566,7 +596,15 @@ naming this file.
   train of DA-5ab and DA-5cd: every tool that records (`ac_tap`, `ac_swipe` and `ac_long_tap` with
   `record`, `ac_do` and `ac_lab_observe` with `record`) judges the recording and the frame it took
   before it sends or writes anything, with these codes and `record_frame_size_mismatch` for a
-  frame of another size than the recording already has; nothing is pressed first.
+  frame of another size than the recording already has; nothing is pressed first. From 0.12.183
+  (the owner's direction of 12-20; `contracts/lab-recording.md`, "On a display that is a pure scale
+  of the base") a display that is a pure scale of the base (1920x1080, 2560x1440, 1600x900,
+  1334x750) is recorded on: each frame is stored reduced to 1280x720 with `scaled_from`, the bytes
+  `ac_lab_observe` with `with_frame` writes; the recording must name its game (`ac_record_start`
+  with `game`, else `record_game_missing`), and the start and the first frame ask the Runtime the
+  display layout rule in effect, a translation refused `display_map_unresolved`
+  (`translation_unsupported`); a change of display is `record_frame_size_mismatch` by the device's
+  size. `record_display_not_base` is then a display that is neither.
   #463 S2-7 (0.12.68; `contracts/lab-recording.md`, "Transitions", "Steps, frames and
   remediation"): in `request_json`, a page transition (`transition` `{"kind": "page", …}`) takes
   `frame_id` in place of `frame` and `sample_frame_ids` beside `samples`: frames the recording
@@ -859,6 +897,18 @@ naming this file.
   pixel and no text read from the frame. A scene of another orientation, lower than the base or
   narrower than its ratio is refused `lab_scene_size_unsupported` (`orientation_mismatch`,
   `scale_below_base`, `ratio_below_base`).
+- **The boxes of a page** (Workflow #522 C, 0.12.183; `contracts/display-adapter.md` section 14,
+  "The boxes of a page"). `ac_layout_boxes` (`scene`, or `frame_width_px` and `frame_height_px`
+  instead of a frame; `package` or `zip`; `page`; the rule `factor_milli`, `anchor_area` and the
+  four insets, as `ac_layout_probe` takes it; `out`), through a child, offline and recognising
+  nothing: for every box of the chosen pages (a target's own boxes and `click`, a candidate
+  layout's slots, slot clicks, readable band and shared read, an operation's own click boxes and
+  points, a scan's tracking area) where a run places it on that display, by the display adapter's
+  own placement: its base rectangle, its anchor (`declared`, `derived` with the rule the map
+  placed it by, or `inactive` where the map is no translation), where it lands in the scale frame
+  before the frame cuts it, its device rectangle and `inside`, `clipped` or `outside`. The answer
+  holds ids, words and rectangles, no pixel and no text read from the frame. With `out` (an
+  absolute path) it writes the frame with every box drawn on it to that file, and nothing else.
 - **A select the package fixes** (Workflow #463 SEL-F, 0.12.83; `contracts/lab-recording.md`,
   "A select the package fixes" and "Converting a package from its own files"). A recording's
   select step declares its wanted item either `wanted: {name, default}` (a package variable) or

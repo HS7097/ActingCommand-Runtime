@@ -162,18 +162,28 @@
 //! - **A task's bookings**, 54 (Workflow #522 BOOK-B2): the member `resource_bookings` of a task
 //!   file, whatever it holds, in a pack of either mode, a row of [`ROWS`]; a task file without it
 //!   keeps its revision.
+//! - **A candidate layout's display anchor**, 55 (Workflow #522 S4e): the member `display_anchor` of
+//!   an element of a task file's `candidate_layouts`, whatever it holds, in a pack of either mode,
+//!   a row of [`ROWS`] (row 49's, which counts the name anywhere in a task file, gives it 49
+//!   alone); a pack without it keeps its revision.
+//! - **The game's calibration declaration**, 56 (Workflow #522 C2a; revision 55 is another
+//!   slice's): `display-calibration.json` at the root, by its presence, as the installer's `place`
+//!   reads it, whatever it holds (what it declares is `package bundle --display-calibration`'s
+//!   check, not the table's).
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
 
 use super::bundle::PACKAGE_REVISION;
 use actingcommand_contract::{
-    GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION, GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION,
-    REALTIME_PACKAGE_REVISION, STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE,
-    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
-    STANDARD_PACK_REALTIME_FILE, SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema,
-    VARIABLES_PACKAGE_REVISION, applications_write_system_ids, catalog_package_revision,
-    goal_tables_package_revision, notice_relative_path,
+    DISPLAY_CALIBRATION_PACKAGE_REVISION, GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION,
+    GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION, REALTIME_PACKAGE_REVISION,
+    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_DISPLAY_CALIBRATION_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
+    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_REALTIME_FILE,
+    SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema, VARIABLES_PACKAGE_REVISION,
+    applications_write_system_ids, catalog_package_revision, goal_tables_package_revision,
+    notice_relative_path,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -333,6 +343,9 @@ const PAUSE_RANGE_REVISION: u64 = 52;
 /// Revision 54: a task's bookings (Workflow #522 BOOK-B2), the member `resource_bookings` of a task
 /// file (a row of [`ROWS`]).
 const BOOKINGS_REVISION: u64 = 54;
+/// Revision 55: a candidate layout's display anchor (Workflow #522 S4e), the member
+/// `display_anchor` of a task file's candidate layout (a row of [`ROWS`]).
+const LAYOUT_DISPLAY_ANCHOR_REVISION: u64 = 55;
 /// The member of a scan's drag that declares its pause.
 const PAUSE_MS: &str = "pause_ms";
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
@@ -487,11 +500,11 @@ const fn when(
 /// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
 /// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and
 /// (Workflow #522 S4b) 49, and (Workflow #522 S4d) 51, and (a drag's pause written as a range) 52,
-/// and (Workflow #522 BOOK-B2) 54, and the register sections they cite, and the B train's
-/// sections, put into a revision: each with its file, its place, what it holds, its condition and
-/// its revision (`contracts/resource-verify.md`, "The `package` revision", lists them with their
-/// sources).
-const ROWS: [Row; 86] = [
+/// and (Workflow #522 BOOK-B2) 54, and (Workflow #522 S4e) 55, and the register sections they cite,
+/// and the B train's sections, put into a revision: each with its file, its place, what it holds,
+/// its condition and its revision (`contracts/resource-verify.md`, "The `package` revision", lists
+/// them with their sources).
+const ROWS: [Row; 87] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -1079,6 +1092,18 @@ const ROWS: [Row; 86] = [
     // mode: every Runtime before it refuses the member's name at its declaration gate
     // (`UnknownField` at `/resource_bookings`).
     row(TASK, "resource_bookings", Place::Top, BOOKINGS_REVISION),
+    // 55, Workflow #522 S4e (contracts/resource-declarations.md, "A box's display anchor"): a
+    // candidate layout's display anchor, the member `display_anchor` of an element of a task file's
+    // `candidate_layouts`, whatever it holds (`null` too), in a pack of either mode: every Runtime
+    // before it refuses the member's name at its declaration gate (`UnknownField` at
+    // `/candidate_layouts/<i>/display_anchor`) and at its recognition pack's reader, which denies
+    // a layout's unknown members.
+    row(
+        TASK,
+        "display_anchor",
+        Place::Under(CANDIDATE_LAYOUTS),
+        LAYOUT_DISPLAY_ANCHOR_REVISION,
+    ),
 ];
 
 /// What the rows read of the document they walk.
@@ -1233,6 +1258,12 @@ fn entry_revision(
     // such root file refuses the zip at its `package` edge.
     if name == STANDARD_PACK_REALTIME_FILE {
         return REALTIME_PACKAGE_REVISION;
+    }
+    // Workflow #522 C2a: `display-calibration.json`, 56 (`DISPLAY_CALIBRATION_PACKAGE_REVISION`),
+    // by its name at the zip's root, as the installer's `place` reads it, whatever it holds: an
+    // installer that knows no such root file refuses the zip at its `package` edge.
+    if name == STANDARD_PACK_DISPLAY_CALIBRATION_FILE {
+        return DISPLAY_CALIBRATION_PACKAGE_REVISION;
     }
     // Workflow #477 PC-1 fix round 1: `pack-catalog.json`, 16 (`CATALOG_PACKAGE_REVISION`), by its
     // name at the zip's root, so that an installer that knows no such root file refuses the zip at

@@ -257,6 +257,9 @@ fn run_adjustment_package(
     package: &Path,
 ) -> (RuntimeReceipt, actingcommand_contract::CorrelationId) {
     let mut client = TestClient::connect(host);
+    // #71: a run's receipt is given the run budget, not the 2 s of a plain request (a loaded
+    // runner answered `test_receipt_missing` here once).
+    client.set_receipt_read_timeout();
     let correlation = client.ids.mint_correlation_id().expect("correlation");
     let correlation_id = *correlation.transport();
     let request = client.request_with_correlation(

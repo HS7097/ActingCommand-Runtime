@@ -768,6 +768,12 @@ impl RecordFramePorts for ApplicationFrames {
     fn capture(&mut self) -> CliOutcome<CapturedFrame> {
         runtime_captured_frame(&self.endpoint)
     }
+
+    /// The owner's direction of 12-20: the Runtime asked, on a connection of its own, how it maps
+    /// the recording's first frame of a display that is a pure scale of its base.
+    fn judge_display(&mut self, question: &actingcommand_lab::DisplayQuestion) -> CliOutcome<()> {
+        crate::commands::judge_recorded_display(question)
+    }
 }
 
 /// The completed receipt of the application operation, as the recording stores it. #463 S1-3: its

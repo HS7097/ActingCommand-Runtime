@@ -148,6 +148,7 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `is-visible` | no_effect | | |
 | `locate` | no_effect | | |
 | `layout probe` | no_effect | | reads a package and a saved frame only; writes nothing (Workflow #392 DA-L0, [display-adapter.md](display-adapter.md) section 14) |
+| `layout boxes` | mixed | | without `--out`: no_effect, it reads a package and a saved frame (or a frame's size) only; `--out <png>`: refused, `dry_run_unsupported`, after the flags and before the package is read, alternative `layout boxes` without `--out` (its picture is a file written; Workflow #522 C, [display-adapter.md](display-adapter.md) section 14) |
 | `tap-target` | preview | `executed_false` | |
 | `navigate` | preview | `executed_false` | |
 | `monitor` | no_effect | | retired |

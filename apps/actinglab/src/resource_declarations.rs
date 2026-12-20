@@ -9,11 +9,12 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     BundleMaintenance, LabErrorClass, MAX_STANDARD_PACK_TABLES, ResourceAdjustmentDeclaration,
     ResourceDeclarationIssue, ResourceReadingDeclaration, STANDARD_PACK_CATALOG_FILE,
-    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
-    STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE,
-    STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY,
-    StandardPackProblem, StandardPackRootIssue, StandardPackTableIssue,
-    page_projection::ProjectionMetadata, parse_pack_loading, parse_standard_pack_catalog_alone,
+    STANDARD_PACK_DISPLAY_CALIBRATION_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
+    STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_FILE,
+    STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE, STANDARD_PACK_REALTIME_FILE,
+    STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_TABLES_DIRECTORY, StandardPackProblem,
+    StandardPackRootIssue, StandardPackTableIssue, page_projection::ProjectionMetadata,
+    parse_pack_loading, parse_standard_pack_catalog_alone, parse_standard_pack_display_calibration,
     parse_standard_pack_goal_tables, parse_standard_pack_goals, parse_standard_pack_interrupts,
     parse_standard_pack_loading, parse_standard_pack_navigation, parse_standard_pack_pages,
     parse_standard_pack_realtime, parse_standard_pack_schedule, parse_standard_pack_table,
@@ -693,6 +694,15 @@ impl DeclarationReader {
             parse_standard_pack_realtime(&bytes, &game)
                 .map_err(|issues| loading_refusal(path, &issues))?;
             "standard_pack_realtime"
+        } else if path == Path::new(STANDARD_PACK_DISPLAY_CALIBRATION_FILE) {
+            // Workflow #522 C2a: the game's calibration declaration by its one reader, the file
+            // alone, for the game of the page list beside it; what it names of the root (its pages
+            // and the feature packages' targets) is held by `package bundle
+            // --display-calibration`, `resource verify`'s bundle step and `standard-pack build`.
+            let game = self.root_game()?;
+            parse_standard_pack_display_calibration(&bytes, &game)
+                .map_err(|issues| loading_refusal(path, &issues))?;
+            "standard_pack_display_calibration"
         } else if path == Path::new(STANDARD_PACK_CATALOG_FILE) {
             // Workflow #503 NOISE-B: the package declaration of either version by the contract
             // crate's check of the file alone, for the game of the page list beside it; its package
@@ -925,7 +935,8 @@ impl DeclarationReader {
     /// Workflow #503 NOISE-B: a removed root `goals.json`, `goal-tables.json` or
     /// `pack-catalog.json` is accepted as a removed `privacy-zones.json` is: no declaration this
     /// reader checks reads them (what they name of the root is `resource verify`'s to hold).
-    /// Realtime S1: so is a removed `realtime.json`.
+    /// Realtime S1: so is a removed `realtime.json`; Workflow #522 C2a: and a removed
+    /// `display-calibration.json`.
     fn removal(&mut self, path: &Path) -> CliOutcome<Value> {
         // Recheck every remaining task in the same operation scope. The shared
         // declaration owner supplies all required JSON dependencies, including removed ones.
@@ -1065,6 +1076,7 @@ impl DeclarationReader {
             && path != Path::new(STANDARD_PACK_GOALS_FILE)
             && path != Path::new(STANDARD_PACK_GOAL_TABLES_FILE)
             && path != Path::new(STANDARD_PACK_REALTIME_FILE)
+            && path != Path::new(STANDARD_PACK_DISPLAY_CALIBRATION_FILE)
             && path != Path::new(STANDARD_PACK_CATALOG_FILE)
         {
             return self.unmapped(
@@ -1708,7 +1720,7 @@ fn declaration_parser_error(
 /// `resource_declaration_invalid` naming the file, every issue in the message and the first one's
 /// `standard_pack_problem` and `json_pointer` in the details. Workflow #503 NOISE-B: so are a root
 /// `goals.json`, `goal-tables.json` and `pack-catalog.json` their readers refuse; Realtime S1: and
-/// a root `realtime.json`.
+/// a root `realtime.json`; Workflow #522 C2a: and a root `display-calibration.json`.
 fn loading_refusal(path: &Path, issues: &[StandardPackRootIssue]) -> CliError {
     let first = issues.first();
     let reason = issues

@@ -161,16 +161,16 @@ use actingcommand_contract::{
     MaintenanceUse, SCHEDULE_RULE_BUSINESS_MEMBERS, SCHEDULE_RULE_FIXED_VALUE_MEMBER,
     SCHEDULE_RULE_FIXED_VALUE_ORIGIN_MEMBER, SCHEDULE_RULE_MAINTENANCE_MEMBER,
     SCHEDULE_RULE_REALIZATION_MEMBER, SCHEDULE_VALUE_ORIGIN_MODEL, STANDARD_PACK_CATALOG_FILE,
-    STANDARD_PACK_CATALOG_SCHEMA_VERSION_V2, STANDARD_PACK_DISPLAY_LAYOUT_FILE,
-    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
-    STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_NOTICES_DIRECTORY,
-    STANDARD_PACK_PAGES_FILE, STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_SCHEDULE_FILE,
-    STANDARD_PACK_SCHEDULE_VERSION, ScheduleItem, ScheduleRule, StandardPackClassification,
-    StandardPackProblem, StandardPackRegistry, StandardPackRoot, StandardPackRootIssue,
-    StandardPackSchedule, canonical_json_bytes, package_id_names_one_path_segment,
-    parse_standard_pack_interrupts, parse_standard_pack_navigation, parse_standard_pack_pages,
-    parse_standard_pack_schedule, reserved_package_id, scheduling_outcome_normal_end,
-    standard_pack_maintenance_packages,
+    STANDARD_PACK_CATALOG_SCHEMA_VERSION_V2, STANDARD_PACK_DISPLAY_CALIBRATION_FILE,
+    STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
+    STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE,
+    STANDARD_PACK_NOTICES_DIRECTORY, STANDARD_PACK_PAGES_FILE, STANDARD_PACK_REALTIME_FILE,
+    STANDARD_PACK_SCHEDULE_FILE, STANDARD_PACK_SCHEDULE_VERSION, ScheduleItem, ScheduleRule,
+    StandardPackClassification, StandardPackProblem, StandardPackRegistry, StandardPackRoot,
+    StandardPackRootIssue, StandardPackSchedule, canonical_json_bytes,
+    package_id_names_one_path_segment, parse_standard_pack_interrupts,
+    parse_standard_pack_navigation, parse_standard_pack_pages, parse_standard_pack_schedule,
+    reserved_package_id, scheduling_outcome_normal_end, standard_pack_maintenance_packages,
 };
 use actingcommand_execution_kernel::{PreparedContainedTask, TaskPackageDescriptor};
 use actingcommand_pack_containment::Containment;
@@ -5805,6 +5805,9 @@ fn check_tree(inputs: &CheckInputs<'_>, stages: &mut Stages<'_>) -> LabResult<Ch
                 goal_tables: present(STANDARD_PACK_GOAL_TABLES_FILE),
                 // Realtime S1: the realtime declaration, held to the packages it names.
                 realtime: present(STANDARD_PACK_REALTIME_FILE),
+                // Workflow #522 C2a: the calibration declaration, held to the page list and the
+                // feature packages.
+                display_calibration: present(STANDARD_PACK_DISPLAY_CALIBRATION_FILE),
             },
         },
         RuleOutcomes::Deferred,

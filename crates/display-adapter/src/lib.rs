@@ -94,6 +94,12 @@
 //! a `target_center` tap goes back to the base in the given anchor's zones alone
 //! ([`DisplayMap::base_input_box_anchored`], [`DisplayMap::base_point_in_anchored`]), so never
 //! `between_zones`. Without an anchor every placement is as before, byte for byte.
+//!
+//! Workflow #522 C (`contracts/display-adapter.md` section 14, "The boxes of a page"; the
+//! coordinator's rulings of 12-20 on the layout boxes row): the Lab's offline `layout boxes` asks
+//! where a region lands before the frame cuts it and by which placement
+//! ([`DisplayMap::place_region`]); [`DisplayMap::map_region`] and [`DisplayMap::map_input_box`]
+//! cut that same placement to the frame, so every placement is as before, byte for byte.
 
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -298,6 +304,39 @@ impl Anchor {
             Self::BottomLeft => (Zone::Start, Zone::End),
             Self::Bottom => (Zone::Middle, Zone::End),
             Self::BottomRight => (Zone::End, Zone::End),
+        }
+    }
+
+    /// Workflow #522 C (the coordinator's rulings of 12-20 on the layout boxes row): the anchor of
+    /// the pair of zones `zones`, across and down, the one whose [`Self::zones`] they are.
+    pub const fn of_zones(zones: (Zone, Zone)) -> Self {
+        match zones {
+            (Zone::Start, Zone::Start) => Self::TopLeft,
+            (Zone::Middle, Zone::Start) => Self::Top,
+            (Zone::End, Zone::Start) => Self::TopRight,
+            (Zone::Start, Zone::Middle) => Self::Left,
+            (Zone::Middle, Zone::Middle) => Self::Center,
+            (Zone::End, Zone::Middle) => Self::Right,
+            (Zone::Start, Zone::End) => Self::BottomLeft,
+            (Zone::Middle, Zone::End) => Self::Bottom,
+            (Zone::End, Zone::End) => Self::BottomRight,
+        }
+    }
+}
+
+/// Workflow #522 C: the word of an anchor, the same pair of zones, as an answer names it.
+impl From<Anchor> for DisplayAnchor {
+    fn from(anchor: Anchor) -> Self {
+        match anchor {
+            Anchor::TopLeft => Self::TopLeft,
+            Anchor::Top => Self::Top,
+            Anchor::TopRight => Self::TopRight,
+            Anchor::Left => Self::Left,
+            Anchor::Center => Self::Center,
+            Anchor::Right => Self::Right,
+            Anchor::BottomLeft => Self::BottomLeft,
+            Anchor::Bottom => Self::Bottom,
+            Anchor::BottomRight => Self::BottomRight,
         }
     }
 }
@@ -579,6 +618,36 @@ pub enum RegionClass {
     /// anchor and must lie wholly inside the scale frame, else `outside_frame`; it is never cut. A
     /// box without one is cut to the frame as before.
     Positional,
+}
+
+/// Workflow #522 C (the coordinator's rulings of 12-20 on the layout boxes row): which of the
+/// adapter's placements [`DisplayMap::place_region`] took for a region, the one
+/// [`DisplayMap::map_region`] takes for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlacedBy {
+    /// Moved whole with the anchor given.
+    Anchor(Anchor),
+    /// A positional box without an anchor under a translation: moved whole with the zones of its
+    /// centre, the anchor of those zones (DA-2b-A).
+    Centre(Anchor),
+    /// Each corner by the zone of its own: along each axis the envelope of the region moved whole
+    /// by its first corner's zone and by its far corner's (a search hint without an anchor under
+    /// every rule but one by `factor`; every region without an anchor under a map that is no
+    /// translation, where every zone places a coordinate alike).
+    Corners,
+    /// A search hint without an anchor under a rule by `factor`: along each axis the envelope of
+    /// the region moved whole by the start's, the middle's and the end's zone (S3a).
+    EveryZone,
+}
+
+/// Workflow #522 C: where [`DisplayMap::place_region`] places a region in the scale frame, before
+/// the frame cuts it, and by which placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RegionPlacement {
+    /// The region placed, the frame area's offset taken off: it may reach past the scale frame's
+    /// edges, or lie wholly outside them.
+    pub landing: Rect,
+    pub by: PlacedBy,
 }
 
 /// A refusal under `display_map_unresolved` (model 392 §9.1): what could not be mapped, at
@@ -1049,6 +1118,26 @@ impl DisplayMap {
         class: RegionClass,
     ) -> Result<Rect, DisplayMapUnresolved> {
         self.region_in_frame(
+            region,
+            anchor,
+            class == RegionClass::Positional,
+            DisplayLocation::RegionMap,
+        )
+    }
+
+    /// Workflow #522 C (the coordinator's rulings of 12-20 on the layout boxes row): where
+    /// [`Self::map_region`] places `region` with `anchor` as `class`, before the frame cuts it, and
+    /// by which placement: the one placement it and [`Self::map_input_box`] cut to the frame (or, a
+    /// positional box with an anchor, place strictly), not a second. Refused as `collapsed` (stage
+    /// `display_region_map`) where they refuse it so, a region with no width or height; it is never
+    /// refused for where it lands.
+    pub fn place_region(
+        &self,
+        region: Rect,
+        anchor: Option<Anchor>,
+        class: RegionClass,
+    ) -> Result<RegionPlacement, DisplayMapUnresolved> {
+        self.landing(
             region,
             anchor,
             class == RegionClass::Positional,
@@ -1866,10 +1955,49 @@ impl DisplayMap {
         positional: bool,
         stage: DisplayLocation,
     ) -> Result<Rect, DisplayMapUnresolved> {
-        let (start, end) = match anchor {
+        // Workflow #522 C: the placement itself is `landing`'s, which `place_region` answers too;
+        // here it is cut to the frame, or (a positional box with an anchor) placed strictly.
+        let landed = self.landing(region, anchor, positional, stage)?.landing;
+        let (left, top, right, bottom) = (landed.x, landed.y, landed.right(), landed.bottom());
+        let (frame_width, frame_height) = (
+            i64::from(self.scale_frame.width()),
+            i64::from(self.scale_frame.height()),
+        );
+        // Workflow #522 S4a (`contracts/display-adapter.md` sections 3 and 4): a positional box with
+        // an anchor is placed strictly, wholly inside the scale frame or `outside_frame`, never cut:
+        // a colour probe's average or a text area's characters cut short would read something else.
+        // A search hint with an anchor and every box without one are cut to the frame as before.
+        if positional
+            && anchor.is_some()
+            && (left < 0 || top < 0 || right > frame_width || bottom > frame_height)
+        {
+            return Err(self.unresolved(DisplayProblem::OutsideFrame, stage));
+        }
+        let left = left.max(0);
+        let top = top.max(0);
+        let right = right.min(frame_width);
+        let bottom = bottom.min(frame_height);
+        if right <= left || bottom <= top {
+            return Err(self.unresolved(DisplayProblem::OutsideFrame, stage));
+        }
+        Ok(Rect::new(left, top, right - left, bottom - top))
+    }
+
+    /// Workflow #522 C: the placement of [`Self::region_in_frame`] (and so of [`Self::map_region`],
+    /// [`Self::map_input_box`] and [`Self::place_region`]): `region` in the scale frame, the frame
+    /// area's offset taken off and nothing cut, and which placement placed it. Refused as
+    /// `collapsed` at `stage` for a region with no width or height.
+    fn landing(
+        &self,
+        region: Rect,
+        anchor: Option<Anchor>,
+        positional: bool,
+        stage: DisplayLocation,
+    ) -> Result<RegionPlacement, DisplayMapUnresolved> {
+        let (start, end, by) = match anchor {
             // Workflow #522 S4a: an anchor moves the whole region with it and keeps its size under
             // every rule, a search hint too: S3a's growth below is only for a hint without one.
-            Some(anchor) => (anchor.zones(), anchor.zones()),
+            Some(anchor) => (anchor.zones(), anchor.zones(), PlacedBy::Anchor(anchor)),
             // Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03, replacing the
             // coordinator's ruling of 2026-10-13, item 1): under a translation a positional box
             // without an anchor moves whole with the zone of its centre and keeps its size, wherever
@@ -1879,7 +2007,7 @@ impl DisplayMap {
                     Zone::of_centre(region.x, region.width, self.base.width()),
                     Zone::of_centre(region.y, region.height, self.base.height()),
                 );
-                (centre, centre)
+                (centre, centre, PlacedBy::Centre(Anchor::of_zones(centre)))
             }
             // Workflow #522 S3a (`contracts/display-adapter.md` sections 3 and 4): under a rule by
             // `factor` a search hint without an anchor takes, along each axis, the start's zone and
@@ -1892,7 +2020,11 @@ impl DisplayMap {
                     .rule
                     .is_some_and(|rule| rule.scale_by == DisplayScaleBy::Factor) =>
             {
-                ((Zone::Start, Zone::Start), (Zone::End, Zone::End))
+                (
+                    (Zone::Start, Zone::Start),
+                    (Zone::End, Zone::End),
+                    PlacedBy::EveryZone,
+                )
             }
             None => (
                 (
@@ -1903,6 +2035,7 @@ impl DisplayMap {
                     Zone::of(region.right(), self.base.width()),
                     Zone::of(region.bottom(), self.base.height()),
                 ),
+                PlacedBy::Corners,
             ),
         };
         // Workflow #522 S1 (the coordinator's ruling of 12-14, item 4): a region with no width or
@@ -1930,34 +2063,15 @@ impl DisplayMap {
         if right <= left || bottom <= top {
             return Err(self.unresolved(DisplayProblem::Collapsed, stage));
         }
-        let (left, top, right, bottom) = (
-            left - self.frame_offset.x,
-            top - self.frame_offset.y,
-            right - self.frame_offset.x,
-            bottom - self.frame_offset.y,
-        );
-        let (frame_width, frame_height) = (
-            i64::from(self.scale_frame.width()),
-            i64::from(self.scale_frame.height()),
-        );
-        // Workflow #522 S4a (`contracts/display-adapter.md` sections 3 and 4): a positional box with
-        // an anchor is placed strictly, wholly inside the scale frame or `outside_frame`, never cut:
-        // a colour probe's average or a text area's characters cut short would read something else.
-        // A search hint with an anchor and every box without one are cut to the frame as before.
-        if positional
-            && anchor.is_some()
-            && (left < 0 || top < 0 || right > frame_width || bottom > frame_height)
-        {
-            return Err(self.unresolved(DisplayProblem::OutsideFrame, stage));
-        }
-        let left = left.max(0);
-        let top = top.max(0);
-        let right = right.min(frame_width);
-        let bottom = bottom.min(frame_height);
-        if right <= left || bottom <= top {
-            return Err(self.unresolved(DisplayProblem::OutsideFrame, stage));
-        }
-        Ok(Rect::new(left, top, right - left, bottom - top))
+        Ok(RegionPlacement {
+            landing: Rect::new(
+                left - self.frame_offset.x,
+                top - self.frame_offset.y,
+                right - left,
+                bottom - top,
+            ),
+            by,
+        })
     }
 
     fn place_x(&self, value: i64, zone: Zone) -> i64 {

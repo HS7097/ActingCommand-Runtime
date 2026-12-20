@@ -243,6 +243,7 @@ dependencies = [
  "actingcommand-contract",
  "actingcommand-host-metrics",
  "actingcommand-ledger",
+ "actingcommand-live-view-surface",
  "actingcommand-policy",
  "actingcommand-runtime-client",
  "actingcommand-runtime-config",

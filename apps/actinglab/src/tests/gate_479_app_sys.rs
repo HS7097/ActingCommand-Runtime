@@ -180,7 +180,7 @@ fn app_sys_l2_a_table_writing_the_member_needs_package_41_and_one_without_it_not
     // SELECT-STAY to [3, 50], Workflow #522 S4d to [3, 51], a drag's pause written as a range to
     // [3, 52]; 41 stays within it.
     let own = own_package_range();
-    assert_eq!(own, [3, 54]);
+    assert_eq!(own, [3, 56]);
     let needed = [
         SYSTEM_APPLICATION_IDS_PACKAGE_REVISION,
         SYSTEM_APPLICATION_IDS_PACKAGE_REVISION,

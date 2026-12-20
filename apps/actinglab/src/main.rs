@@ -195,7 +195,8 @@ mod lab_package_control;
 mod lab_run;
 mod lab_tables;
 // Workflow #392 DA-L0: `layout probe`, where each template mark of a page went on a saved frame of
-// the base's ratio or wider.
+// the base's ratio or wider. Workflow #522 C: `layout boxes`, where every box of a page lands on a
+// display under a rule.
 mod layout_cli;
 // Workflow #503 LIST-A3: `package list-check`, the offline check of a list reading over saved
 // frames.
@@ -437,7 +438,8 @@ const OWN_COMMANDS: [&str; 35] = [
 /// actinglab's command groups whose every subcommand word is theirs, as [`execute`] dispatches
 /// them: the group answers a word it does not know with its own refusal, as before LAB-2.
 /// Workflow #467 RPT-1: `report` is no group of its own any more; `report export` is the
-/// operation table's row. Workflow #392 DA-L0: `layout`, whose one word is `probe`. Realtime S5:
+/// operation table's row. Workflow #392 DA-L0: `layout`, whose one word is `probe` (Workflow #522
+/// C: and `boxes`). Realtime S5:
 /// `realtime`, whose words are `pause`, `resume` and `step`.
 const OWN_GROUPS: [&str; 12] = [
     "env",
@@ -671,7 +673,10 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
             standard_pack_cli::run_standard_pack(sub, &invocation.global, &invocation.args)
         }
         // Workflow #392 DA-L0: `layout probe`, offline, the operation table's row of those words.
-        [group, sub] if group == "layout" => layout_cli::run_layout(sub, &invocation.args),
+        // Workflow #522 C: and `layout boxes`, whose picture `--dry-run` refuses.
+        [group, sub] if group == "layout" => {
+            layout_cli::run_layout(sub, &invocation.global, &invocation.args)
+        }
         // Realtime S5: a realtime takeover's pause now, its resume and a step of it.
         [group, sub] if group == "realtime" => {
             realtime::run_realtime(sub, &invocation.global, &invocation.args)

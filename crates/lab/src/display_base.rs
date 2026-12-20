@@ -23,6 +23,15 @@
 //!   item and a frame added to such a recording. The train's fix round 1: on the paths that press,
 //!   the first frame of a recording is judged before it is stored as if the recording already had
 //!   its size ([`admit_pressed_first_frame`]), a header with a base size or not.
+//! - **A recording on a display that is a pure scale of the base** (the owner's direction of 12-20,
+//!   the 16:9 half of DA-5; the coordinator's rulings of 12-20 on recording on a
+//!   scaled display; `contracts/lab-recording.md`, "A recording's size"). A device frame of a display
+//!   the Lab's map with no rule takes as a pure scale of the base its recording's header names
+//!   ([`scaled_display`]) enters the recording reduced to that base by the kernel's frame gate for
+//!   a Lab frame, encoded as the frame `observe --with-frame` hands out ([`recorded_png`]), with
+//!   `scaled_from` its device size; the first such frame asks the Runtime the display layout rule
+//!   in effect first and needs the recording's game ([`record_game_missing`]). On a display of the
+//!   base's size nothing changes.
 //! - **A rule given** (Workflow #522 S2, `contracts/display-adapter.md` sections 12 and 14). An
 //!   offline reading given a display rule ([`OfflineDisplayRule`]: a factor, the anchor area and
 //!   the safe area's insets, the rule an instance writes by `factor`) brings any scene by the
@@ -45,7 +54,8 @@ use actingcommand_display_adapter::{
     DisplayProblem,
 };
 use actingcommand_execution_kernel::{
-    ContainedTaskError, LabBaseScene, lab_display_map_under, lab_scene_on_base, lab_scene_under,
+    ContainedTaskError, LabBaseScene, lab_display_map, lab_display_map_under, lab_scene_on_base,
+    lab_scene_under,
 };
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::RecognitionEvaluator;
@@ -267,7 +277,13 @@ pub fn scene_png(scene: &Scene) -> LabResult<Vec<u8>> {
 /// (a value of that closed vocabulary, whose key bears the vocabulary's name), with the scene's size
 /// and the base's. A refusal that carries no such word (a frame the gate could not read at all) is
 /// no size of a scene: it is relayed as the device error it is, with its code in the text.
-fn scene_refused(refusal: &ContainedTaskError, given: (u32, u32), base: (u32, u32)) -> LabError {
+/// Workflow #522 C: the layout boxes refuse a frame's size without a rule with it too
+/// (`crate::layout_boxes`).
+pub(crate) fn scene_refused(
+    refusal: &ContainedTaskError,
+    given: (u32, u32),
+    base: (u32, u32),
+) -> LabError {
     refused_with_word(
         refusal,
         given,
@@ -415,12 +431,93 @@ pub(crate) fn larger_display_of_base_ratio(width: u32, height: u32) -> bool {
     DisplayMap::build(base, observation, None).is_ok_and(|map| map.kind() == DisplayMapKind::Scale)
 }
 
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, item 9; `contracts/lab-recording.md`, "A recording's size"): whether a device frame of
+/// `given` size shows a display that is a pure scale of the base `base`, as the Lab's map with no
+/// rule judges it (`lab_display_map`, the map of the Lab's live observation, of its offline scenes
+/// and of an ending's frame: neither turned nor cropped, not smaller than the base, of its ratio
+/// exactly or within a pixel; for 1280x720 1920x1080, 2560x1440, 1600x900, 1536x864, 1334x750 and
+/// 1366x768 among them). Such a frame is recorded reduced to the base. False for the base's own
+/// size, and for every other size (smaller, of another ratio, of the other orientation), which a
+/// recording refuses as before.
+pub(crate) fn scaled_display(base: RecordSize, given: RecordSize) -> bool {
+    given != base
+        && lab_display_map((base.width, base.height), (given.width, given.height))
+            .is_ok_and(|map| map.kind() == DisplayMapKind::Scale)
+}
+
+/// The owner's direction of 12-20 (item 9): whether a display of `width` x `height` may be recorded
+/// on: the base size `STANDARD_PACK_BASE_SIZE`, or a pure scale of it ([`scaled_display`]). `record
+/// start` judges the display the Runtime last observed by it.
+pub fn recordable_display(width: u32, height: u32) -> bool {
+    is_base_size(width, height) || scaled_display(RECORDING_BASE_SIZE, RecordSize { width, height })
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20, item 12): the PNG a device
+/// frame `scene` of a display that is a pure scale of the base `base` is recorded as: the frame
+/// brought to the base by the kernel's frame gate for a Lab frame (`lab_scene_on_base`: its map and
+/// its one resample, area average, each axis by its own ratio) and encoded RGB8 by the fast encoder
+/// ([`scene_png`]): the steps by which `observe --capture --with-frame` hands out the frame of such a
+/// display (actinglab's `handed_out_png`), so that the recording holds the bytes that file holds
+/// for the same device frame. `None` for a scene of the base's size. A scene the gate refuses (never
+/// one [`scaled_display`] takes) is a device error naming the gate's code; nothing is recorded.
+pub(crate) fn recorded_png(base: RecordSize, scene: &Scene) -> LabResult<Option<Vec<u8>>> {
+    match lab_scene_on_base((base.width, base.height), scene) {
+        Ok(None) => Ok(None),
+        Ok(Some(reduced)) => scene_png(&reduced.scene).map(Some),
+        Err(refusal) => Err(LabError::device(format!(
+            "the {}x{} frame could not be brought to the recording's base {}x{}: {}; nothing was \
+             recorded",
+            scene.width(),
+            scene.height(),
+            base.width,
+            base.height,
+            refusal.code()
+        ))),
+    }
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20, item 5): `record_game_missing`
+/// (a recording on a display that is not the base size names no game) for a display of `display`'s
+/// size and the base `base`, `message` saying what was refused: without a game the display layout
+/// rule of the game's root cannot be asked, and a recording made on such a display could hold frames
+/// a run reads otherwise, silently. Raised by `record start` on a display the Runtime last observed
+/// at such a size and by the first frame of such a display; on a display of the base's size no rule
+/// is asked and a recording may name no game, as before. Its details name the display and the base,
+/// each `{width, height}`, and carry the outcome (values `frame_width`, `frame_height`,
+/// `base_width`, `base_height`).
+pub fn record_game_missing(
+    display: RecordSize,
+    base: RecordSize,
+    message: impl Into<String>,
+) -> LabError {
+    let refusal = LabCode::RecordGameMissing;
+    LabError::new(
+        LabErrorClass::UsageValidation,
+        refusal.as_str(),
+        message.into(),
+        &[],
+    )
+    .with_details(json!({
+        "display": {"width": display.width, "height": display.height},
+        "base": {"width": base.width, "height": base.height},
+        "outcome": Outcome::new(refusal)
+            .frame_width(display.width)
+            .frame_height(display.height)
+            .base_width(base.width)
+            .base_height(base.height)
+            .envelope(Detail::Full),
+    }))
+}
+
 /// `record_display_not_base` (this instance's display is not the base size; nothing was recorded)
 /// for a display of `display`'s size and the base size `base`, `message` saying what was refused:
 /// raised by `record start` from the display the Runtime last observed, and (fix round 1) by the
-/// first frame of a recording whose header names `base`. Its details name the display and the base
-/// size, each `{width, height}`, and carry the outcome (values `frame_width`, `frame_height`,
-/// `base_width`, `base_height`).
+/// first frame of a recording whose header names `base`. The owner's direction of 12-20 (the
+/// coordinator's rulings of 12-20, item 11): a display that is a pure scale of the base is recorded
+/// on, so this is the refusal of a display that is neither the base size nor a pure scale of it.
+/// Its details name the display and the base size, each `{width, height}`, and carry the outcome
+/// (values `frame_width`, `frame_height`, `base_width`, `base_height`).
 pub fn record_display_not_base(
     display: RecordSize,
     base: RecordSize,
@@ -513,7 +610,9 @@ pub(crate) fn recording_not_base(recording: &LabRecording) -> Option<LabError> {
 /// refused `record_display_not_base`; every frame of a recording whose frames are not the base size
 /// ([`recording_not_base`]) is refused `record_size_not_base`. A first frame of a recording whose
 /// header names no base size enters as before, and the recording takes its size (the train's fix
-/// round 1: on the paths that press, [`admit_pressed_first_frame`] judges it first).
+/// round 1: on the paths that press, [`admit_pressed_first_frame`] judges it first). The owner's
+/// direction of 12-20: `given` is the size the frame is stored at, so a device frame of a display
+/// that is a pure scale of the base, reduced to it ([`recorded_png`]), enters here as the base.
 pub(crate) fn admit_recording_frame(recording: &LabRecording, given: RecordSize) -> LabResult<()> {
     match (recording.coordinate_space, recording.base_size) {
         (None, Some(base)) if given != base => Err(record_display_not_base(
@@ -521,9 +620,11 @@ pub(crate) fn admit_recording_frame(recording: &LabRecording, given: RecordSize)
             base,
             format!(
                 "the first frame of the recording {} is {}x{} and the recording is made at the \
-                 base size {}x{} its start wrote: the display of {} is not the base size. Nothing \
-                 was recorded and the recording is as it was; record on an instance whose display \
-                 is {}x{} (set this one's display to it, or use another), then take the frame again",
+                 base size {}x{} its start wrote: the display of {} is not the base size (a device \
+                 frame of a larger display of its ratio is reduced to it as it arrives; this frame \
+                 was not). Nothing was recorded and the recording is as it was; record on an \
+                 instance whose display is {}x{} or a larger display of its ratio (set this one's \
+                 display to it, or use another), then take the frame again",
                 recording.record_id,
                 given.width,
                 given.height,

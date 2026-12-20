@@ -30,6 +30,14 @@
 //! placed with that anchor, whole. Such a box that does not fit the scene leaves its target alone
 //! unread ([`ScenePack::unplaced`]); a box without the member that does not fit refuses the whole
 //! pack, as before. A target's `click` and every box of a candidate layout are placed as before.
+//!
+//! Workflow #522 S4e (`contracts/display-adapter.md` sections 3, 4 and 8; the coordinator's rulings
+//! of 12-20 on anchored scans, items 1 and 4): a candidate layout that declares its anchor
+//! (`display_anchor`) has its slots' rectangles, its readable band and its shared read's rectangle
+//! placed with it, each whole and wholly inside the scene (a shared read too, which without the
+//! member is a search hint), never cut. Such a layout a box of which does not fit is left alone
+//! unprojected ([`ScenePack::unplaced_layouts`]); every target and every other layout is placed as
+//! before, and a layout without the member as before, byte for byte.
 
 use crate::{
     CandidateLayout, PackCoordinateSpace, PackRect, PackRegion, RecognitionPack,
@@ -48,6 +56,10 @@ pub(crate) struct ScenePack {
     /// does not fit the scene, each with its refusal (`display_map_unresolved` naming the target);
     /// every other target reads as placed.
     pub(crate) unplaced: BTreeMap<String, RecognitionPackError>,
+    /// Workflow #522 S4e: the candidate layouts a box of which, placed with the anchor the layout
+    /// declares, does not fit the scene, each with its refusal (`display_map_unresolved`); every
+    /// other layout is projected as placed.
+    pub(crate) unplaced_layouts: BTreeMap<String, RecognitionPackError>,
 }
 
 /// `pack` with every region placed by `layout` and its coordinate space the scene's, `extent`
@@ -69,12 +81,18 @@ pub(crate) fn placed_pack(
             unplaced.entry(target.id().to_owned()).or_insert(refused);
         }
     }
+    let mut unplaced_layouts = BTreeMap::new();
     for candidates in &mut placed.candidate_layouts {
-        place_candidate_layout(candidates, layout)?;
+        if let Some(refused) = place_candidate_layout(candidates, layout)? {
+            unplaced_layouts
+                .entry(candidates.id.clone())
+                .or_insert(refused);
+        }
     }
     Ok(ScenePack {
         pack: placed,
         unplaced,
+        unplaced_layouts,
     })
 }
 
@@ -90,6 +108,7 @@ fn place_target(
     let mut boxes = TargetBoxes {
         layout,
         owner: &owner,
+        target: true,
         refused: None,
     };
     match target {
@@ -156,17 +175,21 @@ fn place_target(
 }
 
 /// Workflow #522 S4b: the boxes of one target placed by a layout, and the refusal of the first one
-/// placed with a declared anchor that does not fit.
+/// placed with a declared anchor that does not fit. Workflow #522 S4e: or the boxes of one
+/// candidate layout.
 struct TargetBoxes<'a> {
     layout: &'a dyn SceneLayout,
     owner: &'a str,
+    /// Workflow #522 S4e: the owner is a recognition target, which the refusal of its anchored box
+    /// names (`target_id`); a candidate layout's names none.
+    target: bool,
     refused: Option<RecognitionPackError>,
 }
 
 impl TargetBoxes<'_> {
     /// `rect`, the base box of `member`, placed as `class` with `anchor`: a box without an anchor
     /// that is not placed is the whole pack's refusal, as before; one with an anchor is kept as the
-    /// target's own and the target's next box is placed.
+    /// owner's own and the owner's next box is placed.
     fn place(
         &mut self,
         rect: &mut PackRect,
@@ -174,7 +197,14 @@ impl TargetBoxes<'_> {
         anchor: Option<DisplayAnchor>,
         member: &str,
     ) -> RecognitionPackResult<()> {
-        match place_rect(rect, class, anchor, self.layout, self.owner, member) {
+        match place_rect(
+            rect,
+            class,
+            anchor,
+            self.layout,
+            (self.owner, self.target),
+            member,
+        ) {
             Err(refused) if anchor.is_some() => {
                 if self.refused.is_none() {
                     self.refused = Some(refused);
@@ -186,54 +216,57 @@ impl TargetBoxes<'_> {
     }
 }
 
+/// `candidates`' boxes placed by `layout`: `Ok(None)` when every one is placed. A box of a layout
+/// that declares no anchor and is not placed refuses the whole pack, as before. Workflow #522 S4e:
+/// with the anchor the layout declares (`display_anchor`) its slots' rectangles, its readable band
+/// and its shared read's rectangle are placed whole and wholly inside the scene, the shared read
+/// then as a positional box (the coordinator's rulings of 12-20 on anchored scans, item 4: never
+/// cut); one that does not fit is this layout's refusal alone, `Ok(Some(..))` (the first such
+/// box's).
 fn place_candidate_layout(
     candidates: &mut CandidateLayout,
     layout: &dyn SceneLayout,
-) -> RecognitionPackResult<()> {
+) -> RecognitionPackResult<Option<RecognitionPackError>> {
     let owner = candidates.id.clone();
+    let anchor = candidates.display_anchor;
+    let mut boxes = TargetBoxes {
+        layout,
+        owner: &owner,
+        target: false,
+        refused: None,
+    };
     for slot in &mut candidates.slots {
-        place_rect(
+        boxes.place(
             &mut slot.rect,
             SceneRegionClass::Positional,
-            None,
-            layout,
-            &owner,
+            anchor,
             "slots.rect",
         )?;
     }
     if let Some(band) = &mut candidates.readable_band {
-        place_rect(
-            band,
-            SceneRegionClass::Positional,
-            None,
-            layout,
-            &owner,
-            "readable_band",
-        )?;
+        boxes.place(band, SceneRegionClass::Positional, anchor, "readable_band")?;
     }
     if let Some(shared) = &mut candidates.shared_ocr
         && let PackRegion::Rect(rect) = &mut shared.region
     {
-        place_rect(
-            rect,
-            SceneRegionClass::SearchHint,
-            None,
-            layout,
-            &owner,
-            "shared_ocr.region",
-        )?;
+        let class = match anchor {
+            Some(_) => SceneRegionClass::Positional,
+            None => SceneRegionClass::SearchHint,
+        };
+        boxes.place(rect, class, anchor, "shared_ocr.region")?;
     }
-    Ok(())
+    Ok(boxes.refused)
 }
 
 /// `rect`, a base region of `member` of `owner`, at its place in the scene, with the anchor its
-/// package declares for it (Workflow #522 S4b; `None` as before).
+/// package declares for it (Workflow #522 S4b; `None` as before); `owner` names the target or the
+/// candidate layout it belongs to and whether it is a target (Workflow #522 S4e).
 fn place_rect(
     rect: &mut PackRect,
     class: SceneRegionClass,
     anchor: Option<DisplayAnchor>,
     layout: &dyn SceneLayout,
-    owner: &str,
+    (owner, target): (&str, bool),
     member: &str,
 ) -> RecognitionPackResult<()> {
     let placed = layout
@@ -241,8 +274,9 @@ fn place_rect(
         .map_err(|outcome| {
             // Workflow #522 S4b: a box placed with its declared anchor fails its target alone,
             // which its refusal names (when the name keeps the key table's id rule); a refusal
-            // without an anchor is the pack's, as before.
-            let outcome = if anchor.is_some() && key_text_fits(KeyKind::Id, owner) {
+            // without an anchor is the pack's, as before. Workflow #522 S4e: a candidate layout's
+            // fails that layout alone, and names no target.
+            let outcome = if target && anchor.is_some() && key_text_fits(KeyKind::Id, owner) {
                 outcome.target_id(owner)
             } else {
                 outcome

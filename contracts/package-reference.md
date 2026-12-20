@@ -315,7 +315,8 @@ declares.
 directory> [--source-repository <owner>/<name> --source-commit <commit>] [--maintenance <file>]
 [--pages <file>] [--interrupts <file>] [--navigation <file>] [--schedule <file>]
 [--display-layout <file>] [--loading <file>] [--notices <directory>] [--goals <file>]
-[--goal-tables <file>] [--realtime <file>]` lays out the resource section of a standard package:
+[--goal-tables <file>] [--realtime <file>] [--display-calibration <file>]` lays out the resource
+section of a standard package:
 
 ```text
 applications.json              the given applications table, copied byte for byte
@@ -328,6 +329,7 @@ display-layout.json            with --display-layout, copied byte for byte (Work
 goals.json                     with --goals, copied byte for byte (Workflow #455 G-R1)
 goal-tables.json               with --goal-tables, copied byte for byte (Workflow #455 RR1)
 realtime.json                  with --realtime, copied byte for byte (Realtime S1)
+display-calibration.json       with --display-calibration, copied byte for byte (Workflow #522 C2a)
 loading.json                   with --loading, copied byte for byte (Workflow #407 LOAD-1)
 loading/<file>.png             with --loading, every template it declares, byte for byte
 notices/<path>                 with --notices, every file of the directory, byte for byte (Workflow #444)
@@ -455,6 +457,10 @@ realtime declaration ("Standard package root" below), held to the packages it na
 cross-check: a refused file is refused the same way, an accepted one is laid beside `bundle.json`
 as `realtime.json`, and each entry whose package recognises over several frames or with an OCR or
 NN model adds `package_bundle_realtime_consensus` or `package_bundle_realtime_model` to `warnings`.
+Workflow #522 C2a (since 0.12.183): `--display-calibration` names the game's calibration
+declaration ("Standard package root" below), held after the cross-check to the bundle's page list
+and to every feature package of it: a refused file is refused the same way, and an accepted one is
+laid beside `bundle.json` as `display-calibration.json`.
 The root files are copied byte for byte last.
 
 **Loading pages** (Workflow #407 LOAD-1, since 0.12.37; [resource-declarations.md](resource-declarations.md),
@@ -908,6 +914,7 @@ data files beside its package directories, one directory per game below the conf
   goals.json         actingcommand.goals.v3, optional: the goal entries the game offers (#455 G-R1; v2 #463 V1; v3 #455 RR1)
   goal-tables.json   actingcommand.goal-tables.v1, optional: the game's rules for raising, which records entries name (#455 RR1)
   realtime.json      actingcommand.realtime.v1, optional: the game's realtime battles and how each is paused (Realtime S1)
+  display-calibration.json  actingcommand.display-calibration.v1, optional: what a wide display's first-run calibration measures against (#522 C2a)
   loading.json       actingcommand.loading.v1, optional: the game's loading pages, for audit (#407 LOAD-1)
   loading/           the templates loading.json declares (#407 LOAD-1)
   notices/           the package author's notice texts; no reader of the Runtime opens them (#444)
@@ -1249,6 +1256,26 @@ data files beside its package directories, one directory per game below the conf
   [runtime-interface.md](runtime-interface.md)), and of it only the entry of the application's
   server, held to its package as the tools hold it; its start, its runs and the scheduler never
   read it, so a file that is refused or absent refuses that declaration and nothing else.
+- **`display-calibration.json`** (Workflow #522 C2a, since 0.12.183; the owner's direction of
+  12-14 and 12-20; the coordinator's rulings of 12-20 on the first-run calibration; the contract
+  crate's `standard_pack_display_calibration` is the reader). Optional. What the first-run
+  calibration of a wide display measures against: `{schema_version, game, pages}`, `pages` 1 to 4
+  entries `{page, marks}`, tried in file order, each page once; `page` a page of `pages.json`;
+  `marks` 2 to 8 template targets, each once in its entry, of the recognition pack of every feature
+  package of `pages.json`. Every member is required; there is no default. A mark's template is
+  searched at the factor 1000 alone (no `scales`), within a rectangle of the base (never
+  `full_frame`), and its place in the base must be told on both axes: its box is the one the Lab's
+  recording grows around a crop (48 pixels each side, held to the base), or the target declares its
+  own `display_anchor`. The problems: `display_calibration_out_of_limits`,
+  `display_calibration_duplicate`, `display_calibration_page_unknown`,
+  `display_calibration_mark_unknown`, `display_calibration_mark_not_template`,
+  `display_calibration_mark_scaled`, `display_calibration_mark_unboxed`,
+  `display_calibration_mark_unplaced`, and `pages_missing` for a root without `pages.json`, each at
+  its pointer. `standard-pack check`, `package bundle --display-calibration`, `resource verify` and
+  `standard-pack build` check it; the installer's `place` places it after `realtime.json` and sets
+  it aside when a later bundle carries none; a bundle that carries it declares `package` [56, 56]
+  (row 56), and `place` refuses one that declares less (`display_calibration_undeclared`). No
+  reader of the Runtime opens it in 0.12.183, so it changes no run.
 - **`loading.json`** (Workflow #407 LOAD-1, since 0.12.37; [resource-declarations.md](resource-declarations.md),
   "Loading pages"). Optional; laid with its `loading/` templates by `package bundle --loading`, for
   audit only. What runs is each pack's own copy (`resources/loading.json`), which the pack's

@@ -162,6 +162,15 @@ pub mod runtime_facts;
 // `takeover mode`.
 pub mod takeover;
 
+// A pause lifted by hand (0.12.183; `runtime-client` 36): `task lift`, a person's lift of the pause
+// that holds a pair, asked only of a Runtime that serves it, which `core_ops` serves.
+pub mod task_lift;
+
+// The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of 12-20 on
+// the probe): `live-view probe`, one view of a device opened, its surface read for some seconds and
+// the view closed, answered in numbers and words only, which `core_ops` serves.
+pub mod live_view_probe;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]
@@ -198,9 +207,13 @@ mod gate_434_lab6s1a;
 #[cfg(test)]
 mod gate_434_lab6s3;
 // Test-only: the console's live view, S0, the table's rows of the four requests of a view (on the
-// UI list, sent by no operation, `not_exposed` as `unsent`).
+// UI list; since the probe, sent by its row alone and out of `not_exposed`).
 #[cfg(test)]
 mod gate_live_view_s0;
+// Test-only: the console's live view, the Lab's probe: `live-view probe` on a scripted Runtime and
+// a surface written in this process, its clock the test's.
+#[cfg(all(test, windows))]
+mod gate_live_view_probe;
 // Test-only: Workflow #467 RPT-1, the slice's named tests of `report export` (the summary from
 // made-up evidence, the stream filter, the frames, the output's refusals, the secrets and masks,
 // the reads, no frames, the size bound, the errors view and the table's row).

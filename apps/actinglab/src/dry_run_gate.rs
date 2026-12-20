@@ -166,6 +166,12 @@ const TRIAL_FORMS: &[(&str, Mode)] = &[
 // file.
 const CATALOG_FORMS: &[(&str, Mode)] =
     &[("--plan", Mode::NoEffect), ("without --plan", UNSUPPORTED)];
+// Workflow #522 C: `layout boxes` reads and writes nothing; with `--out` the picture is a file
+// written, so it is refused after the flags, before the package is read.
+const BOXES_FORMS: &[(&str, Mode)] = &[
+    ("without --out", Mode::NoEffect),
+    ("--out <png>", UNSUPPORTED),
+];
 
 /// The declaration table of `commands[].dry_run_mode`. A capability entry not listed here is
 /// `no_effect` when its status is retired, reserved or unavailable, and `undeclared` otherwise.
@@ -403,6 +409,8 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     ("locate", Mode::NoEffect),
     // Workflow #392 DA-L0: it reads a package and a saved frame and writes nothing.
     ("layout probe", Mode::NoEffect),
+    // Workflow #522 C.
+    ("layout boxes", Mode::Mixed(BOXES_FORMS)),
     ("lab validate", Mode::NoEffect),
     ("lab status", Mode::NoEffect),
     ("lab receipt", Mode::NoEffect),

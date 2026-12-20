@@ -40,6 +40,9 @@ pub const STANDARD_PACK_NAVIGATION_FILE: &str = "navigation.json";
 /// Realtime S1: the game's realtime battles and how each is paused ([`crate::standard_pack_realtime`]);
 /// no root reader of the Runtime opens it.
 pub const STANDARD_PACK_REALTIME_FILE: &str = "realtime.json";
+/// Workflow #522 C2a: what the first-run calibration of a wide display measures against
+/// ([`crate::standard_pack_display_calibration`]); no root reader of the Runtime opens it.
+pub const STANDARD_PACK_DISPLAY_CALIBRATION_FILE: &str = "display-calibration.json";
 /// The prefix of a bundle pack's `path`; the package directory is the rest (§3.1).
 pub const STANDARD_PACK_PATH_PREFIX: &str = "packs/";
 
@@ -86,7 +89,9 @@ crate::outcome_vocabulary! {
     /// G-SLx (since 0.12.78): `goal_governs_irreversible` and `variable_irreversible_by_root` are
     /// given no more and stay registered. Realtime S1 (since 0.12.181): the root file
     /// `realtime.json` has the nine `realtime_*` words of its own and a bundle zip that carries it
-    /// `realtime_undeclared`.
+    /// `realtime_undeclared`. Workflow #522 C2a (since 0.12.183): the root file
+    /// `display-calibration.json` has the eight `display_calibration_*` words of its own and
+    /// `pages_missing`, and a bundle zip that carries it `display_calibration_undeclared`.
     pub enum StandardPackProblem: "standard_pack_problem" {
         /// The file is not JSON of the file's shape and version (for a table: not canonical
         /// JSON either, that is with a floating point number, an unsafe integer or a duplicate
@@ -101,7 +106,9 @@ crate::outcome_vocabulary! {
         /// the readers of `pack-catalog.json` (Workflow #477 PC-1), `pack-catalog.json` but no
         /// `bundle.json`.
         BundleMissing => "bundle_missing",
-        /// The game root holds `interrupts.json` or `navigation.json` but no `pages.json`.
+        /// The game root holds `interrupts.json` or `navigation.json` but no `pages.json`;
+        /// Workflow #522 C2a: or `display-calibration.json`, whose pages are pages of
+        /// `pages.json`.
         PagesMissing => "pages_missing",
         /// A page id is not 1-64 bytes of `[a-z][a-z0-9_]*`.
         PageIdInvalid => "page_id_invalid",
@@ -456,6 +463,35 @@ crate::outcome_vocabulary! {
         /// Realtime S1: a bundle zip carries `realtime.json` and declares a `package` maximum below
         /// 53. Refused by the installer's `place` at `interfaces.json`, as `goal_undeclared` is.
         RealtimeUndeclared => "realtime_undeclared",
+        /// Workflow #522 C2a (since 0.12.183; [`crate::standard_pack_display_calibration`]):
+        /// `display-calibration.json` is larger than 64 KiB, or its pages, a page's marks, a page
+        /// or a mark is outside its bound, at what exceeds.
+        DisplayCalibrationOutOfLimits => "display_calibration_out_of_limits",
+        /// Workflow #522 C2a: a page of `display-calibration.json`, or a mark within one page,
+        /// written a second time, at the later.
+        DisplayCalibrationDuplicate => "display_calibration_duplicate",
+        /// Workflow #522 C2a: a page of `display-calibration.json` is no page of `pages.json`, at
+        /// the page.
+        DisplayCalibrationPageUnknown => "display_calibration_page_unknown",
+        /// Workflow #522 C2a: a mark of `display-calibration.json` is no recognition target of a
+        /// feature package of `pages.json`, at the mark.
+        DisplayCalibrationMarkUnknown => "display_calibration_mark_unknown",
+        /// Workflow #522 C2a: a mark of `display-calibration.json` names a target of a feature
+        /// package that is no template target, at the mark.
+        DisplayCalibrationMarkNotTemplate => "display_calibration_mark_not_template",
+        /// Workflow #522 C2a: a mark's template is searched at other factors than 1000 alone (its
+        /// target declares `scales`), at the mark.
+        DisplayCalibrationMarkScaled => "display_calibration_mark_scaled",
+        /// Workflow #522 C2a: a mark's template is searched within no rectangle of the base (over
+        /// the whole frame, or relative to another target), at the mark.
+        DisplayCalibrationMarkUnboxed => "display_calibration_mark_unboxed",
+        /// Workflow #522 C2a: a mark's rectangle does not tell where its template lies in the base
+        /// on both axes, and its target declares no `display_anchor`, at the mark.
+        DisplayCalibrationMarkUnplaced => "display_calibration_mark_unplaced",
+        /// Workflow #522 C2a: a bundle zip carries `display-calibration.json` and declares a
+        /// `package` maximum below 56. Refused by the installer's `place` at `interfaces.json`, as
+        /// `goal_undeclared` is.
+        DisplayCalibrationUndeclared => "display_calibration_undeclared",
     }
 }
 
@@ -533,7 +569,8 @@ pub struct StandardPackRootIssue {
     /// [`crate::STANDARD_PACK_LOADING_FILE`] and a pack's [`crate::PACK_LOADING_FILE`], or
     /// (Workflow #455 G-R1) [`crate::STANDARD_PACK_GOALS_FILE`], or (Workflow #455 RR1)
     /// [`crate::STANDARD_PACK_GOAL_TABLES_FILE`], or (Realtime S1)
-    /// [`STANDARD_PACK_REALTIME_FILE`].
+    /// [`STANDARD_PACK_REALTIME_FILE`], or (Workflow #522 C2a)
+    /// [`STANDARD_PACK_DISPLAY_CALIBRATION_FILE`].
     pub file: &'static str,
     pub problem: StandardPackProblem,
     pub pointer: String,
@@ -1341,13 +1378,17 @@ pub enum BundleRevisionNeed {
     Variables,
     /// Realtime S1: `realtime.json`: revision 53, `realtime_undeclared`.
     Realtime,
+    /// Workflow #522 C2a: `display-calibration.json`: revision 56,
+    /// `display_calibration_undeclared`.
+    DisplayCalibration,
 }
 
 impl BundleRevisionNeed {
     /// The `package` revision that brought what it names: [`crate::NOTICES_PACKAGE_REVISION`],
     /// [`crate::GOALS_PACKAGE_REVISION`], [`crate::GOAL_TABLES_PACKAGE_REVISION`],
-    /// [`crate::VARIABLES_PACKAGE_REVISION`] or (Realtime S1)
-    /// [`crate::REALTIME_PACKAGE_REVISION`].
+    /// [`crate::VARIABLES_PACKAGE_REVISION`], (Realtime S1)
+    /// [`crate::REALTIME_PACKAGE_REVISION`] or (Workflow #522 C2a)
+    /// [`crate::DISPLAY_CALIBRATION_PACKAGE_REVISION`].
     pub const fn revision(self) -> u64 {
         match self {
             Self::Notices => crate::NOTICES_PACKAGE_REVISION,
@@ -1355,6 +1396,7 @@ impl BundleRevisionNeed {
             Self::GoalTables => crate::GOAL_TABLES_PACKAGE_REVISION,
             Self::Variables => crate::VARIABLES_PACKAGE_REVISION,
             Self::Realtime => crate::REALTIME_PACKAGE_REVISION,
+            Self::DisplayCalibration => crate::DISPLAY_CALIBRATION_PACKAGE_REVISION,
         }
     }
 
@@ -1366,6 +1408,7 @@ impl BundleRevisionNeed {
             Self::GoalTables => StandardPackProblem::GoalTablesUndeclared,
             Self::Variables => StandardPackProblem::VariableUndeclared,
             Self::Realtime => StandardPackProblem::RealtimeUndeclared,
+            Self::DisplayCalibration => StandardPackProblem::DisplayCalibrationUndeclared,
         }
     }
 
