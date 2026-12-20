@@ -6,190 +6,190 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `agent_response_invalid` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #513 A3, 0.12.137, runtime-client 22): RuntimeClient::record_agent_response, which checked the response before sending it, is retired with its… |
-| `client_channel_refused` | error | none | 0.12.0 | active | pending | written | From #389 U-6 on, the runtime client's own check for a Lab-only session (resource authoring, runtime debug) refused a client whose channel is not lab; channel… |
-| `client_channel_unsupported` | warning | none | 0.12.0 | active | pending | written | The Runtime closed the connection on BindChannel without a receipt: an actingd built before #389 U-2. |
-| `forward_projection_config_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: forward projection config invalid. |
-| `forward_projection_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: forward projection request invalid. |
+| `agent_response_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.137. |
+| `client_channel_refused` | error | none | 0.12.0 | retired | pending | written | Retired (Workflow #378, 0.12.180, the coordinator's ruling of 12-20): registered by #389 U-0 for U-6, which was not built (contracts/lab-two-entries.md section… |
+| `client_channel_unsupported` | warning | none | 0.12.0 | active | settled | written | The client classified BindChannel as dropped and reconnected to the same owner without a channel binding. |
+| `forward_projection_config_invalid` | error | none | 0.12.0 | active | settled | written | The client rejected the forward-projection configuration. |
+| `forward_projection_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct the forward-projection request. |
 | `install_transition_receipt_unconfirmed` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.63. |
-| `maintenance_trend_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: maintenance trend policy invalid. |
-| `material_read_assembly_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read assembly mismatch. |
-| `material_read_cancelled` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read cancelled. |
-| `material_read_chunk_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read chunk invalid. |
+| `maintenance_trend_policy_invalid` | error | none | 0.12.0 | active | settled | written | The client could not build a maintenance request with the supplied trend policy. |
+| `material_read_assembly_mismatch` | error | none | 0.12.0 | active | settled | written | The assembled material could not be verified against the request. |
+| `material_read_cancelled` | error | none | 0.12.0 | active | settled | written | The client stopped assembling material when the continuation check declined further work. |
+| `material_read_chunk_invalid` | error | none | 0.12.0 | active | settled | written | A material chunk did not fit the requested assembly. |
 | `material_read_receipt_selection_mismatch` | error | none | 0.12.0 | active | settled | written | The material returned by the Runtime names a different read request from the one submitted. |
-| `material_read_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read request invalid. |
-| `material_read_source_changed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: material read source changed. |
-| `predictive_maintenance_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: predictive maintenance request invalid. |
-| `recent_runs_budget_invalid` | error | none | 0.12.0 | retired | pending | TBD | Retired (#422 QR-2b L4): the runtime client's public recent_runs, the only call that answered it, is retired; its runs are read under the caller's deadline… |
-| `recent_runs_limit_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: recent runs limit invalid. |
-| `run_status_event_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status event encode failed. |
-| `run_status_event_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status event limit exceeded. |
-| `run_status_identity_ambiguous` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status identity ambiguous. |
-| `run_status_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status identity mismatch. |
-| `run_status_identity_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status identity missing. |
-| `run_status_lease_terminal_inconsistent` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status lease terminal inconsistent. |
-| `run_status_origin_inconsistent` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status origin inconsistent. |
-| `run_status_package_fact_count_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status package fact count invalid. |
-| `run_status_page_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status page limit exceeded. |
-| `run_status_page_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status page request invalid. |
-| `run_status_pagination_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status pagination invalid. |
-| `run_status_read_incomplete` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status read incomplete. |
-| `run_status_resident_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status resident limit exceeded. |
-| `run_status_snapshot_changed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status snapshot changed. |
-| `run_status_terminal_state_inconsistent` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run status terminal state inconsistent. |
-| `run_summary_device_event_forbidden` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary device event forbidden. |
-| `run_summary_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary encode failed. |
-| `run_summary_event_count_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary event count invalid. |
-| `run_summary_event_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary event encode failed. |
-| `run_summary_event_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary event limit exceeded. |
-| `run_summary_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary identity mismatch. |
-| `run_summary_identity_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary identity missing. |
-| `run_summary_lease_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary lease mismatch. |
-| `run_summary_not_found` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary not found. |
-| `run_summary_package_fact_count_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary package fact count invalid. |
-| `run_summary_package_request_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary package request mismatch. |
-| `run_summary_page_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary page limit exceeded. |
-| `run_summary_page_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary page request invalid. |
-| `run_summary_pagination_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary pagination invalid. |
-| `run_summary_payload_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary payload mismatch. |
-| `run_summary_policy_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary policy mismatch. |
-| `run_summary_projection_incomplete` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary projection incomplete. |
-| `run_summary_receipt_request_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary receipt request mismatch. |
-| `run_summary_resident_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary resident limit exceeded. |
-| `run_summary_settlement_interrupted_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary settlement interrupted invalid. |
-| `run_summary_simulation_effect_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary simulation effect invalid. |
-| `run_summary_simulation_provenance_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary simulation provenance invalid. |
-| `run_summary_snapshot_changed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: run summary snapshot changed. |
-| `runtime_authoring_event_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime authoring event invalid. |
-| `runtime_authoring_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime authoring origin invalid. |
-| `runtime_capture_sequence_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime capture sequence invalid. |
-| `runtime_capture_sequence_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime capture sequence timeout overflow. |
-| `runtime_client_config_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime client config invalid. |
-| `runtime_clock_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime clock invalid. |
-| `runtime_clock_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime clock overflow. |
-| `runtime_connect_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime connect failed. |
-| `runtime_connection_poisoned` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime connection poisoned. |
-| `runtime_contained_task_busy` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task busy. |
-| `runtime_contained_task_cancel_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task cancel failed. |
-| `runtime_contained_task_cancel_wait_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task cancel wait invalid. |
-| `runtime_contained_task_cancellation_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task cancellation identity mismatch. |
-| `runtime_contained_task_cancelled` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task cancelled. |
-| `runtime_contained_task_paused` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task paused. |
-| `runtime_contained_task_prepared_client_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task prepared client mismatch. |
+| `material_read_request_invalid` | error | none | 0.12.0 | active | settled | written | The requested material read is not valid for this client. |
+| `material_read_source_changed` | error | none | 0.12.0 | active | settled | written | The source changed between chunks of the same material read. |
+| `predictive_maintenance_request_invalid` | error | none | 0.12.0 | active | settled | written | The maintenance query could not be constructed from the supplied selection. |
+| `recent_runs_budget_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.25. |
+| `recent_runs_limit_invalid` | error | none | 0.12.0 | active | settled | written | The requested run-list length lies outside the supported bounds. |
+| `run_status_event_encode_failed` | error | none | 0.12.0 | active | settled | written | The run-status reader could not encode an event for size accounting. |
+| `run_status_event_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The run-status read exceeded the allowed event count. |
+| `run_status_identity_ambiguous` | error | none | 0.12.0 | active | settled | written | The run-status reader cannot select a unique execution identity. |
+| `run_status_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The run-status reader found conflicting identity links. |
+| `run_status_identity_missing` | error | none | 0.12.0 | active | settled | written | The client cannot reconstruct the identity required by this run-status query. |
+| `run_status_lease_terminal_inconsistent` | error | none | 0.12.0 | active | settled | written | The lease and terminal evidence disagree in the run-status view. |
+| `run_status_origin_inconsistent` | error | none | 0.12.0 | active | settled | written | The run-status evidence has inconsistent origins. |
+| `run_status_package_fact_count_invalid` | error | none | 0.12.0 | active | settled | written | The number of package facts is invalid for the selected run status. |
+| `run_status_page_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The client still needed another page after reaching its fixed run-listing or run-status page cap. |
+| `run_status_page_request_invalid` | error | none | 0.12.0 | active | settled | written | The run-status reader could not build an event-page request. |
+| `run_status_pagination_invalid` | error | none | 0.12.0 | active | settled | written | The run-status page sequence violates its traversal contract. |
+| `run_status_read_incomplete` | error | none | 0.12.0 | active | settled | written | The client could not obtain a complete status read for the requested run. |
+| `run_status_resident_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The run-status traversal exceeded a resident-data bound. |
+| `run_status_snapshot_changed` | error | none | 0.12.0 | active | settled | written | The run-status pages do not share the required ledger snapshot. |
+| `run_status_terminal_state_inconsistent` | error | none | 0.12.0 | active | settled | written | The run-status reader found inconsistent terminal state. |
+| `run_summary_device_event_forbidden` | error | none | 0.12.0 | active | settled | written | The summary contains device-origin evidence in a flow that forbids it. |
+| `run_summary_encode_failed` | error | none | 0.12.0 | active | settled | written | The client could not encode timing information in the run summary. |
+| `run_summary_event_count_invalid` | error | none | 0.12.0 | active | settled | written | The summary expected exactly one event of the selected kind. |
+| `run_summary_event_encode_failed` | error | none | 0.12.0 | active | settled | written | A run-summary event could not be serialized for accounting. |
+| `run_summary_event_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The complete run summary would exceed its event-count bound. |
+| `run_summary_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The run-summary events do not agree on execution identity. |
+| `run_summary_identity_missing` | error | none | 0.12.0 | active | settled | written | The run summary lacks a required identity link. |
+| `run_summary_lease_mismatch` | error | none | 0.12.0 | active | settled | written | The run summary cannot reconcile the lease used for execution. |
+| `run_summary_not_found` | error | none | 0.12.0 | active | settled | written | No events were available for the requested run summary. |
+| `run_summary_package_fact_count_invalid` | error | none | 0.12.0 | active | settled | written | The run summary could not establish one admitted package label. |
+| `run_summary_package_request_mismatch` | error | none | 0.12.0 | active | settled | written | The run summary found a package event for another request. |
+| `run_summary_page_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The run-summary reader reached its page limit with work remaining. |
+| `run_summary_page_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not build the next event page for a run summary. |
+| `run_summary_pagination_invalid` | error | none | 0.12.0 | active | settled | written | The run-summary pages cannot be traversed consistently. |
+| `run_summary_payload_mismatch` | error | none | 0.12.0 | active | settled | written | A run-summary event does not carry the payload expected for its role. |
+| `run_summary_policy_mismatch` | error | none | 0.12.0 | active | settled | written | The run summary's policy evidence is inconsistent. |
+| `run_summary_projection_incomplete` | error | none | 0.12.0 | active | settled | written | The run summary needs a full event payload that the projection did not provide. |
+| `run_summary_receipt_request_mismatch` | error | none | 0.12.0 | active | settled | written | The Lab run and receipt refer to different request IDs. |
+| `run_summary_resident_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The run summary exceeded its in-memory byte allowance. |
+| `run_summary_settlement_interrupted_invalid` | error | none | 0.12.0 | active | settled | written | The run summary rejected the purported interrupted-settlement history. |
+| `run_summary_simulation_effect_invalid` | error | none | 0.12.0 | active | settled | written | The simulated effects do not account for the recorded inputs. |
+| `run_summary_simulation_provenance_invalid` | error | none | 0.12.0 | active | settled | written | The simulation summary could not verify the provenance of its capture or input evidence. |
+| `run_summary_snapshot_changed` | error | none | 0.12.0 | active | settled | written | The event snapshot changed while the run summary was being assembled. |
+| `runtime_authoring_event_invalid` | error | none | 0.12.0 | active | settled | written | The local client rejected the authoring event during validation, before this append attempted a request. |
+| `runtime_authoring_origin_invalid` | error | none | 0.12.0 | active | settled | written | The client refused to open a resource authoring session on this connection. |
+| `runtime_capture_sequence_invalid` | error | none | 0.12.0 | active | settled | written | The client rejected the capture sequence before it could use the plan. |
+| `runtime_capture_sequence_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The response wait for a capture sequence could not be represented. |
+| `runtime_client_config_invalid` | error | none | 0.12.0 | active | settled | written | The client refused its local connection settings. |
+| `runtime_clock_invalid` | error | none | 0.12.0 | active | settled | written | The client could not express the current wall clock as time since the Unix epoch. |
+| `runtime_clock_overflow` | error | none | 0.12.0 | active | settled | written | The client's Unix timestamp did not fit the millisecond field. |
+| `runtime_connect_failed` | error | none | 0.12.0 | active | settled | written | The client could not establish a TCP connection to the selected Runtime. |
+| `runtime_connection_poisoned` | error | none | 0.12.0 | active | settled | written | The client could not lock its shared Runtime connection. |
+| `runtime_contained_task_busy` | error | none | 0.12.0 | active | settled | written | On recovery from a contained-task timeout, cancellation was still pending at the recovery deadline. |
+| `runtime_contained_task_cancel_failed` | error | none | 0.12.0 | active | settled | written | The client failed to shut down the old connection while beginning timeout cancellation. |
+| `runtime_contained_task_cancel_wait_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct the cancellation wait deadline. |
+| `runtime_contained_task_cancellation_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The cancellation answer refers to another task request. |
+| `runtime_contained_task_cancelled` | error | none | 0.12.0 | active | settled | written | The client classified the contained task's cancellation as cancelled. |
+| `runtime_contained_task_paused` | error | none | 0.12.0 | active | settled | written | The contained task was reported as paused by the operator. |
+| `runtime_contained_task_prepared_client_mismatch` | error | none | 0.12.0 | active | settled | written | The client rejected a prepared contained task before writing it because the submitting handle or correlation did not match. |
 | `runtime_contained_task_recovery_failed` | error | none | 0.12.0 | active | settled | written | The client could not finish recovery after a contained task timed out. |
 | `runtime_contained_task_recovery_required` | error | none | 0.12.0 | active | settled | written | CancelContainedTask returned RecoveryRequired while the client was cancelling a contained task and checking whether a reset was needed. |
 | `runtime_contained_task_recovery_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The recovery wait could not be represented as a deadline on the client's monotonic clock. |
 | `runtime_contained_task_response_timeout` | error | none | 0.12.0 | active | settled | written | The client timed out waiting for a run_contained_task receipt, or the Runtime returned a receipt cancelling a task at its deadline. |
-| `runtime_contained_task_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime contained task timeout overflow. |
-| `runtime_debug_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime debug origin invalid. |
-| `runtime_debug_package_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime debug package invalid. |
-| `runtime_event_query_event_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime event query event limit exceeded. |
-| `runtime_event_query_page_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime event query page limit exceeded. |
-| `runtime_event_query_page_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime event query page request invalid. |
-| `runtime_event_query_pagination_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime event query pagination invalid. |
-| `runtime_event_query_time_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime event query time limit exceeded. |
-| `runtime_event_query_time_limit_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime event query time limit invalid. |
-| `runtime_evidence_export_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime evidence export invalid. |
-| `runtime_flow_projection_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime flow projection identity mismatch. |
-| `runtime_flow_projection_identity_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime flow projection identity missing. |
-| `runtime_heartbeat_panicked` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime heartbeat panicked. |
-| `runtime_identifier_issuer_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime identifier issuer failed. |
-| `runtime_info_decode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime info decode failed. |
-| `runtime_info_read_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime info read failed. |
-| `runtime_info_unavailable` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime info unavailable. |
-| `runtime_input_proxy_closed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input proxy closed. |
-| `runtime_input_proxy_heartbeat_interval_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input proxy heartbeat interval invalid. |
-| `runtime_input_proxy_heartbeat_join_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input proxy heartbeat join failed. |
-| `runtime_input_proxy_heartbeat_spawn_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input proxy heartbeat spawn failed. |
-| `runtime_input_proxy_heartbeat_stop_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input proxy heartbeat stop failed. |
-| `runtime_input_proxy_heartbeat_stopped` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input proxy heartbeat stopped. |
-| `runtime_input_proxy_state_poisoned` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input proxy state poisoned. |
-| `runtime_input_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime input timeout overflow. |
-| `runtime_lab_holder_issue_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab holder issue failed. |
-| `runtime_lab_operation_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab operation instance unknown. |
-| `runtime_lab_operation_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab operation request invalid. |
-| `runtime_lab_operation_request_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab operation request mismatch. |
-| `runtime_lab_operation_result_unexpected` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab operation result unexpected. |
-| `runtime_lab_operation_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab operation timeout overflow. |
-| `runtime_lab_receipt_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab receipt invalid. |
-| `runtime_lab_result_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab result missing. |
-| `runtime_lab_terminal_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime lab terminal missing. |
-| `runtime_observation_artifact_decode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact decode failed. |
-| `runtime_observation_artifact_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact identity mismatch. |
-| `runtime_observation_artifact_lifecycle_conflict` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact lifecycle conflict. |
-| `runtime_observation_artifact_lifecycle_duplicate` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact lifecycle duplicate. |
-| `runtime_observation_artifact_lifecycle_incomplete` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact lifecycle incomplete. |
-| `runtime_observation_artifact_lifecycle_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact lifecycle invalid. |
-| `runtime_observation_artifact_receipt_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact receipt mismatch. |
-| `runtime_observation_artifact_verification_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation artifact verification failed. |
-| `runtime_observation_frame_lifecycle_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation frame lifecycle mismatch. |
-| `runtime_observation_frame_verification_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation frame verification failed. |
-| `runtime_observation_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation identity mismatch. |
-| `runtime_observation_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation instance unknown. |
-| `runtime_observation_private_facts_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation private facts invalid. |
-| `runtime_observation_projection_sequence_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation projection sequence mismatch. |
-| `runtime_observation_receipt_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation receipt invalid. |
-| `runtime_observation_recognition_lifecycle_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation recognition lifecycle mismatch. |
-| `runtime_observation_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation request invalid. |
-| `runtime_observation_result_unexpected` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation result unexpected. |
-| `runtime_observation_terminal_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation terminal mismatch. |
-| `runtime_observation_terminal_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation terminal missing. |
-| `runtime_observation_terminal_outcome_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation terminal outcome mismatch. |
-| `runtime_observation_write_authority_present` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime observation write authority present. |
-| `runtime_official_ocr_artifact_digest_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact digest mismatch. |
-| `runtime_official_ocr_artifact_duplicate` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact duplicate. |
-| `runtime_official_ocr_artifact_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact identity conflict. |
-| `runtime_official_ocr_artifact_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact identity mismatch. |
-| `runtime_official_ocr_artifact_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact invalid. |
-| `runtime_official_ocr_artifact_length_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact length mismatch. |
-| `runtime_official_ocr_artifact_lifecycle_incomplete` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact lifecycle incomplete. |
-| `runtime_official_ocr_artifact_lifecycle_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact lifecycle invalid. |
-| `runtime_official_ocr_artifact_path_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact path invalid. |
-| `runtime_official_ocr_artifact_path_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact path missing. |
-| `runtime_official_ocr_artifact_read_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr artifact read failed. |
-| `runtime_official_ocr_comparison_duplicate` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr comparison duplicate. |
-| `runtime_official_ocr_comparison_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr comparison invalid. |
-| `runtime_official_ocr_comparison_malformed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr comparison malformed. |
-| `runtime_official_ocr_comparison_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr comparison missing. |
-| `runtime_official_ocr_evidence_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr evidence missing. |
-| `runtime_official_ocr_fields_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr fields invalid. |
-| `runtime_official_ocr_fields_malformed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr fields malformed. |
-| `runtime_official_ocr_fields_privacy_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr fields privacy mismatch. |
-| `runtime_official_ocr_fields_terminal_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr fields terminal mismatch. |
-| `runtime_official_ocr_frame_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr frame identity mismatch. |
-| `runtime_official_ocr_frame_identity_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr frame identity missing. |
-| `runtime_official_ocr_frame_lifecycle_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr frame lifecycle mismatch. |
-| `runtime_official_ocr_mapping_evidence_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr mapping evidence invalid. |
-| `runtime_official_ocr_mode_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr mode mismatch. |
-| `runtime_official_ocr_observation_duplicate` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr observation duplicate. |
-| `runtime_official_ocr_observation_malformed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr observation malformed. |
-| `runtime_official_ocr_observation_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr observation missing. |
-| `runtime_official_ocr_observation_order_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr observation order invalid. |
-| `runtime_official_ocr_payload_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr payload identity mismatch. |
-| `runtime_official_ocr_payload_malformed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr payload malformed. |
-| `runtime_official_ocr_projection_failed_after_terminal` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr projection failed after terminal. |
-| `runtime_official_ocr_projection_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr projection limit exceeded. |
-| `runtime_official_ocr_provider_evidence_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr provider evidence invalid. |
-| `runtime_official_ocr_provider_evidence_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr provider evidence mismatch. |
-| `runtime_official_ocr_provider_evidence_missing` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr provider evidence missing. |
-| `runtime_official_ocr_region_frame_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr region frame mismatch. |
-| `runtime_official_ocr_region_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr region invalid. |
-| `runtime_official_ocr_state_root_unavailable` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr state root unavailable. |
-| `runtime_official_ocr_target_duplicate` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr target duplicate. |
-| `runtime_official_ocr_terminal_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr terminal identity mismatch. |
-| `runtime_official_ocr_terminal_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime official ocr terminal payload invalid. |
-| `runtime_operation_unsupported` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime operation unsupported. |
+| `runtime_contained_task_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The client could not construct the contained-task response wait. |
+| `runtime_debug_origin_invalid` | error | none | 0.12.0 | active | settled | written | The client refused to open a debugging session on this connection. |
+| `runtime_debug_package_invalid` | error | none | 0.12.0 | active | settled | written | The local debugging package request failed validation. |
+| `runtime_event_query_event_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The event selection exceeded the client's bound for a complete result. |
+| `runtime_event_query_page_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The client exhausted the page allowance before finishing the event selection. |
+| `runtime_event_query_page_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct an event page request. |
+| `runtime_event_query_pagination_invalid` | error | none | 0.12.0 | active | settled | written | The returned event pages do not form one consistent traversal. |
+| `runtime_event_query_time_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The client could not finish the event query within its time budget. |
+| `runtime_event_query_time_limit_invalid` | error | none | 0.12.0 | active | settled | written | The client could not establish the deadline for a complete event query. |
+| `runtime_evidence_export_invalid` | error | none | 0.12.0 | active | settled | written | The local evidence export request failed validation. |
+| `runtime_flow_projection_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The projected interaction events disagree with the receipt's identity or scope. |
+| `runtime_flow_projection_identity_missing` | error | none | 0.12.0 | active | settled | written | A projected interaction event lacks the identity needed to associate it with the flow. |
+| `runtime_heartbeat_panicked` | error | none | 0.12.0 | active | settled | written | The input proxy caught a panic while running the heartbeat. |
+| `runtime_identifier_issuer_failed` | error | none | 0.12.0 | active | settled | written | The client could not initialize its identifier issuer. |
+| `runtime_info_decode_failed` | error | none | 0.12.0 | active | settled | written | The Runtime information file did not decode as RuntimeInfo. |
+| `runtime_info_read_failed` | error | none | 0.12.0 | active | settled | written | The client could not read the Runtime information file. |
+| `runtime_info_unavailable` | error | none | 0.12.0 | active | settled | written | The client could not obtain metadata for the Runtime information file. |
+| `runtime_input_proxy_closed` | error | none | 0.12.0 | active | settled | written | The caller attempted input through a closed proxy. |
+| `runtime_input_proxy_heartbeat_interval_invalid` | error | none | 0.12.0 | active | settled | written | The input proxy rejected its heartbeat interval before starting the worker. |
+| `runtime_input_proxy_heartbeat_join_failed` | error | none | 0.12.0 | active | settled | written | The proxy could not join the heartbeat worker cleanly. |
+| `runtime_input_proxy_heartbeat_spawn_failed` | error | none | 0.12.0 | active | settled | written | The client could not spawn the input proxy heartbeat thread. |
+| `runtime_input_proxy_heartbeat_stop_failed` | error | none | 0.12.0 | active | settled | written | The proxy could not signal its heartbeat to stop during shutdown. |
+| `runtime_input_proxy_heartbeat_stopped` | error | none | 0.12.0 | active | settled | written | The input proxy found that its heartbeat had ended before accepting input. |
+| `runtime_input_proxy_state_poisoned` | error | none | 0.12.0 | active | settled | written | The client could not lock the input proxy state. |
+| `runtime_input_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The client could not represent the input operation's response wait. |
+| `runtime_lab_holder_issue_failed` | error | none | 0.12.0 | active | settled | written | The client could not issue the holder ID for the Lab operation. |
+| `runtime_lab_operation_instance_unknown` | error | none | 0.12.0 | active | settled | written | The requested Lab instance alias is absent from the client registry. |
+| `runtime_lab_operation_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not submit the selected Lab operation as declared. |
+| `runtime_lab_operation_request_mismatch` | error | none | 0.12.0 | active | settled | written | The recorded Lab operation differs from the submitted request. |
+| `runtime_lab_operation_result_unexpected` | error | none | 0.12.0 | active | settled | written | The Lab submission returned an unexpected result variant. |
+| `runtime_lab_operation_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The Lab operation response budget could not be represented. |
+| `runtime_lab_receipt_invalid` | error | none | 0.12.0 | active | settled | written | The Lab verifier rejected the Runtime receipt. |
+| `runtime_lab_result_missing` | error | none | 0.12.0 | active | settled | written | The Lab verifier could not extract a contained Lab result. |
+| `runtime_lab_terminal_missing` | error | none | 0.12.0 | active | settled | written | The Lab operation receipt lacks its required terminal reference. |
+| `runtime_observation_artifact_decode_failed` | error | none | 0.12.0 | active | settled | written | The verified observation artifact could not be decoded. |
+| `runtime_observation_artifact_identity_mismatch` | error | none | 0.12.0 | active | settled | written | An observation artifact belongs to another frame or correlation. |
+| `runtime_observation_artifact_lifecycle_conflict` | error | none | 0.12.0 | active | settled | written | An artifact lifecycle event conflicts with the observation reference. |
+| `runtime_observation_artifact_lifecycle_duplicate` | error | none | 0.12.0 | active | settled | written | The observation contains a duplicate artifact lifecycle stage. |
+| `runtime_observation_artifact_lifecycle_incomplete` | error | none | 0.12.0 | active | settled | written | The observation cannot establish the required artifact lifecycle pair. |
+| `runtime_observation_artifact_lifecycle_invalid` | error | none | 0.12.0 | active | settled | written | The observation contains an unexpected artifact lifecycle event. |
+| `runtime_observation_artifact_receipt_mismatch` | error | none | 0.12.0 | active | settled | written | The observation evidence disagrees with its receipt. |
+| `runtime_observation_artifact_verification_failed` | error | none | 0.12.0 | active | settled | written | The verified read of the observation projection artifact failed. |
+| `runtime_observation_frame_lifecycle_mismatch` | error | none | 0.12.0 | active | settled | written | The decoded frame does not fit the observation's artifact sequence. |
+| `runtime_observation_frame_verification_failed` | error | none | 0.12.0 | active | settled | written | The client could not verify the observation's capture frame. |
+| `runtime_observation_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The received observation does not belong to this invocation. |
+| `runtime_observation_instance_unknown` | error | none | 0.12.0 | active | settled | written | The requested page observation names an unknown instance. |
+| `runtime_observation_private_facts_invalid` | error | none | 0.12.0 | active | settled | written | The observation's private facts failed validation. |
+| `runtime_observation_projection_sequence_mismatch` | error | none | 0.12.0 | active | settled | written | The projection verification event does not agree with the observation's recorded position. |
+| `runtime_observation_receipt_invalid` | error | none | 0.12.0 | active | settled | written | The client rejected the observation receipt during validation. |
+| `runtime_observation_recognition_lifecycle_mismatch` | error | none | 0.12.0 | active | settled | written | The observation's recognition request and terminal do not form the required recognition lifecycle. |
+| `runtime_observation_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not prepare the read-only page observation. |
+| `runtime_observation_result_unexpected` | error | none | 0.12.0 | active | settled | written | The receipt does not contain the expected page observation result. |
+| `runtime_observation_terminal_mismatch` | error | none | 0.12.0 | active | settled | written | The observation terminal reference cannot be matched uniquely. |
+| `runtime_observation_terminal_missing` | error | none | 0.12.0 | active | settled | written | The page observation has no required terminal link. |
+| `runtime_observation_terminal_outcome_mismatch` | error | none | 0.12.0 | active | settled | written | The terminal recognition payload does not justify the reported page status. |
+| `runtime_observation_write_authority_present` | error | none | 0.12.0 | active | settled | written | A read-only page observation includes evidence of write authority or input. |
+| `runtime_official_ocr_artifact_digest_mismatch` | error | none | 0.12.0 | active | settled | written | The stored OCR artifact does not match its recorded digest. |
+| `runtime_official_ocr_artifact_duplicate` | error | none | 0.12.0 | active | settled | written | The OCR projection encountered the same lifecycle stage more than once for an artifact. |
+| `runtime_official_ocr_artifact_identity_conflict` | error | none | 0.12.0 | active | settled | written | The same OCR artifact identity was observed with conflicting definitions. |
+| `runtime_official_ocr_artifact_identity_mismatch` | error | none | 0.12.0 | active | settled | written | An OCR artifact is associated with the wrong execution evidence. |
+| `runtime_official_ocr_artifact_invalid` | error | none | 0.12.0 | active | settled | written | An OCR artifact reference failed its structural contract. |
+| `runtime_official_ocr_artifact_length_mismatch` | error | none | 0.12.0 | active | settled | written | The OCR object is not a regular file of the recorded length. |
+| `runtime_official_ocr_artifact_lifecycle_incomplete` | error | none | 0.12.0 | active | settled | written | The OCR artifact lifecycle lacks a required stage. |
+| `runtime_official_ocr_artifact_lifecycle_invalid` | error | none | 0.12.0 | active | settled | written | The OCR artifact was not created before it was verified. |
+| `runtime_official_ocr_artifact_path_invalid` | error | none | 0.12.0 | active | settled | written | The resolved OCR artifact path lies outside the state root. |
+| `runtime_official_ocr_artifact_path_missing` | error | none | 0.12.0 | active | settled | written | The OCR artifact reference does not provide an object key. |
+| `runtime_official_ocr_artifact_read_failed` | error | none | 0.12.0 | active | settled | written | The client could not obtain the referenced OCR artifact from storage. |
+| `runtime_official_ocr_comparison_duplicate` | error | none | 0.12.0 | active | settled | written | The OCR projection contains more than one comparison artifact. |
+| `runtime_official_ocr_comparison_invalid` | error | none | 0.12.0 | active | settled | written | The decoded OCR comparison fails consistency checks. |
+| `runtime_official_ocr_comparison_malformed` | error | none | 0.12.0 | active | settled | written | The OCR comparison cannot be decoded into the supported comparison representation. |
+| `runtime_official_ocr_comparison_missing` | error | none | 0.12.0 | active | settled | written | The required OCR comparison is missing. |
+| `runtime_official_ocr_evidence_missing` | error | none | 0.12.0 | active | settled | written | The required official OCR evidence was not available for this result. |
+| `runtime_official_ocr_fields_invalid` | error | none | 0.12.0 | active | settled | written | The OCR field projection rejected a field-level invariant. |
+| `runtime_official_ocr_fields_malformed` | error | none | 0.12.0 | active | settled | written | The comparison artifact could not be decoded as an OCR field report. |
+| `runtime_official_ocr_fields_privacy_mismatch` | error | none | 0.12.0 | active | settled | written | The redaction state of the OCR field evidence is inconsistent. |
+| `runtime_official_ocr_fields_terminal_mismatch` | error | none | 0.12.0 | active | settled | written | The OCR field report disagrees with the terminal result. |
+| `runtime_official_ocr_frame_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The frame reference does not identify the capture required by the OCR observation. |
+| `runtime_official_ocr_frame_identity_missing` | error | none | 0.12.0 | active | settled | written | A region observation lacks the required frame identity. |
+| `runtime_official_ocr_frame_lifecycle_mismatch` | error | none | 0.12.0 | active | settled | written | The OCR frame's lifecycle does not match the expected capture evidence. |
+| `runtime_official_ocr_mapping_evidence_invalid` | error | none | 0.12.0 | active | settled | written | An OCR mapping entry cannot be matched to the comparison's frames and targets. |
+| `runtime_official_ocr_mode_mismatch` | error | none | 0.12.0 | active | settled | written | The recorded OCR mode differs from the mode this projection can read. |
+| `runtime_official_ocr_observation_duplicate` | error | none | 0.12.0 | active | settled | written | Two OCR observations claim the same frame index. |
+| `runtime_official_ocr_observation_malformed` | error | none | 0.12.0 | active | settled | written | The recorded OCR observation cannot be read in the required form. |
+| `runtime_official_ocr_observation_missing` | error | none | 0.12.0 | active | settled | written | The OCR projection has no recorded observations to compare. |
+| `runtime_official_ocr_observation_order_invalid` | error | none | 0.12.0 | active | settled | written | The OCR observation indices do not form the required sequence. |
+| `runtime_official_ocr_payload_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The OCR envelope does not belong to the expected schema or execution. |
+| `runtime_official_ocr_payload_malformed` | error | none | 0.12.0 | active | settled | written | The client could not decode the OCR artifact or its envelope. |
+| `runtime_official_ocr_projection_failed_after_terminal` | error | none | 0.12.0 | active | settled | written | The client could not project official OCR evidence after the task reached a terminal result. |
+| `runtime_official_ocr_projection_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The official OCR projection exceeded a supported resource or representation bound. |
+| `runtime_official_ocr_provider_evidence_invalid` | error | none | 0.12.0 | active | settled | written | An OCR provider execution record is invalid. |
+| `runtime_official_ocr_provider_evidence_mismatch` | error | none | 0.12.0 | active | settled | written | OCR execution records conflict with one another. |
+| `runtime_official_ocr_provider_evidence_missing` | error | none | 0.12.0 | active | settled | written | The projection could not obtain a usable set of OCR provider executions. |
+| `runtime_official_ocr_region_frame_mismatch` | error | none | 0.12.0 | active | settled | written | The OCR region evidence could not be tied to the recorded frame. |
+| `runtime_official_ocr_region_invalid` | error | none | 0.12.0 | active | settled | written | The recorded OCR region evidence violates its region contract. |
+| `runtime_official_ocr_state_root_unavailable` | error | none | 0.12.0 | active | settled | written | The OCR reader could not resolve the state root to a canonical directory. |
+| `runtime_official_ocr_target_duplicate` | error | none | 0.12.0 | active | settled | written | A target identifier occurs more than once in the OCR target set. |
+| `runtime_official_ocr_terminal_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The official OCR projection could not identify the terminal evidence for this receipt. |
+| `runtime_official_ocr_terminal_payload_invalid` | error | none | 0.12.0 | active | settled | written | The terminal event cannot support the expected OCR projection. |
+| `runtime_operation_unsupported` | error | none | 0.12.0 | active | settled | written | The client could not use this operation on the connected Runtime. |
 | `runtime_owner_epoch_changed` | error | none | 0.12.0 | active | settled | written | The client detected an owner epoch different from the one bound to its session. |
-| `runtime_planning_document_decode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime planning document decode failed. |
-| `runtime_planning_document_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime planning document encode failed. |
-| `runtime_player_hold_prepared_client_mismatch` | error | none | 0.12.35 | active | pending | written | A prepared player hold request was submitted on a client handle other than the one that prepared it; nothing was sent. |
+| `runtime_planning_document_decode_failed` | error | none | 0.12.0 | active | settled | written | The client could not decode the requested planning document. |
+| `runtime_planning_document_encode_failed` | error | none | 0.12.0 | active | settled | written | The client could not encode a planning document for the selected operation. |
+| `runtime_player_hold_prepared_client_mismatch` | error | none | 0.12.35 | active | settled | written | A player hold was prepared on another handle or correlation. |
 | `runtime_player_hold_settled` | warning | none | 0.12.35 | active | settled | written | The client obtained no usable player hold receipt but status established a settled outcome. |
 | `runtime_player_hold_unconfirmed` | error | none | 0.12.35 | active | settled | written | The player hold request has no conclusive receipt and the status check did not determine its effect. |
-| `runtime_project_interface_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project interface invalid. |
-| `runtime_project_page_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project page invalid. |
-| `runtime_project_versions_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime project versions invalid. |
-| `runtime_projection_failed_after_terminal` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime projection failed after terminal. |
-| `runtime_read_timeout_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime read timeout failed. |
+| `runtime_project_interface_invalid` | error | none | 0.12.0 | active | settled | written | The client could not convert the project interface response into a snapshot. |
+| `runtime_project_page_invalid` | error | none | 0.12.0 | active | settled | written | The client could not form a project decision page request. |
+| `runtime_project_versions_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct a project interface request with the offered versions. |
+| `runtime_projection_failed_after_terminal` | error | none | 0.12.0 | active | settled | written | The task reached a terminal result but the client could not project its interaction flow. |
+| `runtime_read_timeout_failed` | error | none | 0.12.0 | active | settled | written | The client could not set the stream's read timeout. |
 | `runtime_read_timeout_restore_failed` | error | none | 0.12.0 | active | settled | written | The client could not restore the connection's normal read timeout after the exchange. |
 | `runtime_receipt_decode_failed` | error | none | 0.12.0 | active | settled | written | The client read the receipt body but could not decode it as the expected JSON response. |
 | `runtime_receipt_frame_invalid` | error | none | 0.12.0 | active | settled | written | The receipt declared a zero length or a length above the effective reply limit. |
@@ -198,22 +198,22 @@ by hand. The [summary](README.md) says what each column means. 211 codes.
 | `runtime_receipt_invalid` | error | none | 0.12.0 | active | settled | written | The decoded receipt failed RuntimeReceipt validation. |
 | `runtime_receipt_read_failed` | error | none | 0.12.0 | active | settled | written | The client could not obtain a complete receipt body or recover a readable response. |
 | `runtime_receipt_timeout` | error | none | 0.12.0 | active | settled | written | The operation's receipt deadline elapsed before the client obtained a complete reply. |
-| `runtime_receipt_timeout_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime receipt timeout overflow. |
+| `runtime_receipt_timeout_overflow` | error | none | 0.12.0 | active | settled | written | The client could not represent the duration or deadline needed to wait for a receipt. |
 | `runtime_request_encode_failed` | error | none | 0.12.0 | active | settled | written | The client could not serialize the request as JSON. |
 | `runtime_request_flush_failed` | error | none | 0.12.0 | active | settled | written | The client wrote the request frame but could not flush the stream. |
 | `runtime_request_frame_invalid` | error | none | 0.12.0 | active | settled | written | The encoded request was empty or exceeded the frame limit. |
-| `runtime_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request invalid. |
-| `runtime_request_rejected` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime request rejected. |
+| `runtime_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct the Runtime request envelope. |
+| `runtime_request_rejected` | error | none | 0.12.0 | active | settled | written | The client received a denied or failed Runtime receipt. |
 | `runtime_request_write_failed` | error | none | 0.12.0 | active | settled | written | The client could not finish writing the length-prefixed request to the Runtime connection. |
 | `runtime_result_missing` | error | none | 0.12.0 | active | settled | written | A receipt reached the success path without the result required for the operation. |
 | `runtime_result_unexpected` | error | none | 0.12.0 | active | settled | written | The client received a result that does not match the submitted operation or the response shape that operation requires. |
 | `runtime_scheduling_resume_unconfirmed` | error | none | 0.12.0 | active | settled | written | The resume receipt was lost and the subsequent status check did not establish the result of this resume attempt. |
 | `runtime_shutdown_receipt_unconfirmed` | error | none | 0.12.0 | active | settled | written | The client could not confirm delivery or acceptance of a shutdown addressed to the owner selected at connection time. |
-| `runtime_subscription_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime subscription request invalid. |
-| `runtime_subscription_timeout_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime subscription timeout invalid. |
-| `runtime_tcp_nodelay_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime tcp nodelay failed. |
-| `runtime_write_timeout_failed` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: runtime write timeout failed. |
-| `strategic_report_request_invalid` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: strategic report request invalid. |
-| `test_observation_elapsed_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: test observation elapsed overflow. |
-| `test_observation_recorder_lock_poisoned` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: test observation recorder lock poisoned. |
-| `test_observation_sequence_overflow` | error | none | 0.12.0 | active | pending | TBD | A runtime client call failed: test observation sequence overflow. |
+| `runtime_subscription_request_invalid` | error | none | 0.12.0 | active | settled | written | The client refused an invalid event subscription request. |
+| `runtime_subscription_timeout_invalid` | error | none | 0.12.0 | active | settled | written | The subscription's response wait could not be represented. |
+| `runtime_tcp_nodelay_failed` | error | none | 0.12.0 | active | settled | written | The client could not configure TCP_NODELAY on the connection. |
+| `runtime_write_timeout_failed` | error | none | 0.12.0 | active | settled | written | The client could not set the socket's write timeout. |
+| `strategic_report_request_invalid` | error | none | 0.12.0 | active | settled | written | The client could not construct a strategic report request. |
+| `test_observation_elapsed_overflow` | error | none | 0.12.0 | active | settled | written | The recorder's elapsed time did not fit its microsecond field. |
+| `test_observation_recorder_lock_poisoned` | error | none | 0.12.0 | active | settled | written | The test observation recorder could not lock its state. |
+| `test_observation_sequence_overflow` | error | none | 0.12.0 | active | settled | written | The test recorder could not allocate its next sequence number. |

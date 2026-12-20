@@ -29,6 +29,22 @@
 //!   written long after (the lease sweep's, once a later run started), so a run met by its
 //!   terminal never moves its instance's newest run. With a prefix, a run's own rows of the index
 //!   drop it unread when they show it cannot match.
+//! - **Candidates by key** (Workflow #468 S4c, the coordinator's ruling of 12-20). With a prefix on
+//!   an extent that starts at 1, the page counts the rows of the key index whose key starts with
+//!   each prefix (from 1 through the snapshot) and the window's rows above; when the fewer key
+//!   rows are fewer, it reads those keys' rows for their runs (each run once; with both prefixes,
+//!   the fewer one's, the other left to the drop above) and meets each run as the window's rows
+//!   would: by its first row the window's rows hold, else by its first entry fact in the window,
+//!   which meets it when its dispatch intent's row is among the window's or when no run of its
+//!   instance is met by its admission after that fact (its instance's rows read from there up to
+//!   the first such admission, within what the window holds beyond the key rows; past that the
+//!   page chooses from the window's rows). A run whose matching key row is before the window is
+//!   found so too. Its reads grow with the runs whose keys start with the prefix, not with the
+//!   window's runs; the window's runs are left unread. On an extent that does not start at 1 (a
+//!   run's key row may be below it) the page reads as before. Both routes meet the same runs on
+//!   a ledger whose runs' records are each one run's status and whose runs on one instance do
+//!   not overlap; a refusal the window's route met reading another run's records the key route
+//!   does not meet.
 //! - **Rows.** The first record a candidate was met by bounds its order from above; a run is read
 //!   once its bound is the highest left: its records by its request (the run status read's types)
 //!   folded, its listing facts in the window giving its order (the first one's sequence),
@@ -49,7 +65,7 @@
 //!   past its cursor; once the budget is spent the page ends there with `next`: fewer rows, never
 //!   an error.
 
-use super::run_facts::{self, IndexedKey, IndexedKind};
+use super::run_facts::{self, IndexedFact, IndexedKey, IndexedKind, KeyKind};
 use super::{
     EVENT_COLUMNS, HistorySelection, LedgerEventMetadata, LedgerEventRead, PolicyTaskRuns,
     ReadWork, dispatched_task_id, encode, id_from_text, read_history_rows, read_rows_bound,
@@ -166,6 +182,39 @@ struct Candidate {
     identity: Option<TaskRunIdentity>,
 }
 
+/// Workflow #468 S4c: the key route's candidates, or the rows its walks had read when they read
+/// more than it allows.
+enum KeyedCandidates {
+    Found(Vec<Candidate>),
+    Spent(u64),
+}
+
+/// Workflow #468 S4c: what the key route found of one run.
+enum Found {
+    /// The candidate `RunReader::candidates` meets it as.
+    Met(Candidate),
+    /// No candidate: `RunReader::candidates` does not meet it.
+    Unmet,
+    /// Its walk read more than the key route allows.
+    Spent,
+}
+
+/// Workflow #468 S4c: the rows of the run index the key route's walks read, and how many it may.
+struct Walk {
+    read: u64,
+    allowed: u64,
+}
+
+impl Walk {
+    /// `rows` more read; whether the walks are still within what they may read.
+    fn take(&mut self, rows: usize) -> bool {
+        self.read = self
+            .read
+            .saturating_add(u64::try_from(rows).unwrap_or(u64::MAX));
+        self.read <= self.allowed
+    }
+}
+
 /// A candidate read: its order sequence, and its row when the filters keep it.
 struct Examined {
     order: u64,
@@ -197,17 +246,62 @@ impl From<RunFactAnomaly> for Inconsistency {
     }
 }
 
-/// One `QueryRuns` page in the caller's read transaction on `connection`, at `head` for a first
-/// page and at its cursor's snapshot for a later one (a snapshot past `head` is refused,
-/// `invalid_query_runs` naming the cursor). `read.0` bounds the read (see the module's
-/// documentation); the caller lets the statement in progress run past it until here the page's
-/// first run is examined. `read.1` is the rows of one statement.
+/// Tests: [`read_runs_within`] with no bound on the window's rows.
+#[cfg(test)]
 pub(super) fn read_runs(
     database: &RuntimeDatabase,
     connection: &Connection,
     request: &QueryRunsRequest,
     head: u64,
+    read: (&ReadWork, usize),
+) -> GlobalLedgerResult<QueryRunsPage> {
+    read_runs_within(database, connection, request, head, read, None)
+}
+
+/// One `QueryRuns` page in the caller's read transaction on `connection`, at `head` for a first
+/// page and at its cursor's snapshot for a later one (a snapshot past `head` is refused,
+/// `invalid_query_runs` naming the cursor). `read.0` bounds the read (see the module's
+/// documentation); the caller lets the statement in progress run past it until here the page's
+/// first run is examined. `read.1` is the rows of one statement. The rows of the run index the
+/// page reads to choose its runs are bounded by `max_window_rows` when given (Workflow #468 S4b,
+/// `None`: no bound). Without a prefix, and with one on an extent that does not start at 1, the
+/// window's rows are counted first ([`check_window_rows`]) and the page chooses its runs from
+/// them, as before. Workflow #468 S4c (the coordinator's ruling of 12-20): with a prefix on an
+/// extent that starts at 1, the route is chosen by what it reads ([`keyed_route`]); only a page
+/// both routes would read too many rows for is refused.
+pub(super) fn read_runs_within(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    request: &QueryRunsRequest,
+    head: u64,
+    read: (&ReadWork, usize),
+    max_window_rows: Option<u64>,
+) -> GlobalLedgerResult<QueryRunsPage> {
+    let keyed = keyed_route(connection, request, head, max_window_rows)?;
+    if keyed.is_none()
+        && let Some(max_window_rows) = max_window_rows
+    {
+        check_window_rows(connection, request, head, max_window_rows)?;
+    }
+    #[cfg(test)]
+    taken(if keyed.is_some() {
+        Route::Keys
+    } else {
+        Route::Window
+    });
+    page_of(database, connection, request, head, read, keyed)
+}
+
+/// The page [`read_runs_within`] reads once its route is chosen: its candidates from the key rows
+/// when `keyed` says so (from the window's rows when the key route's walks read more than it
+/// allows, or refused when the window's rows are past the bound too), else from the window's rows.
+fn page_of(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    request: &QueryRunsRequest,
+    head: u64,
     (work, page_rows): (&ReadWork, usize),
+    keyed: Option<Keyed>,
 ) -> GlobalLedgerResult<QueryRunsPage> {
     let (snapshot, before) = match request.cursor {
         Some(cursor) => (cursor.snapshot_ledger_position, cursor.before_sequence),
@@ -253,8 +347,30 @@ pub(super) fn read_runs(
         page_rows: page_rows.max(1),
     };
     let low = window.max(from);
+    let found = match keyed {
+        Some(keyed) => match reader.keyed_candidates(low, &keyed)? {
+            KeyedCandidates::Found(found) => found,
+            // The walks read more than the window's rows leave the key route: the window's rows
+            // are the fewer, unless they are past the bound too.
+            KeyedCandidates::Spent(walked) => {
+                if let Some(limit) = keyed.limit
+                    && keyed.window_rows > limit
+                {
+                    return Err(too_wide(
+                        keyed.window_rows,
+                        Some(keyed.key_rows.saturating_add(walked)),
+                        limit,
+                    ));
+                }
+                #[cfg(test)]
+                taken(Route::KeysThenWindow);
+                reader.candidates(low)?
+            }
+        },
+        None => reader.candidates(low)?,
+    };
     let mut candidates = Vec::new();
-    for candidate in reader.candidates(low)? {
+    for candidate in found {
         if !reader.may_match(&candidate)? {
             continue;
         }
@@ -340,12 +456,15 @@ pub(super) fn read_runs(
 
 /// Workflow #468 S4b: refuses a page of `request` at `head` (its cursor's snapshot for a later
 /// page) whose window holds more than `max_window_rows` rows of the run index: the rows
-/// [`read_runs`] reads to choose its runs, from the window's first record (or the extent's start,
-/// when later) through the snapshot, on the request's instance with the dispatch intents' rows of
-/// no instance or on every instance, counted in the caller's read transaction before any is read
-/// into memory. The refusal is `query_runs_window_too_wide` of `query_ledger_runs`, not fatal,
-/// `rows=` and `limit=` in its detail. A page `read_runs` answers with no row (a cursor past the
-/// head, which it refuses, an index that cannot answer, a window without a record) counts none.
+/// [`read_runs_within`] reads to choose its runs from the window's rows, from the window's first
+/// record (or the extent's start, when later) through the snapshot, on the request's instance with
+/// the dispatch intents' rows of no instance or on every instance, counted in the caller's read
+/// transaction before any is read into memory. The refusal is `query_runs_window_too_wide` of
+/// `query_ledger_runs`, not fatal, `rows=` and `limit=` in its detail. A page `read_runs_within`
+/// answers with no row (a cursor past the head, which it refuses, an index that cannot answer, a
+/// window without a record) counts none.
+/// Workflow #468 S4c: the count of a page without a prefix, and of one with a prefix on an extent
+/// that does not start at 1 or whose key rows are not the fewer ([`keyed_route`]).
 pub(super) fn check_window_rows(
     connection: &Connection,
     request: &QueryRunsRequest,
@@ -376,13 +495,148 @@ pub(super) fn check_window_rows(
         (window.max(from), snapshot),
     )?;
     if rows > max_window_rows {
-        return Err(GlobalLedgerError::request(
-            RuntimeContractCode::QueryRunsWindowTooWide.code(),
-            OPERATION,
-        )
-        .with_detail(format!("rows={rows} limit={max_window_rows}")));
+        return Err(too_wide(rows, None, max_window_rows));
     }
     Ok(())
+}
+
+/// `query_runs_window_too_wide` of `query_ledger_runs`, not fatal: the window's rows of the run
+/// index (`rows=`), with a prefix the key rows the key route would read (`key_rows=`), past the
+/// bound (`limit=`).
+fn too_wide(rows: u64, key_rows: Option<u64>, limit: u64) -> GlobalLedgerError {
+    let detail = match key_rows {
+        Some(key_rows) => format!("rows={rows} key_rows={key_rows} limit={limit}"),
+        None => format!("rows={rows} limit={limit}"),
+    };
+    GlobalLedgerError::request(
+        RuntimeContractCode::QueryRunsWindowTooWide.code(),
+        OPERATION,
+    )
+    .with_detail(detail)
+}
+
+/// Workflow #468 S4c (the coordinator's ruling of 12-20): a page with a prefix whose candidates
+/// the key route finds. The prefix of `kind` is the one whose key rows are the fewer, `keys` every
+/// key that starts with it; the other prefix stays [`RunReader::may_match`]'s.
+struct Keyed {
+    kind: KeyKind,
+    keys: Vec<String>,
+    /// What the routes were weighed by, each counted up to the bound plus one: the window's rows
+    /// of the index (as [`check_window_rows`] counts them) and the prefix's key rows in the extent
+    /// through the snapshot. The key route's walks may read the difference.
+    window_rows: u64,
+    key_rows: u64,
+    /// The bound, when the page has one.
+    limit: Option<u64>,
+}
+
+/// Workflow #468 S4c (the coordinator's ruling of 12-20): the key route of a page of `request` at
+/// `head`, when it takes it. Only with a prefix, on an extent that starts at 1 and reaches the
+/// snapshot, and a window that holds a record: otherwise `None`, and the page reads as before
+/// (an extent that does not start at 1, a reset's at `head + 1` among them, word for word). The
+/// rows of the key index whose key starts with each prefix, from 1 through the snapshot, are
+/// counted, and the window's rows as [`check_window_rows`] counts them, each up to the bound plus
+/// one (without a bound, whole); the second prefix only as far as it can be the fewer. The key
+/// route is taken when the fewer key rows are fewer than the window's rows. Else, with a bound,
+/// window rows past it are past it for both routes: the page is refused,
+/// `query_runs_window_too_wide`, with both counts in its detail.
+fn keyed_route(
+    connection: &Connection,
+    request: &QueryRunsRequest,
+    head: u64,
+    max_window_rows: Option<u64>,
+) -> GlobalLedgerResult<Option<Keyed>> {
+    let prefixes = [
+        (KeyKind::Dispatch, request.task_prefix.as_deref()),
+        (KeyKind::Admitted, request.package_prefix.as_deref()),
+    ];
+    if prefixes.iter().all(|(_, prefix)| prefix.is_none()) {
+        return Ok(None);
+    }
+    let snapshot = request
+        .cursor
+        .map_or(head, |cursor| cursor.snapshot_ledger_position);
+    if snapshot > head {
+        return Ok(None);
+    }
+    let Some((from, through)) = run_facts::read_coverage(connection)? else {
+        return Ok(None);
+    };
+    if from != 1 || through < snapshot {
+        return Ok(None);
+    }
+    let Some(window) =
+        time_start(connection, request.since_unix_ms)?.filter(|first| *first <= snapshot)
+    else {
+        return Ok(None);
+    };
+    let limit = max_window_rows.unwrap_or(u64::MAX - 1);
+    let mut fewest: Option<(KeyKind, u64, Vec<String>)> = None;
+    for (kind, prefix) in prefixes {
+        let Some(prefix) = prefix else {
+            continue;
+        };
+        let bound = fewest
+            .as_ref()
+            .map_or(limit, |(_, rows, _)| (*rows).min(limit));
+        let (rows, keys) =
+            run_facts::count_keyed(connection, kind, prefix, (from, snapshot), bound)?;
+        if fewest.as_ref().is_none_or(|(_, least, _)| rows < *least) {
+            fewest = Some((kind, rows, keys));
+        }
+    }
+    let Some((kind, key_rows, keys)) = fewest else {
+        return Ok(None);
+    };
+    let instance = request.instance_id.as_ref().map(views::key).transpose()?;
+    let window_rows = run_facts::count_window_facts_cut(
+        connection,
+        instance.as_deref(),
+        (window.max(from), snapshot),
+        limit,
+    )?;
+    // Fewer key rows than the window's: the key rows are whole (at most the bound).
+    if key_rows < window_rows {
+        return Ok(Some(Keyed {
+            kind,
+            keys,
+            window_rows,
+            key_rows,
+            limit: max_window_rows,
+        }));
+    }
+    match max_window_rows {
+        Some(limit) if window_rows > limit => Err(too_wide(window_rows, Some(key_rows), limit)),
+        _ => Ok(None),
+    }
+}
+
+/// Tests (Workflow #468 S4c): the route a page took.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Route {
+    /// Its candidates from the window's rows.
+    Window,
+    /// Its candidates from the key rows.
+    Keys,
+    /// The key route, whose walks read more than it allows, then the window's rows.
+    KeysThenWindow,
+}
+
+#[cfg(test)]
+thread_local! {
+    static ROUTE: std::cell::Cell<Option<Route>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests: the route of the last page read on this thread since the last call.
+#[cfg(test)]
+pub(super) fn take_route() -> Option<Route> {
+    ROUTE.with(std::cell::Cell::take)
+}
+
+#[cfg(test)]
+fn taken(route: Route) {
+    ROUTE.with(|taken| taken.set(Some(route)));
 }
 
 /// `page` with `next` after `examined`, the last run it examined.
@@ -679,6 +933,176 @@ impl RunReader<'_> {
             Ok(false)
         })?;
         Ok(found)
+    }
+
+    /// Workflow #468 S4c (the coordinator's ruling of 12-20): the key route's candidates, on an
+    /// extent that starts at 1: of each run a row of the key index of `keyed.kind` names with one
+    /// of `keyed.keys` (at or before the snapshot), the candidate [`Self::candidates`] meets it
+    /// as, or none ([`Self::keyed_candidate`]); each run once. The runs [`Self::may_match`] lets
+    /// through are among them, every such row being read; it is applied to them as to the window's
+    /// candidates. The walks of the runs met by neither a row of the window nor a dispatch intent's
+    /// row in it may read as many rows of the index as the window holds beyond the key rows; past
+    /// that, `Spent` with the rows they read.
+    fn keyed_candidates(&self, low: u64, keyed: &Keyed) -> GlobalLedgerResult<KeyedCandidates> {
+        let instance = self
+            .request
+            .instance_id
+            .as_ref()
+            .map(views::key)
+            .transpose()?;
+        let runs = run_facts::keyed_runs(
+            self.connection,
+            keyed.kind,
+            &keyed.keys,
+            (self.from, self.snapshot),
+        )?;
+        let mut walk = Walk {
+            read: 0,
+            allowed: keyed.window_rows.saturating_sub(keyed.key_rows),
+        };
+        let mut candidates = Vec::new();
+        for run in runs {
+            match self.keyed_candidate(&run, low, instance.as_deref(), &mut walk)? {
+                Found::Met(candidate) => candidates.push(candidate),
+                Found::Unmet => {}
+                Found::Spent => return Ok(KeyedCandidates::Spent(walk.read)),
+            }
+        }
+        Ok(KeyedCandidates::Found(candidates))
+    }
+
+    /// Workflow #468 S4c: the candidate [`Self::candidates`] meets `run` (its canonical text) as,
+    /// read from the run's own rows of the index and entry facts, on the instance asked for
+    /// (`instance`) or on every instance.
+    /// - Its rows that `candidates` reads (at or after `low`, in the window's time, on the instance
+    ///   with the dispatch intents' rows of no instance, or on every instance): the first
+    ///   admission's or terminal's meets it there.
+    /// - Else, asked for an instance, a run whose admission or terminal is on another one is not
+    ///   met: a run's records name one instance, so none of its entry facts is on the one asked.
+    /// - Else its first entry fact in the window on an instance (the one asked, when asked)
+    ///   ([`Self::met_by_entry`]); none: not met. With a dispatch intent's row among the rows read,
+    ///   that fact meets it: on its instance its entry facts lie either after the newest run met by
+    ///   its admission, where that instance's entry facts meet it, or before, where its intent's
+    ///   row does (runs on one instance do not overlap while they run).
+    /// - Without one, it is met only when no run of that instance is met by its admission after
+    ///   that fact ([`Self::admitted_after`], H1).
+    fn keyed_candidate(
+        &self,
+        run: &str,
+        low: u64,
+        instance: Option<&str>,
+        walk: &mut Walk,
+    ) -> GlobalLedgerResult<Found> {
+        let facts = run_facts::facts_of_run(self.connection, run, (self.from, self.snapshot))?;
+        let read = |fact: &&IndexedFact| {
+            fact.sequence >= low
+                && self.in_window(fact.timestamp_unix_ms)
+                && instance.is_none_or(|wanted| {
+                    fact.instance_id
+                        .as_deref()
+                        .is_none_or(|placed| placed == wanted)
+                })
+        };
+        let mut intent = false;
+        for fact in facts.iter().filter(read) {
+            let met = match fact.kind {
+                IndexedKind::Dispatch => {
+                    intent = true;
+                    continue;
+                }
+                IndexedKind::Admitted => Met::Admission,
+                IndexedKind::Terminal => Met::Terminal,
+            };
+            let Some(fact_instance) = &fact.instance_id else {
+                continue;
+            };
+            return Ok(Found::Met(Candidate {
+                run: run.to_owned(),
+                instance: fact_instance.clone(),
+                bound: fact.sequence,
+                met,
+                identity: None,
+            }));
+        }
+        if let Some(wanted) = instance
+            && facts.iter().any(|fact| {
+                fact.kind != IndexedKind::Dispatch
+                    && fact
+                        .instance_id
+                        .as_deref()
+                        .is_some_and(|placed| placed != wanted)
+            })
+        {
+            return Ok(Found::Unmet);
+        }
+        let Some(candidate) = self.met_by_entry(run, (low.saturating_sub(1), self.snapshot))?
+        else {
+            return Ok(Found::Unmet);
+        };
+        if intent {
+            return Ok(Found::Met(candidate));
+        }
+        let admitted =
+            self.admitted_after(&candidate.instance, candidate.bound, (low, instance), walk)?;
+        Ok(match admitted {
+            Some(false) => Found::Met(candidate),
+            Some(true) => Found::Unmet,
+            None => Found::Spent,
+        })
+    }
+
+    /// Workflow #468 S4c: whether a run of `instance` is met by its admission's row, as
+    /// [`Self::candidates`] meets the runs from `low` on (on the instance `asked`, or on every
+    /// instance), at a sequence after `after`: its newest such run is then after `after`, and its
+    /// entry facts from there on meet no run before it (H1). The instance's rows after `after`
+    /// are read in the instance's index a page at a time, up to the first such admission; an
+    /// admission's run is met by it when none of its rows `candidates` reads before it is an
+    /// admission's or a terminal's. `None` once `walk` has read more than it may.
+    fn admitted_after(
+        &self,
+        instance: &str,
+        after: u64,
+        (low, asked): (u64, Option<&str>),
+        walk: &mut Walk,
+    ) -> GlobalLedgerResult<Option<bool>> {
+        let mut cursor = after;
+        while cursor < self.snapshot {
+            let page = run_facts::instance_facts_after(
+                self.connection,
+                instance,
+                (cursor, self.snapshot),
+                self.page_rows,
+            )?;
+            if !walk.take(page.len()) {
+                return Ok(None);
+            }
+            for fact in &page {
+                if fact.kind != IndexedKind::Admitted || !self.in_window(fact.timestamp_unix_ms) {
+                    continue;
+                }
+                let earlier = run_facts::facts_of_run(
+                    self.connection,
+                    &fact.run_id,
+                    (low, fact.sequence.saturating_sub(1)),
+                )?;
+                if !walk.take(earlier.len()) {
+                    return Ok(None);
+                }
+                let met_before = earlier.iter().any(|row| {
+                    row.kind != IndexedKind::Dispatch
+                        && self.in_window(row.timestamp_unix_ms)
+                        && asked.is_none_or(|wanted| row.instance_id.as_deref() == Some(wanted))
+                });
+                if !met_before {
+                    return Ok(Some(true));
+                }
+            }
+            match page.last() {
+                Some(last) if page.len() >= self.page_rows => cursor = last.sequence,
+                _ => break,
+            }
+        }
+        Ok(Some(false))
     }
 
     /// Whether the run's own rows of the index (inside the extent, at or before the snapshot)
