@@ -2759,8 +2759,9 @@ writes it:
 ```
 
 - **The keys** are three rows of the key table (`display_layout::INSTANCE_ROWS`; a fourth, the
-  factor's, below), per instance only: `instance.<instance id>.display_layout.scale.by` (`height`
-  or `width`; `factor` below),
+  factor's, and a fifth, the calibration's generation, below), per instance only:
+  `instance.<instance id>.display_layout.scale.by` (`height` or `width`; `factor` and `calibrated`
+  below),
   `instance.<instance id>.display_layout.scale.area` and
   `instance.<instance id>.display_layout.anchor_area` (`screen` or `safe_area`). No default row
   and no section key: an instance whose entry names none and that no instruction sets has no rule,
@@ -2815,6 +2816,31 @@ writes it:
   absolute value towards the room's side and cut to the frame ([display-adapter.md](display-adapter.md),
   section 3), so a mark the game moves with another zone than its region's corners' is still found
   there; under `height` and `width`, and for every positional box and point, nothing changes.
+- **A factor the Runtime finds** (Workflow #522 C2b, `actingd-config` revision 62, since 0.12.183;
+  the coordinator's rulings of 12-20 on the first-run calibration, items 4, 5, 9 and 14, after the
+  owner's direction of 12-14 and 12-20). A rule may leave its factor to the Runtime: `scale.by`
+  `calibrated`, with `anchor_area`. A fifth key, `instance.<instance id>.display_layout.calibration.generation`,
+  an integer of 0 to 4294967295, absent 0, belongs to it; changing it asks for a new calibration.
+
+  ```json
+  {"instance_id": "...", "display_layout": {"scale": {"by": "calibrated"}, "anchor_area": "screen", "calibration": {"generation": 1}}}
+  ```
+
+  Under `calibrated` `anchor_area` is required and `scale.area` and the factor are refused; the
+  generation is refused under every other word. Each is `config_value_invalid` (`section_check`)
+  for the first key, in the order `scale.by`, `scale.area`, `anchor_area`, `scale.factor_milli`,
+  `calibration.generation`, that is missing or not allowed; a generation outside its range is
+  `out_of_range`, another type `wrong_type`. The generation's row is settable, has no default row
+  and no section key, console tier `hidden`. A rule by `factor` stays a factor given and is never
+  calibrated; a game root's `display-layout.json` still decides over both.
+  The word is the configuration's own: no record names it (`display_map.scale_by` keeps its words).
+  This release holds no calibration yet. Every run of such an instance ends at its first frame,
+  before the frame is judged or pressed on and before its geometry is recorded:
+  `display_map_unresolved` with `calibration_missing` at `display_map_build` and the frame's size.
+  A Lab request of it and a ladder's comparison of a frame with its entry are refused the same
+  way; a `DisplayRuleView` answers it with `rule_source` `instance`. Nothing is stored. A Runtime
+  before 62 refuses a file that writes the word or the member: take such a rule out of the instance
+  (or write it by `height`, `width` or `factor`) before going back.
 
 ## Template variants (Workflow #392 DA-V, since 0.12.138)
 

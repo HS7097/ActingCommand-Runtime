@@ -156,7 +156,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   which an earlier Runtime refuses; revisions 5 to 59 are still read, so [5, 60]. The console's
 ///   live view, S2 (0.12.182), raises it to 61: the section `live_view` (`max_streams`,
 ///   `original_max_edge`, `fps_by_level.*`, nine keys), which an earlier Runtime refuses; revisions
-///   5 to 60 are still read, so [5, 61].
+///   5 to 60 are still read, so [5, 61]. Workflow #522 C2b (0.12.183) raises it to 62: the word
+///   `calibrated` of an instance entry's `display_layout.scale.by` and its member
+///   `display_layout.calibration.generation`, which an earlier Runtime refuses; revisions 5 to 61
+///   are still read, so [5, 62].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -370,6 +373,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   revision, so [3, 53]. Workflow #522 BOOK-B2 (0.12.182) raises it to 54: a task's
 ///   `resource_bookings`, which every Runtime before it refuses at its declaration gate
 ///   (`UnknownField` at `/resource_bookings`); a pack without it keeps its revision, so [3, 54].
+///   Workflow #522 S4e (0.12.183) raises it to 55: a candidate layout's `display_anchor`, which
+///   every Runtime before it refuses at its declaration gate (`UnknownField` at the member); a pack
+///   without it keeps its revision, so [3, 55].
 ///   Workflow #522 C2a (0.12.183) raises it to 56 (55 is another slice's): a game root's
 ///   `display-calibration.json`, which every installer before it refuses as a member no layout
 ///   knows; a root without it keeps its revision, so [3, 56].
@@ -481,20 +487,22 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   answered as before, so `min` stays: [18, 34]. Realtime S3 raises `max` to 35: a realtime
 ///   takeover's judgement in `RealtimeControlled`'s answer and a failed `RealtimeControl` receipt
 ///   that carries it, which only the kind of 33 gets and no client of 33 or 34 sends; every earlier
-///   request is answered as before, so `min` stays: [18, 35].
+///   request is answered as before, so `min` stays: [18, 35]. A pause lifted by hand raises `max`
+///   to 36: the request kind `LiftTaskPause` with its result `TaskPauseLifted`, which no client of
+///   35 sends; every earlier request is answered as before, so `min` stays: [18, 36].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 61]),
+    ("actingd-config", [5, 62]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 18]),
     ("package", [3, 56]),
-    ("runtime-client", [18, 35]),
+    ("runtime-client", [18, 36]),
     ("runtime-outcomes", [1, 1]),
 ];
 

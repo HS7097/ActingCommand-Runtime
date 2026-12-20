@@ -70,6 +70,9 @@ mod gate_522_s4b;
 // Workflow #522 S4d: a target's click's own anchor, as the pack reader takes and refuses it.
 #[cfg(test)]
 mod gate_522_s4d;
+// Workflow #522 S4e: a candidate layout's anchor, as the pack reader takes and refuses it.
+#[cfg(test)]
+mod gate_522_s4e;
 pub use ocr_preprocess::{
     OcrPreprocess, OcrPreprocessEvidence, OcrPreprocessScope, OcrSharedReadEvidence,
     PreprocessRefusal, shared_otsu_refusal,
@@ -880,6 +883,12 @@ pub struct RecognitionEvaluator {
     /// answers it ([`Self::target`]), so it is read nowhere, and every other target reads as
     /// placed. Empty for the package's own evaluator and for every copy all of whose boxes fit.
     unplaced: std::collections::BTreeMap<String, RecognitionPackError>,
+    /// Workflow #522 S4e (`contracts/display-adapter.md` section 8, "Scans"): of a copy placed for a
+    /// layout, the candidate layouts a box of which, placed with the anchor the layout declares,
+    /// does not fit the scene, each with its refusal; a projection of such a layout answers it
+    /// (`SceneEvaluation::project_candidates`), every other layout and every target read as placed.
+    /// Empty for the package's own evaluator and for every copy all of whose layouts fit.
+    unplaced_layouts: std::collections::BTreeMap<String, RecognitionPackError>,
 }
 
 /// Workflow #392 DA-2b-A: the refusal of a scene whose layout is not the one an evaluator's
@@ -2134,6 +2143,7 @@ impl RecognitionEvaluator {
             placed_for: None,
             placed: PlacedEvaluators::default(),
             unplaced: std::collections::BTreeMap::new(),
+            unplaced_layouts: std::collections::BTreeMap::new(),
         })
     }
 
@@ -2256,7 +2266,10 @@ impl RecognitionEvaluator {
     /// whose package declares its anchor is placed with it; one that does not fit the scene leaves
     /// its target alone unread on the copy, which answers that target's refusal
     /// (`display_map_unresolved` naming it) wherever it is read, every other target as placed. A
-    /// box without the member that does not fit refuses the whole copy, as before.
+    /// box without the member that does not fit refuses the whole copy, as before. Workflow #522
+    /// S4e: a candidate layout's boxes whose layout declares its anchor are placed with it alike;
+    /// one that does not fit leaves that layout alone unprojected on the copy
+    /// ([`Self::unplaced_layout_refusal`]).
     pub fn on_scene(&self, scene: &Scene) -> RecognitionPackResult<PlacedEvaluator<'_>> {
         let layout = scene.layout();
         if layout.map(|layout| layout.key()) == self.placed_for {
@@ -2279,6 +2292,8 @@ impl RecognitionEvaluator {
             scene_placement::placed_pack(&self.pack, layout, (scene.width(), scene.height()))?;
         evaluator.pack = placed_pack.pack;
         evaluator.unplaced = placed_pack.unplaced;
+        // Workflow #522 S4e: and the layouts whose anchored boxes do not fit it.
+        evaluator.unplaced_layouts = placed_pack.unplaced_layouts;
         evaluator.placed_for = Some(key);
         let evaluator = Arc::new(evaluator);
         if placed.len() >= MAX_PLACED_LAYOUTS {
@@ -3717,6 +3732,15 @@ impl RecognitionEvaluator {
     /// such target and judges a page by it only where the page's match depends on it.
     pub fn unplaced_refusal(&self, target_id: &str) -> Option<&RecognitionPackError> {
         self.unplaced.get(target_id)
+    }
+
+    /// Workflow #522 S4e (`contracts/display-adapter.md` section 8, "Scans"): of a copy placed for
+    /// a scene's layout ([`Self::on_scene`]), the refusal of the candidate layout `layout_id` when
+    /// one of its boxes, placed with the anchor the layout declares, does not fit the scene
+    /// (`display_map_unresolved`), the one every projection of it there answers; `None` for every
+    /// other layout, and always on the package's own evaluator.
+    pub fn unplaced_layout_refusal(&self, layout_id: &str) -> Option<&RecognitionPackError> {
+        self.unplaced_layouts.get(layout_id)
     }
 }
 

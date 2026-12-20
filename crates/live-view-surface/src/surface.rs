@@ -20,7 +20,7 @@ use crate::layout::{
     SLOT_COUNT, SLOT_HEADER_BYTES, SurfaceSize, header_offset, slot_offset,
 };
 use crate::name::SurfaceName;
-use crate::words::{EndWord, StatusWire, ViewState, ViewStatus};
+use crate::words::{EndWord, PixelFormat, StatusWire, ViewState, ViewStatus};
 use std::fmt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{self, NonNull};
@@ -712,6 +712,31 @@ pub enum FrameRead {
     NotRead(NotRead),
 }
 
+/// One read of the latest frame's members without its picture (since 0.12.183, the Lab's live
+/// view probe, which counts frames and never holds a pixel).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetaRead {
+    Frame(Box<LatestMeta>),
+    /// No frame was written yet.
+    NoFrameYet,
+    /// The writer was in the slot: nothing was read this beat, never a torn frame's members.
+    NotRead(NotRead),
+}
+
+/// The members of the latest whole frame, as [`SurfaceReader::read_latest`] reads them, without a
+/// byte of its picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestMeta {
+    pub frame_seq: u64,
+    pub geometry_seq: u64,
+    /// The slot it was read from, 0 to 2.
+    pub slot: u32,
+    /// The bytes of a row of its picture, the picture's width × 4.
+    pub stride: u32,
+    pub pixel_format: PixelFormat,
+    pub meta: FrameMeta,
+}
+
 /// How the writer met a read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotRead {
@@ -864,6 +889,59 @@ impl SurfaceReader {
             pixel_format,
             meta,
             pixels,
+        })))
+    }
+
+    /// The members of the latest whole frame, read under the slot's seqlock as
+    /// [`Self::read_latest`] reads them, but without copying a byte of its picture (since
+    /// 0.12.183, the Lab's live view probe): a frame's members, none yet, or not read this beat
+    /// because the writer was in the slot, the same two ways.
+    pub fn read_latest_meta(&self) -> Result<MetaRead, ReadError> {
+        self.read_latest_meta_observed(&mut |_| {})
+    }
+
+    /// [`Self::read_latest_meta`], calling `between` at the two moments a writer can tear the
+    /// read: the slot chosen, and its members copied.
+    pub(crate) fn read_latest_meta_observed(
+        &self,
+        between: &mut dyn FnMut(ReadStep),
+    ) -> Result<MetaRead, ReadError> {
+        let view = &self.view;
+        let latest_seq = view.read_u64(header_offset::LATEST_SEQ);
+        fence(Ordering::Acquire);
+        if latest_seq == 0 {
+            return Ok(MetaRead::NoFrameYet);
+        }
+        let slot = view.read_u32(header_offset::LATEST_SLOT);
+        if slot >= SLOT_COUNT {
+            return Err(ReadError::Inconsistent(Inconsistency::LatestSlot));
+        }
+        let member = |offset: usize| self.size.member(slot, offset);
+        between(ReadStep::SlotChosen);
+        let begun = view.read_u64(member(slot_offset::SEQ));
+        fence(Ordering::Acquire);
+        if begun & 1 != 0 {
+            return Ok(MetaRead::NotRead(NotRead::WriteInProgress));
+        }
+        let frame_seq = view.read_u64(member(slot_offset::FRAME_SEQ));
+        let geometry_seq = view.read_u64(member(slot_offset::GEOMETRY_SEQ));
+        let wire = self.read_slot_members(slot);
+        between(ReadStep::Copied);
+        fence(Ordering::Acquire);
+        if view.read_u64(member(slot_offset::SEQ)) != begun {
+            return Ok(MetaRead::NotRead(NotRead::Changed));
+        }
+        if wire.pixel_bytes() > self.size.pixel_capacity() {
+            return Err(ReadError::Inconsistent(Inconsistency::Capacity));
+        }
+        let (meta, pixel_format) = wire.decode()?;
+        Ok(MetaRead::Frame(Box::new(LatestMeta {
+            frame_seq,
+            geometry_seq,
+            slot,
+            stride: wire.stride,
+            pixel_format,
+            meta,
         })))
     }
 

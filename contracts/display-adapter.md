@@ -31,6 +31,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S4d | an input's own anchor (`package` 51): a click with a box or a point of its own (an operation's point, box, long press, drag and vertical-brake drag; a navigation edge's, page operation's or control point's click) names the one anchor they all move with (`display_anchor` in the click), and a recognition target's `click` its own (`click_display_anchor` beside it, else the target's); on a translation each such box, a point as the one-pixel box there, is placed strictly with it (`outside_frame` at `display_input_map` naming the operation, `pack_operation_id`, nothing sent, no later step run), and its sampling regions carry it (`ledger` 17's member), so the host's exit, the task evidence and the Lab's declared operation read one anchor; in the Lab's projection such a box that does not fit leaves its element alone not actionable (`invalid_frame_geometry`); a path drag takes none (no record of one carries a sampling region); every other input, and every input under the identity and a pure scale, as before, byte for byte | sections 3, 4, 10 and 11 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
 | #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
+| #522 S4e | a candidate layout's anchor (`package` 55; the coordinator's rulings of 12-20 on anchored scans): a layout of either kind names the one anchor (`display_anchor`) its slots' rectangles, its readable band and its shared read's rectangle move with, and so do the tracking area and the drags of every scan of it; on a translation each such box is placed whole and wholly inside the scale frame, never cut (a layout one of whose boxes does not fit is left alone unprojected; a scan of it fails before it sends anything, `outside_frame`), and such a scan draws its drags as declared, never cut to a part nor refused `translation_unsupported`, each sampling region carrying the anchor (`ledger` 17's member); fix round 1: the tap of a selected candidate of such a layout and a scan's page flip take its anchor too, so a slot is tapped where it is read, each placed strictly (`outside_frame` at `display_input_map`, nothing sent) and its regions carrying it; a layout without it, and every layout under the identity, a pure scale and a display within a pixel of the base's shape, as before, byte for byte | sections 3, 4 and 8, 0.12.183 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -235,7 +236,12 @@ declares its anchor (its `click`, a box found of it) takes that anchor, placed s
 10). Workflow #522 S4d: an operation's own boxes (and a navigation edge's, page operation's or
 control point's) take the anchor their click declares, and a target's `click` the one it declares of
 its own, placed strictly (section 10, "An operation's own anchor"); a candidate layout's boxes, a
-scan's geometry and the kernel's own regions still take none.
+scan's geometry and the kernel's own regions still take none. Workflow #522 S4e (0.12.183): a
+candidate layout's slots' rectangles, its readable band and its shared read's rectangle (a search
+hint without the member) take the anchor the layout declares, placed strictly, and so do a scan's
+tracking area and its drags (section 8, "Scans"); a layout that does not fit is that layout's
+refusal alone, `outside_frame`. The kernel's own regions still take none, but a select's slot
+compared as a still-frames region takes its layout's.
 
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
@@ -328,6 +334,10 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   Workflow #522 S5b, 0.12.170: a handset, or an emulator instance whose declaration has not
   exactly one form of the frame's size); it
   does not say a run would be refused.
+  Workflow #522 C2b (0.12.183) adds `calibration_missing`, which no map gives either: the
+  instance's rule is `calibrated` and the Runtime holds no calibration of the display; a run's
+  first frame ends the run with it at `display_map_build` with the frame's size, before any input
+  ([runtime-config.md](runtime-config.md), "An instance's display layout").
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -553,6 +563,41 @@ DA-3.
   geometry, as before. The identity and a pure scale scan as before, byte for byte; the offline
   entries (a saved sequence's dry runs, the Lab's list check) map without a declaration and never
   meet a translation.
+  **A layout's anchor** (Workflow #522 S4e, 0.12.183, `package` 55; the coordinator's rulings of
+  12-20 on anchored scans). A candidate layout may declare its anchor (`display_anchor`,
+  [resource-declarations.md](resource-declarations.md), "A box's display anchor"); a scan of it then
+  places its tracking area and the layout's band whole with that anchor, each wholly inside the
+  scale frame (and the layout's shared read's rectangle likewise), and its drags follow the
+  tracking area's anchor: every drag the session can make is drawn as declared, nothing cut to a
+  part of the base and nothing refused `translation_unsupported`, and each box of it must lie
+  wholly inside the scale frame where the anchor places it. A box that does not fit fails this
+  scan before it sends anything: `display_map_unresolved` (`outside_frame`) at
+  `display_region_map` for the tracking area, the band or the shared read, at `display_input_map`
+  for a drag's box, the detail naming the drag and its box. Every sampling region of a drag carries
+  the anchor (`display_anchor`, `ledger` 17's member), so the host sends each point, and the task
+  evidence pairs it, in the anchor's zones; the brake's length is as before. Fix round 1 (the
+  coordinator's rulings of 12-20 on anchored scans, items 10 to 13): a layout's anchor reads and
+  taps by the same map. A page flip of the scan (its `advance` or `reposition` of the kind `rect`,
+  either way) takes the anchor as its drags do, its box wholly inside the scale frame where the
+  anchor places it, else the scan fails before it sends anything (`outside_frame` at
+  `display_input_map`, the detail naming `advance.rect`, `advance.back_rect`, `reposition.rect` or
+  `reposition.back_rect`); and the tap of the selected candidate of such a layout, a single-frame
+  select's or a scan's, leaves in the anchor's zones: a fixed slot's `click` placed strictly with
+  it, a `repeated_anchor` candidate's `click` found on the scale frame brought back to the base in
+  the anchor's zones alone (never `between_zones`) and placed strictly again; one that does not fit
+  is `display_map_unresolved` (`outside_frame`) at `display_input_map` with nothing drawn or sent,
+  and every sampling region of the tap carries the anchor. On 2400×1080 by the factor 1734 with the
+  anchors on the safe area a slot (512, 300, 60, 40) kept to `right` is read at (599, 251, 60, 40)
+  and its click (542, 320, 1, 1), its centre, is tapped at the device pixel (1091, 470), the centre
+  of the slot as read; without the member the same click leaves at (1030, 470) as before. An
+  operation's own click keeps its own anchor (section 10, "An operation's own anchor"). Recognition places the same layout's slots, band and shared read with the anchor
+  in every projection of a translated scene (a select step's, an online observation's, and the
+  Lab's on a scene brought under a rule), strictly: a layout one of whose boxes does not fit the scene is left alone
+  unprojected there, its projection answering `display_map_unresolved` (`outside_frame`,
+  `display_region_map`) with its values, and every target and every other layout is read as
+  placed. A scan of a layout without the member is placed, cut and refused as above, byte for
+  byte, and under the identity, a pure scale and a display within a pixel of the base's shape the
+  member moves nothing.
 - **The safe area.** No capture backend reads insets; a frame's insets are declared (section 9).
   A declaration that measures on the safe area on a frame without insets (a handset that declares
   no device model) ends the run with `contained_task_geometry_unavailable` (`display_problem`
@@ -1229,7 +1274,10 @@ translation", below).
   the client's `--capture` forms, which evaluate Runtime captures in the Lab (`do --capture
   --dry-run`, `ensure --capture` with its guard frames and its polls, `wait --capture --page` and
   `--stable`). A plain `capture`, `ac_frame` and a device command's frame (`tap`, `swipe`,
-  `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels.
+  `long-tap`, `key` and their `--record`) are the device's own frame and take device pixels. The
+  owner's direction of 12-20 (0.12.183): but for `--record` on a display that is a pure scale of the
+  recording's base, whose frames the recording stores reduced to the base and whose presses take
+  the recording's coordinates (section 12, "The base size and a recording").
   Workflow #392 DA-2b-C1b (0.12.126; the coordinator's ruling): a client form reads its instance's
   own rule in effect from the Runtime's facts (`instance.<id>.display_layout.*` in
   `config.parameters.instance.<instance id>`, by the configuration's own reading, from the `Status` and
@@ -1300,7 +1348,12 @@ translation", below).
   is not the recording's size. (DA-5ab and its fix round 1 refused both against the package's base,
   `record_frame_size_mismatch`; the train replaced that check with the recording's own.) The device
   commands' `--record` (`capture`, `tap`, `swipe`, `long-tap`) and `session app --record` record the
-  device's frames and pixels, as they speak them, under the same judgement.
+  device's frames and pixels, as they speak them, under the same judgement. The owner's direction of
+  12-20 (0.12.183; the coordinator's rulings of 12-20 on recording on a scaled display): on a
+  display that is a pure scale of the recording's base every recorded frame is reduced to the base
+  as it arrives, and `tap`, `swipe` and `long-tap --record` take the recording's coordinates, each
+  point leaving through `DisplayMap::send_input` under the frame's map with no rule, the box of one
+  pixel at the point as its box (section 12).
 - **The answers.** `frame_coordinates` on a mapped display is `{space: "base", base_pixels:
   [width, height], reduced_from: [device width, device height], orientation, applies_to}`; on a
   display of the base's size it is `{device_pixels, orientation, applies_to}` as before. The frame
@@ -1333,8 +1386,9 @@ translation", below).
   byte. The MCP front's instructions say the scale frame's form and name the device commands for
   a press by coordinates (`ac_tap`, `ac_swipe`, `ac_long_tap`).
 - **Not in this section.** The stored scenes, which take the same function since the train
-  (section 12); the recording on such a display, which stays refused (section 12); the run
-  evidence's recognised boxes, which stay in device-frame pixels (section 10, "Records").
+  (section 12); the recording on such a display, refused until the owner's direction of 12-20 and
+  made from it on a pure scale, its frames reduced (section 12); the run evidence's recognised
+  boxes, which stay in device-frame pixels (section 10, "Records").
   Workflow #392 DA-2b-C1 left to the next slice the client's own evaluating forms (`do --capture
   --dry-run`, `ensure --capture`, `wait --capture`), the frame files, `frame_coordinates` and the
   MCP front's descriptions, which Workflow #392 DA-2b-C1b does (above). Still left: the stored
@@ -1472,8 +1526,21 @@ presses on such a display are section 11's.
   observed, and the first frame); `record_size_not_base`, this recording is not at the base size
   (`record stop`, `record ready`'s item, a frame added to it, every recorded step before it sends
   anything); `record_frame_size_mismatch`, a frame of another size than the recording already has
-  (the display changed during the recording). Recording on a display that is not the base size
-  stays refused: no recording is made of reduced frames.
+  (the display changed during the recording). The owner's direction of 12-20 (0.12.183; the
+  coordinator's rulings of 12-20 on recording on a scaled display; [lab-recording.md](lab-recording.md),
+  "A recording's size", "On a display that is a pure scale of the base"): a display the Lab's map
+  with no rule takes as a pure scale of the base (this section's offline set: 1920×1080, 1600×900,
+  1334×750, …) is recorded on. Each device frame is reduced to the base as it arrives by
+  `lab_scene_on_base` and encoded RGB8, the bytes `observe --with-frame` hands out, its entry's
+  `scaled_from` the device's size; the recording's first such frame, and `record start` on such a
+  display, need the recording's game (`record_game_missing`) and ask the Runtime the rule in effect
+  (section 11, "The rule in effect"), a translation refused `display_map_unresolved`
+  (`translation_unsupported`) and a question that cannot be answered refused with its own code; a
+  change of display is judged by the device's size; and the presses of `tap`, `swipe` and
+  `long-tap --record` take the recording's coordinates and leave through `DisplayMap::send_input`
+  under the frame's map, the box of one pixel at each point (section 10, "Points").
+  `record_display_not_base` is so a display that is neither the base size nor a pure scale of it.
+  On a display of the base size nothing changes, byte for byte.
 - **A rule given** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). `recognize`,
   `detect-page`, `current-page` and `is-visible` take a display rule for their saved frames, the
   rule an instance writes by `factor` (section 2.3): `--factor-milli <n>` (MCP `factor_milli`,
@@ -1494,12 +1561,14 @@ presses on such a display are section 11's.
   without a factor and an inset above 0 with the anchors on the screen (`conflicting`). A package
   that declares no base is `package_invalid`. Without the options every reading and every answer is
   as before, byte for byte, and such a frame is still refused.
-- **Still open.** Converting such a recording, or recording on a scaled display in base
-  coordinates (its frames reduced as they arrive, its presses mapped by section 10), is not done:
-  the study behind this slice proposes it as the larger form of its slice (c), and the recording's
-  refusal stands until the owner orders it. A display the Runtime does not know (no contained task
-  has run on the device, or nothing listens) no longer starts a recording of another size: the
-  start goes on, and the first frame is refused unless it is the base size (fix round 1).
+- **Still open.** The owner ordered recording on a scaled display in base coordinates (its frames
+  reduced as they arrive, its presses mapped by section 10) for the pure scales (the owner's
+  direction of 12-20, above); its other half, a display the rule in effect maps by a translation
+  (zones moved apart, a safe area, a factor), stays refused until the owner's word, and so does
+  converting a recording made on a scaled display before 0.12.183. A display the Runtime does not
+  know (no contained task has run on the device, or nothing listens) no longer starts a recording
+  of another size: the start goes on, and the first frame is refused unless it is the base size or
+  a pure scale of it (fix round 1; 0.12.183).
 
 ## 13 A display within a pixel of the base's shape (F-3b)
 
@@ -1551,7 +1620,10 @@ declare a rule for them. This is a fact about displays, not about a game.
   sy))`, the nearest device pixel of the point scaled by its own axis's factor (half a device
   pixel, as under every pure scale), and a device point goes back by the same two factors,
   `round_half_up(X / sx)` and `round_half_up(Y / sy)`; both factors exceed 1, so every base point
-  comes back to itself. A press maps by the same two factors. A picture of the base drawn at one
+  sent so comes back to itself. That holds for a point drawn in no box: a point drawn in a box of
+  one base pixel with no whole device pixel is sent at the pixel holding the box's centre (section
+  10, "Points"), which may come back one base pixel past it. A press maps by the same two
+  factors. A picture of the base drawn at one
   factor (a game that scales its base onto the display by its width, or by its height) lies at
   most `|W·Hb − H·Wb| / Hb` device pixels across and `|W·Hb − H·Wb| / Wb` down from the two-factor
   placement, at the base's far edges, beyond that rounding. For 1334×750 that is 480 / 720 = 0.667
@@ -1596,8 +1668,10 @@ declare a rule for them. This is a fact about displays, not about a game.
   height over the base's. No record, receipt, status member or package gains a member or a value, no
   closed list gains a word and no code is added; the one interface revision that moves is
   `runtime-client`'s, to 13 (above). A recording is still
-  made at the base size only: `record start`'s display check and the first frame's judgement refuse
-  such a display `record_display_not_base`, and `record stop` such frames `record_size_not_base`
+  made at the base size: until the owner's direction of 12-20 `record start`'s display check and
+  the first frame's judgement refused such a display `record_display_not_base`; from 0.12.183 they
+  take it as the pure scale it is, and its frames are reduced to the base as they arrive (section
+  12), while `record stop` refuses frames of such a size in a recording `record_size_not_base`
   (section 12). Two paths that ask the map whether a size is the base scaled count these sizes too:
   a recording whose header names no base size (made before 0.12.67) holding frames of such a size is
   `record_size_not_base`, as one of 1920×1080 frames is; and an ending's frame of such a size is

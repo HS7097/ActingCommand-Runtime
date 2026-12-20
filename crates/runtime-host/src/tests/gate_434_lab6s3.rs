@@ -37,8 +37,9 @@ const EVIDENCE_AGE: &str = "frame_retention_evidence_max_age_days";
 /// (`runtime-client` 23, adapted) adds `PoolView`; Workflow #468 S5 (since 0.12.181, adapted; the
 /// coordinator's ruling of 12-20) adds `QueryRuns`; the console's live view, S0 (since 0.12.181,
 /// `runtime-client` 34, adapted; the coordinator's rulings of 12-20) adds the four requests of a
-/// view.
-const UI_LIST: [Kind; 41] = [
+/// view; a pause lifted by hand (since 0.12.183, `runtime-client` 36, adapted; the coordinator's
+/// rulings of 12-20 on lifting a pause by hand, item 11) adds `LiftTaskPause`.
+const UI_LIST: [Kind; 42] = [
     Kind::Status,
     Kind::RuntimeFactSnapshot,
     Kind::ScheduleExplanation,
@@ -75,6 +76,7 @@ const UI_LIST: [Kind; 41] = [
     Kind::RenewLiveView,
     Kind::CloseLiveView,
     Kind::LiveViewStatus,
+    Kind::LiftTaskPause,
     Kind::RunInstanceTask,
     Kind::EditResourceTarget,
     Kind::AcquirePlayerHold,

@@ -1932,11 +1932,12 @@ impl HostShared {
     /// display layout rule the instance `instance_alias` declares in effect
     /// (`EffectiveConfig::display_layout_rule` by its registry id; an alias the registry does not
     /// hold reads its own keys, which no configuration carries, so none), read each time the host
-    /// prepares a run for the instance.
-    pub(super) fn display_layout_rule(
+    /// prepares a run for the instance. Workflow #522 C2b: as the configuration gives it
+    /// (`EffectiveConfig::display_layout_setting`), a rule by `calibrated` included.
+    pub(super) fn display_layout_setting(
         &self,
         instance_alias: &str,
-    ) -> RuntimeHostResult<Option<actingcommand_runtime_config::InstanceDisplayRule>> {
+    ) -> RuntimeHostResult<Option<actingcommand_runtime_config::InstanceDisplaySetting>> {
         let instance_id = lock(
             &self.registered_instances,
             ConfigHostLocation::ReadRuntimeConfig,
@@ -1946,7 +1947,7 @@ impl HostShared {
         .map(|instance| crate::failure_identity::identifier_text(&instance.instance_id));
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
         config
-            .display_layout_rule(instance_id.as_deref().unwrap_or(instance_alias))
+            .display_layout_setting(instance_id.as_deref().unwrap_or(instance_alias))
             .map_err(|failure| {
                 RuntimeHostError::fatal(
                     failure.failure_code(),

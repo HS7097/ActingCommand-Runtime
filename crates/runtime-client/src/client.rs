@@ -2364,6 +2364,48 @@ impl RuntimeClient {
         }
     }
 
+    /// Lifts the pause that holds the pair (`task_id`, the application `instance_alias`)
+    /// (`LiftTaskPause`, a pause lifted by hand, `runtime-client` 36), with `decision_id` only
+    /// while the pause is that dispatch's, `reason` the closed word of why. Answers the pause
+    /// lifted: its dispatch, why it paused, its failure, the word and whether this request recorded
+    /// the lift. A request the contract refuses is not sent (`runtime_request_invalid`); an answer
+    /// for another pair or another dispatch than the one named is unexpected; the Runtime's
+    /// refusals (`policy_task_pause_not_held`, `policy_task_pause_decision_mismatch`,
+    /// `policy_task_pause_fact_refresh`, `policy_task_pause_unidentified`) come with their code.
+    /// Send it only to a Runtime whose manifest declares `runtime-client` 36 or later: one that
+    /// does not know the request drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`.
+    pub fn lift_task_pause(
+        &self,
+        instance_alias: &str,
+        task_id: &str,
+        decision_id: Option<&str>,
+        reason: actingcommand_contract::TaskPauseLiftReason,
+    ) -> RuntimeClientResult<actingcommand_contract::TaskPauseLift> {
+        const OPERATION: Location = ContractLocation::TaskPauseLift.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::LiftTaskPause {
+                instance_alias: instance_alias.to_owned(),
+                task_id: task_id.to_owned(),
+                decision_id: decision_id.map(str::to_owned),
+                reason,
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::TaskPauseLifted { lifted }
+                    if lifted.instance_alias == instance_alias
+                        && lifted.task_id == task_id
+                        && decision_id.is_none_or(|named| lifted.decision_id == named) =>
+                {
+                    Ok(lifted)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the

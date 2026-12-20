@@ -4,11 +4,13 @@
 // of 12-20; contracts/live-view.md): the operation table's rows of the four requests of a view.
 // Each of `OpenLiveView`, `RenewLiveView`, `CloseLiveView` and `LiveViewStatus` is a read on the
 // table's `ui_kinds`, which the console does not send yet, under no rule and taken off by no
-// slice, and the contract crate's `ui_allows` holds it; no operation sends it, and `not_exposed`
-// lists it once, as `unsent` (the precedent of `DisplayRuleView`, on the list and unsent). No
-// Runtime, no clock.
+// slice, and the contract crate's `ui_allows` holds it. Since the Lab's probe (0.12.183; the
+// coordinator's rulings of 12-20 on the probe, items 10 and 11, which replace the 1.0.0 ruling that
+// no Lab row sends them) the debugging row `live-view probe` sends it, no other row does, and
+// `not_exposed` lists it no more. No Runtime, no clock.
 
-use crate::table::{NotExposedReason, RequestClass, operation_table, request_kind_name};
+use crate::live_view_probe::ROW;
+use crate::table::{RequestClass, operation_table, request_kind_name};
 use actingcommand_contract::{RuntimeOperationKind as Kind, ui_allows};
 
 /// The four requests of a view.
@@ -20,7 +22,7 @@ const LIVE_VIEW_KINDS: [Kind; 4] = [
 ];
 
 #[test]
-fn live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_sent_by_no_operation() {
+fn live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_only_the_probe_sends_them() {
     let table =
         operation_table().unwrap_or_else(|outcome| panic!("the operation table reads: {outcome}"));
     for kind in LIVE_VIEW_KINDS {
@@ -38,19 +40,16 @@ fn live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_sent_by_no_operation
         assert!(!row.console_today, "{name}");
         assert!(row.rule.is_none() && row.until.is_none(), "{name}");
 
-        assert!(
-            table
-                .operations
-                .iter()
-                .all(|operation| !operation.requests.contains(&kind)),
-            "no operation sends {name}"
-        );
-        let unsent = table
-            .not_exposed
+        let senders = table
+            .operations
             .iter()
-            .filter(|row| row.kind == kind)
-            .map(|row| row.reason)
+            .filter(|operation| operation.requests.contains(&kind))
+            .map(|operation| operation.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(unsent, [NotExposedReason::Unsent], "{name}");
+        assert_eq!(senders, [ROW], "only the probe sends {name}");
+        assert!(
+            table.not_exposed.iter().all(|row| row.kind != kind),
+            "not_exposed lists {name} no more"
+        );
     }
 }

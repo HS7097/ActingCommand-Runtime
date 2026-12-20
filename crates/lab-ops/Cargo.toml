@@ -24,6 +24,10 @@ actingcommand-host-metrics = { workspace = true }
 # #422 LN-7c Q: `evidence confirm-read` counts the evidence frames a confirmation covers with the
 # frame cleaner's statements, read-only (`evidence_covers`).
 actingcommand-ledger = { workspace = true }
+# The console's live view, the Lab's probe (since 0.12.183): `live-view probe` maps the surface of
+# the view it opened read-only and reads its header and its latest frame's members, never a pixel
+# (the crate is Windows only; elsewhere it is empty and the probe maps nothing).
+actingcommand-live-view-surface = { workspace = true }
 # ROUT-L RL-1c (#411): `packs` lists a composer-mode configuration's procedures from the standard
 # packs' `schedule.json` through the composer actingd's scheduler workbench uses; `schedule`
 # reads the policy's codes.

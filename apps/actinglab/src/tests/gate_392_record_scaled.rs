@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The owner's direction of 12-20 (the 16:9 half of DA-5; the coordinator's rulings of 12-20 on
+// recording on a scaled display, items 3 to 6 and 11; `contracts/lab-recording.md`, "A recording's
+// size"): `record start` on a display the Runtime last observed at a pure scale of the base size,
+// and `observe --capture --record`'s judgement of a projection the Runtime made on a translation's
+// scale frame.
+// - `record_scaled_start_without_a_game_starts_nothing`: the Runtime knows the instance's display
+//   at 1920x1080 and the recording names no game: `record start` fails `record_game_missing` with
+//   the display's size and the base size after the handshake and the display read alone, nothing
+//   asked of the scheduling, and nothing written but the recording lock's own files.
+// - `record_scaled_start_asks_the_rule_and_starts_on_a_pure_scale`: with `--game neutral` the start
+//   asks the Runtime how it maps a frame of 1920x1080 of the instance for the game on the base
+//   1280x720 (`DisplayRuleView`, on the same connection) and, answered a pure scale, holds the
+//   instance as before, its answer naming the display last observed.
+// - `record_scaled_start_refuses_a_translation_and_a_rule_it_cannot_ask`: answered a translation,
+//   the start fails `display_map_unresolved` (`translation_unsupported`); a request the Runtime
+//   denies, with the denial's code; each after the display read and the question alone, nothing
+//   asked of the scheduling and nothing written.
+// - `record_scaled_a_recorded_observation_on_a_translation_is_refused`: a device frame of 1334x750
+//   whose projection is on a scale frame of 1281x720 is refused `display_map_unresolved`
+//   (`translation_unsupported`) with the frame's and the base's sizes; one projected on the base,
+//   and any frame of the base size, passes.
+// Synthetic neutral answers, temporary roots, a scripted Runtime on loopback; no device, no clock,
+// no sleep.
+
+use super::gate_392_da5cd::{DISPLAY_READ, display_known};
+use super::gate_463_s17::{INSTANCE, Place, RECORD_ID, instance, operations, paused, status, wire};
+use super::*;
+use actingcommand_contract::{
+    DisplayMapKind, DisplayRuleSource, DisplayRuleView, RuntimeErrorCode, RuntimeErrorProjection,
+    RuntimeOperation, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
+};
+use actingcommand_runtime_client::test_support::{
+    ScriptedAnswer, ScriptedConnection, ScriptedConnectionRecord, ScriptedRuntime,
+};
+
+/// The operation of the start's question, as the wire spells it.
+const RULE_VIEW: &str = "display_rule_view";
+const GAME: &str = "neutral";
+
+/// The scripted answer to `DisplayRuleView`: the frame's map `kind`, under the game root's layout.
+fn ruled(kind: DisplayMapKind) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    move |request| {
+        ScriptedAnswer::completed(
+            request,
+            RuntimeResult::DisplayRuleViewed {
+                view: DisplayRuleView {
+                    rule_source: DisplayRuleSource::GameRoot,
+                    map_kind: Some(kind),
+                    unresolved: None,
+                },
+            },
+        )
+    }
+}
+
+/// The scripted refusal of a request: denied with `code`.
+fn denied(
+    code: RuntimeErrorCode,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    move |request| {
+        ScriptedAnswer::failed(
+            request,
+            RuntimeReceiptState::Denied,
+            RuntimeErrorProjection::new(code, false).receipt_outcome(None, None),
+        )
+    }
+}
+
+/// The question a connection asked, `DisplayRuleView`'s instance, game, frame and base.
+fn asked(record: &ScriptedConnectionRecord) -> Option<Value> {
+    record
+        .requests
+        .iter()
+        .find_map(|request| match request.operation() {
+            RuntimeOperation::DisplayRuleView {
+                instance_alias,
+                game,
+                frame_width,
+                frame_height,
+                base_width,
+                base_height,
+                ..
+            } => Some(json!({
+                "instance": instance_alias,
+                "game": game,
+                "frame": [frame_width, frame_height],
+                "base": [base_width, base_height],
+            })),
+            _ => None,
+        })
+}
+
+/// Every file of the session directory `state` but the recording lock's own files, in order.
+fn session_files(state: &str) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(state) else {
+        return Vec::new();
+    };
+    let mut names = entries
+        .map(|entry| {
+            entry
+                .expect("a directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| !name.contains(".lock"))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+#[test]
+fn record_scaled_start_without_a_game_starts_nothing() {
+    let _guard = env_lock();
+    let place = Place::new();
+    let runtime = ScriptedRuntime::start(&place.runtime(), |_| {
+        vec![ScriptedConnection::new().request(display_known(Some((1920, 1080))))]
+    });
+    let (code, refused) = place.start(RECORD_ID, &[]);
+    let record = runtime.finish();
+
+    assert_eq!(code, 1, "{refused}");
+    assert_eq!(
+        refused["outcome"]["code"], "record_game_missing",
+        "{refused}"
+    );
+    assert_eq!(
+        refused["outcome"]["values"],
+        json!({"frame_width": 1920, "frame_height": 1080, "base_width": 1280, "base_height": 720}),
+        "{refused}"
+    );
+    assert!(record.unscripted.is_empty(), "a connection beyond the one");
+    assert_eq!(record.connections.len(), 1);
+    assert_eq!(operations(&record.connections[0]), wire(&[DISPLAY_READ]));
+    assert!(!place.header_path().exists(), "no session header");
+    assert_eq!(session_files(&place.session()), Vec::<String>::new());
+}
+
+#[test]
+fn record_scaled_start_asks_the_rule_and_starts_on_a_pure_scale() {
+    let _guard = env_lock();
+    let place = Place::new();
+    let runtime = ScriptedRuntime::start(&place.runtime(), |owner_epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(display_known(Some((1920, 1080))))
+                .request(ruled(DisplayMapKind::Scale))
+                .request(status(owner_epoch, vec![instance(INSTANCE, None)]))
+                .request(paused),
+        ]
+    });
+    let (code, started) = place.start(RECORD_ID, &["--game", GAME]);
+    let record = runtime.finish();
+
+    assert_eq!(code, 0, "{started}");
+    assert_eq!(started["status"], "started", "{started}");
+    assert_eq!(started["lab_recording"]["status"], "active", "{started}");
+    assert_eq!(started["hold"]["state"], "own", "{started}");
+    assert_eq!(
+        started["display_last_observed"],
+        json!({"width": 1920, "height": 1080, "observed_at_unix_ms": 1}),
+        "{started}"
+    );
+    assert!(record.unscripted.is_empty(), "a connection beyond the one");
+    assert_eq!(record.connections.len(), 1);
+    assert_eq!(
+        operations(&record.connections[0]),
+        wire(&[DISPLAY_READ, RULE_VIEW, "status", "pause_scheduling"])
+    );
+    assert_eq!(
+        asked(&record.connections[0]),
+        Some(json!({
+            "instance": INSTANCE,
+            "game": GAME,
+            "frame": [1920, 1080],
+            "base": [1280, 720],
+        }))
+    );
+}
+
+#[test]
+fn record_scaled_start_refuses_a_translation_and_a_rule_it_cannot_ask() {
+    let _guard = env_lock();
+    for translated in [true, false] {
+        let place = Place::new();
+        let runtime = ScriptedRuntime::start(&place.runtime(), move |_| {
+            let connection = ScriptedConnection::new().request(display_known(Some((1920, 1080))));
+            vec![if translated {
+                connection.request(ruled(DisplayMapKind::Translate))
+            } else {
+                connection.request(denied(RuntimeErrorCode::InstanceUnknown))
+            }]
+        });
+        let (code, refused) = place.start(RECORD_ID, &["--game", GAME]);
+        let record = runtime.finish();
+
+        assert_eq!(code, 1, "{translated}: {refused}");
+        if translated {
+            assert_eq!(
+                refused["outcome"]["code"], "display_map_unresolved",
+                "{refused}"
+            );
+            assert_eq!(
+                refused["details"]["display_problem"], "translation_unsupported",
+                "{refused}"
+            );
+        } else {
+            assert_eq!(refused["outcome"]["code"], "instance_unknown", "{refused}");
+        }
+        assert!(
+            record.unscripted.is_empty(),
+            "{translated}: a connection beyond the one"
+        );
+        assert_eq!(record.connections.len(), 1, "{translated}");
+        assert_eq!(
+            operations(&record.connections[0]),
+            wire(&[DISPLAY_READ, RULE_VIEW]),
+            "{translated}: nothing asked of the scheduling"
+        );
+        assert!(
+            !place.header_path().exists(),
+            "{translated}: no session header"
+        );
+        assert_eq!(
+            session_files(&place.session()),
+            Vec::<String>::new(),
+            "{translated}"
+        );
+    }
+}
+
+#[test]
+fn record_scaled_a_recorded_observation_on_a_translation_is_refused() {
+    let base = (1280, 720);
+    let refused = crate::lab2_cli::recorded_projection_check(base, (1334, 750), (1281, 720))
+        .expect_err("a projection on a translation's scale frame");
+    assert_eq!(
+        refused.code, "display_map_unresolved",
+        "{}",
+        refused.message
+    );
+    let details = refused.details.clone().unwrap_or(Value::Null);
+    assert_eq!(
+        details["display_problem"], "translation_unsupported",
+        "{details}"
+    );
+    assert_eq!(
+        (&details["frame_width"], &details["frame_height"]),
+        (&json!(1334), &json!(750)),
+        "{details}"
+    );
+    crate::lab2_cli::recorded_projection_check(base, (1920, 1080), base)
+        .unwrap_or_else(|error| panic!("a projection on the base: {}", error.message));
+    crate::lab2_cli::recorded_projection_check(base, (1280, 720), (1281, 720))
+        .unwrap_or_else(|error| panic!("a frame of the base size: {}", error.message));
+}

@@ -95,7 +95,10 @@ pause either; `fps_cap` and its reason say it.
 - A reader reads `latest_seq`, `latest_slot` and the slot's `seq`, copies the slot, and reads
   `seq` again after an acquire fence. An odd `seq`, or two readings that differ, mean the writer
   was in the slot: the read answers "not read" this beat with nothing of its copy, never a torn
-  frame. The copy's own `frame_seq` names the frame read.
+  frame. The copy's own `frame_seq` names the frame read. Since 0.12.183 a reader that counts
+  frames and needs no picture (the Lab's live view probe) reads the slot's members alone the same
+  way, under the same two readings of `seq`, and copies no byte of the picture
+  (`SurfaceReader::read_latest_meta`).
 - The status members change under `status_seq` the same way; the heartbeat and the counters are
   single members.
 - The writer ends a view by writing `ended` with its end word and the last heartbeat, then gives

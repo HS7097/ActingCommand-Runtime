@@ -1953,3 +1953,7 @@ fn da2b_s_fix2_a_list_reading_does_not_judge_a_reposition_it_never_makes() {
     );
     assert_eq!(listed_over(&task, WIDE, row_screens()), base);
 }
+
+// Workflow #522 S4e: a scan whose layout declares its anchor, over this module's lists and devices.
+#[path = "gate_522_s4e.rs"]
+mod gate_522_s4e;

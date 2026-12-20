@@ -1138,7 +1138,7 @@ itself, a startup package or a ladder rung, so no such run can pause a pair) pau
   run's error frame, its main package and layers with the content hashes measured now);
 - it lifts as every policy suspension does ("Lifting (R19)"): the main package's content (or a
   layer's the identity names) changed, at the pair's next due evaluation after the lift check's
-  interval. No manual lift is added.
+  interval, or by hand since 0.12.183 ("Lifting (R19)", "A lift by hand").
 
 The code's ladder class is `pack_logic_mismatch` (the owner's ruling on board #463: the ladder
 starts at once), so under the default triggers it starts the stuck-recovery ladder through
@@ -1300,7 +1300,8 @@ lifts, "Lifting (R19)") waits for a person, so it is told, as a remedy stop is
   `policy_task_pause_unread` (`task_id`, `instance_id`, `decision_id`) under the instance's links,
   also in the daemon's log.
 - A lift is not told. The pair paused again after a lift is another dispatch, another `<hex>`,
-  written and told once more.
+  written and told once more. A pause lifted by hand ("Lifting (R19)", "A lift by hand") is not
+  held any more: a start neither writes nor tells it, its record there or not.
 
 ## Settlement of an accumulating failure
 
@@ -1380,9 +1381,9 @@ within its loop and activity budgets (the interrupted admission already counted 
 A second one in a row is lifted by a package update only. The count is rebuilt from the
 execution records, so nothing persisted changes. The next dispatch is admitted as usual;
 a task that fails again starts a new streak, since a recorded hash changed. The first
-interrupted settlement in a row is lifted at the next start of this Runtime. There is
-no manual lift; the Lab's `run start` (a manual run) is not gated by the policy and does not
-lift a suspension.
+interrupted settlement in a row is lifted at the next start of this Runtime. A person lifts a
+pause by hand since 0.12.183 ("A lift by hand", below); the Lab's `run start` (a manual run) is
+not gated by the policy and does not lift a suspension.
 
 What such a failure leaves behind for a clock (#477 CK-2, since 0.12.81;
 [v012-register.md](v012-register.md) §1.516; [scheduling/README.md](scheduling/README.md),
@@ -1413,6 +1414,46 @@ recorded: no lift check runs for it, no `lift_check_hash_unmeasured` is linked, 
 persisted changes: a ledger that holds such a pause, written before 0.12.81, replays as before
 (the settlement's records and the decision memory are the same) and admits the fact refresh at
 the first evaluation after the start. Every other task's pause and its lifting are unchanged.
+
+### A lift by hand (since 0.12.183)
+
+The owner's direction of 12-20 that a paused task a person checked may be lifted; the
+coordinator's rulings of 12-20 on lifting a pause by hand. The general instruction
+`LiftTaskPause` (`runtime-client` 36, [runtime-interface.md](runtime-interface.md); the Lab's
+`task lift`, `ac_task_lift`, [lab-two-entries.md](lab-two-entries.md) §9.3; on the `ui` list)
+names a pair (task, application alias), optionally the dispatch whose pause it lifts
+(`decision_id`), and one word of why: `checked` (the default), `screen_passed`,
+`person_dealt_with` or `repaired_elsewhere`, a closed list.
+
+- It lifts the pause that holds the pair now, whatever its `pause_cause`. Refused, nothing
+  written: a pair no pause holds (`policy_task_pause_not_held`; the first interrupted settlement
+  in a row included, which the restart lifts), the fact refresh (`policy_task_pause_fact_refresh`,
+  which no pause holds), a `decision_id` that is not the pause's
+  (`policy_task_pause_decision_mismatch`, `decision_id` the one that holds it: a lift of an old
+  pause never lifts a newer one), and a pause whose execution record the dispatch journal does not
+  hold, so its cause is not known (`policy_task_pause_unidentified`).
+- The lift is written once per paused dispatch as a `policy.planning_signal_observed` of kind
+  `goal_missed` whose `signal_id` is `signal:task_pause:released:<hex>`, `<hex>` the one of the
+  pause's `signal:task_pause:held:` record ("Telling a pause"); its `instance_id` is the alias, its
+  `task_id` the task, its time the Runtime clock's at the request, and its outcome
+  `policy_task_pause_released` (info) with `task_id`, `instance_id`, `decision_id`, `pause_cause`,
+  `failure_code` (left out for a spelling the catalog does not register) and `lift_reason`. It is
+  checked against the planning-signal projection first: a second request for the same pause writes
+  nothing and answers `recorded` false with the first lift's word. The record goes to the daemon's
+  log at info; no `runtime.failed` is written.
+- The pair is then lifted as a changed package lifts it: admitted again by the evaluation and by
+  admission at its next due evaluation (the look-ahead too), no lift check measured. Nothing else
+  persisted changes: the pair's value record, its streak and counts, the dispatch and execution
+  records and their replay are what they were, so the same failure afterwards is judged by the
+  pair's own rule with the streak as it stands (a `repeated_failure` pause, whose streak is at its
+  threshold, pauses again at once), under a new dispatch, written and told once more. A success
+  clears the streak as always; the stuck-recovery ladder and a break-in are unchanged.
+- The lift is held in memory, keyed by the paused dispatch, and restored at every start, tagged
+  state `seed` and `load` alike, from the planning-signal projection (which a start catches up to
+  the ledger's head and which holds every such record, however old): for each pair its decision
+  memory holds paused, the start looks up the `released` record of the streak's dispatch. A pause
+  whose lookup fails stays held, the failure a daemon line of a skipped step. A replay never
+  judges a pause, so it needs no lift.
 
 ## `actingd suspended`
 
@@ -1492,8 +1533,8 @@ only its registered names (`"detail":"codes"`).
        "changed_cells_milli":0,"digest_mean_milli":0,"ccoeff":1.0,"ccoeff_failure":null}},
    "lifts_when":"content_hash_changes",
    "takeover":"actinglab run start <instance> <package>"}],
- "lifted":[{"task_id":"...","instance_id":"...","lifted_by":"main_hash|layer:<n>|restart",
-   "effective":"next_evaluation|active","paused":{},"package":{}}],
+ "lifted":[{"task_id":"...","instance_id":"...","lifted_by":"main_hash|layer:<n>|restart|manual",
+   "effective":"next_evaluation|active","paused":{},"package":{},"lift_reason":"checked"}],
  "repeating":[{"task_id":"...","instance_id":"...","failure":{},"failure_identity":"...",
    "run_failure":{},"step":{},"latest":{"execution_sequence":0,"run_id":"..."},
    "previous":{"execution_sequence":0,"run_id":"..."},"detail":null}],
@@ -1546,7 +1587,12 @@ only its registered names (`"detail":"codes"`).
   lifts and that was not dispatched again. `effective` is `next_evaluation`: the running daemon
   lifts it at its next check of the pair, without a restart. The first interrupted settlement of a
   pair in a row is listed here with `lifted_by` `restart` and `effective` `active` (Workflow #361
-  M6); a second one in a row is listed under `suspended` like any other pause.
+  M6); a second one in a row is listed under `suspended` like any other pause. A pause lifted by
+  hand (since 0.12.183, "A lift by hand": the ledger holds the `signal:task_pause:released:`
+  record of the pair and its paused dispatch) is listed here with `lifted_by` `manual`,
+  `effective` `next_evaluation` and `lift_reason` the word of the lift (left out when the record's
+  word does not read back), whatever its packages; the restart's lift of a first interruption
+  comes first.
 - Workflow #490 FR-1 (since 0.12.81): a pair of the fact refresh (`_fact_refresh`) is never held
   ("Lifting (R19)"), so an execution of it that recorded a pause is listed neither under
   `suspended` nor under `lifted` and gives no `task_not_in_catalog` warning; it is judged as any

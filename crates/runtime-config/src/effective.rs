@@ -790,12 +790,24 @@ impl EffectiveConfig {
     /// id is `instance_id`: its own `instance.<instance_id>.display_layout.*` when the
     /// configuration carries them, otherwise none (there is no section key and no shipped
     /// default). The host reads it when it prepares a run for the instance whose game declares no
-    /// display layout.
+    /// display layout. Workflow #522 C2b: a rule by `calibrated` is none here; the host reads
+    /// [`Self::display_layout_setting`].
     pub fn display_layout_rule(
         &self,
         instance_id: &str,
     ) -> Result<Option<crate::display_layout::InstanceDisplayRule>, ConfigFailure> {
         crate::display_layout::instance_rule(&|key: &str| self.value(key).cloned(), instance_id)
+    }
+
+    /// Workflow #522 C2b (`contracts/runtime-config.md`, "An instance's display layout"): the
+    /// instance's display rule as its configuration gives it, a rule by `calibrated` (with its
+    /// anchor area and generation) included; none, refusals and every other rule as
+    /// [`Self::display_layout_rule`] gives them.
+    pub fn display_layout_setting(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<crate::display_layout::InstanceDisplaySetting>, ConfigFailure> {
+        crate::display_layout::instance_setting(&|key: &str| self.value(key).cloned(), instance_id)
     }
 
     /// Workflow #407 PF-1: `artifact_store.stream_admit_chunk_bytes` in effect, the bytes one

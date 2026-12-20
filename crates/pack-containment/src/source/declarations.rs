@@ -1628,6 +1628,7 @@ impl Declaration<'_> {
                 }
             }
             self.scan_end_stationary(scan, &scan_pointer)?;
+            self.scan_takes_its_layouts_anchor(scan, &scan_pointer)?;
         }
         // Workflow #308 SEL-L4b (S0 §1.4): `{outcome_key}`, a string; Runtime admission checks
         // the mode, the scheduling outcome and the route's terminal.
@@ -1891,7 +1892,50 @@ impl Declaration<'_> {
             }
             self.required(scan, &scan_pointer, member)?;
         }
-        self.scan_end_stationary(scan, &scan_pointer)
+        self.scan_end_stationary(scan, &scan_pointer)?;
+        self.scan_takes_its_layouts_anchor(scan, &scan_pointer)
+    }
+
+    /// Workflow #522 S4e (`contracts/resource-declarations.md`, "A box's display anchor"; the
+    /// coordinator's rulings of 12-20 on anchored scans, items 1 and 2): a scan's tracking area and
+    /// its drags move with the anchor its candidate layout declares, so its `track`, its `advance`,
+    /// its `reposition` and a seek's `within_page` (`advance.page_order.seek.within_page`) name none
+    /// of their own: `display_anchor` on any of them, whatever it holds, is `UnconsumedField` at the
+    /// member. The rest of each is admission's, as before.
+    fn scan_takes_its_layouts_anchor(
+        &self,
+        scan: &Map<String, Value>,
+        scan_pointer: &str,
+    ) -> CliOutcome<()> {
+        let advance = child(scan_pointer, "advance");
+        let within = scan
+            .get("advance")
+            .and_then(|advance| advance.get("page_order"))
+            .and_then(|order| order.get("seek"))
+            .and_then(|seek| seek.get("within_page"));
+        for (holder, pointer) in [
+            (scan.get("track"), child(scan_pointer, "track")),
+            (scan.get("advance"), advance.clone()),
+            (scan.get("reposition"), child(scan_pointer, "reposition")),
+            (
+                within,
+                child(
+                    &child(&child(&advance, "page_order"), "seek"),
+                    "within_page",
+                ),
+            ),
+        ] {
+            if holder
+                .and_then(Value::as_object)
+                .is_some_and(|holder| holder.contains_key(DISPLAY_ANCHOR_MEMBER))
+            {
+                return Err(self.error(
+                    &child(&pointer, DISPLAY_ANCHOR_MEMBER),
+                    ResourceDeclarationReason::UnconsumedField,
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Workflow #482 6b and READ-LOUD (`contracts/resource-readings.md`, "A list that must be read
@@ -3671,7 +3715,8 @@ impl Declaration<'_> {
     /// `shared_ocr`; a `repeated_anchor` layout's covers its `readable_band`, or the whole frame
     /// without one (`InvalidValue` at `/candidate_layouts/<i>/shared_ocr/region` otherwise).
     /// Workflow #503 LIST-D: a layout of either kind may declare `provider_evaluations`, an
-    /// unsigned integer of 17..=64. Whether the page is one the task declares, and whether each target exists in the derived
+    /// unsigned integer of 17..=64. Workflow #522 S4e: and `display_anchor`, one of the nine anchor
+    /// words. Whether the page is one the task declares, and whether each target exists in the derived
     /// pack with a kind the feature can read, is checked while the pack is derived.
     fn candidate_layouts(&self, value: &Value, pointer: &str, frame: [u64; 2]) -> CliOutcome<()> {
         for (index, layout) in self.array(value, pointer)?.iter().enumerate() {
@@ -3699,6 +3744,8 @@ impl Declaration<'_> {
                     "identity_templates",
                     // Workflow #503 LIST-D.
                     LAYOUT_PROVIDER_EVALUATIONS,
+                    // Workflow #522 S4e.
+                    DISPLAY_ANCHOR_MEMBER,
                 ],
             )?;
             let id_pointer = child(&pointer, "id");
@@ -3742,6 +3789,12 @@ impl Declaration<'_> {
                     &child(&pointer, field),
                     ResourceDeclarationReason::UnknownField,
                 ));
+            }
+            // Workflow #522 S4e (`contracts/resource-declarations.md`, "A box's display anchor"): a
+            // layout of either kind may name the anchor its boxes, and the tracking area and the
+            // drags of every scan of it, move with: one of the nine words.
+            if let Some(anchor) = object.get(DISPLAY_ANCHOR_MEMBER) {
+                self.anchor_word(anchor, &child(&pointer, DISPLAY_ANCHOR_MEMBER))?;
             }
             if let Some(shared) = object.get("shared_ocr") {
                 self.shared_ocr(shared, &child(&pointer, "shared_ocr"))?;

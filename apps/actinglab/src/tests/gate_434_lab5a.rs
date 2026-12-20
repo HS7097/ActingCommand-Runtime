@@ -154,7 +154,8 @@ fn lab5a_rows_take_what_they_took() {
     // `engine::COMMANDS`, each entry an offered row; the rows whose command line is read as
     // declared are those that never took their command's further flags. #517 TAKEOVER fix round
     // 1, adapted: the module serves the debugging rows `takeover` and `handback` too. Realtime S4,
-    // adapted: and `takeover mode`.
+    // adapted: and `takeover mode`. The console's live view's probe, adapted: and `live-view
+    // probe`.
     let module_rows = [
         "run start",
         "run stop",
@@ -163,6 +164,7 @@ fn lab5a_rows_take_what_they_took() {
         "takeover",
         "handback",
         "takeover mode",
+        "live-view probe",
     ];
     let mut commands = BTreeSet::new();
     for (name, command, line) in engine::COMMANDS {

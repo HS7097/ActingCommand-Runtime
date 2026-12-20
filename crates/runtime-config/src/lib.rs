@@ -138,7 +138,8 @@ pub use device_state::{
     AsleepScreenAction, DeviceStateConfig, DeviceStateFile, KeyguardInsecureAction, ThermalLevel,
 };
 pub use display_layout::{
-    InstanceDisplayLayoutFile, InstanceDisplayLayoutScaleFile, InstanceDisplayRule,
+    InstanceCalibratedRule, InstanceDisplayCalibrationFile, InstanceDisplayLayoutFile,
+    InstanceDisplayLayoutScaleFile, InstanceDisplayRule, InstanceDisplaySetting,
 };
 pub use display_safe_area::{
     DisplaySafeAreaConfig, DisplaySafeAreaFile, InstanceDisplaySafeAreaFile,
@@ -309,6 +310,10 @@ mod gate_scan_measured;
 // Workflow #522 S1: an instance's rule that gives its factor, `display_layout.scale.factor_milli`.
 #[cfg(test)]
 mod gate_522_s1;
+
+// Workflow #522 C2b: an instance's rule by `calibrated` and `display_layout.calibration.generation`.
+#[cfg(test)]
+mod gate_522_c2b;
 
 // Workflow #515 INSTANCE-FACTS: each instance's rows are a fact of their own; an instruction
 // records again only the facts whose rows it changes.

@@ -125,7 +125,11 @@ command deletes nothing and names the files it already wrote.
   refuses a display the Runtime last observed at another size, the first frame of another size is
   refused, `record stop` refuses a recording not at the base size, and (the train of DA-5) every
   path that records judges the recording and the frame it took before it sends anything; the
-  first frame still records it as the recording's `coordinate_space`.
+  first frame still records it as the recording's `coordinate_space`. The owner's direction of
+  12-20 (0.12.183): on a display that is a pure scale of that base (1920×1080, 2560×1440,
+  1334×750, …) every device frame is reduced to the base as it arrives, and its entry keeps
+  `scaled_from`, the device frame's size; `scaled_from` thus marks any frame the Lab reduced, and
+  a recording made at the base size holds none.
 - Fields added later use `serde(default, skip_serializing_if)`: `application` (see
   "Application steps") and `optional` (see "Optional steps") are absent on steps without
   one; so are a click's `follow`, a template mark's `scales`, `mask` and `unique`, and a
@@ -221,7 +225,10 @@ and refuses one of another size than the base size 1280×720, `record_display_no
 anything is written or paused; it answers `display_last_observed` (`{width, height,
 observed_at_unix_ms}`, or `null` when no display was observed). Fix round 1: it writes the base
 size in the recording's header (`base_size`), and the recording's first frame is checked against
-it ("A recording's size").
+it ("A recording's size"). The owner's direction of 12-20 (0.12.183): a display that is a pure
+scale of the base size starts a recording too, once the recording names its game (else
+`record_game_missing`) and the Runtime maps such a display by a pure scale under the display
+layout rule in effect (`DisplayRuleView`); `record_display_not_base` is a display that is neither.
 
 ### record mark
 
@@ -3124,7 +3131,10 @@ its instance").
   `capture --record`'s does on that step, its live primary frame, the older frame staying in the
   step, superseded; on an open step with marks (made on its stored frame) it is not stored and the
   stored frame stands, and it must be of the recording's size (`record_frame_size_mismatch`). The
-  step's live primary frame is the screen the press is committed on.
+  step's live primary frame is the screen the press is committed on. The owner's direction of
+  12-20 (0.12.183): on a display that is a pure scale of the recording's base a capture is stored
+  reduced to the base ("A recording's size"), and one not stored must be of the display the
+  recording's device frames were taken on.
 - **When the frame is gone before the press** (fix round 3). Between the command's capture and
   its input the Runtime may drop the frame the input names (another keyless capture such as a
   monitor probe, a capture by a lease holder, the capture backend reopening). It then denies the
@@ -3313,13 +3323,28 @@ its instance").
   names; `sent_on_unstored_capture` says the press was sent on a frame the command captured and did
   not store (an open step with marks), so that `frame_id` names the stored frame the marks were
   made on; `captured_twice` says the frame was captured twice because the Runtime no longer held
-  the first ("When the frame is gone before the press").
-- **Coordinates.** The point is in the recording's coordinate space, the pixels of its frames, and
-  the frame the press is sent on is of that size. The Runtime hands the input's coordinates to the
-  instance's input backend as they are; an input backend that is the emulator's own reads them as a
-  pixel of the frame the input names, every other one presses them as they are, the frame resolved
-  but not read. Nothing converts between an input backend and a capture backend that see the
-  display in different orientations; nothing is refused for it.
+  the first ("When the frame is gone before the press"). The owner's direction of 12-20 (0.12.183;
+  "Coordinates"): on a display that is a pure scale of the recording, `record` also carries
+  `sent_on_device: {space: "recording", frame: {width, height}, point: {x, y}, to_point?}`: the
+  point (a swipe's two) was taken in the recording's coordinates and sent to the device frame of
+  that size at those device pixels; absent on a display of the recording's size, where the answer is
+  byte for byte as before.
+- **Coordinates.** The point is in the recording's coordinate space, the pixels of its frames. On
+  a frame of that size the press is sent as it is taken. The Runtime hands the input's coordinates
+  to the instance's input backend as they are; an input backend that is the emulator's own reads
+  them as a pixel of the frame the input names, every other one presses them as they are, the frame
+  resolved but not read. Nothing converts between an input backend and a capture backend that see
+  the display in different orientations; nothing is refused for it. The owner's direction of 12-20
+  (0.12.183; the coordinator's rulings of 12-20 on recording on a scaled display, items 1 and 2):
+  with `--record`, on a display that is a pure scale of the recording's base, `tap`, `swipe` and
+  `long-tap` take the recording's coordinates, the base's (the pixels of the frames `record.before`
+  and `record.after` name), not the device's, which they take without `--record`. The point is
+  recorded as given, and the input leaves through the run's own exit under the frame's map with no
+  rule ([display-adapter.md](display-adapter.md) section 10, `DisplayMap::send_input`: the box of one
+  pixel at each point, the size of the frame captured before the press), so the device receives the
+  pixel the run of the package the recording generates sends there: at 3/2 (640, 360) is sent as
+  (960, 540) and (1279, 719) as (1919, 1079); at 1334×750 (22, 234) as (23, 244). No inverse is
+  taken. Do not mix the two in one recording: a press without `--record` takes device pixels.
 - **A recording made with `do --capture --record`** goes on with these commands: a press on its open
   step without a click declares the point click; a step that declares a click is refused
   `record_click_exists`. A stopped or archived recording takes no press (`record_session_not_active`).
@@ -3725,8 +3750,9 @@ smaller instance.
   frame of the latest contained task run on the instance showed. It is read from the Runtime's
   memory and asks nothing of the device, so it adds no device step; a read the Runtime refuses
   fails the start as a refused status read does, and a fact of another shape than one row `{width,
-  height}` fails it `device_error`. A display of another size than the base size is refused
-  `record_display_not_base` (exit 3; actinglab's own line, and `serve --stdio --front mcp`, exit 1
+  height}` fails it `device_error`. A display of another size than the base size (from 0.12.183:
+  that is not a pure scale of it either, "On a display that is a pure scale of the base" below) is
+  refused `record_display_not_base` (exit 3; actinglab's own line, and `serve --stdio --front mcp`, exit 1
   for every refusal; values `frame_width`, `frame_height` the display's size, `base_width`,
   `base_height` the base size; details `display` and `base`, each `{width, height}`), and nothing
   is asked of the scheduling, so the instance is not held; no session header and no recording are
@@ -3758,7 +3784,52 @@ smaller instance.
   the frame's size as `frame_width`, `frame_height`, and nothing is written: no frame, no step, the
   header as it was; the recording stays active as it was, and nothing was pressed. A frame of the
   base size enters, and the recording takes its size. A recording whose header names no base size
-  takes its first frame's size, as before, but for the paths that press after it (below).
+  takes its first frame's size, as before, but for the paths that press after it (below). From
+  0.12.183 a device frame of a pure scale of the base is judged at the base it is stored at (below);
+  a frame file (`record mark --frame`, `--sample`, a transition's, `insert_before`'s) is not
+  reduced, and one of another size than the base is refused as before.
+- **On a display that is a pure scale of the base** (the owner's direction of 12-20, the 16:9 half
+  of DA-5, 0.12.183; the coordinator's rulings of 12-20 on recording on a scaled display).
+  - *Which displays.* Every display the Lab's map with no rule takes as a pure scale of the base
+    the header names: of its ratio exactly or within a pixel ([display-adapter.md](display-adapter.md)
+    section 13), not smaller, in its orientation, neither cropped nor turned: 1920×1080, 2560×1440,
+    3840×2160, 1600×900, 1536×864, 1334×750, 1366×768 and the like for 1280×720, the set the Lab's
+    observation, its stored scenes and an ending's frame already take. A smaller display, another
+    ratio and the other orientation stay `record_display_not_base`.
+  - *Frames.* Every device frame (`capture --record`, `observe --capture --record`, the frame `do
+    --capture --record` takes next, the frames before and after a press of `tap`, `swipe` or
+    `long-tap --record` and of `session app --record`) is reduced to the base before anything of it
+    is kept, by the frame gate's own map and resample (`lab_scene_on_base`) and encoded RGB8: the
+    bytes `observe --capture --with-frame` hands out of the same device frame. Its entry keeps
+    `scaled_from`, the device frame's size; the recording's `coordinate_space`, its marks, crops,
+    self-tests and package are the base's, the shape of a recording made at 1280×720. A file a
+    command writes of such a frame (`capture --record --out`, `do --capture --record
+    --next-frame-out`) holds those bytes. The endings, the popup steps and the frames gone through
+    again keep their own conversion as before.
+  - *The first frame and the start.* A recording on such a display must name its game: without it
+    the start (on a display the Runtime last observed at such a size) or the first frame (when none
+    was known or nothing listened) is refused `record_game_missing` (exit 2), nothing written. With
+    it, before anything is written or stored, the Runtime is asked how its own frame gate maps such
+    a frame of the instance for the game on the base under the display layout rule in effect
+    (`DisplayRuleView`, [display-adapter.md](display-adapter.md) section 11, "The rule in effect"):
+    the start on its connection, the first frame on a connection of its own. A pure scale goes on;
+    a translation (a safe area's insets, a factor, a display within a pixel by height) is refused
+    `display_map_unresolved` (`translation_unsupported`) at `display_map_build`; the gate's
+    refusal with its own outcome; a question that cannot be answered (a Runtime that does not serve
+    it, `runtime_operation_unsupported`; a refusal, with its code; an answer that does not read) with
+    its own code: such a display is never taken as a pure scale unasked. `do --capture --record`
+    asks the same before it writes its marks or presses on such a display, and `observe --capture
+    --record` refuses a projection the Runtime made on a translation's scale frame the same way,
+    before anything is stored or written. On a display of the base size nothing is asked and a
+    recording may name no game, as before.
+  - *A change of display.* A device frame of another size than the display the recording's device
+    frames were taken on (its first device frame's `scaled_from`, else its size) is
+    `record_frame_size_mismatch`, compared by device size: a recording begun on 1920×1080 refuses
+    2560×1440 and 1280×720, though every one reduces to the base; `expected` is that display and
+    `actual` the frame's, beside the recording's `coordinate_space`. The header gains no member.
+  - *Presses.* "Recording while playing", "Coordinates": with `--record` the point is the
+    recording's and leaves under the frame's map; the answer's `record.sent_on_device` names the
+    device pixels sent.
 - **A recording whose frames are not the base size** (`record_size_not_base`, fix round 1; before
   it this was `record_display_not_base`): a recording whose header names a base size and whose
   frames are of any other size, or one whose header names none (started before fix round 1) and
@@ -3775,8 +3846,9 @@ smaller instance.
   ratio or smaller than the base size (the Lab's own test recordings) is not refused: it is no
   display of the base size's ratio, and its package keeps the coordinate space of its own frames.
 - **Two codes, two causes.** `record_display_not_base`: this instance's display is not the base
-  size (`record start`, the first frame); nothing was recorded; record on an instance whose display
-  is the base size. `record_size_not_base`: this recording holds frames that are not the base size
+  size (from 0.12.183: nor a pure scale of it) (`record start`, the first frame); nothing was
+  recorded; record on an instance whose display is the base size or a larger display of its ratio.
+  `record_size_not_base`: this recording holds frames that are not the base size
   (`record stop`, `record ready`'s item, a frame added to it); archive it and record again on a
   display of the base size. Both refuse; exit 3 on a `--via` line (the envelope), 1 on actinglab's
   own line and through `serve --stdio --front mcp`.
@@ -3805,18 +3877,24 @@ smaller instance.
     frame after it observed, before its frame file or the recording is written.
 
   Three codes, one cause each: `record_display_not_base`, this instance's display is not the base
-  size and the recording has no frame yet (`record start`, by the display last observed, and the
-  first frame, on every path); `record_size_not_base`, this recording is not at the base size (its
+  size (from 0.12.183: neither the base size nor a pure scale of it) and the recording has no frame
+  yet (`record start`, by the display last observed, and the first frame, on every path);
+  `record_size_not_base`, this recording is not at the base size (its
   header's base says so or, without one, `record stop`'s judgement of its frames: `record stop`,
   `record ready`'s item, a frame added to it, every recorded step before it sends anything);
   `record_frame_size_mismatch`, a frame of another size than the recording already has (the display
-  changed during the recording), as before. DA-5ab's own checks of a recorded press and a recorded
-  observation against the Lab operation's package base (`record_frame_size_mismatch`,
-  [display-adapter.md](display-adapter.md) section 11) are replaced by these. A recording on a
-  display that is not the base size stays refused: no recording is made of reduced frames.
-- **Still open.** Converting such a recording, or recording on a scaled display in base
-  coordinates (its frames reduced as they arrive, its presses mapped as a run maps them); the
-  refusal stands until the owner orders that.
+  changed during the recording; from 0.12.183 compared by the device's size), as before. DA-5ab's
+  own checks of a recorded press and a recorded observation against the Lab operation's package
+  base (`record_frame_size_mismatch`, [display-adapter.md](display-adapter.md) section 11) are
+  replaced by these. Until 0.12.183 a recording on a display that was not the base size stayed
+  refused; from it a display that is a pure scale of the base is recorded on, its frames reduced
+  (above), and the fourth code, `record_game_missing`, is such a recording that names no game.
+- **Still open.** The owner ordered the half of the pure scales (the owner's direction of 12-20,
+  above). Recording on a display the rule in effect maps by a translation (a safe area, a factor,
+  zones moved apart) stays refused, `display_map_unresolved` (`translation_unsupported`), until the
+  owner's word; so does converting a recording made on such a display, or one made before
+  0.12.183 on a scaled display (`record_size_not_base`). How far a template cut from a reduced
+  frame scores on a native 1280×720 instance is to be measured on real devices.
 
 ## Application steps
 
@@ -6556,7 +6634,7 @@ equal value is accepted.
 
 | exit | codes |
 |---|---|
-| 2 | `validation_failed` (Workflow #449 REC-ARCH fix 1: also `record archive --copy-to` empty, blank or relative), `record_flag_unsupported`, `record_flag_takes_no_value`, `record_state_dir_unsupported`, `record_frame_unreadable`, `record_transition_window_invalid`, `record_transition_has_click`, `record_application_action_invalid`, `record_application_with_click`, `record_optional_settle_invalid`, `record_locale_missing`, `record_lab_dir_invalid`, `record_requires_invalid` |
+| 2 | `validation_failed` (Workflow #449 REC-ARCH fix 1: also `record archive --copy-to` empty, blank or relative), `record_flag_unsupported`, `record_flag_takes_no_value`, `record_state_dir_unsupported`, `record_frame_unreadable`, `record_transition_window_invalid`, `record_transition_has_click`, `record_application_action_invalid`, `record_application_with_click`, `record_optional_settle_invalid`, `record_locale_missing`, `record_lab_dir_invalid`, `record_requires_invalid`, `record_game_missing` (0.12.183, "A recording's size") |
 | 3 | `record_session_not_active` (Workflow #390 LAB-2: also, with `details.reason: "recording_stopped"`, a change a stopped recording does not take), `record_lab_unavailable`, `record_instance_mismatch`, `record_step_not_found`, `record_step_not_last`, `record_step_frame_missing`, `record_step_frame_conflict`, `record_frame_size_mismatch`, `record_frame_hash_mismatch`, `record_mark_rejected`, `record_mark_id_conflict`, `record_mark_id_reserved`, `record_mark_in_use`, `record_asset_name_conflict`, `record_click_exists`, `record_click_executed`, `record_click_source_invalid`, `record_click_follow_invalid`, `record_click_rect_conflict`, `record_click_outside_step_rect` (#463 S2-5: also, with `details.reason: "recorded_point_outside_box"`, a press box that does not hold the point a press recorded by its point pressed), `record_step_click_missing`, `record_step_click_not_executed`, `record_gesture_execution_unsupported` (#411 Lab BD), `record_guard_family_invalid`, `record_append_failed_after_input`, `record_transition_without_click`, `record_transition_exists`, `record_to_transition_invalid`, `record_busy`, `record_application_entry_invalid`, `record_step_effect_exists`, `record_optional_first_step`, `record_optional_application`, `record_select_invalid` (#463 R1), `record_ending_invalid` (#463 R2), `record_optional_after_invalid` (#463 R4), `record_insert_before_invalid` (#506 T2), `record_loop_invalid` (#506 T3), `record_frame_unknown`, `record_drop_unproven` (#463 S2-7; the stage-two train named them here), `record_scan_invalid` (#463 S2-8'), `record_key_invalid` (#463 KR-1, "Key steps"); stop: `record_no_steps`, `record_application_entry_not_first`, `record_step_without_recognition`, `record_final_step_has_click`, `record_too_many_steps`, `record_step_after_stop_invalid`, `record_application_without_home`, `record_click_follow_invalid`, `record_optional_first_step`, `record_optional_final_step`, `record_optional_application`, `record_optional_restart_segment_end`, `record_step_self_mismatch`, `record_optional_step_ambiguous`, `record_optional_skip_target_insensitive`, `record_select_invalid` (#463 R1), `record_ending_invalid`, `record_ending_ambiguous` (#463 R2), `record_insert_before_invalid` (#506 T2, `step_unknown`), `record_loop_invalid` (#506 T3), `record_artifact_admission_failed`, `record_case_failed` (#463 S2-10), `record_scan_invalid` (#463 S2-8', `scan_not_selected`), `record_key_invalid` (#463 KR-1, `guard_missing`), `record_requires_conflict`, `record_stop_option_conflict`, and (Workflow #449 REC-ARCH) `record_session_not_active` with `details.reason: "recording_archived"`, and (Workflow #392 DA-5cd fix round 1) `record_size_not_base`; start (Workflow #392 DA-5cd): `record_display_not_base`; every recording path before it sends anything (the train of DA-5): `record_display_not_base`, `record_size_not_base`, `record_frame_size_mismatch`; archive and reopen (Workflow #449 REC-ARCH): `record_session_not_active`, `record_session_active` (reopen), `record_not_archived`, `record_archive_target_not_empty`, `record_instance_mismatch`, `record_lab_unavailable` |
 | 4 | `record_click_indeterminate`, `record_click_performed_with_failure`, `record_application_indeterminate` |
 | 5 | `record_lock_failed`, `record_state_io_failed` (Lab state files cannot be read or written; Workflow #449 REC-ARCH: also a copy file that cannot be written), the state directory cannot be created, `record_archive_verify_failed` (Workflow #449 REC-ARCH) |

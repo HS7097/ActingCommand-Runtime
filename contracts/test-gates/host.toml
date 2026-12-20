@@ -3858,6 +3858,15 @@ tests = [
 ]
 incident = ["live view S1"]
 
+# gate_live_view_probe: the console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of 12-20 on the probe, items 10 to 12; contracts/live-view-surface.md, "Synchronisation"), the reader's read of the latest frame's members without its picture, in one process, every time a number the test gives. Before any frame it reads none; after four frames it reads the fourth's number, geometry number, slot, stride, pixel format and members, the same the whole read gives (m1). A frame the writer begins in the slot the read chose, before the read takes the slot's number, is not read, and the next read gets the latest whole frame; a frame written whole over the slot while the read copies its members is not read either (m2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-live-view-surface::lib::gate_live_view_probe::probe_m1_the_latest_frames_members_come_back_without_its_picture",
+    "actingcommand-live-view-surface::lib::gate_live_view_probe::probe_m2_a_write_begun_before_or_during_the_read_is_not_read",
+]
+incident = ["LIVE-VIEW-PROBE"]
+
 # Workflow #407 GPU-1 C (0.12.44; register §1.286; brief rd-1031/perf-407/brief-gpu1c.md; design rd-1031/perf-407/design-gpu1.md §2.4, §6.2 and §7 row C): the task diagnostic's post-admission OCR row of a DirectML request records requested_provider directml and resolved_provider directml, or cpu after a whole-model fallback, with the evidence's flags as they are (fallback not forbidden, observed) and no CUDA member, and the row round-trips in the ledger's existing free-text members (ledger 7)
 [[gate]]
 coverage = "Y"
@@ -6718,6 +6727,17 @@ tests = [
 ]
 incident = ["PAUSE-LOUD"]
 
+# A pause lifted by hand (0.12.183; runtime-client 36; the coordinator's rulings of 12-20 on lifting a pause by hand; contracts/policy-suspension.md, "A lift by hand"): LiftTaskPause lifts the pause that holds a pair now, writing once a goal_missed planning signal signal:task_pause:released:<hex> (<hex> the pause's held record's), outcome policy_task_pause_released (info: task_id, instance_id, decision_id, pause_cause, failure_code, lift_reason) at the Runtime clock's time, checked against the planning-signal projection first, one daemon log line, no runtime.failed; the pair is then admitted again as a changed package lifts it, its value record untouched. On gate_469_h2's budget fixture (fresh starts per run, a reporter as the daemon's log): l1, each of the seven pause_cause words lifted on a connection bound to ui, with and without the dispatch named, answers the dispatch, the word, the failure's code and the lift's word, one record and one log line of those values, and the pair dispatched and admitted a day later with no policy_task_paused; l2, a pause settled without its PAUSE-LOUD record, lifted with person_dealt_with: the seeding start and the loading start after it dispatch the pair, write and tell nothing of the pause, hold the replay's value record (the pair still paused by its dispatch there), and actingd suspended lists the pair under lifted (lifted_by manual, effective next_evaluation, lift_reason) and nothing under suspended; l3, under escalation_threshold 2, a second lift writes nothing and answers the first lift's word, the same failure after the lift pauses again at once (counts 3 and 3) under a new dispatch recorded and told once more, the old lift lifting nothing of it, a lift naming the old dispatch refused policy_task_pause_decision_mismatch with the new one, and a lift of the new one its own record; l4, a pair no pause holds (policy_task_pause_not_held), the fact refresh (policy_task_pause_fact_refresh) and another dispatch than the pause's (policy_task_pause_decision_mismatch, the pause's decision_id) are Denied, nothing written or logged, the pair still paused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l1_each_pause_cause_is_lifted_once_and_the_pair_is_admitted",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l2_both_starts_and_the_offline_report_take_the_pair_as_lifted",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l3_the_same_failure_after_a_lift_pauses_again_under_a_new_dispatch",
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l4_a_pair_not_held_the_fact_refresh_and_another_dispatch_are_refused",
+]
+incident = ["TASK-LIFT"]
+
 # RESUME-DEFER (the coordinator's rulings RD1 to RD9 and its tests T1 to T6; contracts/scheduling-pause.md, "A member whose device another member holds"): the resume of a member of a device group of several whose reconnect claim another member's lease keeps past its wait lifts the pause (and with person_dealt_with ends the wait), answers Completed with scheduling_resume_reconnect_deferred (info: holder_kind, timeout_ms) as its cause and writes that row's record, and queues the reconnect on a resume_reconnect claim of the Runtime's own that keeps the member's routine gate closed until it is granted; a fenced member and an instance alone on its device are refused lease_queue_expired as before. On gate_437_g1's shape (A and B one group, C alone, manual clock, stuck recovery off, a startup package on B only); the holder is A's own resume whose reconnect waits in its first input open (the ruling's fallback: the fixture has no catalog to hold a scheduled run of A). T1: B deferred, no pause, nothing prepared under the resume, one record; B's first lease is the reconnect's and every other lease of B, its startup package's included, follows its preparation by ledger sequence. T2: B fenced is refused, its pause unmoved. T3: C alone behind a person's lease is refused, its pause unmoved. T4: B deferred while A's resume reconnects; B's reconnect follows A's. T5: a failed deferred reconnect cancels B's startup claim and keeps the lift. T6: a resume with a person's word ends the wait and defers the reconnect. No existing test changes its expectations
 [[gate]]
 coverage = "Y"
@@ -6851,6 +6871,15 @@ tests = [
     "actingcommand-contract::lib::standard_pack_display::tests::s1_a_game_root_that_scales_by_a_factor_is_refused",
 ]
 incident = ["#522 S1"]
+
+# Workflow #522 C2b (contracts/runtime-config.md, "An instance's display layout"; the coordinator's rulings of 12-20 on the first-run calibration, items 4, 5, 9 and 14): an instance whose entry writes the rule by calibrated on the screen, on a game root without display-layout.json, of which this build holds no calibration: a run on 1560x720 and one on 1280x720 (the base, the identity without a rule) each fail at their first frame, the receipt and the terminal record carrying display_map_unresolved with calibration_missing at display_map_build and the frame's size, no effect intent, no geometry record, no input record of any kind in the ledger and nothing sent (1). An instruction that sets instance.<id>.display_layout.calibration.generation to 3 completes, one of -1 is denied config_value_invalid, and the next run still ends calibration_missing with nothing sent (2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::c2b_a_calibrated_instance_ends_each_run_at_its_first_frame_before_any_input",
+    "actingcommand-runtime-host::lib::tests::gate_392_da2b_b::c2b_the_generation_is_settable_while_the_runtime_runs",
+]
+incident = ["#522 C2b"]
 
 # Workflow #501 S1 (the coordinator's ruling of 12-14: its S1 row, E3, E7 and E8, and the two additions of the same day, a channel wiring of standard input and output whose reads and writes return by their deadline and at the stop; no interface rises, no outcome code is added): the process-tree runner (crates/device/src/process_tree.rs, which nothing calls yet) through a fake system whose clock moves only while the runner, a read or a write waits. Collected: past its deadline the whole tree (the started process, a child, a grandchild) is named by its image file names, terminated once and confirmed empty, started outside this process's job, which it may leave (1); a stop at 500 ms ends it then in the same way, started inside a job that lets no child leave (2); standard output of 100 bytes past a limit of 16 keeps the first 16, says it was cut and counts 100, standard error under the limit is kept whole, and an exit with code 3 that leaves nothing terminates nothing (3); a start the system fails says its step and the system's error and ends nothing, one whose created process could not be confirmed ended is not confirmed, and a program or a directory that is not absolute or an argument holding a NUL is refused before any start (4); a termination that ends nothing leaves the tree not confirmed once the confirmation bound has passed, its three processes counted (5); an exit that leaves a child and a grandchild ends them and names them (6). Channel: two requests each taken and answered at once, then the stream's end at the exit (7); a read with nothing coming returns at its own bound of 300 ms, and one bounded at 10 s at the run's deadline (8); a read stopped midway returns at the stop (9); a write the process never reads returns at its bound of 400 ms, its bytes unread (10); a read after the exit finds the stream's end (11). On Windows, real trees of the system's own programs only (its command interpreter starting another that starts its PowerShell, sleeping): a collected run past its deadline of 5 s had the three in its job, confirms it empty, and no process carrying the run's marker on its command line runs on (12); a channel run of the same tree whose write of 8 MiB and whose read each return within 3 s (bounded at 1 s), then its tree ended as in (12) (13); the command interpreter on the channel answers a request with the system's name, then ends at a second request, its output read to its end, and the run is its exit (14)
 [[gate]]

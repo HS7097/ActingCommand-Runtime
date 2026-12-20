@@ -9,7 +9,10 @@
 //! export {path, sha256, size}}`. Only `export.path` differs between the two: ac_observe writes
 //! to the MCP export directory. `observe` without `--export` is unchanged (`Invocation::parse`).
 //! The stdout line also carries `outcome` (Workflow #378 A5): `instance_frame_exported`, or the
-//! failure alone.
+//! failure alone. The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183):
+//! actinglab's own `frame --out <file>` hands the same words, and [`dispatch_to`] then writes the
+//! frame to that file itself ([`ExportTo::File`]), or into it as before when it is a folder that
+//! exists; `--export <dir>` and MCP's export directory are as before ([`ExportTo::Directory`]).
 
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, MaterialLimit, MaterialState};
@@ -28,10 +31,13 @@ use actingcommand_runtime_client::{
 use serde_json::{Value, json};
 use std::convert::identity;
 use std::ffi::{OsStr, OsString};
-use std::path::{self, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: actinglab frame <instance> --out <directory>";
+pub(crate) const USAGE: &str = "usage: actinglab frame <instance> --out <directory>";
+/// The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): the developer text of
+/// a refused `frame --out` of actinglab's own command line, which takes a file or a folder.
+pub(crate) const FILE_USAGE: &str = "usage: actinglab frame <instance> --out <file or folder>";
 /// How long the CLI reads the frame back; every exchange is also bounded by the client's own
 /// I/O timeout. Workflow #434 LAB-5C: actinglab's `material --out` reads a material back within
 /// it too.
@@ -45,6 +51,29 @@ pub fn dispatch(arguments: &[OsString]) -> Option<cli_line::Exit> {
 
 /// Workflow #434 LAB-5G1: [`dispatch`] on the caller's `connection`.
 pub fn dispatch_on(arguments: &[OsString], connection: Connection<'_>) -> Option<cli_line::Exit> {
+    dispatch_to(arguments, connection, ExportTo::Directory)
+}
+
+/// Where the frame of `observe --export <path>` is written (the coordinator's rulings of 12-20 on
+/// the kept session, item 8; 0.12.183).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportTo {
+    /// Into the directory `<path>`, as `<sha256 hex>.png`: `--export <dir>` and MCP's export
+    /// directory, as before.
+    Directory,
+    /// To the file `<path>` itself: actinglab's own `frame --out <file>`; into `<path>` as
+    /// [`Self::Directory`] does when it is a folder that exists (the change of 12-20).
+    File,
+}
+
+/// [`dispatch_on`], the frame written as `to` says. The words, their parsing and the answer are
+/// the same either way; a refused command line names the file or the directory in its developer
+/// text (`FILE_USAGE`, `USAGE`).
+pub fn dispatch_to(
+    arguments: &[OsString],
+    connection: Connection<'_>,
+    to: ExportTo,
+) -> Option<cli_line::Exit> {
     if arguments.first()?.to_str()? != "observe"
         || !arguments[1..]
             .iter()
@@ -52,12 +81,16 @@ pub fn dispatch_on(arguments: &[OsString], connection: Connection<'_>) -> Option
     {
         return None;
     }
-    Some(match run(arguments, connection) {
+    let usage = match to {
+        ExportTo::Directory => USAGE,
+        ExportTo::File => FILE_USAGE,
+    };
+    Some(match run(arguments, connection, to) {
         Ok(answer) => cli_line::success(
             cli_line::members(answer, "frame"),
             &Outcome::new(ActingctlCode::InstanceFrameExported),
         ),
-        Err(failure @ Failure::Usage { .. }) => cli_line::failure(&failure.outcome(), Some(USAGE)),
+        Err(failure @ Failure::Usage { .. }) => cli_line::failure(&failure.outcome(), Some(usage)),
         Err(failure) => cli_line::failure(&failure.outcome(), None),
     })
 }
@@ -132,7 +165,8 @@ impl<'a> ObservedFrame<'a> {
 struct Parsed {
     state_root: PathBuf,
     selector: String,
-    directory: PathBuf,
+    /// `--export`'s path: the directory, or (`ExportTo::File`) the file.
+    export: PathBuf,
 }
 
 /// Workflow #434 LAB-5B1: the flags `observe` takes here, each with a value; [`parse`] refuses
@@ -143,7 +177,7 @@ pub const FLAGS: [&str; 3] = ["--state-root", "--instance", "--export"];
 /// one or a missing value is `actingctl_usage_invalid` with the flag (`argument`) and what is
 /// wrong with it (`argument_problem`).
 fn parse(arguments: &[OsString]) -> Result<Parsed, Failure> {
-    let (mut state_root, mut selector, mut directory) = (None, None, None);
+    let (mut state_root, mut selector, mut export) = (None, None, None);
     let mut rest = arguments[1..].iter();
     while let Some(flag) = rest.next() {
         // Workflow #434 LAB-5B1: the flags it takes are [`FLAGS`].
@@ -153,7 +187,7 @@ fn parse(arguments: &[OsString]) -> Result<Parsed, Failure> {
         let (name, slot) = match flag.to_str() {
             Some(name @ "--state-root") => (name, &mut state_root),
             Some(name @ "--instance") => (name, &mut selector),
-            Some(name @ "--export") => (name, &mut directory),
+            Some(name @ "--export") => (name, &mut export),
             Some(_) => return Err(Failure::usage(flag, ArgumentProblem::Unknown)),
             None => return Err(Failure::usage(flag, ArgumentProblem::NotUtf8)),
         };
@@ -171,8 +205,8 @@ fn parse(arguments: &[OsString]) -> Result<Parsed, Failure> {
     if selector.trim().is_empty() {
         return Err(Failure::usage("--instance", ArgumentProblem::ValueMissing));
     }
-    let directory = path::absolute(
-        directory.ok_or_else(|| Failure::usage("--export", ArgumentProblem::Required))?,
+    let export = path::absolute(
+        export.ok_or_else(|| Failure::usage("--export", ArgumentProblem::Required))?,
     )
     .map_err(|_| Failure::usage("--export", ArgumentProblem::Unusable))?;
     Ok(Parsed {
@@ -180,7 +214,7 @@ fn parse(arguments: &[OsString]) -> Result<Parsed, Failure> {
             state_root.ok_or_else(|| Failure::usage("--state-root", ArgumentProblem::Required))?,
         ),
         selector,
-        directory,
+        export,
     })
 }
 
@@ -192,11 +226,11 @@ pub(crate) fn parse_refusal(arguments: &[OsString]) -> Option<Outcome> {
     parse(arguments).err().map(|failure| failure.outcome())
 }
 
-fn run(arguments: &[OsString], connection: Connection<'_>) -> Result<Value, Failure> {
+fn run(arguments: &[OsString], connection: Connection<'_>, to: ExportTo) -> Result<Value, Failure> {
     let Parsed {
         state_root,
         selector,
-        directory,
+        export,
     } = parse(arguments)?;
     let client = connection
         .reach(state_root, identity)
@@ -213,14 +247,36 @@ fn run(arguments: &[OsString], connection: Connection<'_>) -> Result<Value, Fail
     let frame = ObservedFrame::of(&flow).ok_or(Failure::FrameUnrecorded)?;
     let bytes = read_frame(&client, &frame)?;
     let artifact = frame.observation.artifact();
-    let export = material_export::write(
-        &directory,
+    let export = written(
+        to,
+        &export,
         &artifact.sha256,
         artifact.kind.extension(),
         &bytes,
     )
     .map_err(Failure::Write)?;
     Ok(frame.answer(export))
+}
+
+/// The frame's `bytes`, whose `sha256` the read verified, written as `to` says at `path`: into
+/// the directory as `<hex>.<extension>` (`material_export::write`, as before), or to the file
+/// itself (`material_export::write_file`; the coordinator's rulings of 12-20 on the kept session,
+/// item 8, 0.12.183). The change of that item of 12-20: with [`ExportTo::File`] a `path` that is a
+/// folder that exists is written into as a directory, byte for byte as before. Either answers
+/// `{path, sha256, size}`.
+pub(crate) fn written(
+    to: ExportTo,
+    path: &Path,
+    sha256: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<Value, WriteFailure> {
+    match to {
+        ExportTo::File if !path.is_dir() => material_export::write_file(path, sha256, bytes),
+        ExportTo::Directory | ExportTo::File => {
+            material_export::write(path, sha256, extension, bytes)
+        }
+    }
 }
 
 /// The frame's bytes, read whole through ReadMaterial and verified against its reference.

@@ -3277,6 +3277,10 @@
       "type": "integer",
       "description": "The bytes the surfaces of the open live views map, beside count the views, on live_view_surface_mapped and live_view_surface_released, the daemon's lines at each open and end of a view (the console's live view, S2, contracts/live-view.md, since 0.12.182)."
     },
+    "live_view_probe_step": {
+      "type": "vocab:live_view_probe_step",
+      "description": "The step at which the Lab's live-view probe could not map or read the surface of the view it opened, on lab_live_view_surface_unreadable, with os_error beside it when a system call refused (the console's live view, the Lab's probe, contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183)."
+    },
     "realtime_press": {
       "type": "vocab:realtime_press",
       "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
@@ -3300,6 +3304,10 @@
     "realtime_limit": {
       "type": "vocab:realtime_limit",
       "description": "The bound that ended a realtime judgement without its verdict, on realtime_not_pressed and realtime_unconfirmed; absent where a frame or a failure after a press ended it (Realtime S3, the coordinator's rulings of 12-20 on S3, items 3 and 4; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+    },
+    "lift_reason": {
+      "type": "vocab:lift_reason",
+      "description": "The closed word of why a person lifted a pause, on policy_task_pause_released (a pause lifted by hand; contracts/policy-suspension.md \"Lifting (R19)\", since 0.12.183)."
     }
   },
   "vocabularies": {
@@ -10853,6 +10861,9 @@
         },
         "rotation_unknown": {
           "description": "Workflow #392 (0.12.137; runtime-client 22; the coordinator's rulings of 12-05, item 19): a DisplayRuleView states no known rotation of the frame's display (no rotation, or not_provided_by_source) and the instance declares a device model under a display layout rule that measures on the safe area, whose declaration gives insets by the display's size and rotation: the Runtime cannot judge the frame without it, and the answer's unresolved is the outcome display_map_unresolved with this word at stage display_map_build and the frame's size. It does not say a run would be refused: a run's frame records its rotation. No map refuses with it (contracts/runtime-interface.md, \"The rule a frame is judged under\")."
+        },
+        "calibration_missing": {
+          "description": "Workflow #522 C2b (0.12.183, actingd-config 62; the coordinator's rulings of 12-20 on the first-run calibration, items 4 and 5): the instance's display layout rule is calibrated (instance.<id>.display_layout.scale.by) on a game root without display-layout.json, and the Runtime holds no calibration of the display, so there is no factor to map by. This build finds none: every run of such an instance ends at its first frame, before the frame is judged or pressed on and before its geometry is recorded, with display_map_unresolved, this word, stage display_map_build and the frame's size; a Lab request of it, a recovery ladder's comparison of a frame with its entry and a DisplayRuleView (rule_source instance, at display_map_build with the frame's size) are answered it. No map refuses with it (contracts/runtime-config.md, \"An instance's display layout\")."
         }
       }
     },
@@ -12080,25 +12091,25 @@
       },
       "tokens": {
         "severe_failure": {
-          "description": "The failure is one that pauses its task at the first occurrence. The pause lifts when the package changes; there is no manual lift."
+          "description": "The failure is one that pauses its task at the first occurrence. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "unrecorded_screen": {
-          "description": "The package met a screen it never recorded. The pause lifts when the package changes; there is no manual lift."
+          "description": "The package met a screen it never recorded. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "runtime_budget_exceeded": {
-          "description": "The run took longer than its runtime budget. The pause lifts when the package changes; there is no manual lift."
+          "description": "The run took longer than its runtime budget. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "interrupted_again": {
-          "description": "The run was cut short by the Runtime's own end twice in a row (the restart lifts only the first). The pause lifts when the package changes; there is no manual lift."
+          "description": "The run was cut short by the Runtime's own end twice in a row (the restart lifts only the first). The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "sensitive_task": {
-          "description": "A task marked sensitive failed; it pauses at once. The pause lifts when the package changes; there is no manual lift."
+          "description": "A task marked sensitive failed; it pauses at once. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "repeated_failure": {
-          "description": "The same failure repeated up to the task's threshold. The pause lifts when the package changes; there is no manual lift."
+          "description": "The same failure repeated up to the task's threshold. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         },
         "retries_exhausted": {
-          "description": "The task used up its retries and is set to pause on failure. The pause lifts when the package changes; there is no manual lift."
+          "description": "The task used up its retries and is set to pause on failure. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
         }
       }
     },
@@ -12923,6 +12934,43 @@
         }
       }
     },
+    "live_view_probe_step": {
+      "description": "The step at which the Lab's live-view probe could not map or read the surface of the view the Runtime opened for it, the value live_view_probe_step of lab_live_view_surface_unreadable, one word per step; a system call is a call of the surface crate's reader, and os_error is the system's code when it refused (the console's live view, the Lab's probe, the coordinator's rulings of 12-20 on the probe, item 12; contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183).",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "LiveViewProbeStep"
+      },
+      "tokens": {
+        "name": {
+          "description": "The surface's name the Runtime answered is no name of a surface (Local\\ActingCommand.LiveView. and 32 lowercase hexadecimal digits); nothing was opened."
+        },
+        "open_file_mapping": {
+          "description": "Opening the section by its name failed: most often a Lab process in another logon session than the Runtime's, whose local namespace holds no section of that name (os_error the system's code)."
+        },
+        "map_view_of_file": {
+          "description": "Mapping a read-only view of the section into the Lab's process failed (os_error the system's code)."
+        },
+        "virtual_query": {
+          "description": "Reading the size of the mapped view back failed (os_error the system's code)."
+        },
+        "layout": {
+          "description": "What was mapped is no surface of layout v1: its magic, its layout name, its sizes, or a view smaller than the slots it declares."
+        },
+        "header": {
+          "description": "A read of the surface's header found a number no word of its vocabulary has, or a state whose pause, end or time contradict it."
+        },
+        "frame": {
+          "description": "A read of the latest frame's members found a number no word has, members that contradict each other, or a slot that is none of the three."
+        },
+        "writer_error": {
+          "description": "An error only the surface's writer gives (its size, its minted name, a call that makes a section) reached the reader: a defect of the surface crate."
+        },
+        "platform": {
+          "description": "The platform has no surface: it exists on Windows only."
+        }
+      }
+    },
     "realtime_press": {
       "description": "The click of a set a realtime judgement is about, the value realtime_press of realtime_not_pressed and realtime_unconfirmed and a judgement's press in the answer (Realtime S3; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
       "review": "pending",
@@ -12977,6 +13025,28 @@
         },
         "total": {
           "description": "The request's own bound passed (RealtimeAction::judging_bound_ms, the format's longest times for its action): the frames took longer than the declared times allow."
+        }
+      }
+    },
+    "lift_reason": {
+      "description": "Why a person lifted a pause (a pause lifted by hand, since 0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand, item 4): the value lift_reason of policy_task_pause_released and the word of LiftTaskPause and of the Lab's task lift, a closed list, never free text.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/task_pause_lift.rs",
+        "enum": "TaskPauseLiftReason"
+      },
+      "tokens": {
+        "checked": {
+          "description": "The evidence was checked and nothing was found wrong; the word when the request gives none."
+        },
+        "screen_passed": {
+          "description": "The screen that held the pair has passed."
+        },
+        "person_dealt_with": {
+          "description": "A person dealt with it in the game."
+        },
+        "repaired_elsewhere": {
+          "description": "The fault was repaired outside the main package."
         }
       }
     }
