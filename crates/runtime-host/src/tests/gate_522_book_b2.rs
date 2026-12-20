@@ -1166,6 +1166,22 @@ impl RunBench {
         at
     }
 
+    // From now on the fake device stamps each frame at the bench's Runtime clock, each capture a
+    // millisecond on (as e12's device does), so a run's frames and the readings published at that
+    // clock tell one time: an adjustment's write, observed at its confirmation frame, keeps the
+    // expiry of the reading it adjusts. Turned on once the bench's clock was moved for the last
+    // time by `at`, since a capture moves it too.
+    fn frames_at_the_clock(&self) {
+        *self.state.capture_clock.lock().expect("capture clock") = Some(Arc::clone(&self.clock));
+        let clock = Arc::clone(&self.clock);
+        *self.state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+            move |_capture: usize, _inputs: usize| -> Vec<(usize, [u8; 3])> {
+                clock.advance(1);
+                Vec::new()
+            },
+        ));
+    }
+
     // The package written to `name` in the bench's root.
     fn package(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.root.path().join(name);
@@ -1621,7 +1637,8 @@ fn book_b2_e1_a_run_that_succeeded_books_its_changes() {
 // row in force on that key that another package opened, one whose instance holds no book at all
 // (its one book record is another instance's, so both ledgers are as long before the run). The run
 // reads, writes and records alike on both (the key written back as the reading + 20); on the one
-// with the row, the run of no catalog task stops it (ruling 10), its sums as they were.
+// with the row, the run of no catalog task stops it (ruling 10), its sums as they were. Both
+// hosts' devices stamp the runs' frames at their manual Runtime clocks (`frames_at_the_clock`).
 #[test]
 fn book_b2_e2_only_booked_never_used() {
     const OTHER_ALIAS: &str = "neutral.other";
@@ -1677,6 +1694,7 @@ fn book_b2_e2_only_booked_never_used() {
                 }
             }
             bench.at(at + 1_000);
+            bench.frames_at_the_clock();
         }
         // The first pass: the same package with its bookings and without. The second: one package
         // that books nothing and adjusts, on both hosts.
