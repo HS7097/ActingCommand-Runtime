@@ -110,7 +110,7 @@ fn v1_the_build_declares_package_through_revision_14() {
     // templates to 48, Workflow #522 S4b to 49, Workflow #463 SELECT-STAY to 50, Workflow #522
     // S4d to 51, a drag's pause written as a range (0.12.180) to 52, Realtime S1 to 53 and
     // Workflow #522 BOOK-B2 to 54; the revision this test is about, 14, stays read.
-    assert_eq!(speaks.get("package"), Some(&[3, 54]));
+    assert_eq!(speaks.get("package"), Some(&[3, 55]));
     assert!(
         speaks
             .get("package")

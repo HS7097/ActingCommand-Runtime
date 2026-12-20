@@ -31,6 +31,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | #522 S4d | an input's own anchor (`package` 51): a click with a box or a point of its own (an operation's point, box, long press, drag and vertical-brake drag; a navigation edge's, page operation's or control point's click) names the one anchor they all move with (`display_anchor` in the click), and a recognition target's `click` its own (`click_display_anchor` beside it, else the target's); on a translation each such box, a point as the one-pixel box there, is placed strictly with it (`outside_frame` at `display_input_map` naming the operation, `pack_operation_id`, nothing sent, no later step run), and its sampling regions carry it (`ledger` 17's member), so the host's exit, the task evidence and the Lab's declared operation read one anchor; in the Lab's projection such a box that does not fit leaves its element alone not actionable (`invalid_frame_geometry`); a path drag takes none (no record of one carries a sampling region); every other input, and every input under the identity and a pure scale, as before, byte for byte | sections 3, 4, 10 and 11 |
 | #522 S5 | the Lab's requests the Runtime serves on an instance that declares a device model, under a rule on the safe area: each frame the Runtime captures for them takes the insets the model's declaration gives its logical display and rotation, as a run's frame does (it replaces their refusal `safe_area_unavailable`); every other instance as before | sections 9.3, 9.4 and 11, 0.12.170 |
 | #522 S5b | a frame whose source records no rotation takes the one form of its model's declaration whose display is the frame's logical display, never one of two or more; a run's, a Lab request's and, on an emulator instance, the client forms' question alike; a source that records its rotation, and the question on a handset, as before | sections 9.3, 9.4 and 11, 0.12.170 |
+| #522 S4e | a candidate layout's anchor (`package` 55; the coordinator's rulings of 12-20 on anchored scans): a layout of either kind names the one anchor (`display_anchor`) its slots' rectangles, its readable band and its shared read's rectangle move with, and so do the tracking area and the drags of every scan of it; on a translation each such box is placed whole and wholly inside the scale frame, never cut (a layout one of whose boxes does not fit is left alone unprojected; a scan of it fails before it sends anything, `outside_frame`), and such a scan draws its drags as declared, never cut to a part nor refused `translation_unsupported`, each sampling region carrying the anchor (`ledger` 17's member); a layout without it, and every layout under the identity, a pure scale and a display within a pixel of the base's shape, as before, byte for byte | sections 3, 4 and 8, 0.12.183 |
 
 From DA-2a every frame a run recognises passes the crate's map (section 8), and from DA-3 every
 input a run makes leaves through it (section 10); a 1280×720 package on a 1280×720 frame behaves
@@ -235,7 +236,12 @@ declares its anchor (its `click`, a box found of it) takes that anchor, placed s
 10). Workflow #522 S4d: an operation's own boxes (and a navigation edge's, page operation's or
 control point's) take the anchor their click declares, and a target's `click` the one it declares of
 its own, placed strictly (section 10, "An operation's own anchor"); a candidate layout's boxes, a
-scan's geometry and the kernel's own regions still take none.
+scan's geometry and the kernel's own regions still take none. Workflow #522 S4e (0.12.183): a
+candidate layout's slots' rectangles, its readable band and its shared read's rectangle (a search
+hint without the member) take the anchor the layout declares, placed strictly, and so do a scan's
+tracking area and its drags (section 8, "Scans"); a layout that does not fit is that layout's
+refusal alone, `outside_frame`. The kernel's own regions still take none, but a select's slot
+compared as a still-frames region takes its layout's.
 
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
@@ -553,6 +559,27 @@ DA-3.
   geometry, as before. The identity and a pure scale scan as before, byte for byte; the offline
   entries (a saved sequence's dry runs, the Lab's list check) map without a declaration and never
   meet a translation.
+  **A layout's anchor** (Workflow #522 S4e, 0.12.183, `package` 55; the coordinator's rulings of
+  12-20 on anchored scans). A candidate layout may declare its anchor (`display_anchor`,
+  [resource-declarations.md](resource-declarations.md), "A box's display anchor"); a scan of it then
+  places its tracking area and the layout's band whole with that anchor, each wholly inside the
+  scale frame (and the layout's shared read's rectangle likewise), and its drags follow the
+  tracking area's anchor: every drag the session can make is drawn as declared, nothing cut to a
+  part of the base and nothing refused `translation_unsupported`, and each box of it must lie
+  wholly inside the scale frame where the anchor places it. A box that does not fit fails this
+  scan before it sends anything: `display_map_unresolved` (`outside_frame`) at
+  `display_region_map` for the tracking area, the band or the shared read, at `display_input_map`
+  for a drag's box, the detail naming the drag and its box. Every sampling region of a drag carries
+  the anchor (`display_anchor`, `ledger` 17's member), so the host sends each point, and the task
+  evidence pairs it, in the anchor's zones; a page flip's tap, a select's tap and the brake's length
+  are as before. Recognition places the same layout's slots, band and shared read with the anchor
+  in every projection of a translated scene (a select step's, an online observation's, and the
+  Lab's on a scene brought under a rule), strictly: a layout one of whose boxes does not fit the scene is left alone
+  unprojected there, its projection answering `display_map_unresolved` (`outside_frame`,
+  `display_region_map`) with its values, and every target and every other layout is read as
+  placed. A scan of a layout without the member is placed, cut and refused as above, byte for
+  byte, and under the identity, a pure scale and a display within a pixel of the base's shape the
+  member moves nothing.
 - **The safe area.** No capture backend reads insets; a frame's insets are declared (section 9).
   A declaration that measures on the safe area on a frame without insets (a handset that declares
   no device model) ends the run with `contained_task_geometry_unavailable` (`display_problem`

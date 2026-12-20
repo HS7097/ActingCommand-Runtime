@@ -67,7 +67,7 @@ fn cv1_a_zip_with_a_version_2_catalog_needs_package_24_and_one_with_version_1_ke
     assert_eq!(revision_of(&version_2), CATALOG_V2_PACKAGE_REVISION);
 
     let own = own_package_range();
-    assert_eq!(own, [3, 54]);
+    assert_eq!(own, [3, 55]);
     let earlier = [3, CATALOG_V2_PACKAGE_REVISION - 1];
     let carries_version_2 = [CATALOG_V2_PACKAGE_REVISION, CATALOG_V2_PACKAGE_REVISION];
     let carries_version_1 = [CATALOG_PACKAGE_REVISION, CATALOG_PACKAGE_REVISION];

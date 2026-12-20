@@ -64,7 +64,11 @@
 //! map moves within the scan's position tolerance of the tracking area ([`scan_draw_part`]), not
 //! cut to the tracking area, so both ends of a drag move alike, and a drag the session can make
 //! with a box that keeps nothing there is refused before the scan sends anything
-//! ([`scan_draw_refused`]); its moves leave as every input does.
+//! ([`scan_draw_refused`]); its moves leave as every input does. Workflow #522 S4e (the
+//! coordinator's rulings of 12-20 on anchored scans): a scan whose layout declares its anchor
+//! places both with that anchor, wholly inside the scale frame, and draws its drags as declared,
+//! each box wholly inside the scale frame where the anchor places it ([`scan_drag_fits`]), so a
+//! drag follows the tracking area's anchor and nothing is cut or refused for its zones.
 //!
 //! Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10): the kernel draws every input
 //! of a translated frame in base pixels as on any other frame, and the host maps it. A box an
@@ -365,15 +369,18 @@ pub(super) fn positional_region(
 /// Workflow #392 DA-2b-A: a still-frames region of the kernel's own, in base pixels, on `scene`:
 /// itself on a scene of base pixels; on a translated frame's scene a positional box placed by the
 /// scene's layout (the frame's map) whole with the zone of its centre. A region the map refuses is
-/// `display_map_unresolved` with its `display_problem` at stage `display_region_map`.
+/// `display_map_unresolved` with its `display_problem` at stage `display_region_map`. Workflow #522
+/// S4e: a select's slot compared as a still-frames region moves whole with `anchor`, the one its
+/// layout declares, and must lie wholly inside the scale frame; `None` as before.
 pub(super) fn positional_scene_region(
     scene: &Scene,
     region: actingcommand_recognition::Rect,
+    anchor: Option<DisplayAnchor>,
 ) -> Result<actingcommand_recognition::Rect, ContainedTaskError> {
     match scene.layout() {
         None => Ok(region),
         Some(layout) => layout
-            .place(region, SceneRegionClass::Positional, None)
+            .place(region, SceneRegionClass::Positional, anchor)
             .map_err(|refused| {
                 ContainedTaskError::new(DisplayCode::MapUnresolved.code()).with_values(refused)
             }),
@@ -402,10 +409,15 @@ pub(super) fn placed_evaluator<'e>(
 /// with the zone of its centre and keeps its size (`DisplayMap::map_region`, as recognition places
 /// a readable band); under every other map the gate admits, whose scale frame is the base, it is
 /// itself. A box the map refuses is `display_map_unresolved` with its `display_problem` at stage
-/// `display_region_map`.
+/// `display_region_map`. Workflow #522 S4e (the coordinator's rulings of 12-20 on anchored scans,
+/// items 1 and 4): `anchor` is the one the scan's layout declares (`display_anchor`); with it the
+/// box moves whole with that anchor instead and must lie wholly inside the scale frame, else
+/// `display_map_unresolved` (`outside_frame`) at stage `display_region_map`, never cut. Without
+/// one, as before.
 pub(super) fn scan_geometry_rect(
     map: &DisplayMap,
     rect: CandidateRect,
+    anchor: Option<DisplayAnchor>,
 ) -> Result<CandidateRect, ContainedTaskError> {
     if map.kind() != DisplayMapKind::Translate {
         return Ok(rect);
@@ -418,7 +430,7 @@ pub(super) fn scan_geometry_rect(
                 i64::from(rect.width),
                 i64::from(rect.height),
             ),
-            None,
+            anchor.map(adapter_anchor),
             RegionClass::Positional,
         )
         .map_err(refused)?;
@@ -527,6 +539,39 @@ pub(super) fn scan_draw_refused(map: &DisplayMap, detail: String) -> ContainedTa
         }
         .outcome(),
     )
+}
+
+/// Workflow #522 S4e (`contracts/display-adapter.md` section 8, "Scans"; the coordinator's rulings
+/// of 12-20 on anchored scans, items 2 and 4): a box of a drag a scan can make (`rect`, base
+/// pixels) on a frame under `map`, whose layout declares `anchor` (`display_anchor`), the one every
+/// drag of the scan follows. Under a translation the drag is drawn as declared, never cut, and the
+/// host places each of its boxes strictly with the anchor (`DisplayMap::map_input_box`), so the box
+/// must lie wholly inside the scale frame there, else `display_map_unresolved` (`outside_frame`)
+/// at stage `display_input_map`, before the scan sends anything; `detail` names the drag and its
+/// box. Without an anchor, and under every other map, nothing is checked.
+pub(super) fn scan_drag_fits(
+    map: &DisplayMap,
+    rect: ClickRect,
+    anchor: Option<DisplayAnchor>,
+    detail: impl FnOnce() -> String,
+) -> Result<(), ContainedTaskError> {
+    let Some(anchor) = translated_anchor(map, anchor) else {
+        return Ok(());
+    };
+    map.map_input_box(
+        Rect::new(
+            i64::from(rect.x),
+            i64::from(rect.y),
+            i64::from(rect.width),
+            i64::from(rect.height),
+        ),
+        Some(anchor),
+    )
+    .map_err(|refusal| {
+        ContainedTaskError::with_detail(DisplayCode::MapUnresolved.code(), detail())
+            .with_values(refusal.outcome())
+    })?;
+    Ok(())
 }
 
 /// Workflow #392 DA-2b-B (`contracts/display-adapter.md` section 10, "Found boxes"): a click box

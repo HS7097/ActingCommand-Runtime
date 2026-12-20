@@ -128,15 +128,15 @@ use super::{
 use crate::codes::{ExecutionKernelCode, ExecutionKernelLocation};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, DisplayMapKind,
-    FrameId, MAX_INPUT_DURATION_MS, ORDERED_VARIABLE_KEY_COLUMN, ORDERED_VARIABLE_RANK_COLUMN,
-    ScanAxis, ScanCoverageState, ScanStartEvidence, ScanUnknownCause, ScanViewportMotion,
-    TaskSelectionUnknownCheck, VARIABLE_FACT_KEY_PREFIX, page_holding,
+    CandidateFeature, CandidateFeatureMap, CandidateRect, CandidateUnknownReason, DisplayAnchor,
+    DisplayMapKind, FrameId, MAX_INPUT_DURATION_MS, ORDERED_VARIABLE_KEY_COLUMN,
+    ORDERED_VARIABLE_RANK_COLUMN, ScanAxis, ScanCoverageState, ScanStartEvidence, ScanUnknownCause,
+    ScanViewportMotion, TaskSelectionUnknownCheck, VARIABLE_FACT_KEY_PREFIX, page_holding,
 };
 use actingcommand_display_adapter::DisplayMap;
 use actingcommand_recognition::color_digest::{self, ColorDigest};
 use actingcommand_recognition_pack::{
-    CandidateLayout, CandidateNameMark, CandidateNameReading, CandidatePictureReading,
+    CandidateLayout, CandidateNameMark, CandidateNameReading, CandidatePictureReading, PackRegion,
 };
 use actingcommand_selection_policy::{
     Candidate, CandidateStatus, FieldDomain, ScalarValue, SelectionDecision, SelectionFactEntry,
@@ -642,6 +642,52 @@ impl ScanInput {
             },
             Self::Tap { .. } => self,
         })
+    }
+
+    /// Workflow #522 S4e (`contracts/display-adapter.md` section 8, "Scans"; the coordinator's
+    /// rulings of 12-20 on anchored scans, items 2 to 4): this move as the session draws it on a
+    /// translated frame under `map`. Without an anchor (`part` given) it is drawn only in `part`
+    /// ([`Self::drawn_in`]), a drag with a box that keeps nothing there refused
+    /// `translation_unsupported` ([`super::display_gate::scan_draw_refused`]), as before. With the
+    /// anchor its layout declares (no part) it is drawn as declared, since its drags follow the
+    /// tracking area's anchor: each box of a drag must lie wholly inside the scale frame where the
+    /// anchor places it ([`super::display_gate::scan_drag_fits`]), a page flip's tap is drawn in its
+    /// own box, as every tap. `(from, to)` names the move's declared press and end boxes.
+    fn placed_on(
+        self,
+        map: &DisplayMap,
+        (part, anchor): (Option<ScanDrawPart>, Option<DisplayAnchor>),
+        layout_id: &str,
+        (from, to): (&str, &str),
+    ) -> Result<Self, ContainedTaskError> {
+        let Some(part) = part else {
+            if let Some((pressed, released)) = self.drag_boxes() {
+                for (rect, declared) in [(pressed, from), (released, to)] {
+                    super::display_gate::scan_drag_fits(map, rect, anchor, || {
+                        format!("layout={layout_id} scan {declared}=outside_scale_frame")
+                    })?;
+                }
+            }
+            return Ok(self);
+        };
+        self.drawn_in(part).map_err(|which| {
+            let declared = match which {
+                DragBox::From => from,
+                DragBox::To => to,
+            };
+            super::display_gate::scan_draw_refused(
+                map,
+                format!("layout={layout_id} scan {declared}=moved_unlike_track_area"),
+            )
+        })
+    }
+
+    /// Workflow #522 S4e: a drag's press and end boxes; `None` for a page flip's tap.
+    const fn drag_boxes(self) -> Option<(ClickRect, ClickRect)> {
+        match self {
+            Self::Drag { from, to, .. } | Self::HeldDrag { from, to, .. } => Some((from, to)),
+            Self::Tap { .. } => None,
+        }
     }
 }
 
@@ -1703,13 +1749,28 @@ impl<'a> ScanSession<'a> {
     /// changes. A box the map refuses is `display_map_unresolved` at stage `display_region_map`;
     /// admission keeps both boxes inside the base, which the frame gate's maps place inside the
     /// scale frame.
+    ///
+    /// Workflow #522 S4e (`package` 55; the coordinator's rulings of 12-20 on anchored scans, items
+    /// 1 to 4): a scan whose layout declares its anchor (`display_anchor`) places its tracking area
+    /// and its layout's band whole with that anchor, each wholly inside the scale frame (and checks
+    /// its layout's shared read's rectangle so), else `display_map_unresolved` (`outside_frame`) at
+    /// `display_region_map`; its drags follow the tracking area's anchor, so none is cut to a part
+    /// or refused for its zones: each is drawn as declared and every box of every drag the session
+    /// can make must lie wholly inside the scale frame where the anchor places it, else
+    /// `display_map_unresolved` (`outside_frame`) at `display_input_map` naming the drag and its
+    /// box, before the scan sends anything. A scan whose layout declares none, as before, byte for
+    /// byte.
     pub(super) fn place_on(&mut self, map: &DisplayMap) -> Result<(), ContainedTaskError> {
         if map.kind() != DisplayMapKind::Translate {
             return Ok(());
         }
+        let anchor = self.layout.display_anchor;
         let axis = self.scan.axis;
         let track = self.scan.track.area.candidate();
-        let area = AxisRect::of(axis, super::display_gate::scan_geometry_rect(map, track)?);
+        let area = AxisRect::of(
+            axis,
+            super::display_gate::scan_geometry_rect(map, track, anchor)?,
+        );
         let margin = i64::from(self.scan.track.edge_margin_px);
         self.geometry.area = area;
         self.geometry.core = (area.axis + margin, area.axis_end() - margin);
@@ -1720,10 +1781,34 @@ impl<'a> ScanSession<'a> {
                 width: band.width,
                 height: band.height,
             };
-            self.geometry.band =
-                AxisRect::of(axis, super::display_gate::scan_geometry_rect(map, band)?);
+            self.geometry.band = AxisRect::of(
+                axis,
+                super::display_gate::scan_geometry_rect(map, band, anchor)?,
+            );
         }
-        let part = super::display_gate::scan_draw_part(map, track, self.geometry.tolerance)?;
+        // Workflow #522 S4e: the layout's shared read, which the scan's projections read where the
+        // same anchor places it, wholly inside the scale frame too.
+        if anchor.is_some()
+            && let Some(shared) = &self.layout.shared_ocr
+            && let PackRegion::Rect(rect) = &shared.region
+        {
+            let rect = CandidateRect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+            };
+            super::display_gate::scan_geometry_rect(map, rect, anchor)?;
+        }
+        // Workflow #522 S4e: an anchored scan draws in no part; one without an anchor, as before.
+        let part = match anchor {
+            Some(_) => None,
+            None => Some(super::display_gate::scan_draw_part(
+                map,
+                track,
+                self.geometry.tolerance,
+            )?),
+        };
         let select = self.policy.is_some();
         let rewinds = select || self.scan.start.rewind;
         let layout_id = self.layout_id;
@@ -1747,16 +1832,7 @@ impl<'a> ScanSession<'a> {
             if !used {
                 continue;
             }
-            *input = input.drawn_in(part).map_err(|which| {
-                let declared = match which {
-                    DragBox::From => from,
-                    DragBox::To => to,
-                };
-                super::display_gate::scan_draw_refused(
-                    map,
-                    format!("layout={layout_id} scan {declared}=moved_unlike_track_area"),
-                )
-            })?;
+            *input = input.placed_on(map, (part, anchor), layout_id, (from, to))?;
         }
         // `package` revision 42: and a select step's drag within the page its scan seeks, both
         // ways, by the same rule.
@@ -1769,16 +1845,7 @@ impl<'a> ScanSession<'a> {
                 (&mut within.forward, (from, to)),
                 (&mut within.reverse, (to, from)),
             ] {
-                *input = input.drawn_in(part).map_err(|which| {
-                    let declared = match which {
-                        DragBox::From => pressed,
-                        DragBox::To => released,
-                    };
-                    super::display_gate::scan_draw_refused(
-                        map,
-                        format!("layout={layout_id} scan {declared}=moved_unlike_track_area"),
-                    )
-                })?;
+                *input = input.placed_on(map, (part, anchor), layout_id, (pressed, released))?;
             }
         }
         Ok(())

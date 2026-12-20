@@ -520,6 +520,10 @@ mod gate_522_s4d;
 // is written as a range as `package` 52, in a pack of either mode, and a whole number not so.
 #[path = "gate_scan_hold_range.rs"]
 mod gate_scan_hold_range;
+// Workflow #522 S4e: the revision table counts a candidate layout's `display_anchor` as `package`
+// 55, in a pack of either mode, and the same name elsewhere by its own row.
+#[path = "gate_522_s4e.rs"]
+mod gate_522_s4e;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

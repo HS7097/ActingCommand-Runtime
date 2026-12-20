@@ -3716,3 +3716,11 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_522_s4d::s4d_an_inputs_own_anchor_needs_revision_51_and_a_pack_without_it_keeps_its_revision",
 ]
 incident = ["#522 S4d"]
+
+# Workflow #522 S4e (contracts/component-interfaces.md, the package row 55; contracts/resource-verify.md, "The package revision"): standard-pack build's revision table counts a candidate layout's display_anchor, of either kind, whatever it holds, as package 55, in a pack of either mode, and the same layouts without it as 3, a colour probe's display_anchor keeping 49 and a click's 51; this build's range [3, 55] holds 55 and one that ends at 54 does not (1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_522_s4e::s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revision",
+]
+incident = ["#522 S4e"]

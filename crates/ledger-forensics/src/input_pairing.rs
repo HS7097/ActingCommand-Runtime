@@ -975,4 +975,50 @@ mod tests {
             );
         }
     }
+
+    /// Workflow #522 S4e (`ledger` revision 17's member, no record shape added): a scan's drag whose
+    /// layout declares its anchor records both its one-pixel boxes carrying that anchor and converts
+    /// in its zones, as the host's exit sent it. On 1560x720 under the rule by height on the screen
+    /// (scale 1, room 280 across, none down) the drag (1000, 340) → (440, 340) under `center` was sent
+    /// at (1140, 340) → (580, 340), both ends moved by 140; the same boxes recorded without the anchor
+    /// convert by their own centres, the press in the last third moved by 280, at (1280, 340) →
+    /// (580, 340). Each pairs with its own record and not with the other's.
+    #[test]
+    fn s4e_a_scans_drag_recorded_with_its_layouts_anchor_pairs_in_its_zones() {
+        let swipe = |x1: i32, x2: i32| InputAction::Swipe {
+            x1,
+            y1: 340,
+            x2,
+            y2: 340,
+            duration_ms: 300,
+        };
+        let device = Some(extent(1560, 720));
+        let record = recorded(by_height(1, 1, 1560));
+        let asked = swipe(1000, 440);
+        let plain = sampling(&[(1000, 340, 1, 1), (440, 340, 1, 1)]);
+        let anchored = plain
+            .clone()
+            .with_display_anchor(Some(actingcommand_contract::DisplayAnchor::Center));
+        assert_eq!(
+            input_as_sent(&asked, Some(&anchored), device, Some(&record)),
+            SentInput::Converted(swipe(1140, 580))
+        );
+        assert_eq!(
+            input_as_sent(&asked, Some(&plain), device, Some(&record)),
+            SentInput::Converted(swipe(1280, 580))
+        );
+        for (sent, with_anchor, pairs) in [
+            (swipe(1140, 580), true, true),
+            (swipe(1280, 580), true, false),
+            (swipe(1280, 580), false, true),
+            (swipe(1140, 580), false, false),
+        ] {
+            let sampling = if with_anchor { &anchored } else { &plain };
+            assert_eq!(
+                sent_as_recorded(&sent, &asked, Some(sampling), device, Some(&record)),
+                pairs,
+                "{sent:?} recorded with the anchor {with_anchor}"
+            );
+        }
+    }
 }

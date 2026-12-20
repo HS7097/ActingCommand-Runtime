@@ -1378,14 +1378,25 @@ pub(super) struct TransactionProjection {
 }
 
 /// A projection's failure as a select step's error, its code kept (Workflow #463 SEL-GRID G2: one
-/// mapping for [`project_placed`] and the dry run's read projection).
+/// mapping for [`project_placed`] and the dry run's read projection). Workflow #522 S4e: a failure
+/// whose cause's outcome has its own code (a layout whose anchored box does not fit the scene,
+/// `display_map_unresolved`) keeps that outcome's values too; every other failure as before.
 fn projection_error(failure: CandidateProjectionFailure) -> ContainedTaskError {
-    ContainedTaskError::with_detail(failure.code(), failure.detail()).with_ppocr_diagnostics(
-        failure
-            .cause()
-            .map(|cause| cause.ppocr_diagnostics().clone())
-            .unwrap_or_default(),
-    )
+    let error = ContainedTaskError::with_detail(failure.code(), failure.detail())
+        .with_ppocr_diagnostics(
+            failure
+                .cause()
+                .map(|cause| cause.ppocr_diagnostics().clone())
+                .unwrap_or_default(),
+        );
+    match failure
+        .cause()
+        .and_then(|cause| cause.outcome())
+        .filter(|outcome| outcome.is(failure.code()))
+    {
+        Some(outcome) => error.with_values(outcome.clone()),
+        None => error,
+    }
 }
 
 /// Workflow #404 FS-3: the Chebyshev distance in pixels between the anchor match origins of
@@ -1857,7 +1868,8 @@ impl Decided {
 /// EMPTY-CONFIRM: the slots of a `fixed_slots` layout as the Runtime's one frame-change measure
 /// compares two frames, each slot's rectangle at the default threshold of a recheck's
 /// `still_frames` (Workflow #411 B12): the slots are still while no slot's rectangle changed by
-/// more.
+/// more. Workflow #522 S4e: each slot with the anchor its layout declares (`display_anchor`), where
+/// the layout's projection reads it on a translated frame.
 struct StillSlots(Vec<StillScreen>);
 
 impl StillSlots {
@@ -1866,7 +1878,7 @@ impl StillSlots {
             layout
                 .slots
                 .iter()
-                .map(|slot| StillScreen::of_region(Rect::from(slot.rect)))
+                .map(|slot| StillScreen::of_region(Rect::from(slot.rect), layout.display_anchor))
                 .collect(),
         )
     }
@@ -2164,13 +2176,9 @@ impl PreparedContainedTask {
                         (required_ms, false),
                         super::budget_observation_now(runtime, pace),
                     ),
-                    None => ContainedTaskError::with_detail(failure.code(), failure.detail())
-                        .with_ppocr_diagnostics(
-                            failure
-                                .cause()
-                                .map(|cause| cause.ppocr_diagnostics().clone())
-                                .unwrap_or_default(),
-                        ),
+                    // Workflow #522 S4e: by the one mapping, which keeps the values of a layout
+                    // whose anchored box does not fit.
+                    None => projection_error(failure),
                 }
                 .into());
             }

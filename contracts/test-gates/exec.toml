@@ -6103,3 +6103,19 @@ tests = [
     "actingcommand-pack-containment::lib::source::gate_522_s4d::s4d_the_source_gate_refuses_another_word_and_an_own_anchor_where_none_is_taken",
 ]
 incident = ["#522 S4d"]
+
+# Workflow #522 S4e (contracts/display-adapter.md sections 3, 4 and 8, "Scans", "A layout's anchor"; contracts/resource-declarations.md, "A box's display anchor"; package 55; the coordinator's rulings of 12-20 on anchored scans): a candidate layout's own anchor. On 2400x1080 by 1734 with insets of 30 left and right on the safe area a slot, a shared read and a band land whole where the layout's anchor puts them, and a scan's tracking area and band too, in a run's frame and in the Lab's frame brought under the rule alike; a layout whose anchored box does not fit is left alone unprojected (display_map_unresolved, outside_frame), every other layout and target placed. On 1560x720 by height a scan select kept to center runs where its far reposition was refused translation_unsupported, its drags drawn as declared with every region carrying the anchor and leaving in its zones, the same package without the member refused as before; on 960x720 a tracking area kept to left past the scale frame fails the scan with outside_frame and no input; on 1280x720, 2560x1440 and 1334x750 without a rule the anchored package runs byte for byte as the plain one. The pack reader and the source gate take the nine words on a layout of either kind, the derived layout writing it last, and refuse another word, a slot's anchor and a scan's own (track, advance, reposition, within_page: unconsumed_field) (9)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_a_layouts_boxes_and_its_scans_rulers_land_where_its_anchor_puts_them_in_a_run_and_the_lab",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_a_layout_whose_anchored_box_does_not_fit_is_left_alone_unprojected",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_an_anchored_scan_runs_where_its_drags_were_refused_and_its_drags_carry_the_anchor",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_an_anchored_tracking_area_out_of_the_scale_frame_fails_the_scan_before_any_input",
+    "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_on_the_base_a_pure_scale_and_a_near_shape_an_anchored_layout_runs_byte_for_byte",
+    "actingcommand-recognition-pack::lib::gate_522_s4e::s4e_the_pack_reader_takes_a_layouts_anchor_of_either_kind",
+    "actingcommand-recognition-pack::lib::gate_522_s4e::s4e_the_pack_reader_refuses_another_word_and_a_slots_anchor",
+    "actingcommand-pack-containment::lib::source::gate_522_s4e::s4e_the_source_gate_takes_a_layouts_anchor_and_the_derived_layout_carries_it_last",
+    "actingcommand-pack-containment::lib::source::gate_522_s4e::s4e_the_source_gate_refuses_another_word_and_an_anchor_of_a_scan_or_a_slot",
+]
+incident = ["#522 S4e"]

@@ -7,9 +7,10 @@
 // carries each word where it was written, and a task without the member derives byte for byte as
 // before. The gate refuses a value that is no word and a word outside the nine, the member beside
 // a region that is no box of the entry's own and on a loading copy's target, and the name wherever
-// this slice takes none (a target's `click`, an operation, a check, a candidate layout and a control
-// point; an operation's click and a navigation edge's take it from Workflow #522 S4d, whose own gate
-// shows them), each at the member, within a 64 x 24 coordinate space.
+// this slice takes none (a target's `click`, an operation, a check and a control point; an
+// operation's click and a navigation edge's take it from Workflow #522 S4d, and a candidate layout
+// from Workflow #522 S4e, whose own gates show them), each at the member, within a 64 x 24
+// coordinate space.
 
 use super::*;
 
@@ -293,13 +294,7 @@ fn s4b_the_source_gate_refuses_any_other_word_and_the_member_where_this_slice_ta
             "/checks/0/display_anchor",
             "unknown_field",
         ),
-        (
-            "a candidate layout",
-            json!({"candidate_layouts": [{"id": "list", "page_id": "home",
-                                          "kind": "fixed_slots", "display_anchor": "top"}]}),
-            "/candidate_layouts/0/display_anchor",
-            "unknown_field",
-        ),
+        // Workflow #522 S4e: a candidate layout takes the member since then (its own gate).
     ] {
         assert_eq!(refused(gate(members)), at(pointer, reason), "{case}");
     }
