@@ -296,7 +296,7 @@ mod tests {
     // of its package on which a run did nothing.
     mod gate_end_not_stopped;
 
-    // TIME-LINT and PROFILE-LINT (0.12.180): a clock of a rule's trigger that fixes a time no
+    // TIME-LINT and PROFILE-LINT (0.12.181): a clock of a rule's trigger that fixes a time no
     // reset of the file gives, and a server of the rules without an activity profile.
     mod gate_time_lint;
 

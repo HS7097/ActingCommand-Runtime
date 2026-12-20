@@ -360,7 +360,7 @@ mod gate_503_spc1;
 // does not stop on an end of its package on which a run did nothing once per rule and end, and
 // activates as without it.
 mod gate_end_not_stopped;
-// TIME-LINT and PROFILE-LINT (0.12.180): the scheduler workbench records a rule whose trigger waits
+// TIME-LINT and PROFILE-LINT (0.12.181): the scheduler workbench records a rule whose trigger waits
 // on a clock that fixes a time no reset gives once per rule, and a server of the rules without an
 // activity profile once per server, and activates as without them.
 mod gate_time_lint;

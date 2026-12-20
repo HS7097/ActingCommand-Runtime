@@ -476,7 +476,7 @@ two dispatches. The Runtime's scheduling does not change; the files tell it befo
 
 ### A time a rule's trigger fixes
 
-TIME-LINT (since 0.12.180; no interface revision). The owner's direction: the software is driven by
+TIME-LINT (since 0.12.181; no interface revision). The owner's direction: the software is driven by
 goals, and a time is a trigger that is given, planned from a goal and its grounds, never written
 first. A rule whose trigger waits on a written time is due at that time whatever the application's
 state; the files tell it (what is told is the coordinator's ruling of 12-20). The Runtime's
@@ -518,7 +518,7 @@ scheduling does not change, and a rule told is composed and dispatched as before
 
 ### A server without an activity profile
 
-PROFILE-LINT (since 0.12.180; no interface revision; the coordinator's ruling of 12-20). Every
+PROFILE-LINT (since 0.12.181; no interface revision; the coordinator's ruling of 12-20). Every
 instance needs an activity profile its scope matches. An instance of a server for which the file
 declares none matches no composed profile, so every candidate of its rules, and every reading
 refresh there, waits `activity_profile_missing` and is never dispatched, while the reader, the
