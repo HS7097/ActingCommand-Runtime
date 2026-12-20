@@ -84,7 +84,7 @@ crate::outcome_vocabulary! {
     /// whose packs declare variables `variable_undeclared`; its fix round 3, the file's sixteenth,
     /// `goal_version_retired`, of a version 1 file, the file being version 2 since. Workflow #455
     /// G-SLx (since 0.12.78): `goal_governs_irreversible` and `variable_irreversible_by_root` are
-    /// given no more and stay registered. Realtime S1 (since 0.12.180): the root file
+    /// given no more and stay registered. Realtime S1 (since 0.12.181): the root file
     /// `realtime.json` has the nine `realtime_*` words of its own and a bundle zip that carries it
     /// `realtime_undeclared`.
     pub enum StandardPackProblem: "standard_pack_problem" {
@@ -422,7 +422,7 @@ crate::outcome_vocabulary! {
         /// RR1: a bundle zip carries `goal-tables.json` and declares a `package` maximum below
         /// 28. Refused by the installer's `place` at `interfaces.json`, as `goal_undeclared` is.
         GoalTablesUndeclared => "goal_tables_undeclared",
-        /// Realtime S1 (since 0.12.180; [`crate::standard_pack_realtime`]): `realtime.json` is
+        /// Realtime S1 (since 0.12.181; [`crate::standard_pack_realtime`]): `realtime.json` is
         /// larger than 256 KiB, or one of its lists, numbers, ids or servers is outside its bound,
         /// at what exceeds.
         RealtimeOutOfLimits => "realtime_out_of_limits",

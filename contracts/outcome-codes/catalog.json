@@ -9056,34 +9056,34 @@
           "description": "A bundle zip carries goal-tables.json and declares a package interface maximum below 28. Refused by the installer's place at interfaces.json, as goal_undeclared is (Workflow #455 RR1, since 0.12.92)."
         },
         "realtime_out_of_limits": {
-          "description": "realtime.json is larger than 256 KiB, or one of its lists (servers, sets, a set's pages), numbers (settle_within_ms, confirm_within_ms, max_presses, repress_after_ms, resume_lead_ms, a click's box), ids or servers is outside its bound, at the pointer of what exceeds (Realtime S1, since 0.12.180)."
+          "description": "realtime.json is larger than 256 KiB, or one of its lists (servers, sets, a set's pages), numbers (settle_within_ms, confirm_within_ms, max_presses, repress_after_ms, resume_lead_ms, a click's box), ids or servers is outside its bound, at the pointer of what exceeds (Realtime S1, since 0.12.181)."
         },
         "realtime_duplicate": {
-          "description": "A server of realtime.json, a set id within its server, or a page within one list of a set, is written a second time, at the later (Realtime S1, since 0.12.180)."
+          "description": "A server of realtime.json, a set id within its server, or a page within one list of a set, is written a second time, at the later (Realtime S1, since 0.12.181)."
         },
         "realtime_role_conflict": {
-          "description": "A page of realtime.json stands in both lists of one set (battle_pages and paused_pages), or in a list of an earlier set of the same server, so a judgement could not tell the parts apart; at the later (Realtime S1, since 0.12.180)."
+          "description": "A page of realtime.json stands in both lists of one set (battle_pages and paused_pages), or in a list of an earlier set of the same server, so a judgement could not tell the parts apart; at the later (Realtime S1, since 0.12.181)."
         },
         "realtime_identity_mismatch": {
-          "description": "The package a server entry of realtime.json names is listed by bundle.json under another server, or its control declaration names another game or server, at the entry's package_id (Realtime S1, since 0.12.180)."
+          "description": "The package a server entry of realtime.json names is listed by bundle.json under another server, or its control declaration names another game or server, at the entry's package_id (Realtime S1, since 0.12.181)."
         },
         "realtime_package_ineligible": {
-          "description": "The package a server entry of realtime.json names is not a recognize_only package, at the entry's package_id (Realtime S1, since 0.12.180)."
+          "description": "The package a server entry of realtime.json names is not a recognize_only package, at the entry's package_id (Realtime S1, since 0.12.181)."
         },
         "realtime_page_unknown": {
-          "description": "A page of a set of realtime.json is no page of the package its server entry names, at the page (Realtime S1, since 0.12.180)."
+          "description": "A page of a set of realtime.json is no page of the package its server entry names, at the page (Realtime S1, since 0.12.181)."
         },
         "realtime_target_unknown": {
-          "description": "A target or offset click of realtime.json follows a target_id that is no recognition target of the package its server entry names, at the target_id (Realtime S1, since 0.12.180)."
+          "description": "A target or offset click of realtime.json follows a target_id that is no recognition target of the package its server entry names, at the target_id (Realtime S1, since 0.12.181)."
         },
         "realtime_target_boxless": {
-          "description": "A target or offset click of realtime.json follows a target of the server's package that gives no box to press (a click-only, composite or value test target), at the target_id (Realtime S1, since 0.12.180)."
+          "description": "A target or offset click of realtime.json follows a target of the server's package that gives no box to press (a click-only, composite or value test target), at the target_id (Realtime S1, since 0.12.181)."
         },
         "realtime_click_outside": {
-          "description": "A click's box of realtime.json does not fit the base of the server's package: a rect box that does not lie within the base, at the click; an offset box wider or higher than the base, or moved by the base's width or height or more, at its offset (Realtime S1, since 0.12.180)."
+          "description": "A click's box of realtime.json does not fit the base of the server's package: a rect box that does not lie within the base, at the click; an offset box wider or higher than the base, or moved by the base's width or height or more, at its offset (Realtime S1, since 0.12.181)."
         },
         "realtime_undeclared": {
-          "description": "A bundle zip carries realtime.json and declares a package interface maximum below 53. Refused by the installer's place at interfaces.json, as goal_undeclared is (Realtime S1, since 0.12.180)."
+          "description": "A bundle zip carries realtime.json and declares a package interface maximum below 53. Refused by the installer's place at interfaces.json, as goal_undeclared is (Realtime S1, since 0.12.181)."
         }
       }
     },
