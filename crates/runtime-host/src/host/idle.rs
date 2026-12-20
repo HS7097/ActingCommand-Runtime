@@ -3003,6 +3003,21 @@ pub(crate) struct IdlePolicyInputsForTest {
     pub(crate) resters: BTreeSet<String>,
 }
 
+/// Workflow #526 rest plan, tests: what the idle check reads of one instance beside its plans, as
+/// it reads it now.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IdleCheckStateForTest {
+    /// What the instance shows to the check (`HostShared::idle_view` over its emulator as the
+    /// registry holds it, a person's wait read as a pause; no automatic start held, every run
+    /// counted: the plans say those).
+    pub(crate) view: IdleView,
+    /// The planner's phase of the instance, in its debug form; none before its first check.
+    pub(crate) phase: Option<String>,
+    /// When a check last found the instance in use.
+    pub(crate) in_use_at_unix_ms: Option<u64>,
+}
+
 #[cfg(test)]
 impl RuntimeHost {
     /// IDLE-1, tests: one idle check now, as at a policy cycle, with `plans` standing for the
@@ -3142,6 +3157,38 @@ impl RuntimeHost {
             .map_err(|failure| *failure.error)?
             .instance_id();
         shared.member_rest(instance_id, &shared.device_fronts()?)
+    }
+
+    /// Workflow #526 rest plan, tests: what the idle check reads of `alias` now beside its plans
+    /// ([`IdleCheckStateForTest`]). Nothing is queued, run or recorded.
+    pub(crate) fn idle_check_state_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<IdleCheckStateForTest> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let emulator_on = lock(&shared.registered_instances, IdleLocation::Check)?
+            .get(&instance_id)
+            .is_some_and(|instance| {
+                matches!(instance.emulator_state, EmulatorRunningState::On { .. })
+                    && !instance.endpoint_pending()
+            });
+        let view = shared.idle_view(instance_id, emulator_on, false, false)?;
+        let view = IdleView {
+            paused: view.paused || shared.person_wait_holds(instance_id)?,
+            ..view
+        };
+        let (phase, in_use_at_unix_ms) = lock(&shared.idle, IdleLocation::Check)?
+            .phase_for_test(alias)
+            .map_or((None, None), |(phase, at)| (Some(phase), at));
+        Ok(IdleCheckStateForTest {
+            view,
+            phase,
+            in_use_at_unix_ms,
+        })
     }
 
     /// Workflow #526 A3a, tests: what keeps `alias`, a member of a device group of several, from

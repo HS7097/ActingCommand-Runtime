@@ -44,6 +44,17 @@
 //! A manual Runtime clock moves by the test's own steps and the captures' millisecond. Every wait
 //! returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken run.
 //! Neutral names only.
+//!
+//! Second round (CI on the first head: r1 waited for a rest that never ended, r3 for one never told
+//! the planner, with nothing said of why): the first cycle of each stretch that is to rest is
+//! followed by the rest decided (the planner's phase of the member in front, set before the cycle
+//! returns) or claimed, or else by the first condition of a rest that does not hold, in the order
+//! the idle check reads them (`check_idle`, then the planner's `settled` and `decide`), each
+//! failing with every reading: what the cycle hands the plan, the member in front, what that
+//! member shows to the check and the planner's phase of it, each member's plan and whether it
+//! counts its runs, the device's plan as the check joins them, every member's claims and the
+//! cycle's decisions. A rest decided and never ended names the members' claims. The fixture and
+//! what r1 and r3 assert of a rest are as before.
 
 use super::gate_369_s6c::{claims_after, head};
 use super::gate_373_nav3a::{AWAY, MENU, RETURN_HOME, screens};
@@ -51,6 +62,7 @@ use super::gate_idle2_auto_host::{admitted, idle_outcomes, packs, rest_record};
 use super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use crate::codes::{HostCode, IdleCode};
+use crate::idle_action::{MemberRest, device_plan};
 use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, FactScalar, InstanceStuckRecovery,
@@ -627,6 +639,150 @@ impl Group {
             .expect("the idle planner")
     }
 
+    /// Every member's claims as the scheduler holds them now: its holder's kind and its waiting
+    /// claims' kinds.
+    fn claims(&self) -> String {
+        MEMBERS
+            .map(|alias| {
+                let claims = self
+                    .host
+                    .instance_claims_for_test(alias)
+                    .expect("a member's claims");
+                format!("{alias}: {claims:?}")
+            })
+            .join("; ")
+    }
+
+    /// The second round: after the cycle `cycle` at `at`, the idle check of `front`, the member in
+    /// front, decided its rest (the planner's phase of it resting or rested, set before the cycle
+    /// returns) or claimed it (a claim after `before`); otherwise the first condition of a rest
+    /// that does not hold fails, in the order the check reads them, with every reading.
+    fn assert_rest_claimed(&self, cycle: &PolicyCycle, front: &str, before: u64, at: u64) {
+        let state = self
+            .host
+            .idle_check_state_for_test(front)
+            .expect("what the idle check reads of the member in front");
+        if matches!(state.phase.as_deref(), Some("Resting" | "Rested"))
+            || !claims_after(&self.host, self.ids[front], before).is_empty()
+        {
+            return;
+        }
+        let inputs = self
+            .host
+            .idle_policy_inputs_for_test()
+            .expect("what the idle side hands a cycle");
+        let in_front = self.front(front);
+        let member_rest = self
+            .host
+            .idle_member_rest_for_test(front)
+            .expect("whether the device's rest is the member's own");
+        let plans = MEMBERS.map(|alias| {
+            let (plan, counted) = self
+                .host
+                .idle_plan_and_runs_counted_for_test(alias)
+                .expect("a member's plan");
+            (alias, plan, counted)
+        });
+        let (device, uncounted) = device_plan(&plans.map(|(_, plan, counted)| (plan, !counted)));
+        let decisions = cycle
+            .evaluation
+            .as_ref()
+            .expect("an evaluated cycle")
+            .decisions
+            .iter()
+            .map(|decision| {
+                format!(
+                    "{} on {:?}: {:?} {:?} wake {:?} {:?}",
+                    decision.task_id,
+                    decision.instance_id,
+                    decision.state,
+                    decision.eligibility,
+                    decision.next_wake_unix_ms,
+                    decision
+                        .reasons
+                        .iter()
+                        .map(|reason| reason.outcome.code().as_str().to_owned())
+                        .collect::<Vec<_>>()
+                )
+            })
+            .collect::<Vec<_>>();
+        let readings = format!(
+            "at {at}, {front} in front\n{inputs:?}\nin front: {in_front:?}, its rest: \
+             {member_rest:?}\n{state:#?}\n{plans:#?}\ndevice plan: {device:?}, uncounted: \
+             {uncounted}\nclaims: {}\ndecisions: {decisions:#?}",
+            self.claims()
+        );
+        // What the cycle handed the plan of a rest, then in the idle check's order: the member in
+        // front (`check_idle`), what it shows (`check_with_due_task`, `settled`), each member's plan
+        // and whether it counts its runs, the device's plan (`device_plan`), and `decide`'s work
+        // due and threshold.
+        assert_eq!(
+            inputs.resters,
+            BTreeSet::from(MEMBERS.map(str::to_owned)),
+            "every member's plan read as one a rest is decided by: {readings}"
+        );
+        assert_eq!(
+            in_front.as_deref(),
+            Some(front),
+            "the member the last switch noted is still in front: {readings}"
+        );
+        assert_eq!(
+            member_rest,
+            Some(MemberRest::InFront),
+            "the device's rest is the member in front's own: {readings}"
+        );
+        let view = state.view;
+        assert!(!view.leased, "no claim holds the device: {readings}");
+        assert!(!view.queued, "no request waits for the device: {readings}");
+        assert!(
+            !view.manual,
+            "no work holds the admission guard: {readings}"
+        );
+        assert_eq!(
+            state.phase.as_deref(),
+            Some("Active"),
+            "the member in front is active: {readings}"
+        );
+        assert!(
+            !view.paused,
+            "no pause, blackout or person's wait: {readings}"
+        );
+        assert!(
+            view.emulator_on,
+            "its emulator runs as the registry holds it: {readings}"
+        );
+        for (alias, plan, counted) in plans {
+            assert!(plan.is_some(), "{alias} has a plan: {readings}");
+            assert!(
+                counted,
+                "{alias}'s plan counts every run dispatched on it: {readings}"
+            );
+        }
+        let device = device.expect("every member has a plan");
+        assert!(
+            state
+                .in_use_at_unix_ms
+                .is_none_or(|in_use| in_use <= device.evaluated_at_unix_ms),
+            "the device's plan was evaluated after the member in front was last in use: \
+             {readings}"
+        );
+        for (alias, plan, _) in plans {
+            let plan = plan.expect("a plan, as above");
+            assert!(!plan.due_now, "no task of {alias} is due: {readings}");
+            assert!(
+                plan.reading_due_unix_ms
+                    .is_none_or(|due| due >= at + HOME_MS),
+                "no reading of {alias} within the rest's threshold: {readings}"
+            );
+            assert!(
+                plan.next_wake_unix_ms
+                    .is_none_or(|wake| wake >= at + HOME_MS),
+                "{alias}'s next wake not within the rest's threshold: {readings}"
+            );
+        }
+        panic!("every condition of a rest read here holds, yet {front} claimed none: {readings}");
+    }
+
     /// The `next_occurrence_unix_ms` of each of `alias`'s `instance_idle_action` records after
     /// `after`, in order.
     fn next_due(&self, alias: &str, after: u64) -> Vec<Option<u64>> {
@@ -695,11 +851,13 @@ fn rest_r1_a_group_resting_home_rests_its_member_in_front_once_past_a_pools_step
     let front = group.dispatch_rounds();
     let before = head(&group.host);
 
-    group.cycle_with_the_pool_step_ahead(STRETCH);
+    let cycle = group.cycle_with_the_pool_step_ahead(STRETCH);
+    group.assert_rest_claimed(&cycle, &front, before, STRETCH);
     assert_eq!(
         group.host.await_idle_action_ends_for_test(1, GATE_WAIT),
         Some(1),
-        "the rest ended"
+        "the rest ended; the claims: {}",
+        group.claims()
     );
     for minute in 1..=STRETCH_CYCLES {
         group.cycle_with_the_pool_step_ahead(STRETCH + minute * MINUTE_MS);
@@ -768,7 +926,8 @@ fn rest_r3_a_rest_whose_payload_is_lost_leaves_the_member_to_rest_in_its_next_st
         .fail_next_host_claim_for_test(&front, operation_failure())
         .expect("arm the loss of the rest's payload");
 
-    group.cycle_with_the_pool_step_ahead(STRETCH);
+    let cycle = group.cycle_with_the_pool_step_ahead(STRETCH);
+    group.assert_rest_claimed(&cycle, &front, before, STRETCH);
     wait_until("the lost rest's end told to the idle planner", || {
         group.rested(&front)
     });
@@ -804,11 +963,14 @@ fn rest_r3_a_rest_whose_payload_is_lost_leaves_the_member_to_rest_in_its_next_st
     assert!(!group.rested(&front), "the work ended the stretch");
 
     let after_work = head(&group.host);
-    group.cycle_with_the_pool_step_ahead(STRETCH + 3 * MINUTE_MS);
+    let next = STRETCH + 3 * MINUTE_MS;
+    let cycle = group.cycle_with_the_pool_step_ahead(next);
+    group.assert_rest_claimed(&cycle, &front, after_work, next);
     assert_eq!(
         group.host.await_idle_action_ends_for_test(1, GATE_WAIT),
         Some(1),
-        "the next stretch's rest ended"
+        "the next stretch's rest ended; the claims: {}",
+        group.claims()
     );
     group.assert_rested_once(&front, after_work);
     group.close();
