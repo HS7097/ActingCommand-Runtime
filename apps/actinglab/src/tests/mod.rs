@@ -82,6 +82,10 @@ mod gate_392_da4;
 // recording is refused on a display that is not the base size.
 #[path = "gate_392_da5cd.rs"]
 mod gate_392_da5cd;
+// The owner's direction of 12-20: `record start` on a display that is a pure scale of the base, and
+// `observe --capture --record`'s judgement of a projection on a translation's scale frame.
+#[path = "gate_392_record_scaled.rs"]
+mod gate_392_record_scaled;
 // Workflow #392 DA-L0: `layout probe` says where each template mark of a page went on a saved frame
 // of the base's ratio or wider; its CLI and MCP faces answer alike.
 #[path = "gate_392_dal0.rs"]

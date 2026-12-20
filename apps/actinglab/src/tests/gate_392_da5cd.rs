@@ -64,10 +64,16 @@
 // - `da5_train_fix1_session_app_record_on_a_display_that_is_not_the_base_sends_nothing`: a
 //   recording whose header names the base size 1280x720, and one whose header names none, each
 //   with its application entry step (`session app launch --record`, no frame) and no frame: `session
-//   app restart --record` on a fake Runtime whose captures are 1920x1080 takes the screen before
-//   the operation, the recording's first frame, and is refused `record_display_not_base` with that
-//   size and the base size, before the operation is sent: one capture, no operation, the
-//   recording's files byte for byte as they were.
+//   app restart --record` on a fake Runtime whose captures are 2400x1080 (the first; the owner's
+//   direction of 12-20 records 1920x1080, a pure scale of the base, there) and 1920x1080 (the
+//   second) takes the screen before the operation, the recording's first frame, and is refused
+//   `record_display_not_base` with that size and the base size, before the operation is sent: one
+//   capture, no operation, the recording's files byte for byte as they were.
+// The owner's direction of 12-20 adapts three more as it changes what they pin:
+// `da5cd_record_start_on_a_display_that_is_not_the_base_size_starts_nothing` is shown a display of
+// 2400x1080, and `da5cd_fix1_record_start_writes_the_base_size_and_checks_the_first_frame` finds
+// the first frame of 1920x1080 refused `record_game_missing` (its recording names no game), each
+// where 1920x1080 was refused `record_display_not_base`.
 // Synthetic neutral packages and frames, temporary roots, a scripted Runtime on loopback; no
 // device, no clock, no sleep.
 
@@ -689,8 +695,10 @@ fn session_files(state: &str) -> Vec<String> {
 fn da5cd_record_start_on_a_display_that_is_not_the_base_size_starts_nothing() {
     let _guard = env_lock();
     let place = Place::new();
+    // The owner's direction of 12-20: a display that is a pure scale of the base (1920x1080, which
+    // this test started on until then) starts a recording; one of another ratio does not.
     let runtime = ScriptedRuntime::start(&place.runtime(), |_| {
-        vec![ScriptedConnection::new().request(display_known(Some((1920, 1080))))]
+        vec![ScriptedConnection::new().request(display_known(Some((2400, 1080))))]
     });
     let (code, refused) = place.start(RECORD_ID, &[]);
     let record = runtime.finish();
@@ -702,12 +710,12 @@ fn da5cd_record_start_on_a_display_that_is_not_the_base_size_starts_nothing() {
     );
     assert_eq!(
         refused["outcome"]["values"],
-        json!({"frame_width": 1920, "frame_height": 1080, "base_width": 1280, "base_height": 720}),
+        json!({"frame_width": 2400, "frame_height": 1080, "base_width": 1280, "base_height": 720}),
         "{refused}"
     );
     assert_eq!(
         refused["details"]["display"],
-        json!({"width": 1920, "height": 1080}),
+        json!({"width": 2400, "height": 1080}),
         "{refused}"
     );
     assert_eq!(
@@ -940,16 +948,18 @@ fn da5cd_fix1_record_start_writes_the_base_size_and_checks_the_first_frame() {
         .join("lab");
     let before = files_under(&dir);
 
-    // Another aspect, smaller than the base size, and 1920x1080 with no display known: each first
-    // frame refused before anything of it is kept.
-    for (width, height) in [(2400, 1080), (640, 360), (1920, 1080)] {
+    // Another aspect and smaller than the base size, with no display known: each first frame
+    // refused before anything of it is kept. The owner's direction of 12-20: 1920x1080, a pure
+    // scale of the base, which this test refused so until then, is refused for the game the
+    // recording does not name (`record_game_missing`), the same values and nothing kept.
+    for (width, height, code) in [
+        (2400, 1080, "record_display_not_base"),
+        (640, 360, "record_display_not_base"),
+        (1920, 1080, "record_game_missing"),
+    ] {
         let refused = attach(&state, solid_png(width, height))
             .expect_err("a first frame that is not the base size");
-        assert_eq!(
-            refused.code, "record_display_not_base",
-            "{width}x{height}: {}",
-            refused.message
-        );
+        assert_eq!(refused.code, code, "{width}x{height}: {}", refused.message);
         let details = refused.details.clone().unwrap_or(Value::Null);
         assert_eq!(
             details["outcome"]["values"],
@@ -1129,7 +1139,14 @@ fn operated(verb: &str) -> Operated {
 #[test]
 fn da5_train_fix1_session_app_record_on_a_display_that_is_not_the_base_sends_nothing() {
     const RECORD: &str = "rec_app";
-    for base in [Some(RECORDING_BASE_SIZE), None] {
+    // The owner's direction of 12-20: a recording whose header names the base size takes a
+    // display that is a pure scale of it (1920x1080, which this test refused for it until then);
+    // one of another ratio is refused as before. A recording whose header names none refuses
+    // 1920x1080 as before.
+    for (base, (width, height)) in [
+        (Some(RECORDING_BASE_SIZE), (2400, 1080)),
+        (None, (1920, 1080)),
+    ] {
         let temp = TempDir::new().expect("temporary directory");
         let state = temp.path().join("session");
         fs::create_dir_all(&state).expect("session directory");
@@ -1160,7 +1177,7 @@ fn da5_train_fix1_session_app_record_on_a_display_that_is_not_the_base_sends_not
         .expect("record start");
         let log = RefCell::new(Vec::new());
         let display = || DisplayOf {
-            size: (1920, 1080),
+            size: (width, height),
             taken: 0,
             log: &log,
         };
@@ -1206,7 +1223,7 @@ fn da5_train_fix1_session_app_record_on_a_display_that_is_not_the_base_sends_not
         let details = refused.details.clone().unwrap_or(Value::Null);
         assert_eq!(
             details["outcome"]["values"],
-            json!({"frame_width": 1920, "frame_height": 1080, "base_width": 1280, "base_height": 720}),
+            json!({"frame_width": width, "frame_height": height, "base_width": 1280, "base_height": 720}),
             "{base:?}: {details}"
         );
         assert_eq!(

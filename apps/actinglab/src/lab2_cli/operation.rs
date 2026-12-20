@@ -380,6 +380,12 @@ impl RecordStepPorts for RuntimeStep<'_> {
             freshness: Some(OpaqueJson::from_serializable(&captured.freshness)?),
         })
     }
+
+    /// The owner's direction of 12-20: the Runtime asked, on a connection of its own, how it maps
+    /// a first frame of a display that is a pure scale of the recording's base.
+    fn judge_display(&mut self, question: &actingcommand_lab::DisplayQuestion) -> CliOutcome<()> {
+        crate::commands::judge_recorded_display(question)
+    }
 }
 
 /// #463 L1: the answer of `do --capture --record`: the operation's answer with the recording's
@@ -876,6 +882,20 @@ fn recorded_press_check(lock: &RecordingLock, instance: &str) -> CliOutcome<()> 
         (frame.width, frame.height),
         "the frame captured before the press",
     )?;
+    // The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+    // display, item 6): on a display that is a pure scale of the recording's base, the Runtime is
+    // asked how it maps the frame under the display layout rule in effect before the marks are
+    // written or anything is pressed: a translation (whose coordinate selection the Lab operation
+    // would refuse only after the marks were written) and every other refusal end the call here.
+    // On a display of the base size nothing is asked, as before.
+    if actingcommand_lab::is_base_size(frame.width, frame.height) {
+        return Ok(());
+    }
+    if let Some(question) =
+        actingcommand_lab::record_display_question(lock, (frame.width, frame.height))?
+    {
+        crate::commands::judge_recorded_display(&question)?;
+    }
     Ok(())
 }
 

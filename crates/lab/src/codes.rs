@@ -97,6 +97,14 @@ actingcommand_contract::outcome_codes! {
         /// `base_height`: the base size); nothing is written (exit 3; actinglab's own line exits
         /// 1).
         RecordSizeNotBase => "record_size_not_base": error / none,
+        /// Error. The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording
+        /// on a scaled display, item 5): a recording on a display that is a pure scale of the base
+        /// size names no game, so the display layout rule of the game's root cannot be asked:
+        /// `record start` on an instance whose display the Runtime last observed at such a size,
+        /// or the first frame of such a display (keys `frame_width`, `frame_height`: the display's
+        /// size, `base_width`, `base_height`: the base size); nothing was recorded, nothing is
+        /// written, and a refused start holds nothing (exit 2; actinglab's own line exits 1).
+        RecordGameMissing => "record_game_missing": error / none,
         /// Error. #463 S2-7: a page transition names by its frame id (`frame_id`,
         /// `sample_frame_ids`) a frame this recording does not hold; nothing is written (exit 3;
         /// actinglab details `step`, `frame_id`).

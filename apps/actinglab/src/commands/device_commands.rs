@@ -15,9 +15,10 @@ use actingcommand_device::{
 };
 use actingcommand_lab::{
     AfterCapture, AttachFrameRequest, CapturedFrame, ClickEffect, ClickPlan, CommitClickRequest,
-    LAB_RECORDING_MAX_NEXT_FRAME_MS, LabInputPort, OpaqueJson, PlanClickRequest, PlannedSwipe,
-    PointPress, RecordFramePorts, RecordPoint, RecordPressRequest, UserConfig, record_attach_frame,
-    record_frame_preflight, record_press, record_press_frame_unavailable, record_press_input,
+    DisplayQuestion, LAB_RECORDING_MAX_NEXT_FRAME_MS, LabInputPort, OpaqueJson, PlanClickRequest,
+    PlannedSwipe, PointPress, RecordFramePorts, RecordPoint, RecordPressRequest, UserConfig,
+    record_attach_frame_judged, record_frame_preflight, record_press,
+    record_press_frame_unavailable, record_press_input, record_stored_png,
 };
 use actingcommand_runtime_client::{
     RuntimeClient, RuntimeClientError, RuntimeClientErrorClass, RuntimeInputProxy,
@@ -155,7 +156,15 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
         .png_for_artifact()
         .map_err(|err| CliError::device(err.to_string()))?;
     if let Some(out) = &out {
-        fs::write(out, &png)
+        // The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a
+        // scaled display, item 8): with `--record`, the bytes the recording stores, the frame
+        // reduced to its base on a display that is a pure scale of it; the PNG as before on every
+        // other display.
+        let stored = match &record_lock {
+            Some(lock) => record_stored_png(lock, &png)?,
+            None => None,
+        };
+        fs::write(out, stored.as_deref().unwrap_or(&png))
             .map_err(|err| CliError::device(format!("failed to write {}: {err}", out.display())))?;
     }
     let mut data = json!({
@@ -169,7 +178,9 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
         "out": out.as_ref().map(|out| out.display().to_string())
     });
     if let Some(lock) = &record_lock {
-        let attached = record_attach_frame(
+        // The owner's direction of 12-20: the recording's first frame of a display that is a pure
+        // scale of its base asks the Runtime its display layout rule first.
+        let attached = record_attach_frame_judged(
             lock,
             AttachFrameRequest {
                 png,
@@ -178,6 +189,7 @@ pub(crate) fn run_capture(global: &GlobalOptions, args: &[String]) -> CliOutcome
                 capture_backend: Some(frame.backend_name.as_str().to_string()),
                 freshness: Some(OpaqueJson::from_serializable(&captured.freshness)?),
             },
+            &mut super::record_display::judge_recorded_display,
         )?;
         data["record"] = serde_json::to_value(attached)
             .map_err(|error| CliError::usage(format!("failed to encode the record: {error}")))?;
@@ -1592,6 +1604,12 @@ impl RecordFramePorts for PressFrames<'_> {
 
     fn capture(&mut self) -> CliOutcome<CapturedFrame> {
         runtime_captured_frame(self.endpoint)
+    }
+
+    /// The owner's direction of 12-20: the Runtime asked, on a connection of its own, how it maps
+    /// the recording's first frame of a display that is a pure scale of its base.
+    fn judge_display(&mut self, question: &DisplayQuestion) -> CliOutcome<()> {
+        super::record_display::judge_recorded_display(question)
     }
 }
 

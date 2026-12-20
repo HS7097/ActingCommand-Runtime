@@ -16,8 +16,8 @@ use super::follow::{
     check_located_follow_frames, followed_template,
 };
 use super::frames::{
-    LoadedFrame, check_frame_size, crop_store_path, frame_store_path, read_frame_file,
-    read_stored_frame, rect_inside, scaled_to_recording,
+    LoadedFrame, check_display, check_frame_size, crop_store_path, frame_store_path,
+    read_frame_file, read_stored_frame, rect_inside, scaled_to_recording,
 };
 use super::generate::{effective_steps, page_required, required_ids};
 use super::identity::{identity_frames, proposed_refusals};
@@ -456,6 +456,14 @@ pub(crate) struct FrameMeta {
     pub(crate) runtime_artifact: Option<OpaqueJson>,
     pub(crate) capture_backend: Option<String>,
     pub(crate) freshness: Option<OpaqueJson>,
+    /// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+    /// display, item 7): a device frame's size as the device gave it, which [`admit_frame`] judges
+    /// against the display the recording's device frames were taken on (`check_display`); `None`
+    /// for a frame file and a stored frame, judged by their own size as before.
+    pub(crate) device: Option<RecordSize>,
+    /// Item 13: the size a device frame was given at when the Lab reduced it to the recording's
+    /// base, the entry's `scaled_from`; `None` for every frame the Lab did not reduce.
+    pub(crate) scaled_from: Option<RecordSize>,
 }
 
 impl FrameMeta {
@@ -465,6 +473,8 @@ impl FrameMeta {
             runtime_artifact: None,
             capture_backend: None,
             freshness: None,
+            device: None,
+            scaled_from: None,
         }
     }
 }
@@ -474,7 +484,11 @@ impl FrameMeta {
 /// anything of it is kept, the recording's size ([`admit_recording_frame`]): a first frame of
 /// another size than the base size the recording's header names is refused
 /// `record_display_not_base`, and every frame of a recording whose frames are not the base size
-/// `record_size_not_base`; the command then returns the refusal and writes nothing.
+/// `record_size_not_base`; the command then returns the refusal and writes nothing. The owner's
+/// direction of 12-20 (the coordinator's rulings of 12-20, items 7 and 13): a device frame's own
+/// size (`FrameMeta::device`) is judged next against the display the recording's device frames
+/// were taken on (`check_display`, `record_frame_size_mismatch`), before its stored size is judged
+/// against the recording's; the entry keeps `scaled_from` when the Lab reduced it.
 fn admit_frame(
     session: &mut Session,
     loaded: LoadedFrame,
@@ -483,6 +497,9 @@ fn admit_frame(
     label: &str,
 ) -> LabResult<RecordedFrame> {
     admit_recording_frame(&session.recording, loaded.size())?;
+    if let Some(device) = meta.device {
+        check_display(&session.recording, device, label)?;
+    }
     check_frame_size(session.recording.coordinate_space, &loaded, label)?;
     if session.recording.coordinate_space.is_none() {
         session.recording.coordinate_space = Some(loaded.size());
@@ -507,7 +524,7 @@ fn admit_frame(
         freshness: meta.freshness.clone(),
         recorded_at_unix_ms: now_unix_ms(),
         superseded: false,
-        scaled_from: None,
+        scaled_from: meta.scaled_from,
     };
     session
         .pending
@@ -4965,6 +4982,8 @@ fn transition_frame(
                 runtime_artifact,
                 capture_backend,
                 freshness,
+                device: None,
+                scaled_from: None,
             };
             let label = format!("frame {frame_id}");
             let mut entry = admit_frame(session, loaded, role, &meta, &label)?;

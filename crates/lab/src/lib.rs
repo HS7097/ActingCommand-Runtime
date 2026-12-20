@@ -137,6 +137,10 @@ mod gate_463_s27;
 // took before it sends or writes anything.
 #[cfg(test)]
 mod gate_392_da5ab;
+// The owner's direction of 12-20: a recording on a display that is a pure scale of its base, its
+// frames reduced to the base as they arrive and its presses sent in the device's pixels.
+#[cfg(test)]
+mod gate_392_record_scaled;
 // #463 S2-6: a step marked first as holding a choice and refined later by its select; `record
 // ready` lists one not refined (`select_unrefined`).
 #[cfg(test)]
@@ -275,6 +279,9 @@ pub use display_base::{
     RECORDING_BASE_SIZE, client_frame_under_rule, client_translation_refused, frames_in_base,
     is_base_size, package_base, record_display_not_base, scene_in_base, scene_png,
 };
+// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+// display): the displays a recording may be made on, and the refusal of one that names no game.
+pub use display_base::{record_game_missing, recordable_display};
 // Workflow #522 S2: a display rule an offline reading of a saved frame is given, and the frames
 // brought under it by the kernel's frame gate.
 pub use display_base::{OfflineDisplayRule, frames_in_base_under, scene_under_rule};

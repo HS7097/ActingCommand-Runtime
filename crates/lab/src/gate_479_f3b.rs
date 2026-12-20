@@ -6,8 +6,9 @@
 //! and its one resample (`lab_scene_on_base`, which a Lab operation's live frames, the client's
 //! `--capture` forms and the stored scenes all take, on the gate a run's frame takes), and a Lab
 //! press on such a frame takes the same map (`lab_display_map`); a stored scene of 1334x750 answers
-//! on the base, naming `frame_coordinates` in the base form; a recording on such a display is
-//! refused as before. The sizes' arithmetic is the adapter gate's (`gate_479_f3b` of the display
+//! on the base, naming `frame_coordinates` in the base form; a recording on such a display, refused
+//! until the owner's direction of 12-20, takes it reduced to the base. The sizes' arithmetic is the
+//! adapter gate's (`gate_479_f3b` of the display
 //! adapter): 1334x750 is 667/640 across and 25/24 down, 1366x768 683/640 and 16/15.
 //!
 //! Fix round 1 (the coordinator's work order `rd-1119/brief-479-f3b-fix1.md`, item 4): the two
@@ -26,7 +27,8 @@ use crate::{
     AttachFrameRequest, FrameCoordinates, LAB_RECORD_MARK_SCHEMA, LabOcr, MarkOutcome, MarkRequest,
     RECORDING_BASE_SIZE, RecordRect, RecordSize, RecordStartOptions, RecordStopOptions,
     RecordingLock, is_base_size, lab_display_map, lab_scene_on_base, record_attach_frame,
-    record_frame_check, record_mark, record_size_check, record_start, record_stop, scene_in_base,
+    record_frame_check, record_mark, record_size_check, record_start, record_stop,
+    recordable_display, scene_in_base,
 };
 use actingcommand_contract::{DisplayMapKind, LabError};
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
@@ -318,12 +320,14 @@ fn f3b_the_frame_gate_brings_a_frame_within_a_pixel_of_the_base_to_the_base() {
 /// (`scene_in_base`, which every offline command takes) answers on the base, where it was refused
 /// `lab_scene_size_unsupported` before: the scene reduced to 1280x720 and `frame_coordinates` in
 /// the base form, reduced from 1334x750; the Lab's live frame of that size is the frame gate's
-/// (test 1). A recording on such a display is refused as before: `record start`'s display check
-/// (`is_base_size`) refuses it, and the judgement every recording path asks of a frame before it
-/// sends or writes anything (`record_frame_check`) refuses the first frame of a recording made at
-/// the base size, `record_display_not_base` with the frame's and the base's sizes.
+/// (test 1). The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a
+/// scaled display, item 9): a recording takes such a display, a pure scale of the base by the map
+/// with no rule, where it was refused until then: `record start`'s display check
+/// (`recordable_display`) takes it, though it is not the base size, and the judgement every
+/// recording path asks of a frame before it sends or writes anything (`record_frame_check`) takes
+/// the first frame of a recording made at the base size, judged at the base it is stored at.
 #[test]
-fn f3b_a_stored_scene_of_1334x750_answers_on_the_base_and_a_recording_still_refuses_it() {
+fn f3b_a_stored_scene_of_1334x750_answers_on_the_base_and_a_recording_takes_it() {
     let (reduced, coordinates) = scene_in_base(Some(BASE), scene(1334, 750))
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
     assert_eq!((reduced.width(), reduced.height()), BASE);
@@ -343,20 +347,14 @@ fn f3b_a_stored_scene_of_1334x750_answers_on_the_base_and_a_recording_still_refu
     );
 
     assert!(!is_base_size(1334, 750));
+    assert!(recordable_display(1334, 750));
     let bench = Bench::started(Some(RECORDING_BASE_SIZE));
-    let refused = record_frame_check(&bench.lock, (1334, 750), LABEL)
-        .expect_err("a first frame of 1334x750 for a recording at the base size");
-    assert_eq!(
-        refused.code, "record_display_not_base",
-        "{}",
-        refused.message
-    );
-    assert_eq!(
-        values(&refused),
-        not_base_values(1334, 750),
-        "{}",
-        refused.message
-    );
+    record_frame_check(&bench.lock, (1334, 750), LABEL).unwrap_or_else(|error| {
+        panic!(
+            "a first frame of 1334x750 for a recording at the base size: {}: {}",
+            error.code, error.message
+        )
+    });
 }
 
 /// Fix round 1, the first path: a recording whose header names no base size (one made before
