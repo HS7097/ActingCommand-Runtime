@@ -1005,7 +1005,7 @@ fn validate_task(
     refuse_once_per_window(
         &task.feedback_stop,
         &format!("{path}/feedback_stop"),
-        ONCE_PER_WINDOW_IN_STOP,
+        OncePerWindowPlace::FeedbackStop,
         map,
         descriptor,
         diagnostics,
@@ -1628,7 +1628,7 @@ fn validate_predicate_node(
             refuse_once_per_window(
                 predicate,
                 &child_path,
-                ONCE_PER_WINDOW_UNDER_NOT,
+                OncePerWindowPlace::UnderNot,
                 map,
                 descriptor,
                 diagnostics,
@@ -2182,25 +2182,37 @@ fn refuse_missed_under_not(
     }
 }
 
-/// The coordinator's ruling of 12-20: the reason of a `once_per_window` refused under a `not`.
-const ONCE_PER_WINDOW_UNDER_NOT: &str = "once_per_window cannot stand under not";
+/// The coordinator's ruling of 12-20: where a `once_per_window` may not stand.
+#[derive(Clone, Copy)]
+enum OncePerWindowPlace {
+    /// Under a `not`.
+    UnderNot,
+    /// In a task's `feedback_stop`.
+    FeedbackStop,
+}
 
-/// The coordinator's ruling of 12-20: the reason of a `once_per_window` refused in a
-/// `feedback_stop`.
-const ONCE_PER_WINDOW_IN_STOP: &str = "once_per_window cannot stand in a feedback_stop";
+impl OncePerWindowPlace {
+    /// What the refusal there says.
+    fn text(self) -> &'static str {
+        match self {
+            Self::UnderNot => "once_per_window cannot stand under not",
+            Self::FeedbackStop => "once_per_window cannot stand in a feedback_stop",
+        }
+    }
+}
 
 /// The coordinator's ruling of 12-20 (`contracts/scheduling/README.md`, "Once per activity
 /// window"): a `once_per_window` makes its task due while the task has not ended successfully in
 /// its window, so it stands only where its truth makes the task due, in a trigger outside every
 /// `not`. Under a `not` (a place not opened for now) and in a `feedback_stop` ("not yet succeeded
 /// in this window" is no stop, and after a failure it would keep the rule from being tried again)
-/// it is `predicate_uncomputable` at the predicate, with `reason`. `predicate` at `path` is the
-/// child of a `not` or a task's `feedback_stop`, walked through `all` and `any`; a `not` below it
-/// refuses its own subtree when it is validated, so each predicate is refused once.
+/// it is `predicate_uncomputable` at the predicate, saying which `place`. `predicate` at `path` is
+/// the child of a `not` or a task's `feedback_stop`, walked through `all` and `any`; a `not` below
+/// it refuses its own subtree when it is validated, so each predicate is refused once.
 fn refuse_once_per_window(
     predicate: &PredicateSpec,
     path: &str,
-    reason: &str,
+    place: OncePerWindowPlace,
     map: &SourceMap,
     descriptor: Option<(&str, u64)>,
     diagnostics: &mut Vec<CatalogDiagnostic>,
@@ -2211,7 +2223,7 @@ fn refuse_once_per_window(
                 refuse_once_per_window(
                     child,
                     &format!("{path}/predicates/{index}"),
-                    reason,
+                    place,
                     map,
                     descriptor,
                     diagnostics,
@@ -2221,7 +2233,7 @@ fn refuse_once_per_window(
         PredicateSpec::OncePerWindow {} => diagnostics.push(map.diagnostic(
             CatalogDiagnosticCode::PredicateUncomputable,
             path,
-            reason,
+            place.text(),
             descriptor,
         )),
         PredicateSpec::Not { .. }
