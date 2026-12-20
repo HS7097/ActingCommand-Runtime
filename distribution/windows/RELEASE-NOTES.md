@@ -9,6 +9,62 @@ Cargo.lock hash, Rust toolchain, target, build profile, Actions run/attempt and
 file identities are recorded in the accompanying `BUILD-MANIFEST.json`; the zip
 and artifact names bind the complete source SHA.
 
+## v0.12.181
+
+预发布。`package` 抬到 53，`runtime-client` 抬到 34。装上以后现有的包和调度照旧跑。看得见的变化五件：空闲计划不再把设备停掉几分钟后又叫起来；设了「空闲回主页歇着」却一直没歇时留一条说明原因的记录；Lab 的 `runs`、`diagnose`、`report export` 改走运行索引；排程规则多一种不写钟点的「每个记账日一次」触发，制包工具对写死钟点的规则和没有活动档案的服给警告；一步没确认的失败带上这一步最后一次输入的用时。另有三件只铺了底、还没有行为：接管时的「实时」状态、资源账、监控台实时画面。结果码目录又写定 1032 条，十二条现行版本没有程序发出的登记退役。
+
+### 装之前要知道的
+
+- **`package` 现在是 [3, 53]。** 53 是游戏根目录里多一个文件 `realtime.json`（各游戏声明「战斗中怎么暂停」）。不带这个文件的资源包修订不变，可以直接装、直接退；带它的包要 v0.12.181 以上的安装器才放得进去，更早的安装器在计划阶段就拒（`interface_edge`）。这一版的 Runtime 还不读这个文件，放进去不改变任何运行。
+- **`runtime-client` 现在是 [18, 34]。** 33 是请求 `RealtimeControl`（接管时声明「实时」状态），34 是监控台实时画面的四个请求。旧客户端不发这些请求、也收不到新东西，照常用；新客户端对着 v0.12.180 及以前的 Runtime 发它们，会得到 `runtime_operation_unsupported`。
+- **写了 `once_per_window` 的 `schedule.json` 要在 `requires` 里写 `trigger_once_per_window`。** 更早的 Runtime 不认这个名字，整份文件以 `schedule_requires_missing` 拒掉、沿用这个游戏上一份好的规则。没写它的文件不受影响。退回旧版之前，先把这样的规则换回原来的写法。
+- `actingd-config`、`ledger` 和别的接口与 v0.12.180 一样。
+
+### 改动
+
+- **修复：空闲动作把模拟器停掉（或把应用关掉），几分钟以后又被叫起来。** 一条任务在冷却里时，它报的「下次再看」取冷却结束和触发条件下一个时刻里较早的那个。触发条件要是挂在一个停在线以上的资源池上，这个时刻就是池子的下一个回复步；上一版起空闲计划不把回复步算作下一件事，于是连冷却结束也一起丢了：设备被判成很久没事、停掉，冷却一到又被叫起来。现在被冷却推后的任务另外带着冷却结束的时刻，空闲计划照它算。反过来的情形也一起修了：长冷却里夹着一个很近的钟点，以前会让设备一直做不了空闲动作。
+  - `auto` 而没有启动包的实例（它只能回主页歇着）和它所在设备的各成员，现在也照「歇」的读法算计划。
+  - 排在队里靠后、还说不出什么时候轮到的任务，不再拦着设备歇。
+- **设了会歇的空闲动作、却一直没歇时，留一条记录说是什么拦着。** 空闲动作是 `return_home`（或没有启动包的 `auto`）的实例，空闲满了 `idle.return_home_min_gap_ms`、而这一次检查决定不歇时，记一条警告 `instance_idle_rest_withheld`，值 `idle_hold` 是原因：被暂停、被接管、在等人、被围栏、免打扰时段、模拟器没在跑、前台是谁不知道、前台是别的成员、没有计划、计划过时、有任务到期（带任务号）、有读数到期、下一件事太近，等等，共 18 个词。同一段空闲里只记一次，原因变了才再记；一台设备带几个应用时只记在一个成员名下，`idle_hold_alias` 指出原因说的是哪个成员。这条记录不改变歇不歇、什么时候歇。
+- **Lab 的 `runs`、`diagnose` 的运行部分、`report export` 里各实例的运行清单，改用「按运行查历史」（`QueryRuns`）。** 运行索引覆盖到这个窗口时直接用索引的行，翻页带着第一页的快照（`runs` 的游标是 `r2`）。索引没补全、Runtime 不认这个请求、或索引这一刻答不了（`ledger_index_mismatch`、`writer_unavailable`）时，整个问题照旧逐趟读（游标 `r1`），并带一条警告 `run_index_not_covering`。翻到后面某一页时索引不再完整，这一页拒掉（`run_index_coverage_changed`），不拿半截的答案充数。
+  - `runs --package <前缀>` 就是请求里的 `package_prefix`；逐趟读时 Lab 自己按主包名筛，并接着往下读到凑满一页、读完窗口或到时限为止。
+  - 两种读法绝大多数时候行和次序相同。合同里列了三种少见的不同，例如在入口阶段被硬停、没有终结记录的运行，只有逐趟读才列得出。
+  - `QueryRuns` 这一版起在界面可用的请求名单上。
+- **排程规则多一种触发：`{"kind": "once_per_window"}`。** 「这个记账日里这条任务还没成功过」时为真；成功过（不管以哪个结局键结束）为假，到本窗口结束再醒。失败、取消、被停都不算成功，规则照旧到期、照旧按失败的节奏重试。它不写任何时间，记账日就是活动档案的窗口。给「每天做一次、屏上读不出做没做过」的任务用，不用再挂一个钟点。
+  - 可以单独用，也可以放在 `all`、`any` 里；放在 `not` 下面或 `feedback_stop` 里会被拒（`predicate_uncomputable`）。
+  - 用它的规则不需要另写停止条件或次数上限；制包检查把它算作规则自带的界限。
+  - 写了它的 `schedule.json` 要在 `requires` 里写 `trigger_once_per_window`；`standard-pack adopt` 会自己加上。
+- **制包工具多两条警告（只警告、不拦，调度不变）。**
+  - `standard_pack_rule_clock_fixed`：规则的触发里写死了钟点——`interval`、`at`，或不落在本文件某个刷新事件上的 `daily`、`weekly`、`monthly`。落在游戏刷新时刻上的钟点不报。
+  - `standard_pack_activity_profile_missing`：某个服有规则，却没有任何活动档案匹配它。这样的实例上每条规则都只会等 `activity_profile_missing`、永远不派，以前没有任何地方提醒。
+  - `standard-pack check` 和 `package bundle --schedule` 都列出来，Runtime 的调度工作台也各记一次。
+- **一步没确认的失败带上这一步最后一次输入的用时。** 运行停在没确认的一步上时（`contained_task_step_unconfirmed`、`page_confirmation_failed`），终结记录和回执里多一个值 `touch_response_us`：这一步最后一次提交的输入（点按、拖动、按键都算）后端用了多久。这一步没发过输入就没有这个值。它用来分清「触控慢」和「包不认识这一页」，不参与任何判定。
+- **接管时的「实时」状态：声明和请求（还没有行为）。** 游戏根目录可以放 `realtime.json`（`package` 53）：每个服点名一个只认页的包，写出战斗页、已暂停页、暂停和继续按哪里，以及各个时限和次数。制包工具校验它，安装器放置它。接管一台应用的智能体可以发 `RealtimeControl`（`runtime-client` 33）声明这次接管是普通的还是实时的；声明记在事实 `host.realtime_holds` 里。按下以后判暂停、解除、走一小段这三样这一版还答 `not_implemented`，后面的版本做。
+- **资源账：只立了记录的格式（还没有任何路径写它）。** 每台应用多一个保留的事实键 `session.book`，给「任务成功以后在账面上直接加减库存」用。只有 Runtime 自己能写这个键，别处发布它会被拒（`resource_book_key_reserved`）；它不进任何评估。现在没有人写它，所以调度和读数都和以前一样。
+- **监控台实时画面：两块底（还没有画面）。** 一个新库，管本机的只读共享内存面：Runtime 写、监控台只读地映射，画面只在内存里、不落盘。四个请求 `OpenLiveView`、`RenewLiveView`、`CloseLiveView`、`LiveViewStatus`（`runtime-client` 34），这一版 Runtime 对它们都答 `not_implemented`，参数越界答 `invalid_live_view_request`。
+- **结果码目录：又写定 1032 条，合计 1834 条。** 其中 903 条是登记在合同库里、各组件共用的码；说明、常见原因、处理办法逐条对着现行代码重写、独立抽验后定稿（目录里 `review` 记为 `settled`）。码的名字、类别、取值都没有变，只是文字。定稿以后又按独立抽验的意见更正了其中 90 个码的文字（走不到的防守分支、在路上被改成别的码因而看不到的码、租约被别的持有者挡住的情形）。上一版说明里提到的两个 `policy_subscription_*` 的说明已更正。
+- **十二条现行版本没有程序发出的登记退役**（目录里 `status` 记为 `retired`，`retired_in` 0.12.181）：码 `lab_command_option_disabled`、`lab_module_not_installed`、`lab_module_option_disabled`、`invalid_diagnostic_detail_message`、`invalid_diagnostic_detail_sensitivity`、`unsafe_diagnostic_detail_message`、`invalid_policy_text`、`package_read_failed`、`package_reference_invalid`、`readonly_capability_invalid`，位置 `upgrade_state`、`upgrade_state_status`。它们留在目录里，旧记录照样读得出；各条以前哪些版本发过，写在目录里各自的说明里。
+
+### 已知的，这一版没改
+
+- 一台设备上有成员进不了游戏时，这台设备不会歇；重启以后在第一次切换应用以前也不会歇。新加的那条记录会把这两种情形写出来（`task_due`、`front_unknown`），修法在定。
+- 接管时的「实时」状态、资源账、监控台实时画面这一版都没有行为。
+- 现有的规则还没有改用 `once_per_window`，要由包来改。
+
+### 接口
+
+`actingd-config` [5, 60]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 18]、`runtime-client` [18, 34]、`package` [3, 53]、`runtime-outcomes` [1, 1]、`external-proxy` [1, 1]。`package` 从 52 抬到 53，`runtime-client` 从 32 抬到 34，别的和 v0.12.180 一样。
+
+### 新的结果码
+
+- Lab：`run_index_not_covering`、`run_index_coverage_changed`。
+- 制包工具：`standard_pack_rule_clock_fixed`、`standard_pack_activity_profile_missing`、`package_bundle_realtime_consensus`、`package_bundle_realtime_model`。
+- 空闲：`instance_idle_rest_withheld`（词表 `idle_hold`）。
+- 接管的实时状态：`request_realtime_control_completed`、`invalid_realtime_control`、`realtime_hold_missing`、`realtime_declaration_absent`、`realtime_declaration_invalid`（词表 `realtime_problem`）、`realtime_not_declared`。
+- 资源账：`resource_book_key_reserved`、`resource_book_record_unreadable`。
+- 实时画面：`invalid_live_view_request`。
+- 新的值：`touch_response_us`、`idle_hold`、`idle_hold_alias`。
+
 ## v0.12.180
 
 预发布。`package` 抬到 52。四件：修「空闲时回主页歇着」在一台设备带几个应用时一直歇不上的毛病；扫描列表的拖动，手指在末尾按住的时长可以写成一个区间、每次拖动随机取；「按运行查历史」带任务号前缀或包名前缀时只读命中的运行；结果码目录里 620 条写定了说明、常见原因和处理办法，七条现行版本不再发出的登记退役。
