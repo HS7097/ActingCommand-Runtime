@@ -6,7 +6,10 @@
 
 use crate::LabOcr;
 use crate::codes::{LabCode, ReadyCheck, ReadyCheckStop, ReadySource};
-use crate::display_base::{admit_pressed_first_frame, admit_recording_frame, recording_not_base};
+use crate::display_base::{
+    admit_pressed_first_frame, admit_recording_frame, is_base_size, record_game_missing,
+    recorded_png, recording_not_base, scaled_display,
+};
 use crate::recording::again::{take_again, validate_again_request};
 use crate::recording::archive::{ARCHIVED, latest_manifest, read_recording};
 use crate::recording::boxes::{expanded_add, validate_boxes, with_press_click};
@@ -36,14 +39,15 @@ use crate::recording::model::{
     AfterCapture, AfterCaptureRecord, AfterFrame, ApplicationPlan, AttachFrameOutcome,
     AttachFrameRequest, BeforeCapture, BeforeFrame, CapturedFrame, ClickEffect, ClickGesture,
     ClickPlan, ClickView, CommitApplicationOutcome, CommitApplicationRequest, CommitClickOutcome,
-    CommitClickRequest, FrameView, IdentityReadView, LAB_RECORD_MARK_SCHEMA,
+    CommitClickRequest, DisplayQuestion, FrameView, IdentityReadView, LAB_RECORD_MARK_SCHEMA,
     LAB_RECORDING_MAX_NEXT_FRAME_MS, LAB_RECORDING_MAX_SETTLE_MS, LabRecording, LabRecordingStart,
     LabStatus, LabStatusView, MarkOutcome, MarkRequest, MarkStatusView, MarkView, NextFrameOutcome,
-    OpaqueJson, PlanApplicationRequest, PlanClickRequest, RecordDestination, RecordPressOutcome,
-    RecordPressRequest, RecordSize, RecordStartOptions, RecordStepOutcome, RecordStepRequest,
-    RecordStopOptions, RecordStopOutcome, RecordWithheld, RecordedFrame, RecordedMark,
-    RecordingArtifact, RecordingDefaults, RecordingStep, SelfTestStatus, StepClick,
-    StepOptionalView, StepStateView, StepTransition, StepView, TransitionSpec, TransitionView,
+    OpaqueJson, PlanApplicationRequest, PlanClickRequest, RecordDestination, RecordPoint,
+    RecordPressOutcome, RecordPressRequest, RecordSize, RecordStartOptions, RecordStepOutcome,
+    RecordStepRequest, RecordStopOptions, RecordStopOutcome, RecordWithheld, RecordedFrame,
+    RecordedMark, RecordingArtifact, RecordingDefaults, RecordingStep, SelfTestStatus,
+    SentOnDevice, StepClick, StepOptionalView, StepStateView, StepTransition, StepView,
+    TransitionSpec, TransitionView,
 };
 use crate::recording::near::{TemplateNearThreshold, template_margin_bound};
 use crate::recording::ready::{
@@ -71,12 +75,16 @@ use crate::recording::store::{
 };
 use crate::recording::{
     RecordingLock,
-    frames::{LoadedFrame, check_frame_size, check_size, decode_frame, read_stored_frame},
+    frames::{LoadedFrame, check_display, check_frame_size, decode_frame, read_stored_frame},
 };
+use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    InputAction, InputFrameReference, LabError, LabErrorClass, LabResult,
+    CaptureExtent, InputAction, InputFrameReference, LabError, LabErrorClass, LabResult,
 };
-use actingcommand_execution_kernel::{ExternallyVerifiedBundle, PreparedContainedTask};
+use actingcommand_display_adapter::{InputSendError, Rect};
+use actingcommand_execution_kernel::{
+    ExecutionKernelCode, ExternallyVerifiedBundle, PreparedContainedTask, lab_display_map,
+};
 use actingcommand_pack_containment::ContentContainer;
 use actingcommand_recognition::color_digest::{
     ColorDigest, FRAME_CHANGE_MAX_MILLI, frame_change_digest, frame_change_milli,
@@ -2598,6 +2606,13 @@ pub fn record_size_check(lock: &RecordingLock) -> LabResult<()> {
 /// --capture --record` asks it of the frame it captures before its press, and `observe --capture
 /// --record` of the Runtime frame it observed, before its frame file or the recording is written.
 /// Nothing is written. It replaces DA-5ab's check of the observed frame against the package's base.
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, items 7 and 9): the frame is judged at the size it would be stored at, the base for a
+/// display that is a pure scale of the base the recording's header names ([`stored_size`]), and
+/// its own size against the display the recording's device frames were taken on (`check_display`:
+/// `record_frame_size_mismatch` when the display changed); on a display of the recording's size as
+/// before, byte for byte. Item 5: a frame of such a display that would be the recording's first is
+/// refused `record_game_missing` when the recording names no game, before anything is written.
 pub fn record_frame_check(
     lock: &RecordingLock,
     (width, height): (u32, u32),
@@ -2605,17 +2620,79 @@ pub fn record_frame_check(
 ) -> LabResult<()> {
     let session = open_session(lock)?;
     let size = RecordSize { width, height };
-    admit_recording_frame(&session.recording, size)?;
-    check_size(session.recording.coordinate_space, size, label)
+    let stored = stored_size(&session.recording, size);
+    admit_recording_frame(&session.recording, stored)?;
+    if stored != size && session.recording.coordinate_space.is_none() {
+        display_question(&session.recording, stored, size)?;
+    }
+    check_display(&session.recording, size, label)
 }
 
-/// Records a frame from `capture --record` or `observe --capture --record`.
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, item 6): what `do --capture --record` asks the Runtime before it writes or presses
+/// anything on a frame of `width` x `height`: the question of a display that is a pure scale of the
+/// base the recording's header names ([`DisplayQuestion`]), `None` on every other display, where
+/// nothing is asked. A recording that names no game is refused `record_game_missing`.
+pub fn record_display_question(
+    lock: &RecordingLock,
+    (width, height): (u32, u32),
+) -> LabResult<Option<DisplayQuestion>> {
+    let session = open_session(lock)?;
+    let device = RecordSize { width, height };
+    match session
+        .recording
+        .base_size
+        .filter(|base| scaled_display(*base, device))
+    {
+        None => Ok(None),
+        Some(base) => display_question(&session.recording, base, device).map(Some),
+    }
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20, item 9): the size a device
+/// frame of `device` size is stored at in `recording`: the base its header names when the frame
+/// shows a display that is a pure scale of that base (`scaled_display`), else its own size.
+fn stored_size(recording: &LabRecording, device: RecordSize) -> RecordSize {
+    recording
+        .base_size
+        .filter(|base| scaled_display(*base, device))
+        .unwrap_or(device)
+}
+
+/// Records a frame from `capture --record` or `observe --capture --record`. The owner's direction
+/// of 12-20: the first frame of a display that is a pure scale of the recording's base is refused
+/// here, since this caller asks the Runtime no display layout rule ([`display_unasked`]); the
+/// device commands take [`record_attach_frame_judged`].
 pub fn record_attach_frame(
     lock: &RecordingLock,
     request: AttachFrameRequest,
 ) -> LabResult<AttachFrameOutcome> {
+    attach_device_frame(lock, request, &mut |question: &DisplayQuestion| {
+        Err(display_unasked(question))
+    })
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, items 3 to 5): [`record_attach_frame`] whose caller asks the Runtime, through `judge`,
+/// how its frame gate maps the first frame of a display that is a pure scale of the recording's
+/// base (`DisplayRuleView`); `capture --record` and `observe --capture --record` record so.
+pub fn record_attach_frame_judged(
+    lock: &RecordingLock,
+    request: AttachFrameRequest,
+    judge: &mut dyn FnMut(&DisplayQuestion) -> LabResult<()>,
+) -> LabResult<AttachFrameOutcome> {
+    attach_device_frame(lock, request, judge)
+}
+
+/// A device frame arrived on the open recording of `lock` ([`DeviceFrame::decode`] with `judge`),
+/// saved, and the answer of its arrival.
+fn attach_device_frame(
+    lock: &RecordingLock,
+    request: AttachFrameRequest,
+    judge: &mut dyn FnMut(&DisplayQuestion) -> LabResult<()>,
+) -> LabResult<AttachFrameOutcome> {
     let mut session = open_session(lock)?;
-    let device = DeviceFrame::decode(request)?;
+    let device = DeviceFrame::decode(request, &session.recording, judge)?;
     let arrival = arrive(
         &mut session,
         device.loaded,
@@ -2633,6 +2710,96 @@ pub fn record_attach_frame(
     ))
 }
 
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20, item 8;
+/// `contracts/lab-recording.md`, "`--record` on device commands"): the bytes a device frame `png`
+/// is stored as in the recording of `lock`, which a file a command writes of the frame holds
+/// (`capture --record --out`, `do --capture --record --next-frame-out`): the frame reduced to the
+/// recording's base ([`recorded_png`]) on a display that is a pure scale of the base its header
+/// names, `Some`; `None` on every other display, the PNG itself written as before: a frame of the
+/// base size is read no further than its header, byte for byte as before, and a frame whose size
+/// cannot be read is left to the recording's own refusal.
+pub fn record_stored_png(lock: &RecordingLock, png: &[u8]) -> LabResult<Option<Vec<u8>>> {
+    let Ok((width, height)) = actingcommand_device::parse_png_dimensions(png) else {
+        return Ok(None);
+    };
+    if is_base_size(width, height) {
+        return Ok(None);
+    }
+    let session = open_session(lock)?;
+    let device = RecordSize { width, height };
+    let Some(base) = session
+        .recording
+        .base_size
+        .filter(|base| scaled_display(*base, device))
+    else {
+        return Ok(None);
+    };
+    let loaded = decode_frame(png.to_vec(), "the frame")?;
+    recorded_png(base, &loaded.scene)
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20, items 3 to 5): the question
+/// the first frame of `device` size, a display that is a pure scale of `base`, asks before it
+/// enters `recording`: its instance, its game, the base and the device size. A recording that names
+/// no game is refused `record_game_missing` here, before anything is asked or kept: without a game
+/// the game root's display layout rule cannot be asked.
+fn display_question(
+    recording: &LabRecording,
+    base: RecordSize,
+    device: RecordSize,
+) -> LabResult<DisplayQuestion> {
+    let Some(game) = recording
+        .game
+        .as_deref()
+        .map(str::trim)
+        .filter(|game| !game.is_empty())
+    else {
+        return Err(record_game_missing(
+            device,
+            base,
+            format!(
+                "the first frame of the recording {} is {}x{}, a display of the ratio of the base \
+                 {}x{} it would be reduced to, and the recording names no game: the display \
+                 layout rule of the game's root decides how a run reads such a display and cannot \
+                 be asked without it. Nothing was recorded and the recording is as it was; start \
+                 the recording again with the game (actinglab's --game, or the instance's game in \
+                 its configuration), or record on a display of {}x{}",
+                recording.record_id,
+                device.width,
+                device.height,
+                base.width,
+                base.height,
+                base.width,
+                base.height
+            ),
+        ));
+    };
+    Ok(DisplayQuestion {
+        instance: recording.instance.clone(),
+        game: game.to_owned(),
+        base: (base.width, base.height),
+        frame: (device.width, device.height),
+    })
+}
+
+/// The owner's direction of 12-20 (item 4): the refusal of a first frame of a display that is a
+/// pure scale of the recording's base whose caller asks the Runtime no display layout rule (a port
+/// that does not override `judge_display`, [`record_attach_frame`]): it is never taken as a pure
+/// scale unasked; nothing is recorded.
+fn display_unasked(question: &DisplayQuestion) -> LabError {
+    LabError::device(format!(
+        "the frame of {}x{} shows a display of the ratio of the recording's base {}x{}, and the \
+         command that took it does not ask the Runtime the display layout rule of {} for {}; a \
+         frame of such a display is never taken unasked, and nothing was recorded",
+        question.frame.0,
+        question.frame.1,
+        question.base.0,
+        question.base.1,
+        question.instance,
+        question.game
+    ))
+}
+
 /// A device frame decoded as `capture --record`'s is, with its provenance, before it arrives.
 struct DeviceFrame {
     loaded: LoadedFrame,
@@ -2641,9 +2808,42 @@ struct DeviceFrame {
 }
 
 impl DeviceFrame {
-    fn decode(request: AttachFrameRequest) -> LabResult<Self> {
+    /// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+    /// display, items 3 to 5, 9, 12 and 13): a frame of a display that is a pure scale of the base
+    /// `recording`'s header names is reduced to the base before anything of it is kept
+    /// ([`recorded_png`]), the frame `observe --with-frame` hands out of it, its entry's
+    /// `scaled_from` its device size; when it would be the recording's first frame it is first
+    /// judged: a recording that names no game is refused `record_game_missing`, and `judge` is asked
+    /// how the Runtime's frame gate maps it under the display layout rule in effect, whose refusal
+    /// is the frame's ([`display_question`]). Every other frame is decoded as before, byte for
+    /// byte; its size is judged as it arrives (`admit_frame`).
+    fn decode(
+        request: AttachFrameRequest,
+        recording: &LabRecording,
+        judge: &mut dyn FnMut(&DisplayQuestion) -> LabResult<()>,
+    ) -> LabResult<Self> {
         let label = format!("{} frame", request.source);
         let loaded = decode_frame(request.png, &label)?;
+        let device = loaded.size();
+        let (loaded, scaled_from) = match recording
+            .base_size
+            .filter(|base| scaled_display(*base, device))
+        {
+            None => (loaded, None),
+            Some(base) => {
+                if recording.coordinate_space.is_none() {
+                    judge(&display_question(recording, base, device)?)?;
+                }
+                let png = recorded_png(base, &loaded.scene)?.ok_or_else(|| {
+                    LabError::device(format!(
+                        "the {}x{} frame was taken for a display of the ratio of the base {}x{} \
+                         and was not reduced to it; nothing was recorded",
+                        device.width, device.height, base.width, base.height
+                    ))
+                })?;
+                (decode_frame(png, &label)?, Some(device))
+            }
+        };
         Ok(Self {
             loaded,
             meta: FrameMeta {
@@ -2651,6 +2851,8 @@ impl DeviceFrame {
                 runtime_artifact: request.runtime_artifact,
                 capture_backend: request.capture_backend,
                 freshness: request.freshness,
+                device: Some(device),
+                scaled_from,
             },
             label,
         })
@@ -2818,6 +3020,16 @@ pub trait RecordStepPorts {
 
     /// Takes one frame through the Runtime, as `capture --record` takes it.
     fn capture(&mut self) -> LabResult<AttachFrameRequest>;
+
+    /// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+    /// display, items 3 and 4): asks the Runtime `question`, how its frame gate maps the first frame
+    /// of a display that is a pure scale of the recording's base under the display layout rule in
+    /// effect (`DisplayRuleView`): `Ok` for a pure scale (or the identity), the refusal otherwise or
+    /// when it cannot be asked. Provided: refused, for a caller that asks no Runtime
+    /// ([`display_unasked`]).
+    fn judge_display(&mut self, question: &DisplayQuestion) -> LabResult<()> {
+        Err(display_unasked(question))
+    }
 }
 
 /// #463 L1: a one-call step planned under its recording lock: the mark request applied to the
@@ -3089,7 +3301,11 @@ fn repeat_without_mark(
 
 /// #463 L1: the next frame after a performed press, as `capture --record` takes it: the open
 /// recording must accept a device frame, then the capture, its PNG written to `out` when that is
-/// named, then the frame recorded. Answers the recorded frame and the file written.
+/// named, then the frame recorded. Answers the recorded frame and the file written. The owner's
+/// direction of 12-20 (the coordinator's rulings of 12-20, item 8): the file holds the bytes the
+/// recording stores ([`record_stored_png`]), the reduced frame on a display that is a pure scale of
+/// the recording's base, the capture's PNG as before on every other; the frame arrives judged by
+/// `ports` ([`RecordStepPorts::judge_display`]).
 fn next_frame(
     lock: &RecordingLock,
     ports: &mut impl RecordStepPorts,
@@ -3098,9 +3314,15 @@ fn next_frame(
     record_frame_preflight(lock)?;
     let frame = ports.capture()?;
     let written = out
-        .map(|path| write_next_frame(path, &frame.png))
+        .map(|path| {
+            let stored = record_stored_png(lock, &frame.png)?;
+            write_next_frame(path, stored.as_deref().unwrap_or(&frame.png))
+        })
         .transpose()?;
-    Ok((record_attach_frame(lock, frame)?, written))
+    let attached = attach_device_frame(lock, frame, &mut |question: &DisplayQuestion| {
+        ports.judge_display(question)
+    })?;
+    Ok((attached, written))
 }
 
 /// The next frame's PNG written to `path`, its directory made first, as `capture --record --out`
@@ -3203,6 +3425,16 @@ pub trait RecordFramePorts {
     /// difference of two readings is used): when each capture after a press starts, so that the
     /// next starts `interval_ms` after it, or at once when it took longer.
     fn elapsed(&mut self) -> Duration;
+
+    /// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+    /// display, items 3 and 4): asks the Runtime `question`, how its frame gate maps the first frame
+    /// of a display that is a pure scale of the recording's base under the display layout rule in
+    /// effect (`DisplayRuleView`): `Ok` for a pure scale (or the identity), the refusal otherwise or
+    /// when it cannot be asked. Provided: refused, for a caller that asks no Runtime
+    /// ([`display_unasked`]).
+    fn judge_display(&mut self, question: &DisplayQuestion) -> LabResult<()> {
+        Err(display_unasked(question))
+    }
 }
 
 /// #463 S1-1: the frame a press is sent on, under the recording lock. Fix round 2: every press
@@ -3230,6 +3462,13 @@ pub trait RecordFramePorts {
 /// judged before it is stored as if the recording already had its size
 /// (`admit_pressed_first_frame`, `record_display_not_base`), so that a recording whose header names
 /// no base size takes no first frame `record stop` would refuse and no press is sent on one.
+///
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display): a frame of a display that is a pure scale of the base the recording's header names is
+/// judged at the base it is stored at, and stored reduced to it; the recording's first such frame
+/// is judged through `ports` (`judge_display`) before it is stored and before anything is sent. A
+/// frame that is not stored is judged by its own size against the display the recording's device
+/// frames were taken on (`check_display`). On a display of the recording's size as before.
 pub fn record_before_frame(
     lock: &RecordingLock,
     ports: &mut impl RecordFramePorts,
@@ -3255,17 +3494,20 @@ pub fn record_before_frame(
     if stores {
         if recording.coordinate_space.is_none() {
             let first = decode_frame(captured.frame.png.clone(), label)?;
-            admit_pressed_first_frame(recording, first.size())?;
+            admit_pressed_first_frame(recording, stored_size(recording, first.size()))?;
         }
-        let arrived = record_attach_frame(lock, captured.frame)?;
+        let arrived =
+            attach_device_frame(lock, captured.frame, &mut |question: &DisplayQuestion| {
+                ports.judge_display(question)
+            })?;
         return Ok(BeforeCapture {
             input_frame,
             arrived: Some(arrived),
         });
     }
-    check_frame_size(
-        recording.coordinate_space,
-        &decode_frame(captured.frame.png, label)?,
+    check_display(
+        recording,
+        decode_frame(captured.frame.png, label)?.size(),
         label,
     )?;
     Ok(BeforeCapture {
@@ -3437,7 +3679,14 @@ fn take_after_capture(
     ports: &mut impl RecordFramePorts,
     digests: bool,
 ) -> LabResult<(Arrival, Option<ColorDigest>)> {
-    let device = DeviceFrame::decode(ports.capture()?.frame)?;
+    let captured = ports.capture()?.frame;
+    // The owner's direction of 12-20: a capture of a display that is a pure scale of the
+    // recording's base is stored reduced to it, as the frame before the press was.
+    let device = DeviceFrame::decode(
+        captured,
+        &session.recording,
+        &mut |question: &DisplayQuestion| ports.judge_display(question),
+    )?;
     let digest = if digests {
         Some(change_digest(&device.loaded, &device.label)?)
     } else {
@@ -3756,18 +4005,32 @@ pub fn record_press(
         }
     }
     let taken = record_before_frame(lock, ports)?;
-    let (plan, before) = planned_press(lock, request, taken.arrived.is_some(), false)?;
-    let (plan, before, pressed) = match press(&plan, taken.input_frame) {
+    let (plan, before, space) = planned_press(lock, request, taken.arrived.is_some(), false)?;
+    // The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+    // display, item 1): on a frame of another size than the recording's the press goes to
+    // `press` as it is sent to the device, its points taken in the recording's coordinates.
+    let sent = press_on_device(&plan, space, &taken.input_frame)?;
+    let answered = press(
+        sent.as_ref().map_or(&plan, |(device, _)| device),
+        taken.input_frame,
+    );
+    let (plan, before, sent, pressed) = match answered {
         // Fix round 3: the Runtime no longer held the frame the press named, and nothing was
         // sent: one capture more, as the first was taken, and the press sent once more on it.
         // A second refusal of any kind is answered as it is.
         Err(refusal) if press_frame_was_unavailable(&refusal) => {
             let again = record_before_frame(lock, ports)?;
-            let (plan, before) = planned_press(lock, request, again.arrived.is_some(), true)?;
-            let pressed = press(&plan, again.input_frame).map_err(without_frame_unavailable)?;
-            (plan, before, pressed)
+            let (plan, before, space) =
+                planned_press(lock, request, again.arrived.is_some(), true)?;
+            let sent = press_on_device(&plan, space, &again.input_frame)?;
+            let pressed = press(
+                sent.as_ref().map_or(&plan, |(device, _)| device),
+                again.input_frame,
+            )
+            .map_err(without_frame_unavailable)?;
+            (plan, before, sent, pressed)
         }
-        answered => (plan, before, answered?),
+        answered => (plan, before, sent, answered?),
     };
     let click = commit_recorded(lock, &plan, &pressed, true, before.sent_on_unstored_capture)?;
     let mut outcome = RecordPressOutcome {
@@ -3775,6 +4038,7 @@ pub fn record_press(
         before,
         after: None,
         warnings: Vec::new(),
+        sent_on_device: sent.map(|(_, on_device)| on_device),
     };
     if pressed.effect == ClickEffect::Indeterminate {
         return Err(click_indeterminate(plan.step, to_json(&outcome)));
@@ -3814,13 +4078,14 @@ pub fn record_press(
 /// and the frame it is committed on, the step's live primary frame (`before`): `stored` when that
 /// capture was stored (the command captured the frame `before` names; otherwise the press is sent
 /// on a capture that was not stored); fix round 3: `captured_twice` when that capture is the
-/// second, taken after the Runtime no longer held the frame of the first.
+/// second, taken after the Runtime no longer held the frame of the first. The owner's direction of
+/// 12-20: with the recording's size, the coordinates its points are taken in.
 fn planned_press(
     lock: &RecordingLock,
     request: &RecordPressRequest,
     stored: bool,
     captured_twice: bool,
-) -> LabResult<(ClickPlan, BeforeFrame)> {
+) -> LabResult<(ClickPlan, BeforeFrame, Option<RecordSize>)> {
     let session = open_session(lock)?;
     let plan = plan_press(&session.recording, &request.click, request.point_press)?;
     let before = session
@@ -3847,7 +4112,7 @@ fn planned_press(
                 ),
             )
         })?;
-    Ok((plan, before))
+    Ok((plan, before, session.recording.coordinate_space))
 }
 
 /// #463 S1-1 fix round 3: the member of a press's refusal that [`record_press_frame_unavailable`]
@@ -3935,6 +4200,116 @@ pub fn record_press_input(plan: &ClickPlan) -> LabResult<InputAction> {
         )
         .with_details(json!({"step": plan.step, "gesture": gesture}))),
     }
+}
+
+/// The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled
+/// display, items 1 and 2; `contracts/lab-recording.md`, "Recording while playing",
+/// "Coordinates"): the press `plan` of `tap`, `swipe` or `long-tap --record`, its points in the
+/// recording's coordinates (`space`, its size), as it is sent on the device frame `frame` names. On
+/// a frame of the recording's size (or a recording without one) `None`: it is sent as planned, byte
+/// for byte as before. On any other (a display that is a pure scale of the recording's base, the
+/// only other one a recorded press is sent on) the input [`record_press_input`] makes of it leaves
+/// under the frame's map with no rule (`lab_display_map`) through the run's own exit
+/// (`DisplayMap::send_input`: the frame it was decided on, each point inside the device box of its
+/// box of one pixel, a swipe's two), so the device receives the pixel the run of the package the
+/// recording generates sends there, no inverse taken; answers the plan with its points replaced by
+/// the device's, which `press` sends, and what the answer says of it ([`SentOnDevice`]). A map or
+/// an input the adapter refuses is refused with its own code, nothing sent.
+fn press_on_device(
+    plan: &ClickPlan,
+    space: Option<RecordSize>,
+    frame: &InputFrameReference,
+) -> LabResult<Option<(ClickPlan, SentOnDevice)>> {
+    let device = RecordSize {
+        width: frame.width,
+        height: frame.height,
+    };
+    let Some(space) = space.filter(|space| *space != device) else {
+        return Ok(None);
+    };
+    let map = lab_display_map((space.width, space.height), (device.width, device.height))
+        .map_err(|refusal| press_not_sent(plan, device, &refusal.outcome()))?;
+    let input = record_press_input(plan)?;
+    let one_pixel = |point: RecordPoint| Rect::new(i64::from(point.x), i64::from(point.y), 1, 1);
+    let boxes = std::iter::once(plan.point)
+        .chain(plan.to_point)
+        .map(one_pixel)
+        .collect::<Vec<_>>();
+    let sent = map
+        .send_input(
+            &input,
+            &boxes,
+            CaptureExtent::new(device.width, device.height),
+        )
+        .map_err(|error| {
+            let outcome = match error {
+                InputSendError::Unresolved(refusal) => refusal.outcome(),
+                InputSendError::Stale(stale) => stale.outcome(),
+                InputSendError::OutOfBounds => {
+                    Outcome::new(ExecutionKernelCode::ContainedTaskInputOutOfBounds)
+                }
+            };
+            press_not_sent(plan, device, &outcome)
+        })?;
+    let (point, to_point) = match sent {
+        InputAction::Tap { x, y } | InputAction::LongTap { x, y, .. } => {
+            (RecordPoint { x, y }, None)
+        }
+        InputAction::Swipe { x1, y1, x2, y2, .. } => (
+            RecordPoint { x: x1, y: y1 },
+            Some(RecordPoint { x: x2, y: y2 }),
+        ),
+        _ => {
+            return Err(LabError::device(format!(
+                "the press of step {} left the display adapter as another kind of input; nothing \
+                 was sent",
+                plan.step
+            )));
+        }
+    };
+    let mut on_device = plan.clone();
+    on_device.point = point;
+    on_device.to_point = to_point;
+    Ok(Some((
+        on_device,
+        SentOnDevice {
+            space: RECORDING_SPACE.to_owned(),
+            frame: device,
+            point,
+            to_point,
+        },
+    )))
+}
+
+/// The word of [`SentOnDevice::space`]: a press's points were taken in the recording's
+/// coordinates.
+const RECORDING_SPACE: &str = "recording";
+
+/// The owner's direction of 12-20: the refusal of a recorded press the display adapter does not
+/// send on the device frame of `device` size, with the adapter's `outcome` (its code and values in
+/// `details.outcome`); nothing was sent and nothing of the press is recorded.
+fn press_not_sent(plan: &ClickPlan, device: RecordSize, outcome: &Outcome) -> LabError {
+    LabError::new(
+        LabErrorClass::DeviceInstance,
+        outcome.code().as_str(),
+        format!(
+            "the press of step {} at ({}, {}) in the recording's coordinates does not leave for \
+             the device frame of {}x{} ({}); nothing was sent",
+            plan.step,
+            plan.point.x,
+            plan.point.y,
+            device.width,
+            device.height,
+            outcome.code().as_str()
+        ),
+        &["device"],
+    )
+    .with_details(json!({
+        "step": plan.step,
+        "point": plan.point,
+        "frame": device,
+        "outcome": outcome.envelope(Detail::Full)
+    }))
 }
 
 /// #463 S1-1: the error of a frame after a press that could not be taken (#463 S1-2: nothing of

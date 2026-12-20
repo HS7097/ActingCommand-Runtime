@@ -130,8 +130,12 @@ name.
   uses, above) are closed words.
 - All four are general reads that record nothing ([runtime-interface.md](runtime-interface.md),
   "New request kinds"). They are on the UI list ([lab-two-entries.md](lab-two-entries.md) §3) and
-  the `lab` entry takes them too; no Lab operation sends them (the operation table's
-  `not_exposed`, `unsent`). Since S2 each completes with its own success code:
+  the `lab` entry takes them too. Since 0.12.183 the Lab's debugging row `live-view probe`
+  (`ac_live_view_probe`) sends all four, and no other row does: it opens a view of a device, reads
+  its surface for some seconds without copying a picture, renews it each third of its lease and
+  closes it, answering numbers and words only ([lab-two-entries.md](lab-two-entries.md) §9.3, "A
+  live view probe"; the coordinator's rulings of 12-20 on the probe). Since S2 each completes with
+  its own success code:
   `request_open_live_view_completed`, `request_renew_live_view_completed`,
   `request_close_live_view_completed`, `request_live_view_status_completed`.
 - Only the connection that opened a view renews or closes it (item 8); another connection that

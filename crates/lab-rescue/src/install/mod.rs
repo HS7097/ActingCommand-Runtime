@@ -166,6 +166,10 @@ mod gate_455_rr1;
 // the `package` revision 53 a bundle that carries it declares.
 #[cfg(test)]
 mod gate_realtime_s1;
+// Test-only: Workflow #522 C2a, the rescue module's `place` of a bundle's root file
+// `display-calibration.json` and the `package` revision 56 a bundle that carries it declares.
+#[cfg(test)]
+mod gate_522_c2a;
 // Test-only: Workflow #477 PC-1, the rescue module's `place` of a bundle's root file
 // `pack-catalog.json`, of one wrong in its business part, and of a game root that still holds
 // `ui.json`.

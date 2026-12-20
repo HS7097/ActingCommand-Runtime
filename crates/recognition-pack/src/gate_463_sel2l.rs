@@ -835,9 +835,10 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // region between two templates, Workflow #522 S4b to 49, a box's display anchor, Workflow #463
     // SELECT-STAY to 50, a `linear_steps` select step that stays on its page, Workflow #522 S4d to
     // 51, an input's own display anchor, 52, a scan's drag whose pause is written as a range,
-    // Realtime S1 to 53, a game root's `realtime.json`, and Workflow #522 BOOK-B2 to 54, a task's
-    // bookings; 20 stays within it.
-    assert_eq!(own, [3, SHARED_READ_REVISION + 34]);
+    // Realtime S1 to 53, a game root's `realtime.json`, Workflow #522 BOOK-B2 to 54, a task's
+    // bookings, Workflow #522 S4e to 55, a candidate layout's display anchor, and Workflow #522
+    // C2a to 56, a game root's `display-calibration.json`; 20 stays within it.
+    assert_eq!(own, [3, SHARED_READ_REVISION + 36]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));
     assert!(package_edge_holds(own, [3, SHARED_READ_REVISION - 1]));

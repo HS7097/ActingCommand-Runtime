@@ -752,6 +752,7 @@ fn run_session_record_inner(
                     .as_ref()
                     .and_then(|replaced| replaced.hold.as_ref()),
                 before.as_deref(),
+                lab_options.game.as_deref(),
             )?;
             if let Some(error) = &unread {
                 record_hold::replaced_header_unread(&mut hold_answer, &record_path, error);

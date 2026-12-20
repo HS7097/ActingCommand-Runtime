@@ -24,7 +24,9 @@
 //! no table: the bundle holds none); a refused file refuses the bundle, and an accepted one is laid
 //! beside `bundle.json` byte for byte with the other root files. Workflow #455 RR1: so is
 //! `--goal-tables`, `goal-tables.json`, by the same check. Realtime S1: and `--realtime`,
-//! `realtime.json`, held to the packages it names (`standard_pack_realtime`).
+//! `realtime.json`, held to the packages it names (`standard_pack_realtime`). Workflow #522 C2a:
+//! and `--display-calibration`, `display-calibration.json`, held to the bundle's page list and
+//! feature packages (`standard_pack_display_calibration`).
 
 use crate::codes::ResourceToolingCode;
 use crate::notices_directory::{NoticesDirectory, bundle_source};
@@ -34,6 +36,7 @@ use crate::standard_pack_check::{
     rule_outcome_undeclared, rule_stop_uncertain, schedule_time_warnings, store_update_cooldowns,
     uncertain_rule_stops, undeclared_rule_outcomes,
 };
+use crate::standard_pack_display_calibration::display_calibration_issues;
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
 use crate::standard_pack_realtime::realtime_findings;
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
@@ -495,6 +498,17 @@ fn write_bundle(
             )?;
             refuse_goals(&applications.game, &realtime.path, &found.issues)?;
             warnings.extend(found.warnings);
+        }
+        // Workflow #522 C2a: `--display-calibration`, held to the bundle's page list and feature
+        // packages; a refused file refuses the bundle as a refused `goals.json` does.
+        if let Some(calibration) = root_files.display_calibration() {
+            let issues = display_calibration_issues(
+                &applications.game,
+                &root,
+                &calibration.bytes,
+                &|directory: &str| packs_dir.join(directory),
+            )?;
+            refuse_goals(&applications.game, &calibration.path, &issues)?;
         }
     }
     write_new(&staging.join("applications.json"), applications_bytes)?;

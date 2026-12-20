@@ -2722,7 +2722,8 @@ fn with_luma_floor(source: &Value, mut target: Value) -> Value {
 
 /// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor"): a target's
 /// `display_anchor` passes to the pack as declared, on the target; a colour check keeps its own as
-/// it is carried. A target without it derives the same bytes as before.
+/// it is carried. A target without it derives the same bytes as before. Workflow #522 S4e: so does
+/// a candidate layout's, on the derived layout, last.
 fn with_display_anchor(source: &Value, mut target: Value) -> Value {
     if let (Some(anchor), Some(object)) = (
         source.get(actingcommand_contract::DISPLAY_ANCHOR_MEMBER),
@@ -3130,6 +3131,8 @@ fn derive_candidate_layouts(
                 if let Some(evaluations) = layout.get("provider_evaluations") {
                     derived["provider_evaluations"] = evaluations.clone();
                 }
+                // Workflow #522 S4e: the layout's display anchor, as declared, after it.
+                let derived = with_display_anchor(layout, derived);
                 keep_candidate_layout(&mut layouts, derived, &id, refuse)?;
                 continue;
             }
@@ -3233,6 +3236,8 @@ fn derive_candidate_layouts(
             if let Some(evaluations) = layout.get("provider_evaluations") {
                 derived["provider_evaluations"] = evaluations.clone();
             }
+            // Workflow #522 S4e: the layout's display anchor, as declared, after it.
+            let derived = with_display_anchor(layout, derived);
             keep_candidate_layout(&mut layouts, derived, &id, refuse)?;
         }
     }
@@ -5913,3 +5918,8 @@ mod gate_522_s4b;
 // it.
 #[cfg(test)]
 mod gate_522_s4d;
+
+// Workflow #522 S4e: a candidate layout's display anchor at the declaration gate and in the derived
+// layout, and a scan that takes its layout's.
+#[cfg(test)]
+mod gate_522_s4e;

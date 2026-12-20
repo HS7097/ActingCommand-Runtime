@@ -57,6 +57,7 @@
     {"kind": "RenewLiveView", "class": "read", "console_today": false},
     {"kind": "CloseLiveView", "class": "read", "console_today": false},
     {"kind": "LiveViewStatus", "class": "read", "console_today": false},
+    {"kind": "LiftTaskPause", "class": "write", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
     {"kind": "ReleasePlayerHold", "class": "write", "console_today": false},
@@ -76,11 +77,7 @@
     {"kind": "RecordAuthoringEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "RecordDebugEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"},
-    {"kind": "DisplayRuleView", "reason": "unsent", "note": "how the Runtime's frame gate judges a frame of a size on an instance (Workflow #392, runtime-client 22); on the ui list, its first reader the console; no Lab operation sends it in this slice, and the Lab's client forms that evaluate Runtime frames themselves ask it from a later slice"},
-    {"kind": "OpenLiveView", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): opens a live view of a device; on the ui list, its reader the console; the Runtime serves it since S2 (0.12.182), and no Lab operation sends it (the coordinator's rulings of 12-20)"},
-    {"kind": "RenewLiveView", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): renews a view's lease; on the ui list, its reader the console; the Runtime serves it since S2 (0.12.182), and no Lab operation sends it"},
-    {"kind": "CloseLiveView", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): closes a view; on the ui list, its reader the console; the Runtime serves it since S2 (0.12.182), and no Lab operation sends it"},
-    {"kind": "LiveViewStatus", "reason": "unsent", "note": "the console's live view, S0 (runtime-client 34): reads a view's state; on the ui list, its reader the console; the Runtime serves it since S2 (0.12.182), and no Lab operation sends it"}
+    {"kind": "DisplayRuleView", "reason": "unsent", "note": "how the Runtime's frame gate judges a frame of a size on an instance (Workflow #392, runtime-client 22); on the ui list, its first reader the console; no Lab operation sends it in this slice, and the Lab's client forms that evaluate Runtime frames themselves ask it from a later slice"}
   ],
   "operations": [
     {
@@ -448,7 +445,7 @@
       "module": "core",
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
-        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame there"}
+        {"name": "out", "form": "option", "type": "path", "required": false, "note": "also write the frame there: given a file, the frame is that file, its folder made, a file of that name replaced; given a folder that exists, a file named <sha256 hex>.png in it, as before (0.12.183); the Lab's MCP server gives its export directory, the frame <sha256 hex>.png in it"}
       ],
       "help": "Captures one frame of one instance now, read only, and answers its material ref, size and coordinate system.",
       "output": "one frame: its reference, size and coordinate system, and the file written",
@@ -1091,6 +1088,27 @@
       "notes": "#429 R-6 first slice (0.12.53): a client's direct run; #429 R-6b (since 0.12.55, register 1.314 and 1.316, with ledger 8): a policy run too, a fact refresh read included, settled as a stop, neither a success nor a failure of its task; only a run the Runtime started for itself is refused, with run_origin host. A stop ends this run only: a task whose trigger still holds is dispatched again once its cooldown has passed, at the next evaluation when the stopped run outlasted it; a closing row (pack-schedule set) or a pause keeps it from running. Requests add Status, the read that resolves <inst>"
     },
     {
+      "name": "task lift",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
+        {"name": "task", "form": "positional", "type": "string", "required": true, "note": "the paused pair's task id, as actingd suspended and ac_diagnose name it"},
+        {"name": "decision", "form": "option", "type": "string", "required": false, "note": "the paused dispatch's decision_id; given, only that pause is lifted and any other is refused; absent: the pause that holds the pair now"},
+        {"name": "reason", "form": "option", "type": "enum:checked|screen_passed|person_dealt_with|repaired_elsewhere", "required": false, "note": "the word of why; absent: checked; another word is refused before the Runtime is reached"}
+      ],
+      "help": "Lifts the pause that holds a task on an application once a person checked it; the same failure afterwards pauses it again.",
+      "output": "the lift (TaskPauseLifted): instance_alias, task_id, decision_id, pause_cause, failure_code (absent for a spelling the catalog does not register), lift_reason and recorded (false: lifted before, with that lift's word)",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LiftTaskPause", "Status"],
+      "new": "a pause lifted by hand (LiftTaskPause; the owner's direction of 12-20, the coordinator's rulings of 12-20 on lifting a pause by hand)",
+      "slice": "TASK-LIFT",
+      "status": "planned",
+      "notes": "0.12.183 (runtime-client 36): requests add Status, the read that resolves <inst>. The Runtime records the lift once per paused dispatch (policy.planning_signal_observed, signal:task_pause:released:<hex>, policy_task_pause_released) and admits the pair again at its next due evaluation, as a changed package lifts it; a second lift of the same pause records nothing and answers recorded false. Refused, nothing written: a pair no pause holds (policy_task_pause_not_held), the fact refresh (policy_task_pause_fact_refresh), a decision that is not the pause's (policy_task_pause_decision_mismatch, decision_id the one that holds it), a pause the dispatch journal cannot tie to its execution record (policy_task_pause_unidentified). A root whose manifest does not declare runtime-client 36, or no root, is refused runtime_operation_unsupported (operation task_pause_lift) before anything is sent"
+    },
+    {
       "name": "pack-schedule",
       "module": "core",
       "params": [
@@ -1334,7 +1352,7 @@
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line only --instance <x> (actinglab's own command reads no positional instance)"},
         {"name": "x", "form": "positional", "type": "integer", "required": true},
         {"name": "y", "form": "positional", "type": "integer", "required": true},
-        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the tap is a step of the instance's recording, a box of one pixel at the point, with the screen before it and the screen after it; no dry run"},
+        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the tap is a step of the instance's recording, a box of one pixel at the point, with the screen before it and the screen after it; no dry run. With record the point is in the recording's coordinates: on a display that is a pure scale of the recording's base (1920x1080 for 1280x720) the base's, not the device's, and record.sent_on_device names the device pixel sent (0.12.183)"},
         {"name": "after_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-1, with record, and #517 LOOK, with look: 0 to 60000, default 100 (#463 S1-2): the wait between the press and the first capture of the screen after it"},
         {"name": "interval_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 20 to 1000, default 100 (with look 200): from the start of one capture of the screen after the press to the start of the next (at once after a slower capture)"},
         {"name": "still_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 0 to 5000, default 300: the screen is still when it has not changed for still_ms, however long a capture takes: the newest capture and the unbroken run of captures before it within the Runtime's frame-change bound of the newest hold an earlier one, and the newest started at least still_ms after the run's first; 0: the first capture is the screen after it, untested"},
@@ -1365,7 +1383,7 @@
         {"name": "x2", "form": "positional", "type": "integer", "required": true},
         {"name": "y2", "form": "positional", "type": "integer", "required": true},
         {"name": "duration_ms", "form": "positional", "type": "integer", "required": true},
-        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the swipe is a step of the instance's recording, a drag between boxes of one pixel at its two points, with the screen before it and the screen after it; no dry run"},
+        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the swipe is a step of the instance's recording, a drag between boxes of one pixel at its two points, with the screen before it and the screen after it; no dry run. With record the points are in the recording's coordinates: on a display that is a pure scale of the recording's base (1920x1080 for 1280x720) the base's, not the device's, and record.sent_on_device names the device pixels sent (0.12.183)"},
         {"name": "after_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-1, with record, and #517 LOOK, with look: 0 to 60000, default 100 (#463 S1-2): the wait between the press and the first capture of the screen after it"},
         {"name": "interval_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 20 to 1000, default 100 (with look 200): from the start of one capture of the screen after the press to the start of the next (at once after a slower capture)"},
         {"name": "still_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 0 to 5000, default 300: the screen is still when it has not changed for still_ms, however long a capture takes: the newest capture and the unbroken run of captures before it within the Runtime's frame-change bound of the newest hold an earlier one, and the newest started at least still_ms after the run's first; 0: the first capture is the screen after it, untested"},
@@ -1393,7 +1411,7 @@
         {"name": "x", "form": "positional", "type": "integer", "required": true},
         {"name": "y", "form": "positional", "type": "integer", "required": true},
         {"name": "duration_ms", "form": "positional", "type": "integer", "required": true},
-        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the long press is a step of the instance's recording, a box of one pixel at the point held for duration_ms (1 to 60000), with the screen before it and the screen after it; no dry run"},
+        {"name": "record", "form": "switch", "type": "boolean", "required": false, "note": "#463 S1-1: the long press is a step of the instance's recording, a box of one pixel at the point held for duration_ms (1 to 60000), with the screen before it and the screen after it; no dry run. With record the point is in the recording's coordinates: on a display that is a pure scale of the recording's base (1920x1080 for 1280x720) the base's, not the device's, and record.sent_on_device names the device pixel sent (0.12.183)"},
         {"name": "after_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-1, with record, and #517 LOOK, with look: 0 to 60000, default 100 (#463 S1-2): the wait between the press and the first capture of the screen after it"},
         {"name": "interval_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 20 to 1000, default 100 (with look 200): from the start of one capture of the screen after the press to the start of the next (at once after a slower capture)"},
         {"name": "still_ms", "form": "option", "type": "integer", "required": false, "note": "#463 S1-2, with record (#517 LOOK: or look): 0 to 5000, default 300: the screen is still when it has not changed for still_ms, however long a capture takes: the newest capture and the unbroken run of captures before it within the Runtime's frame-change bound of the newest hold an earlier one, and the newest started at least still_ms after the run's first; 0: the first capture is the screen after it, untested"},
@@ -1482,7 +1500,7 @@
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line only --instance <x> (actinglab's own command reads no positional instance)"}
       ],
-      "help": "Opens the Runtime's input proxy of an instance and closes it again without touching the screen, to see that input works.",
+      "help": "Sends one reset, which presses nothing, under a lease of its own, so that the Runtime opens the instance's touch; answers by the reset's receipt.",
       "output": "as today's command",
       "writes": true,
       "irreversible": false,
@@ -1491,7 +1509,8 @@
       "requests": ["AcquireLease", "QueueLease", "PollQueuedLease", "CancelQueuedLease", "RenewLease", "ReleaseLease", "Input"],
       "source": ["actinglab touch-probe"],
       "slice": "LAB-2",
-      "status": "planned"
+      "status": "planned",
+      "notes": "the coordinator's rulings of 12-20 on the kept session, item 7 (0.12.183): one Input, the reset, under the probe's own lease; the lease is released after it whatever it answered. A committed reset answers status available, action_executed true, action {type: reset} and input_outcome with the receipt. A reset that failed fails the line with the receipt's own code, its values in details.outcome; nothing then says available. A lease or a release that fails is answered as before"
     },
     {
       "name": "recover",
@@ -1789,6 +1808,28 @@
       "slice": "REALTIME-S4",
       "status": "planned",
       "notes": "Realtime S4 (0.12.182; the coordinator's rulings of 12-20; contracts/lab-two-entries.md §9.3, Taking an application over). A debugging row, entry lab only, as takeover. The takeover id is required as handback requires it (absent: actingctl_usage_invalid --takeover required; no takeover id: not_recognised) and so is mode (absent: --mode required; another word: not_recognised; no text: wrong_type), before the Runtime is reached; then, before the Runtime is reached too, every switch is refused unless the install root's runtime\\BUILD-MANIFEST.json declares runtime-client 35 or later (runtime_operation_unsupported, operation realtime_control; caused by install_root_unresolved without a root, by install_build_manifest_unreadable when the manifest cannot be read). One Status read resolves the instance, then one RealtimeControl declares the mode under the takeover id (its receipt waited for as realtime_control_receipt_wait says: over 40 s for realtime). A takeover id that is not the application's hold is the Runtime's refusal (realtime_hold_missing). normal is not judged: {instance, takeover, mode}. realtime is judged at once and read from the receipt alone: completed, the answer adds realtime; failed with the Runtime's answer on it (realtime_not_pressed, realtime_unconfirmed), the declaration stands, exit 0, realtime saying what fell short and warnings holding that receipt's outcome (the game may still run); failed without an answer, the call fails with that outcome and the mode and every hold stay as they were. No hold is taken or released by this row. Success is lab_operation_completed"
+    },
+    {
+      "name": "live-view probe",
+      "module": "debugging",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "any application of the device; on the command line also --instance <x>, in place of the positional"},
+        {"name": "seconds", "form": "option", "type": "integer", "required": false, "default": "5", "note": "1 to 30: how long the view is read; out of the range out_of_range, no whole number wrong_type, before the Runtime is reached"},
+        {"name": "max_fps", "form": "option", "type": "integer", "required": false, "note": "1 to 60: the most frames a second the view asks for; absent: the request's default, 60; out of the range out_of_range, no whole number wrong_type, before the Runtime is reached"},
+        {"name": "edge", "form": "option", "type": "string", "required": false, "note": "original (the device's own size) or the longest edge of a scaled picture in pixels, 320 to 1280; absent: the request's default, scaled 1280; another word not_recognised, an edge out of the range out_of_range, before the Runtime is reached"}
+      ],
+      "help": "Opens a live view of an application's device, reads it for some seconds, closes it and answers frame counts, sizes and states, never a pixel.",
+      "output": "instance, view_id, read_ms (how long the surface was read), frames_seen (the distinct frames read), fps_milli (frames seen a second over read_ms, in thousandths), sizes [{width, height, device_width, device_height, frames}], session_aliases (the applications whose sessions took the frames seen), states [{state, pause?, end?, ms}], fps_cap and fps_cap_reason, source and capture_backend (the open's), frames_delivered and frames_dropped (the close's; the header's as last read when the view ended by itself), heartbeat_max_gap_ms, torn_reads, surface_bytes, renewals, end (only when the view ended during the read) and view (the Runtime's LiveViewStatus entry of the view before the close): numbers and words, never a pixel; a failure after the open carries instance, view_id and closed {frames_delivered, frames_dropped} or close_failed beside its outcome",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab"],
+      "requests": ["Status", "OpenLiveView", "RenewLiveView", "LiveViewStatus", "CloseLiveView"],
+      "source": [],
+      "new": "the console's live view, the Lab's probe (a coordinator or an agent checks a device's live view where no console runs; the coordinator's rulings of 12-20 on the probe)",
+      "slice": "LIVE-VIEW-PROBE",
+      "status": "planned",
+      "notes": "The console's live view, the Lab's probe (0.12.183; the coordinator's rulings of 12-20 on the probe, items 10 to 12, which replace the 1.0.0 ruling that no Lab row sends a view's requests; contracts/lab-two-entries.md §9.3, A live view probe; contracts/live-view.md). A debugging row, entry lab only, served by the CLI module's code (lab_ops::live_view_probe). seconds, max_fps and edge out of their ranges, or of the wrong form, are refused before the Runtime is reached (actingctl_usage_invalid). One Status read resolves the instance; one OpenLiveView (the rate and the edge asked, the request's default for each not asked, the default lease of 6000 ms) opens a view of its device; the surface the answer names is mapped read-only in the Lab's process, and for seconds its header and the latest frame's members are read under their seqlocks, as the surface crate's reader reads them, pausing a quarter of a frame's interval at the header's cap between two reads (at most 50 ms, also at a cap of 0); not a byte of a picture is copied, and nothing of an image is stored, encoded, printed or answered. RenewLiveView every 2000 ms (a third of the lease); at the end one LiveViewStatus of the view and one CloseLiveView. The four requests record nothing in the Runtime; the row's own record is its line, as every Lab row's. An open the Runtime refuses fails with the Runtime's code, nothing mapped or closed. A surface that cannot be mapped or read fails lab_live_view_surface_unreadable (live_view_probe_step, os_error where a system call refused, alias): a Lab in another logon session than the Runtime's finds no section of the name (open_file_mapping). Every failure after the open (the surface, a renewal, the status read) closes the view first and carries view_id and closed or close_failed beside its outcome; a close that fails after a whole read fails the row with the close's outcome and the whole answer beside it. A view whose header shows ended is answered with end and its states, neither renewed nor closed. Success is lab_operation_completed. The Runtime serves the four requests from runtime-client 34 (0.12.182); an older one drops the connection at the open, runtime_operation_unsupported"
     },
     {
       "name": "realtime pause",
@@ -2668,7 +2709,8 @@
         {"name": "notices", "form": "option", "type": "dir", "required": false},
         {"name": "goals", "form": "option", "type": "file", "required": false},
         {"name": "goal_tables", "form": "option", "type": "file", "required": false, "note": "a game's goal-tables.json"},
-        {"name": "realtime", "form": "option", "type": "file", "required": false, "note": "a game's realtime.json"}
+        {"name": "realtime", "form": "option", "type": "file", "required": false, "note": "a game's realtime.json"},
+        {"name": "display_calibration", "form": "option", "type": "file", "required": false, "note": "a game's display-calibration.json"}
       ],
       "help": "Lays out a bundle of standard packs from an applications file and a packs directory in a new directory, checking its root files.",
       "output": "as today's command",
@@ -2680,7 +2722,7 @@
       "source": ["actinglab package bundle"],
       "slice": "LAB-2",
       "status": "planned",
-      "notes": "Workflow #455 RR1 (0.12.92; contracts/standard-pack-goal-tables.md): goal_tables names the game's goal-tables.json, read after the composition with goals by the one goal check (its items' pools held to the bundle's, its tables the ones a records entry of goals names) and laid beside bundle.json byte for byte; a refused file refuses the bundle as a refused goals.json does (standard_pack_root_invalid with its first problem), goals.json's refusal first. Realtime S1 (0.12.181): realtime names the game's realtime.json, held after the cross-check to the recognize_only package each server names (its listing, game, server, pages, targets and boxes) and laid beside bundle.json byte for byte; a refused file refuses the bundle the same way, and an accepted one adds package_bundle_realtime_consensus or package_bundle_realtime_model to warnings for a package that recognises over several frames or with a model"
+      "notes": "Workflow #455 RR1 (0.12.92; contracts/standard-pack-goal-tables.md): goal_tables names the game's goal-tables.json, read after the composition with goals by the one goal check (its items' pools held to the bundle's, its tables the ones a records entry of goals names) and laid beside bundle.json byte for byte; a refused file refuses the bundle as a refused goals.json does (standard_pack_root_invalid with its first problem), goals.json's refusal first. Realtime S1 (0.12.181): realtime names the game's realtime.json, held after the cross-check to the recognize_only package each server names (its listing, game, server, pages, targets and boxes) and laid beside bundle.json byte for byte; a refused file refuses the bundle the same way, and an accepted one adds package_bundle_realtime_consensus or package_bundle_realtime_model to warnings for a package that recognises over several frames or with a model. Workflow #522 C2a (0.12.183): display_calibration names the game's display-calibration.json, held after the cross-check to the bundle's page list and to every feature package's template targets and laid beside bundle.json byte for byte; a refused file refuses the bundle the same way"
     },
     {
       "name": "package loading",

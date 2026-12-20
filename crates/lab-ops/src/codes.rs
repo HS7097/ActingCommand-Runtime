@@ -299,6 +299,12 @@ actingcommand_contract::outcome_codes! {
         RunIndexNotCovering => "run_index_not_covering": warning / none,
         RunIndexCoverageChanged => "run_index_coverage_changed": error / none,
         // ---- end of #468 S5
+        // ---- The console's live view, the Lab's probe (since 0.12.183; `crate::live_view_probe`;
+        // the coordinator's rulings of 12-20 on the probe, item 12): `live-view probe` could not
+        // map or read the surface of the view the Runtime opened (`live_view_probe_step` the step,
+        // `os_error` the system's code where a call refused); the view was closed.
+        LabLiveViewSurfaceUnreadable => "lab_live_view_surface_unreadable": error / none,
+        // ---- end of the probe
     }
 }
 
@@ -995,3 +1001,36 @@ actingcommand_contract::outcome_vocabulary! {
 }
 
 // ---- Workflow #467 RPT-1 fix round 1 (end) ----
+
+// ---- The console's live view, the Lab's probe (since 0.12.183; begin): the step its code names. ----
+
+actingcommand_contract::outcome_vocabulary! {
+    /// The step at which `live-view probe` could not map or read the surface of the view the
+    /// Runtime opened (vocabulary `live_view_probe_step`, the value of
+    /// `lab_live_view_surface_unreadable`; the coordinator's rulings of 12-20 on the probe, item
+    /// 12). A system call is the surface crate reader's own, word for word, its code `os_error`.
+    pub enum LiveViewProbeStep: "live_view_probe_step" {
+        /// The surface's name the Runtime answered is no name of a surface.
+        Name => "name",
+        /// Opening the section by its name (`OpenFileMappingW`) failed: a Lab in another logon
+        /// session than the Runtime's finds no section of that name.
+        OpenFileMapping => "open_file_mapping",
+        /// Mapping a read-only view of the section failed.
+        MapViewOfFile => "map_view_of_file",
+        /// Reading the size of the mapped view back failed.
+        VirtualQuery => "virtual_query",
+        /// What was mapped is no surface of layout v1.
+        Layout => "layout",
+        /// The header held a number no word of its vocabulary has, or members that contradict
+        /// each other.
+        Header => "header",
+        /// The latest frame's slot held such a number or such members.
+        Frame => "frame",
+        /// An error only the surface's writer gives reached the reader: a defect of the crate.
+        WriterError => "writer_error",
+        /// The platform has no surface (it exists on Windows only).
+        Platform => "platform",
+    }
+}
+
+// ---- The console's live view, the Lab's probe (end) ----

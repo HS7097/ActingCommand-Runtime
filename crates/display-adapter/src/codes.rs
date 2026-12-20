@@ -121,6 +121,13 @@ actingcommand_contract::outcome_vocabulary! {
         /// Runtime cannot judge the frame. It does not say a run would be refused. No map refuses
         /// with it.
         RotationUnknown => "rotation_unknown",
+        /// Workflow #522 C2b (the coordinator's rulings of 12-20 on the first-run calibration,
+        /// items 4 and 5): the instance's rule is `calibrated` and the Runtime holds no
+        /// calibration of the display, so there is no factor to map by. This build finds none: a
+        /// run of such an instance ends at its first frame with it, before any input; a Lab
+        /// request, a ladder's comparison and a `DisplayRuleView` of it are answered it. No map
+        /// refuses with it.
+        CalibrationMissing => "calibration_missing",
     }
 }
 

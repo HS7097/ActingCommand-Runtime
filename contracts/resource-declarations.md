@@ -49,6 +49,7 @@ and `operation explain` keep their existing behavior.
 | `goals.json` (repository root only) | The game's goal declaration (`actingcommand.goals.v3`, [standard-pack-goals.md](standard-pack-goals.md); Workflow #503 NOISE-B, since 0.12.102): `parse_standard_pack_goals`, the one reader every tool runs, for the `game` of the repository root's `pages.json` (a root without that file, or with one its reader refuses, is refused naming `pages.json`, as for `interrupts.json`); a refusal is `resource_declaration_invalid` whose details name `standard_pack_problem` and `json_pointer` of the first issue, every issue in the message; what it names of the root (pools, packages, rules, tables, variables) is held by `resource verify`'s `bundle` step and `standard-pack build` ([resource-verify.md](resource-verify.md)), not here; its removal needs no other document; reported with family `standard_pack_goals` |
 | `goal-tables.json` (repository root only) | The game's tables of goals (`actingcommand.goal-tables.v1`, [standard-pack-goal-tables.md](standard-pack-goal-tables.md); NOISE-B, since 0.12.102): `parse_standard_pack_goal_tables`, the file alone, for the `game` of the repository root's `pages.json` as for `goals.json`; a refusal as for `goals.json`; its removal needs no other document; reported with family `standard_pack_goal_tables` |
 | `realtime.json` (repository root only) | The game's realtime declaration (`actingcommand.realtime.v1`, [package-reference.md](package-reference.md), "Standard package root"; Realtime S1, since 0.12.181): `parse_standard_pack_realtime`, the file alone, for the `game` of the repository root's `pages.json` as for `goals.json`; a refusal as for `goals.json`; what it names of the packages (their listing, mode, pages, targets and bases) is held by `package bundle --realtime`, `resource verify`'s `bundle` step and `standard-pack build`, not here; its removal needs no other document; reported with family `standard_pack_realtime` |
+| `display-calibration.json` (repository root only) | What the game's first-run calibration of a wide display measures against (`actingcommand.display-calibration.v1`, [package-reference.md](package-reference.md), "Standard package root"; Workflow #522 C2a, since 0.12.183): `parse_standard_pack_display_calibration`, the file alone, for the `game` of the repository root's `pages.json` as for `goals.json`; a refusal as for `goals.json`; what it names of the root (its pages and the feature packages' template targets) is held by `package bundle --display-calibration`, `resource verify`'s `bundle` step and `standard-pack build`, not here; its removal needs no other document; reported with family `standard_pack_display_calibration` |
 | `pack-catalog.json` (repository root only) | The game root's package declaration of either version (`actingcommand.pack-catalog.v1` or `.v2`, [pack-catalog.md](pack-catalog.md); NOISE-B, since 0.12.102): the contract crate's `parse_standard_pack_catalog_alone`, for the `game` of the repository root's `pages.json` as for `goals.json`: every error its readers find in the file alone, and none that needs another file of the root (`package_not_listed` needs the bundle's registry; `catalog_pool_undeclared`, `catalog_rule_unknown` and the `catalog_value_conflict` of a value beside a production of a valued pool need `schedule.json`), which `resource verify`'s `bundle` step and `standard-pack build` keep; its display defects, warnings of those readers, are not reported here; a refusal as for `goals.json`; its removal needs no other document; reported with family `standard_pack_catalog` |
 | Parser semantic-mapping and task-facts declarations | The parser's existing declaration-pair rules |
 
@@ -556,7 +557,8 @@ display the target's `click`, and every input that follows a box found of it (a 
 section 10, "Found boxes"). A loading copy's target
 (`resources/loading.json`) takes none in this slice (`UnconsumedField`). A target's `click` (a bare
 rectangle), an operation and a control point themselves, a check, a value test, a candidate layout
-and a scan keep their members, so the name there is `UnknownField` as before. A package that writes
+and a scan keep their members, so the name there is `UnknownField` as before (a candidate layout
+takes it from Workflow #522 S4e, below). A package that writes
 the member needs `package` 49 ([component-interfaces.md](component-interfaces.md)); one that does
 not keeps its revision.
 
@@ -580,6 +582,25 @@ template's source (its own template's, its verify template's or its `from` page 
 click into an offset only when the source is compiled, and the compilation refuses the member there
 (`package_invalid`, naming the operation). A package that writes either needs `package` 51; one
 that does not keeps its revision.
+
+Workflow #522 S4e (0.12.183, `package` 55; the coordinator's rulings of 12-20 on anchored scans;
+[display-adapter.md](display-adapter.md), sections 3, 4 and 8): a `candidate_layouts[]` entry of
+either kind may write `display_anchor`, one word for the whole layout: its slots' `rect`, its
+`readable_band` and its `shared_ocr` rectangle move with it, and so do the `track.area` and every
+drag of a scan of it (a select step's or a `read_list` step's). The derived recognition pack carries
+it on the layout, last; a layout without it derives byte for byte as before. A word outside the nine
+is `InvalidValue` and a value that is no text `InvalidType`, at the member; the scan's drags follow
+its tracking area, so `display_anchor` on a scan's `track`, `advance`, `reposition` or a seek's
+`within_page` is `UnconsumedField`, and on a slot, a feature or a shared read `UnknownField`, as
+before. A layout's `click`, `instance_rect` and its features' offsets keep to the found anchor.
+Fix round 1 (items 10 to 13): every tap placed from the layout or its scan is read and tapped by the
+same map: the tap of the selected candidate (a slot's `click`, or a `repeated_anchor` layout's
+`click` placed from its found anchor, which goes back to the base in the anchor's zones) and a
+scan's page flip (`advance.rect`, `advance.back_rect`, `reposition.rect`, `reposition.back_rect`)
+take the layout's anchor; each such box must lie wholly inside the scale frame where the anchor
+places it (`outside_frame` at `display_input_map`, nothing sent) and its sampling region carries
+the anchor. An operation's own click keeps the anchor it declares of its own (Workflow #522 S4d). A
+package that writes it needs `package` 55; one that does not keeps its revision.
 
 ### Pack schema `0.7` declarations
 

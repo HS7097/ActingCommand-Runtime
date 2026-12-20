@@ -3,10 +3,10 @@
 //! Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends";
 //! `contracts/backend-open-observation.md`, "ACIPB"): an Android handset's touch and frames through
 //! its InputBridge module, the backends an instance selects with `touch_backend: "acipb"` and
-//! `capture_backend: "acipb"`, in the simplest form that works: one session per gesture and one
-//! single-frame command per frame. A session kept for a lease and a kept stream of frames are later
-//! slices. Whether the backends are used is their handshake's alone: nothing here reads the
-//! phone's model, kernel or properties, and no list of phones is kept.
+//! `capture_backend: "acipb"`, in the simplest form that works: one single-frame command per
+//! frame and (Workflow #515 ACIPB-KEEP) one writer's session kept by the touch. A kept stream of
+//! frames is a later slice. Whether the backends are used is their handshake's alone: nothing here
+//! reads the phone's model, kernel or properties, and no list of phones is kept.
 //!
 //! - **The touch's open is its handshake** ([`open_acipb_touch`]): the self-check first, which
 //!   holds a phone back only for a quarantine it says in so many words (what it noted goes into
@@ -16,17 +16,27 @@
 //!   refused (`writer_busy`: not waited for, not taken, not asked again), a hello that says input
 //!   is not available is a sleeping phone (`input_unavailable`: nothing is sent to wake it), and
 //!   every other handshake not done is one closed cause of its own ([`AcipbProblem`]).
-//! - **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan) is one session
-//!   of [`inputbridge_gesture_within`]: Workflow #515 FREE-TOUCH: it binds nothing (the module's
-//!   touch is the writer session's once its handshake is done) and checks that the width, height
-//!   and rotation of the screen the session's `capabilities` answer are the frame's the input rests
-//!   on ([`InputBackend::rest_on`]); an input with no such frame presses nothing (`frame_missing`).
-//!   Which window is in front is the Runtime's foreground gate's to read, before the input. Its
-//!   time to ask again within is the input's own ([`input_time_limit`]). Whatever it did is the
-//!   device layer's class; an outcome not known is never asked again.
+//! - **A gesture** (a tap, a long tap, a swipe, the three drags of a prepared plan): Workflow #515
+//!   FREE-TOUCH: it binds nothing (the module's touch is the writer session's once its handshake is
+//!   done) and checks that the width, height and rotation of the screen the session's
+//!   `capabilities` answer are the frame's the input rests on ([`InputBackend::rest_on`]); an input
+//!   with no such frame presses nothing (`frame_missing`). Which window is in front is the
+//!   Runtime's foreground gate's to read, before the input. Its time to ask again within is the
+//!   input's own ([`input_time_limit`]). Whatever it did is the device layer's class; an outcome
+//!   not known is never asked again.
+//! - **The kept session** (Workflow #515 ACIPB-KEEP; the coordinator's rulings of 12-20 on the kept
+//!   session, 1, 2, 3, 5, 11 and 12): the session of the open's handshake is not closed; it is the
+//!   touch's first kept session. A gesture asks its `capabilities` once on the kept session and
+//!   presses there, when the session may still be used ([`InputBridgeSession::reusable`]); else
+//!   that session is closed first, then one opened by its handshake alone (its hello, `ping` and
+//!   `capabilities`, the gesture's one screen read; no self-check), its open recorded in the shape
+//!   of the open's ([`InputBackend::take_backend_open_observations`]). A failure that pressed
+//!   nothing keeps the session while its connection stays alive; one once something may have been
+//!   pressed closes it, its outcome as it is, never asked again: the next gesture opens another.
+//!   The close closes it and confirms its child's end ([`AcipbInputBackend`]).
 //! - **The back key** is the system's `input keyevent KEYCODE_BACK`, as `adb_shell_input` sends
 //!   it; every other key and every text are refused before anything is sent; the reset sends
-//!   nothing.
+//!   nothing (the kept session holds no contact down).
 //! - **A frame** is one single-frame command ([`AcipbCaptureBackend`]): its header and its PNG
 //!   picture read, its geometry the header's width, height and rotation (never `wm size` or
 //!   `dumpsys display`); a picture of another size than its header names is refused with both
@@ -36,19 +46,20 @@
 //! phone answered or its serial.
 
 use super::InputBridgeSource;
-use super::answer::InputBridgeAnswer;
+use super::answer::{InputBridgeAnswer, InputBridgeCapabilities};
 use super::check::{InputBridgeCheckNote, InputBridgeCheckProblem, inputbridge_self_check};
-use super::class::{InputBridgeTouchFailure, InputBridgeTouchProblem};
+use super::class::{InputBridgeStep, InputBridgeTouchFailure, InputBridgeTouchProblem};
 use super::command::InputBridgeCommand;
 use super::frame::{InputBridgeFrameProblem, read_inputbridge_frame};
 use super::gesture::{
-    INPUTBRIDGE_IDLE_MARGIN_MS, InputBridgeFrameSize, InputBridgeGesture, InputBridgePlan,
-    inputbridge_close, inputbridge_gesture_within, inputbridge_open,
+    AskEnd, INPUTBRIDGE_IDLE_MARGIN_MS, InputBridgeFrameSize, InputBridgeGesture, InputBridgePlan,
+    InputBridgeStepFailed, inputbridge_asks, inputbridge_check_screen, inputbridge_close,
+    inputbridge_open, inputbridge_read_screen, inputbridge_screen, inputbridge_stroke,
 };
-use super::run::{InputBridgeChildProblem, InputBridgeProblem};
+use super::run::{InputBridgeChildProblem, InputBridgeProblem, InputBridgeSession};
 use crate::{
-    AcipbFailure, AcipbFrameSizes, AcipbProblem, Adb, AdbConfig, CaptureBackend,
-    CaptureBackendName, CaptureExtent, CaptureFrameTransform, CaptureGeometry,
+    AcipbFailure, AcipbFrameSizes, AcipbProblem, Adb, AdbConfig, BackendOpenObservation,
+    CaptureBackend, CaptureBackendName, CaptureExtent, CaptureFrameTransform, CaptureGeometry,
     CaptureGeometryObservation, CaptureGeometrySource, CaptureGeometryUnknownReason,
     CaptureRotation, CaptureRotationObservation, CaptureRotationSource, DeviceCloseAuthority,
     DeviceError, DeviceErrorCategory, DeviceKey, DeviceResourceCloseOutcome, DeviceResult, Frame,
@@ -71,10 +82,22 @@ struct Screen {
     rotation: u8,
 }
 
-/// What the open's handshake read: the screen and the idle time its hello gave
-/// (`idle_timeout_ms`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl Screen {
+    /// The screen `capabilities` answered.
+    const fn of(capabilities: &InputBridgeCapabilities) -> Self {
+        Self {
+            width: capabilities.width,
+            height: capabilities.height,
+            rotation: capabilities.rotation,
+        }
+    }
+}
+
+/// What the open's handshake read: Workflow #515 ACIPB-KEEP: its session, kept; the screen; and
+/// the idle time its hello gave (`idle_timeout_ms`).
+#[derive(Debug)]
 struct HandshakeRead {
+    session: InputBridgeSession,
     screen: Screen,
     idle_timeout: Duration,
 }
@@ -191,9 +214,11 @@ fn note_into(report: &mut BackendOpenReport, words: String) {
 }
 
 /// The open's handshake on `source`: one session, its hello and its handshake's `ping`
-/// ([`inputbridge_open`]), the session's `capabilities` and its close. The screen it read and the
-/// idle time its hello gave (`idle_timeout_ms`), or the cause it did not, with what of a child
-/// could not be confirmed.
+/// ([`inputbridge_open`]), and the session's `capabilities`. Workflow #515 ACIPB-KEEP: the session
+/// is not closed: with the screen it read and the idle time its hello gave (`idle_timeout_ms`) it
+/// is the touch's first kept session. Or the cause it did not, with what of a child could not be
+/// confirmed; a session whose `capabilities` were refused is closed, as a handshake not done keeps
+/// none.
 fn handshake(
     source: &InputBridgeSource,
 ) -> Result<HandshakeRead, (AcipbProblem, Option<Box<DeviceError>>)> {
@@ -218,23 +243,37 @@ fn handshake(
         };
         (problem, refused.unconfirmed)
     })?;
-    let screen = match answer {
-        InputBridgeAnswer::Done(capabilities) => Some(Screen {
-            width: capabilities.width,
-            height: capabilities.height,
-            rotation: capabilities.rotation,
-        }),
-        InputBridgeAnswer::Failed(_) => None,
-    };
-    let end = inputbridge_close(session, None);
-    match (screen, end.unconfirmed) {
-        (_, Some(unconfirmed)) => Err((AcipbProblem::NotEnded, Some(unconfirmed))),
-        (None, None) => Err((AcipbProblem::CapabilitiesUnanswered, None)),
-        (Some(screen), None) => Ok(HandshakeRead {
-            screen,
+    match answer {
+        InputBridgeAnswer::Done(capabilities) => Ok(HandshakeRead {
+            session,
+            screen: Screen::of(&capabilities),
             idle_timeout,
         }),
+        InputBridgeAnswer::Failed(_) => match inputbridge_close(session, None).unconfirmed {
+            Some(unconfirmed) => Err((AcipbProblem::NotEnded, Some(unconfirmed))),
+            None => Err((AcipbProblem::CapabilitiesUnanswered, None)),
+        },
     }
+}
+
+/// The report of an ACIPB touch's open before it is observed: native, `acipb` requested, its
+/// serial configured.
+fn touch_report() -> BackendOpenReport {
+    let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Input);
+    report.source = BackendOpenSource::Native;
+    report.requested = ACIPB_BACKEND.into();
+    report.serial_configured = Some(true);
+    report
+}
+
+/// `report` passed: `acipb` selected, its connection and its input check passed, and the screen
+/// its handshake read.
+fn passed(report: &mut BackendOpenReport, screen: Screen) {
+    report.selected = Some(ACIPB_BACKEND.into());
+    report.status = BackendObservationStatus::Passed;
+    report.connection = BackendObservationStatus::Passed;
+    report.input_check = BackendObservationStatus::Passed;
+    report.input_geometry = Some(input_geometry(screen));
 }
 
 /// The screen `screen` as the open's report records it: its natural (unturned) width and height
@@ -268,15 +307,13 @@ pub struct AcipbTouchOpened {
 /// since an open that passed spoke version 2). A self-check that holds the phone back or a
 /// handshake not done is the open's failure, its report failed and its cause on the error
 /// ([`AcipbFailure`]). `adb` is the installation's adb, through which the back key goes. Workflow
-/// #515 FREE-TOUCH: it binds no application, so it is given none.
+/// #515 FREE-TOUCH: it binds no application, so it is given none. Workflow #515 ACIPB-KEEP: the
+/// handshake's session is not closed: the touch keeps it for its gestures.
 pub fn open_acipb_touch(
     source: InputBridgeSource,
     adb: AdbConfig,
 ) -> DeviceResult<AcipbTouchOpened> {
-    let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Input);
-    report.source = BackendOpenSource::Native;
-    report.requested = ACIPB_BACKEND.into();
-    report.serial_configured = Some(true);
+    let mut report = touch_report();
     let label = source.serial.label().to_owned();
     let notes = match inputbridge_self_check(&source) {
         Ok(ready) => ready.notes,
@@ -295,6 +332,7 @@ pub fn open_acipb_touch(
         note_into(&mut report, note_words(note));
     }
     let HandshakeRead {
+        session,
         screen,
         idle_timeout,
     } = match handshake(&source) {
@@ -310,11 +348,7 @@ pub fn open_acipb_touch(
             ));
         }
     };
-    report.selected = Some(ACIPB_BACKEND.into());
-    report.status = BackendObservationStatus::Passed;
-    report.connection = BackendObservationStatus::Passed;
-    report.input_check = BackendObservationStatus::Passed;
-    report.input_geometry = Some(input_geometry(screen));
+    passed(&mut report, screen);
     Ok(AcipbTouchOpened {
         opened: crate::OpenedBackend::new(
             Box::new(AcipbInputBackend {
@@ -322,6 +356,8 @@ pub fn open_acipb_touch(
                 adb,
                 label,
                 frame: None,
+                session: Some(session),
+                reopened: Vec::new(),
             }) as Box<dyn InputBackend>,
             report,
         ),
@@ -382,19 +418,47 @@ const fn rotation_number(rotation: CaptureRotation) -> u8 {
     }
 }
 
-/// Workflow #515 ACIPB-WIRE: an Android handset's input through ACIPB, one session per gesture.
+/// The ask that found the kept session not to be used again and could not confirm its child ended
+/// at its close (`closed`): no other session starts, the next one starting only after the last one
+/// ended; nothing was pressed, and what was not confirmed is named.
+fn not_closed(closed: AskEnd) -> AskEnd {
+    AskEnd {
+        failure: Some(InputBridgeTouchFailure::at(
+            InputBridgeStep::BeforeDown,
+            InputBridgeTouchProblem::NotEnded,
+            None,
+        )),
+        hello_read: true,
+        closing: closed.closing,
+        unconfirmed: closed.unconfirmed,
+        spent: Duration::ZERO,
+    }
+}
+
+/// Workflow #515 ACIPB-WIRE: an Android handset's input through ACIPB. Workflow #515 ACIPB-KEEP
+/// (the coordinator's rulings of 12-20 on the kept session): it keeps one writer's session between
+/// two inputs, the open's handshake's first.
 pub struct AcipbInputBackend {
     source: InputBridgeSource,
     adb: AdbConfig,
     label: String,
     /// The frame the next input rests on, taken once by that input.
     frame: Option<InputFrameShape>,
+    /// Workflow #515 ACIPB-KEEP: the session kept between two inputs: the open's handshake's, or
+    /// the last one opened again; none once it was closed or given up, until a gesture opens one.
+    session: Option<InputBridgeSession>,
+    /// Workflow #515 ACIPB-KEEP: the opens of the sessions opened again since they were last taken,
+    /// each in the shape of the open's.
+    reopened: Vec<BackendOpenObservation>,
 }
 
 impl AcipbInputBackend {
     /// One gesture on the frame the input rests on: none, and nothing is pressed
     /// (`frame_missing`). Workflow #515 FREE-TOUCH: no application is bound; the window in front
-    /// was the Runtime's foreground gate's to read.
+    /// was the Runtime's foreground gate's to read. Workflow #515 ACIPB-KEEP: a point outside the
+    /// frame or a plan that is none presses nothing and leaves the kept session as it is; each ask
+    /// is [`Self::ask`]'s, and the asks again [`inputbridge_asks`]'s, within the input's own time
+    /// limit.
     fn gesture(&mut self, gesture: &InputBridgeGesture) -> DeviceResult<()> {
         let Some(frame) = self.frame.take() else {
             return Err(acipb_error(
@@ -408,8 +472,21 @@ impl AcipbInputBackend {
             height: frame.height,
             rotation: frame.rotation.map(rotation_number),
         };
+        let plan = match InputBridgePlan::of(gesture, frame) {
+            Ok(plan) => plan,
+            Err(problem) => {
+                let failure =
+                    InputBridgeTouchFailure::at(InputBridgeStep::BeforeDown, problem, None);
+                return Err(acipb_error(
+                    "input",
+                    AcipbFailure::of(problem_of(&failure), self.label.as_str()),
+                    None,
+                ));
+            }
+        };
+        let bounds = self.source.bounds;
         let within = input_time_limit(&self.source, gesture);
-        let end = inputbridge_gesture_within(&self.source, frame, gesture, within);
+        let end = inputbridge_asks(bounds, within, || self.ask(frame, &plan));
         let problem = match &end.result {
             Ok(()) if end.unconfirmed.is_none() => return Ok(()),
             // Done, but a child of it could not be confirmed ended: its resources are named.
@@ -421,6 +498,94 @@ impl AcipbInputBackend {
             AcipbFailure::of(problem, self.label.as_str()),
             end.unconfirmed,
         ))
+    }
+
+    /// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 1, 2 and
+    /// 12): one ask of `plan` on `frame`. On the kept session when it may still be used
+    /// ([`InputBridgeSession::reusable`]): its `capabilities` asked once, the screen checked, the
+    /// gesture. Else that session is closed first, nothing pressed on it, and one opened by its
+    /// handshake alone ([`Self::reopen`]); a kept session whose child could not be confirmed ended
+    /// at that close opens none ([`not_closed`]). A done gesture, and a failure that pressed
+    /// nothing whose connection stays alive, keep their session; a failure once something may have
+    /// been pressed was closed in its step, and one whose connection is closing has its end read
+    /// here: neither is kept, and the next gesture opens another. What the ask spent is its own
+    /// time on the child's clock, from the ask's start.
+    fn ask(&mut self, frame: InputBridgeFrameSize, plan: &InputBridgePlan) -> AskEnd {
+        let reusable = self
+            .session
+            .as_mut()
+            .is_some_and(InputBridgeSession::reusable);
+        let (screened, started) = match self.session.take() {
+            Some(kept) if reusable => {
+                let started = kept.elapsed();
+                let screened = inputbridge_screen(kept, frame).map(|(session, _)| session);
+                (screened, started)
+            }
+            stale => {
+                if let Some(stale) = stale {
+                    let closed = inputbridge_close(stale, None);
+                    if closed.unconfirmed.is_some() {
+                        return not_closed(closed);
+                    }
+                }
+                (self.reopen(frame), Duration::ZERO)
+            }
+        };
+        match screened.and_then(|session| inputbridge_stroke(session, plan)) {
+            Ok(session) => {
+                let spent = session.elapsed().saturating_sub(started);
+                self.session = Some(session);
+                AskEnd {
+                    failure: None,
+                    hello_read: true,
+                    closing: None,
+                    unconfirmed: None,
+                    spent,
+                }
+            }
+            Err(InputBridgeStepFailed::Running { session, failure }) if !session.closing() => {
+                let spent = session.elapsed().saturating_sub(started);
+                self.session = Some(*session);
+                AskEnd {
+                    failure: Some(failure),
+                    hello_read: true,
+                    closing: None,
+                    unconfirmed: None,
+                    spent,
+                }
+            }
+            Err(failed) => {
+                let mut end = failed.end();
+                end.spent = end.spent.saturating_sub(started);
+                end
+            }
+        }
+    }
+
+    /// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 2): a
+    /// session opened again for a gesture, by its handshake alone, as the open's: its hello, its
+    /// `ping` and its `capabilities`, never the self-check. Its open is recorded in the open's shape
+    /// (passed with the screen read, or failed with its connection). Its `capabilities` are the
+    /// gesture's one screen read, checked against `frame` (another screen keeps the session,
+    /// nothing pressed); a handshake not done keeps no session.
+    fn reopen(
+        &mut self,
+        frame: InputBridgeFrameSize,
+    ) -> Result<InputBridgeSession, InputBridgeStepFailed> {
+        let mut report = touch_report();
+        let (session, screen) =
+            match inputbridge_open(&self.source).and_then(inputbridge_read_screen) {
+                Ok(read) => read,
+                Err(failed) => {
+                    report.status = BackendObservationStatus::Failed;
+                    report.connection = BackendObservationStatus::Failed;
+                    self.reopened.push(BackendOpenObservation::new(report));
+                    return Err(InputBridgeStepFailed::Over(Box::new(failed.end())));
+                }
+            };
+        passed(&mut report, Screen::of(&screen));
+        self.reopened.push(BackendOpenObservation::new(report));
+        inputbridge_check_screen(session, screen, frame)
     }
 
     /// A key or a text this backend does not send (`problem`, `key_unsupported` or
@@ -437,6 +602,12 @@ impl AcipbInputBackend {
 }
 
 impl InputBackend for AcipbInputBackend {
+    /// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 2): the
+    /// opens of the sessions the inputs opened again, each in the shape of the open's.
+    fn take_backend_open_observations(&mut self) -> Vec<BackendOpenObservation> {
+        std::mem::take(&mut self.reopened)
+    }
+
     fn rest_on(&mut self, frame: Option<InputFrameShape>) {
         self.frame = frame;
     }
@@ -503,19 +674,31 @@ impl InputBackend for AcipbInputBackend {
         Err(self.unsupported(AcipbProblem::TextUnsupported))
     }
 
-    /// The reset sends nothing: no session is kept between two inputs, so no contact is left
-    /// down.
+    /// The reset sends nothing. Workflow #515 ACIPB-KEEP: the session kept between two inputs holds
+    /// no contact down (a gesture is done only when its `up` left none, and a failure once
+    /// something may have been pressed closes its session), so none is left to lift.
     fn reset(&mut self, _witness: &FencedWrite) -> DeviceResult<()> {
         self.frame = None;
         Ok(())
     }
 
+    /// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 11): the
+    /// session kept is closed: its input closed, its exit read and its child's end confirmed, one
+    /// resource. A child whose end, or a stream of it whose end, could not be confirmed is the
+    /// close's failure, its resources unconfirmed, for the Runtime's fence. Without a session kept
+    /// nothing is held.
     fn close_once(
         &mut self,
         _authority: DeviceCloseAuthority,
     ) -> DeviceResult<DeviceResourceCloseOutcome> {
-        // It holds nothing between two inputs.
-        Ok(DeviceResourceCloseOutcome::confirmed(0))
+        self.frame = None;
+        let Some(session) = self.session.take() else {
+            return Ok(DeviceResourceCloseOutcome::confirmed(0));
+        };
+        match inputbridge_close(session, None).unconfirmed {
+            None => Ok(DeviceResourceCloseOutcome::confirmed(1)),
+            Some(unconfirmed) => Err(*unconfirmed),
+        }
     }
 }
 

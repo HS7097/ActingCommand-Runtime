@@ -35,7 +35,7 @@ use actingcommand_contract::TaskSchema;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    TaskTimingBoundary, TaskTimingCheckPosition, TaskTimingFailure, TaskTimingScope,
+    DisplayAnchor, TaskTimingBoundary, TaskTimingCheckPosition, TaskTimingFailure, TaskTimingScope,
     TaskTimingStage,
 };
 use actingcommand_recognition::Rect;
@@ -99,6 +99,9 @@ pub(super) enum TaskInputRecheck {
 pub(super) struct StillScreen {
     region: Option<Rect>,
     max_milli: u32,
+    /// Workflow #522 S4e: the anchor a select's slot moves with, its layout's (`display_anchor`);
+    /// `None` for every other region.
+    anchor: Option<DisplayAnchor>,
 }
 
 impl StillScreen {
@@ -106,6 +109,7 @@ impl StillScreen {
     pub(super) const WHOLE_FRAME: Self = Self {
         region: None,
         max_milli: FRAME_CHANGE_MAX_MILLI,
+        anchor: None,
     };
 
     /// ACT-1: the whole frame at a threshold of its own (`settle_change_max_milli`).
@@ -113,16 +117,20 @@ impl StillScreen {
         Self {
             region: None,
             max_milli,
+            anchor: None,
         }
     }
 
     /// EMPTY-CONFIRM: `region` in base pixels at the frame-change default, as a `still_frames`
     /// recheck that declares no threshold compares it (a select's slot, waited still before the
-    /// frame that confirms a one-frame end).
-    pub(super) const fn of_region(region: Rect) -> Self {
+    /// frame that confirms a one-frame end). Workflow #522 S4e: `anchor` is the one the slot's
+    /// layout declares (`display_anchor`), with which the slot is read, and so compared, on a
+    /// translated frame; `None` as before.
+    pub(super) const fn of_region(region: Rect, anchor: Option<DisplayAnchor>) -> Self {
         Self {
             region: Some(region),
             max_milli: FRAME_CHANGE_MAX_MILLI,
+            anchor,
         }
     }
 
@@ -133,6 +141,7 @@ impl StillScreen {
         Self {
             region: Some(region),
             max_milli: FRAME_CHANGE_MAX_MILLI,
+            anchor: None,
         }
     }
 
@@ -141,11 +150,12 @@ impl StillScreen {
     /// digest's refusal. Workflow #392 DA-2b-A: on the scene of a translated frame the declared
     /// region is a positional box, placed by the scene's layout (the frame's map) whole with the
     /// zone of its centre; a region the map refuses is the map's `display_map_unresolved`. The
-    /// whole frame is the whole scale frame.
+    /// whole frame is the whole scale frame. Workflow #522 S4e: a slot whose layout declares its
+    /// anchor is placed whole with that anchor instead, wholly inside the scale frame.
     pub(super) fn digest(self, scene: &Scene) -> Result<ColorDigest, ContainedTaskError> {
         let region = self
             .region
-            .map(|region| super::display_gate::positional_scene_region(scene, region))
+            .map(|region| super::display_gate::positional_scene_region(scene, region, self.anchor))
             .transpose()?;
         frame_change_digest(scene, region).map_err(recognition_failed)
     }
@@ -373,6 +383,7 @@ impl PreparedContainedTask {
                         height: region.height,
                     }),
                     max_milli: max_distance_milli.unwrap_or(FRAME_CHANGE_MAX_MILLI),
+                    anchor: None,
                 }),
             ),
         };

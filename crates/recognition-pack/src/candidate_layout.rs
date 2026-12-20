@@ -41,7 +41,6 @@ use crate::{
     reject_unknown_fields, target_region, template_message, validate_ocr_result,
     validate_rect_shape, validate_region_within_coordinate_space,
 };
-use actingcommand_contract::ResourceDeclarationReason;
 use actingcommand_contract::candidate_projection::{
     CANDIDATE_PROJECTION_MAX_CANDIDATES, CANDIDATE_PROJECTION_MAX_DECLARED_PROVIDER_EVALUATIONS,
     CANDIDATE_PROJECTION_MAX_FEATURES, CANDIDATE_PROJECTION_MAX_LAYOUTS_PER_PACKAGE,
@@ -54,6 +53,7 @@ use actingcommand_contract::candidate_projection::{
     validate_candidate_layout_id,
 };
 use actingcommand_contract::outcome::{Code, Outcome};
+use actingcommand_contract::{DISPLAY_ANCHOR_MEMBER, DisplayAnchor, ResourceDeclarationReason};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -96,6 +96,8 @@ const LAYOUT_FIELDS: &[&str] = &[
     "identity_templates",
     // Workflow #503 LIST-D.
     LAYOUT_PROVIDER_EVALUATIONS,
+    // Workflow #522 S4e.
+    DISPLAY_ANCHOR_MEMBER,
 ];
 const FIXED_SLOTS_FIELDS: &[&str] = &[
     "id",
@@ -108,6 +110,8 @@ const FIXED_SLOTS_FIELDS: &[&str] = &[
     "shared_ocr",
     // Workflow #503 LIST-D.
     LAYOUT_PROVIDER_EVALUATIONS,
+    // Workflow #522 S4e.
+    DISPLAY_ANCHOR_MEMBER,
 ];
 const REPEATED_ANCHOR_FIELDS: &[&str] = &[
     "id",
@@ -129,6 +133,8 @@ const REPEATED_ANCHOR_FIELDS: &[&str] = &[
     "identity_templates",
     // Workflow #503 LIST-D: its own budget of OCR and NN evaluations, as a `fixed_slots` layout's.
     LAYOUT_PROVIDER_EVALUATIONS,
+    // Workflow #522 S4e: its display anchor, as a `fixed_slots` layout's.
+    DISPLAY_ANCHOR_MEMBER,
 ];
 /// Workflow #503 LIST-D (`package` revision 31; `contracts/candidate-projection.md`, "Budgets"):
 /// the member of a layout of either kind that raises the OCR and NN evaluations one projection of
@@ -240,6 +246,13 @@ pub struct CandidateLayout {
     /// [`CandidateLayout::provider_evaluation_budget`].
     #[serde(default)]
     pub provider_evaluations: Option<u64>,
+    /// Workflow #522 S4e (`package` 55; `contracts/display-adapter.md` sections 3, 4 and 8; the
+    /// coordinator's rulings of 12-20 on anchored scans, item 1): either kind: the anchor the game
+    /// moves the layout's boxes with on a display of another shape than the base (its slots'
+    /// rectangles, its readable band, its shared read's rectangle), and the tracking area and the
+    /// drags of every scan of it; absent means each is placed as before.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
 }
 
 /// Workflow #396 REC-8: one OCR detection read of a `fixed_slots` layout. Every OCR target its
@@ -783,6 +796,24 @@ impl CandidateProjectionFailure {
         }
     }
 
+    /// Workflow #522 S4e (`contracts/display-adapter.md` section 8, "Scans"; the coordinator's
+    /// rulings of 12-20 on anchored scans, item 4): a layout a box of which, placed with the anchor
+    /// the layout declares, does not fit the scene, `refused` being that placement's refusal: the
+    /// failure keeps the refusal's own registered code (`display_map_unresolved`) and the refusal as
+    /// its cause, whose outcome holds the values, so a caller reports the code with them.
+    fn unplaced_layout(refused: RecognitionPackError) -> Self {
+        let code = refused
+            .outcome()
+            .and_then(|outcome| outcome.code().registered())
+            .unwrap_or(INVALID_CANDIDATE_PROJECTION);
+        Self {
+            code,
+            item: "layout_id",
+            detail: refused.message().to_owned(),
+            cause: Some(Box::new(refused)),
+        }
+    }
+
     /// `candidate_search_incomplete`: the anchor search ran out of time.
     fn search_incomplete(found: usize, timeout_ms: u64) -> Self {
         Self::new(
@@ -808,7 +839,9 @@ impl CandidateProjectionFailure {
 
     /// `candidate_projection_budget_exceeded`, `invalid_candidate_projection`,
     /// `invalid_candidate_id`, [`CANDIDATE_LAYOUT_UNKNOWN`], [`CANDIDATE_FEATURE_FAILED`],
-    /// [`CANDIDATE_FEATURE_PROVIDER_MISSING`] or `candidate_search_incomplete`.
+    /// [`CANDIDATE_FEATURE_PROVIDER_MISSING`] or `candidate_search_incomplete`; Workflow #522 S4e:
+    /// or the refusal's own code of a layout whose anchored box does not fit the scene, its cause
+    /// holding the refusal's outcome.
     pub const fn code(&self) -> Code {
         self.code
     }
@@ -1039,6 +1072,12 @@ impl SceneEvaluation<'_> {
                 format!("the recognition pack declares no candidate layout '{layout_id}'"),
             )
         })?;
+        // Workflow #522 S4e: a layout a box of which, placed with the anchor it declares, does not
+        // fit this copy's scene projects nothing there; it answers that placement's refusal before
+        // any recognition.
+        if let Some(refused) = evaluator.unplaced_layout_refusal(layout_id) {
+            return Err(CandidateProjectionFailure::unplaced_layout(refused.clone()));
+        }
         if scenes.len() != layout.required_frames() || scenes.is_empty() || scenes.len() > 5 {
             return Err(CandidateProjectionFailure::new(
                 RecognitionPackCode::CandidateSamplesUnavailable.code(),
@@ -3614,6 +3653,23 @@ pub(crate) fn validate_candidate_layouts_wire(value: &Value) -> RecognitionPackR
                 ));
             }
             None => {}
+        }
+        // Workflow #522 S4e (`contracts/resource-declarations.md`, "A box's display anchor"): a
+        // layout's display anchor, of either kind, is one of the nine anchor words: a value that is
+        // no text is `InvalidType`, a text outside the nine `InvalidValue`, at the member.
+        if let Some(anchor) = layout.get(DISPLAY_ANCHOR_MEMBER) {
+            let reason = match anchor.as_str() {
+                None => Some(ResourceDeclarationReason::InvalidType),
+                Some(word) if DisplayAnchor::from_word(word).is_none() => {
+                    Some(ResourceDeclarationReason::InvalidValue)
+                }
+                Some(_) => None,
+            };
+            if let Some(reason) = reason {
+                let field = format!("{pointer}/{DISPLAY_ANCHOR_MEMBER}");
+                let message = format!("{field} must be one of the nine anchor words");
+                return Err(declaration(field, reason, message));
+            }
         }
         if let Some(order) = layout.get("order")
             && !matches!(order.as_str(), Some("top_to_bottom" | "left_to_right"))

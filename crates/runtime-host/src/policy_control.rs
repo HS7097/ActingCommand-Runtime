@@ -17,7 +17,7 @@ use actingcommand_contract::{
     PolicyExecutionEventData, PolicyExecutionOutcome, PolicyFailureClass, PolicyFailureDisposition,
     PolicyFailureRecord, PolicyFailureStreakRecord, PolicyJournalDispatchRecord,
     PolicyPlanningSignalEventData, PolicyPlanningSignalKind, PolicyRetryRoundRecord,
-    RuntimeErrorCode, scheduled_failure_code_str,
+    RuntimeErrorCode, TaskPauseLiftReason, scheduled_failure_code_str,
 };
 use actingcommand_policy::{
     ActivityProfile, ActivityWindowOccurrence, CompiledCatalog, DispatchIntent, DispatchTerms,
@@ -94,13 +94,87 @@ pub(crate) const PAUSE_HELD_SIGNAL_PREFIX: &str = "signal:task_pause:held:";
 /// `task \0 instance \0 decision_id`, as a remedy round's `<hex>` is
 /// (`contracts/remedies.md` section 5.5).
 pub(crate) fn pause_held_signal_id(task_id: &str, instance_id: &str, decision_id: &str) -> String {
+    format!(
+        "{PAUSE_HELD_SIGNAL_PREFIX}{}",
+        pause_hex(task_id, instance_id, decision_id)
+    )
+}
+
+/// The lowercase SHA-256 of the UTF-8 bytes `task \0 instance \0 decision_id` of a pair's pause by
+/// its dispatch: the `<hex>` of its `signal:task_pause:held:` record and of its lift's.
+fn pause_hex(task_id: &str, instance_id: &str, decision_id: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(task_id.as_bytes());
     hasher.update([0_u8]);
     hasher.update(instance_id.as_bytes());
     hasher.update([0_u8]);
     hasher.update(decision_id.as_bytes());
-    format!("{PAUSE_HELD_SIGNAL_PREFIX}{:x}", hasher.finalize())
+    format!("{:x}", hasher.finalize())
+}
+
+/// A pause lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"; the coordinator's
+/// rulings of 12-20 on lifting a pause by hand, item 6): the `signal_id` prefix of a person's lift
+/// of a pair's pause, `signal:task_pause:released:<hex>`.
+pub(crate) const PAUSE_RELEASED_SIGNAL_PREFIX: &str = "signal:task_pause:released:";
+
+/// A pause lifted by hand: the `signal_id` of the lift of the pause of the pair (`task_id`,
+/// `instance_id`) by its dispatch `decision_id`: [`PAUSE_RELEASED_SIGNAL_PREFIX`] and the `<hex>`
+/// of the pause's own record ([`pause_held_signal_id`]), so a pause is lifted once, across
+/// restarts too, and a lift names one paused dispatch alone.
+pub(crate) fn pause_released_signal_id(
+    task_id: &str,
+    instance_id: &str,
+    decision_id: &str,
+) -> String {
+    format!(
+        "{PAUSE_RELEASED_SIGNAL_PREFIX}{}",
+        pause_hex(task_id, instance_id, decision_id)
+    )
+}
+
+/// A pause lifted by hand: the `goal_missed` planning signal of a person's lift of the pause
+/// `pause` of the pair (`task_id`, `instance_id`), observed at `observed_at_unix_ms` on the
+/// Runtime's clock: its id is [`pause_released_signal_id`], its outcome `policy_task_pause_released`
+/// with `task_id`, `instance_id`, `decision_id`, the pause's `pause_cause`, its failure's code as
+/// `failure_code` (a registered code; a relayed spelling the catalog does not register is left out)
+/// and `lift_reason`.
+pub(crate) fn pause_released_signal(
+    task_id: &str,
+    instance_id: &str,
+    pause: &PairPause,
+    pause_cause: PauseCause,
+    reason: TaskPauseLiftReason,
+    observed_at_unix_ms: u64,
+) -> PolicyPlanningSignalEventData {
+    let mut outcome = Outcome::new(HostCode::PolicyTaskPauseReleased)
+        .task_id(task_id)
+        .instance_id(instance_id)
+        .decision_id(pause.decision_id.as_str())
+        .pause_cause(pause_cause);
+    if let Some(code) = pause.failure_code.registered() {
+        outcome = outcome.failure_code(code);
+    }
+    PolicyPlanningSignalEventData {
+        signal_id: pause_released_signal_id(task_id, instance_id, &pause.decision_id),
+        instance_id: instance_id.to_owned(),
+        task_id: Some(task_id.to_owned()),
+        kind: PolicyPlanningSignalKind::GoalMissed,
+        outcome: outcome.lift_reason(reason),
+        observed_at_unix_ms,
+        detection_budget: None,
+    }
+}
+
+/// A pause lifted by hand: the pause that holds a pair now ([`PolicyControlState::pair_pause`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PairPause {
+    /// The dispatch whose settlement paused the pair.
+    pub(crate) decision_id: String,
+    /// Its failure's code.
+    pub(crate) failure_code: CodeStr,
+    /// Why its settlement paused the pair, from its execution record; `None` when the dispatch
+    /// journal holds no execution record of the dispatch that names the streak's failure.
+    pub(crate) pause_cause: Option<PauseCause>,
 }
 
 /// PAUSE-LOUD: whether a failure of the pair's task `task_id` settled with `disposition`, its code
@@ -495,6 +569,15 @@ pub(crate) struct PolicyControlState {
     /// rebuilds the decision memory from the dispatch records alone (a seeding start) takes it
     /// from the pairs' latest value records ([`Self::restore_break_ins`]).
     break_ins: BTreeMap<(String, String), PolicyBreakInRecord>,
+    /// A pause lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"; the
+    /// coordinator's rulings of 12-20 on lifting a pause by hand, items 7 and 8): the dispatches
+    /// whose pause a person lifted, each named by a `signal:task_pause:released:` record. A pause
+    /// whose dispatch is here is lifted as one whose package changed is, and nothing else of the
+    /// state changes. Memory only: the request adds its dispatch once its record is written, a
+    /// start reads the record of each pause it restores ([`Self::restore_lifted_pauses`]), a
+    /// re-alignment keeps it ([`Self::keep_lifted_pauses`]), and a settlement that replaces or
+    /// clears the pair's streak drops it.
+    lifted_pauses: BTreeSet<String>,
 }
 
 /// Workflow #463 U1b: whether a pair whose break-in is `break_in` and whose present run was
@@ -950,7 +1033,8 @@ impl PolicyControlState {
     /// PAUSE-LOUD (`contracts/policy-suspension.md`, "Telling a pause"): each pair the decision
     /// memory holds paused ([`pause_holds`] of its streak), as (task, instance, the decision id of
     /// the dispatch whose settlement paused it), in key order. What a start tells when the pause's
-    /// record is missing.
+    /// record is missing. A pause lifted by hand: a pause a person lifted holds nothing, so a start
+    /// does not tell it again.
     pub(crate) fn held_pauses(&self) -> Vec<(String, String, String)> {
         let mut held = Vec::new();
         for ((task_id, instance_id), streak) in &self.failure_streaks {
@@ -959,7 +1043,8 @@ impl PolicyControlState {
                 streak.disposition,
                 &streak.failure_code,
                 streak.count,
-            ) {
+            ) && !self.lifted_pauses.contains(&streak.decision_id)
+            {
                 held.push((
                     task_id.clone(),
                     instance_id.clone(),
@@ -968,6 +1053,56 @@ impl PolicyControlState {
             }
         }
         held
+    }
+
+    /// A pause lifted by hand (the coordinator's rulings of 12-20 on lifting a pause by hand,
+    /// items 3 and 5): the pause that holds the pair (`task_id`, `instance_id`) now, by the pair's
+    /// own streak: its paused dispatch, its failure's code and why it paused, a person's lift of it
+    /// or not; `None` when no pause holds the pair ([`pause_holds`]: no streak, one not paused, the
+    /// fact refresh's, the first interrupted settlement in a row).
+    pub(crate) fn pair_pause(&self, task_id: &str, instance_id: &str) -> Option<PairPause> {
+        let streak = self
+            .failure_streaks
+            .get(&(task_id.to_owned(), instance_id.to_owned()))?;
+        pause_holds(
+            task_id,
+            streak.disposition,
+            &streak.failure_code,
+            streak.count,
+        )
+        .then(|| PairPause {
+            decision_id: streak.decision_id.clone(),
+            failure_code: streak.failure_code.clone(),
+            pause_cause: streak.pause_cause,
+        })
+    }
+
+    /// A pause lifted by hand: the pause of the dispatch `decision_id` is lifted, its
+    /// `signal:task_pause:released:` record written or found.
+    pub(crate) fn note_pause_lifted(&mut self, decision_id: &str) {
+        self.lifted_pauses.insert(decision_id.to_owned());
+    }
+
+    /// A pause lifted by hand (the coordinator's rulings of 12-20 on lifting a pause by hand, item
+    /// 8): for each pause this state holds ([`Self::held_pauses`]) whose lift `lifted` finds
+    /// recorded (by the pair and its paused dispatch), the pause is lifted. A start, which loaded
+    /// or replayed the streaks, calls it before anything reads them.
+    pub(crate) fn restore_lifted_pauses<E>(
+        &mut self,
+        mut lifted: impl FnMut(&str, &str, &str) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        for (task_id, instance_id, decision_id) in self.held_pauses() {
+            if lifted(&task_id, &instance_id, &decision_id)? {
+                self.lifted_pauses.insert(decision_id);
+            }
+        }
+        Ok(())
+    }
+
+    /// A pause lifted by hand: a state rebuilt from the records (a re-alignment) keeps the lifts
+    /// `previous` holds; nothing a record holds says them.
+    pub(crate) fn keep_lifted_pauses(&mut self, previous: &mut Self) {
+        self.lifted_pauses = std::mem::take(&mut previous.lifted_pauses);
     }
 
     #[cfg(test)]
@@ -1013,8 +1148,13 @@ impl PolicyControlState {
     /// until its package changes, as before. Workflow #490 FR-1 (`contracts/policy-suspension.md`,
     /// "Lifting (R19)"): a pair of the fact refresh is never held by a pause, whatever its
     /// settlement recorded: its rest is the fact refresh's own gate. The settlement is unchanged,
-    /// so a ledger that holds such a pause replays as before and admits the pair at once.
+    /// so a ledger that holds such a pause replays as before and admits the pair at once. A pause
+    /// lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"; the coordinator's rulings
+    /// of 12-20 on lifting a pause by hand, item 7): a pause whose dispatch a person's lift names
+    /// ([`Self::note_pause_lifted`]) is lifted, with or without a view, and no package is measured
+    /// for it; without such a lift nothing here changes.
     fn suspension_lifted(
+        &self,
         failure: &FailureStreak,
         intent: &DispatchIntent,
         lift: Option<&SuspensionLiftView<'_>>,
@@ -1023,6 +1163,9 @@ impl PolicyControlState {
             return Ok((true, Vec::new()));
         }
         if interruption_lifted_by_restart(&failure.failure_code, failure.count) {
+            return Ok((true, Vec::new()));
+        }
+        if self.lifted_pauses.contains(&failure.decision_id) {
             return Ok((true, Vec::new()));
         }
         let (Some(view), Some(paused_on)) = (lift, failure.paused_on.as_ref()) else {
@@ -1096,7 +1239,7 @@ impl PolicyControlState {
     ) -> RuntimeHostResult<()> {
         if let Some(failure) = self.group_failure(catalog, &intent.task_id, &intent.instance_id) {
             if failure.disposition == PolicyFailureDisposition::PausedTask {
-                let (lifted, unmeasured) = Self::suspension_lifted(failure, intent, lift)?;
+                let (lifted, unmeasured) = self.suspension_lifted(failure, intent, lift)?;
                 if lifted {
                     return Ok(());
                 }
@@ -1313,7 +1456,7 @@ impl PolicyControlState {
         let failure = self.group_failure(catalog, &intent.task_id, &intent.instance_id);
         if let Some(failure) = failure
             && failure.disposition == PolicyFailureDisposition::PausedTask
-            && !Self::suspension_lifted(failure, intent, lift)?.0
+            && !self.suspension_lifted(failure, intent, lift)?.0
         {
             return Ok(None);
         }
@@ -2228,7 +2371,11 @@ impl PolicyControlState {
         }
         match &data.outcome {
             PolicyExecutionOutcome::Succeeded { .. } => {
-                self.failure_streaks.remove(&key);
+                // A pause lifted by hand: the lift of a streak the success clears names nothing
+                // any more.
+                if let Some(cleared) = self.failure_streaks.remove(&key) {
+                    self.lifted_pauses.remove(&cleared.decision_id);
+                }
                 self.retry_rounds.remove(&key);
             }
             // SCHED §4.2 items 1 and 3: `failure_streaks` keeps the pair's latest real failure
@@ -2248,7 +2395,11 @@ impl PolicyControlState {
                 // hashes come from its failure identity, never from the dispatch).
                 let paused_on = (failure.disposition == PolicyFailureDisposition::PausedTask)
                     .then(|| PausedPackages::of_identity(failure.failure_identity.as_deref()));
-                self.failure_streaks.insert(
+                // A pause lifted by hand: a lift names the dispatch it lifted, never this new
+                // one, so the failure that follows a lift is judged by the streak's own rule and
+                // pauses again where that rule pauses (the coordinator's rulings of 12-20 on
+                // lifting a pause by hand, item 7).
+                let replaced = self.failure_streaks.insert(
                     key,
                     FailureStreak {
                         failure_code: scheduled_failure_code_str(&failure.outcome),
@@ -2265,6 +2416,9 @@ impl PolicyControlState {
                         pause_cause: pause_cause(failure),
                     },
                 );
+                if let Some(replaced) = replaced {
+                    self.lifted_pauses.remove(&replaced.decision_id);
+                }
             }
             // Workflow #429 R-6b: a stop is no failure of the task. `failure_streaks` keeps the
             // pair's latest real failure (its streak, backoff and pause, the identity a lift

@@ -2324,6 +2324,10 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// its preparation and fixed for the run, and the run's package base, which every layer of
     /// the run shares.
     display_layout: Option<actingcommand_contract::StandardPackDisplayLayout>,
+    /// Workflow #522 C2b: the instance's rule by `calibrated`, when it is the run's (then
+    /// `display_layout` is none); the run ends at its first frame
+    /// ([`Self::refuse_uncalibrated_display`]).
+    display_calibration: Option<actingcommand_runtime_config::InstanceCalibratedRule>,
     display_base: Option<CaptureExtent>,
     geometry_deadline: Option<Instant>,
     geometry_rechecked: bool,
@@ -3586,6 +3590,24 @@ impl RuntimeContainedTask<'_> {
                 height,
             ))),
         }
+    }
+
+    /// Workflow #522 C2b (`contracts/runtime-config.md`, "An instance's display layout"; the
+    /// coordinator's rulings of 12-20 on the first-run calibration, items 4, 5 and 14): a run of an
+    /// instance whose rule is `calibrated` (its game declaring no display layout) has no factor
+    /// until the Runtime finds one on the display, which this build does not do. Its first frame
+    /// ends it here, before the frame is judged, recognised or pressed on and before its geometry
+    /// is recorded: `display_map_unresolved` with `calibration_missing` at `display_map_build` and
+    /// the frame's size. Nothing is stored; every run of the instance ends so. Any other run passes
+    /// as before.
+    fn refuse_uncalibrated_display(&self, frame: &Frame) -> Result<(), RequestFailure> {
+        if self.display_calibration.is_none() {
+            return Ok(());
+        }
+        Err(task_geometry_request_failure(
+            super::standard_pack::display_calibration_missing(Some((frame.width, frame.height))),
+            None,
+        ))
     }
 
     fn retain_task_geometry(
@@ -6521,6 +6543,7 @@ impl RuntimeContainedTask<'_> {
                         .finish_boundary(material_started, material.is_ok());
                     let mut frame = material?;
                     self.declare_safe_area(&mut frame.frame)?;
+                    self.refuse_uncalibrated_display(&frame.frame)?;
                     self.retain_task_geometry(&frame, frame_id, geometry_session)?;
                     Ok(frame)
                 }
@@ -11752,6 +11775,7 @@ impl HostShared {
             geometry_map: None,
             input_boxes: None,
             display_layout: standard_pack.display_layout,
+            display_calibration: standard_pack.display_calibration,
             display_base: {
                 let (width, height) = prepared.resolution();
                 CaptureExtent::new(width, height)

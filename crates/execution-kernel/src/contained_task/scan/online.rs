@@ -42,8 +42,8 @@ use crate::contained_task::{
 use crate::{InputFrameContext, ObservedFrame};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::{
-    CandidateRect, InputAction, InstanceFactSnapshot, TaskSelectionBlocking, TaskTimingBoundary,
-    TaskTimingBudgetOrigin,
+    CandidateRect, DisplayMapKind, InputAction, InputSamplingEvidence, InstanceFactSnapshot,
+    TaskSelectionBlocking, TaskTimingBoundary, TaskTimingBudgetOrigin,
 };
 use actingcommand_device::Frame;
 use actingcommand_recognition::color_digest::{ColorDigest, ColorDigestGrid};
@@ -616,6 +616,19 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
                 .action_seed
                 .map(|seed| drag_seed(seed, drag.index)),
         );
+        // Workflow #522 S4e (`contracts/display-adapter.md` section 8, "Scans"; the coordinator's
+        // rulings of 12-20 on anchored scans, items 2 and 6): on a translation a drag of a scan
+        // whose layout declares its anchor follows it, so every sampling region of the drag carries
+        // it (`ledger` 17's member) and the host sends it, and the task evidence pairs it, in that
+        // anchor's zones. Fix round 1 (items 11 and 13): so does a page flip's tap, its box the
+        // scan's own. Without one, and under every other map, as before, byte for byte.
+        let anchor = self
+            .layout
+            .display_anchor
+            .filter(|_| self.first.display_map.kind() == DisplayMapKind::Translate);
+        let anchored = |sampling: Option<InputSamplingEvidence>| {
+            sampling.map(|sampling| sampling.with_display_anchor(anchor))
+        };
         // REDRAG-FAR: a forward drag after a forward viewport that did not move presses away from
         // the forward drag before it; its sampling evidence names the part it pressed in.
         let (action, sampling) = match drawn_input(&drag, self.forward_press) {
@@ -626,7 +639,8 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
             } => {
                 from.validate(resolution)?;
                 to.validate(resolution)?;
-                sampled_swipe(from, to, duration_ms, draw)?
+                let (action, sampling) = sampled_swipe(from, to, duration_ms, draw)?;
+                (action, anchored(sampling))
             }
             ScanInput::HeldDrag {
                 from,
@@ -660,11 +674,16 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
                         ),
                     )
                 })?;
-                (action, sampling)
+                (action, anchored(sampling))
             }
             ScanInput::Tap { rect } => {
                 rect.validate(resolution)?;
-                drawn_tap::<R::Error>(rect, draw, &mut runtime_touch_choice(&mut *self.runtime))?
+                let (action, sampling) = drawn_tap::<R::Error>(
+                    rect,
+                    draw,
+                    &mut runtime_touch_choice(&mut *self.runtime),
+                )?;
+                (action, anchored(sampling))
             }
         };
         let press = forward_press_of(&drag, &action);

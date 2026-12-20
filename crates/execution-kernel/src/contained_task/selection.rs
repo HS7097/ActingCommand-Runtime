@@ -60,11 +60,12 @@ use crate::codes::ExecutionKernelCode;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    CandidateFeature, CandidateLayoutKind, CandidateProjection, CandidateRect, InputAction,
-    InputSamplingEvidence, InstanceFactSnapshot, PolicyReasonRecord, TASK_SELECTION_MAX_TRACK_PX,
-    TaskSelectionBlocking, TaskSelectionConfirmation, TaskSelectionGateResult,
-    TaskSelectionOutcome, TaskSelectionPolicy, TaskSelectionRecord, TaskSelectionTermResult,
-    TaskSelectionUnknownCheck, TaskSelectionVerdict, validate_candidate_layout_id,
+    CandidateFeature, CandidateLayoutKind, CandidateProjection, CandidateRect, DisplayAnchor,
+    InputAction, InputSamplingEvidence, InstanceFactSnapshot, PolicyReasonRecord,
+    TASK_SELECTION_MAX_TRACK_PX, TaskSelectionBlocking, TaskSelectionConfirmation,
+    TaskSelectionGateResult, TaskSelectionOutcome, TaskSelectionPolicy, TaskSelectionRecord,
+    TaskSelectionTermResult, TaskSelectionUnknownCheck, TaskSelectionVerdict,
+    validate_candidate_layout_id,
 };
 use actingcommand_device::Frame;
 use actingcommand_pack_containment::LoadedBundle;
@@ -395,6 +396,10 @@ pub(super) struct SelectedCandidate {
     /// slot's `click`, kept in base pixels): under a translation a found rectangle lies in the
     /// scale frame and goes back to its base box before the tap is drawn.
     found: bool,
+    /// Workflow #522 S4e fix round 1 (the coordinator's rulings of 12-20 on anchored scans, item
+    /// 10): the anchor the candidate's layout declares (`display_anchor`), with which its slots,
+    /// its band and its shared read are read, so its tap is placed with it too; `None` without one.
+    anchor: Option<DisplayAnchor>,
 }
 
 /// How one attempt of a select step ended without a failure (Workflow #308 SEL-L4b).
@@ -440,6 +445,22 @@ impl SelectedCandidate {
             identity: None,
             draw: None,
             found: Self::found_by(kind),
+            anchor: None,
+        }
+    }
+
+    /// Tests only (Workflow #522 S4e fix round 1): [`Self::for_test`] of a layout that declares
+    /// `anchor`.
+    #[cfg(test)]
+    pub(super) fn for_test_anchored(
+        click: ClickRect,
+        frame: PageObservation,
+        kind: CandidateLayoutKind,
+        anchor: Option<DisplayAnchor>,
+    ) -> Self {
+        Self {
+            anchor,
+            ..Self::for_test(click, frame, kind)
         }
     }
 
@@ -447,19 +468,36 @@ impl SelectedCandidate {
     /// (Workflow #406 T12: drawn by `draw`, landing where `choose` chooses). Workflow #392
     /// DA-2b-B: a rectangle found on a translated frame is first brought back to the base box the
     /// frame's map places there (`between_zones` when none is).
+    ///
+    /// Workflow #522 S4e fix round 1 (the coordinator's rulings of 12-20 on anchored scans, items
+    /// 10 and 13): on a translation the tap of a candidate whose layout declares its anchor goes
+    /// where the layout's boxes are read, by the same map. A found rectangle goes back to the base
+    /// box the anchor's zones move onto it (`base_click_box_anchored`: never `between_zones`), a
+    /// fixed slot's `click` stays its base box; either must lie wholly inside the scale frame where
+    /// the anchor places it, else `display_map_unresolved` (`outside_frame`) at
+    /// `display_input_map` before anything is drawn, and every sampling region of the tap carries
+    /// the anchor (`ledger` 17's member), so the host sends it, and the task evidence pairs it, in
+    /// the anchor's zones. Without one, and under every map but a translation, as before, byte for
+    /// byte.
     pub(super) fn draw_input<E>(
         &self,
         resolution: &Resolution,
         draw: PointDraw,
         choose: &mut TouchChoice<'_, E>,
     ) -> Result<(InputAction, Option<InputSamplingEvidence>), ContainedTaskRunError<E>> {
+        let map = &self.frame.display_map;
+        let anchor = self
+            .anchor
+            .filter(|_| map.kind() == actingcommand_contract::DisplayMapKind::Translate);
         let click = if self.found {
-            super::display_gate::base_click_box(&self.frame.display_map, self.click)?
+            super::display_gate::base_click_box_anchored(map, self.click, anchor)?
         } else {
+            super::display_gate::own_box_fits(map, self.click, anchor)?;
             self.click
         };
         click.validate(resolution)?;
         let (action, sampling) = drawn_tap(click, draw, choose)?;
+        let sampling = sampling.map(|sampling| sampling.with_display_anchor(anchor));
         action.validate().map_err(|_| {
             ContainedTaskError::new(ExecutionKernelCode::ContainedTaskOperationInvalid.code())
         })?;
@@ -1378,14 +1416,25 @@ pub(super) struct TransactionProjection {
 }
 
 /// A projection's failure as a select step's error, its code kept (Workflow #463 SEL-GRID G2: one
-/// mapping for [`project_placed`] and the dry run's read projection).
+/// mapping for [`project_placed`] and the dry run's read projection). Workflow #522 S4e: a failure
+/// whose cause's outcome has its own code (a layout whose anchored box does not fit the scene,
+/// `display_map_unresolved`) keeps that outcome's values too; every other failure as before.
 fn projection_error(failure: CandidateProjectionFailure) -> ContainedTaskError {
-    ContainedTaskError::with_detail(failure.code(), failure.detail()).with_ppocr_diagnostics(
-        failure
-            .cause()
-            .map(|cause| cause.ppocr_diagnostics().clone())
-            .unwrap_or_default(),
-    )
+    let error = ContainedTaskError::with_detail(failure.code(), failure.detail())
+        .with_ppocr_diagnostics(
+            failure
+                .cause()
+                .map(|cause| cause.ppocr_diagnostics().clone())
+                .unwrap_or_default(),
+        );
+    match failure
+        .cause()
+        .and_then(|cause| cause.outcome())
+        .filter(|outcome| outcome.is(failure.code()))
+    {
+        Some(outcome) => error.with_values(outcome.clone()),
+        None => error,
+    }
 }
 
 /// Workflow #404 FS-3: the Chebyshev distance in pixels between the anchor match origins of
@@ -1857,7 +1906,8 @@ impl Decided {
 /// EMPTY-CONFIRM: the slots of a `fixed_slots` layout as the Runtime's one frame-change measure
 /// compares two frames, each slot's rectangle at the default threshold of a recheck's
 /// `still_frames` (Workflow #411 B12): the slots are still while no slot's rectangle changed by
-/// more.
+/// more. Workflow #522 S4e: each slot with the anchor its layout declares (`display_anchor`), where
+/// the layout's projection reads it on a translated frame.
 struct StillSlots(Vec<StillScreen>);
 
 impl StillSlots {
@@ -1866,7 +1916,7 @@ impl StillSlots {
             layout
                 .slots
                 .iter()
-                .map(|slot| StillScreen::of_region(Rect::from(slot.rect)))
+                .map(|slot| StillScreen::of_region(Rect::from(slot.rect), layout.display_anchor))
                 .collect(),
         )
     }
@@ -2164,13 +2214,9 @@ impl PreparedContainedTask {
                         (required_ms, false),
                         super::budget_observation_now(runtime, pace),
                     ),
-                    None => ContainedTaskError::with_detail(failure.code(), failure.detail())
-                        .with_ppocr_diagnostics(
-                            failure
-                                .cause()
-                                .map(|cause| cause.ppocr_diagnostics().clone())
-                                .unwrap_or_default(),
-                        ),
+                    // Workflow #522 S4e: by the one mapping, which keeps the values of a layout
+                    // whose anchored box does not fit.
+                    None => projection_error(failure),
                 }
                 .into());
             }
@@ -3075,6 +3121,8 @@ impl PreparedContainedTask {
                 frame,
                 draw: None,
                 found: SelectedCandidate::found_by(layout.kind),
+                // Workflow #522 S4e fix round 1: tapped where the layout's anchor reads it.
+                anchor: layout.display_anchor,
                 identity: prepared.identity_feature().and_then(|name| {
                     match candidate.features.get(name) {
                         Some(CandidateFeature::Identity { value, .. }) => Some(value.clone()),
@@ -3304,6 +3352,8 @@ impl PreparedContainedTask {
                             // on its scale frame, as a projection's of the same layout, so on a
                             // translated frame it goes back to its base box before it is drawn.
                             found: SelectedCandidate::found_by(layout.kind),
+                            // Workflow #522 S4e fix round 1: in the layout's anchor's zones.
+                            anchor: layout.display_anchor,
                         }))
                     })
                     .map_err(ContainedTaskRunError::Task),

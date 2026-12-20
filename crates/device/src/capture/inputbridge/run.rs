@@ -37,6 +37,13 @@
 //! after its hello and before the handshake's answer keeps the exit its marker gives
 //! ([`InputBridgeProblem::HandshakeEnded`]); once an answer said the connection is closing, no
 //! request is written to the session any more: its end is read instead.
+//!
+//! Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 11 and 12): a
+//! session may be kept between two gestures. It notes when its last answer came, on its child's own
+//! clock, and says whether it may take another gesture ([`InputBridgeSession::reusable`]); writing
+//! nothing, it never sends a `ping`. A session dropped while its child may still run has its input
+//! closed and its child ended (its `Drop`); one whose end was read, or whose child the Runtime
+//! ended, is left as it is.
 
 use super::answer::{
     InputBridgeAnswer, InputBridgeCapabilities, InputBridgeConnection, InputBridgeDispatch,
@@ -48,6 +55,7 @@ use super::answer::{
 use super::class::InputBridgeSessionExit;
 use super::command::{InputBridgeCommand, InputBridgeWay};
 use super::frame::INPUTBRIDGE_FRAME_HEADER_BYTES;
+use super::gesture::INPUTBRIDGE_IDLE_MARGIN_MS;
 use super::{
     INPUTBRIDGE_BACKEND, INPUTBRIDGE_END_WAIT, InputBridgeBounds, InputBridgeInvocation,
     InputBridgeLauncher, InputBridgeLine, InputBridgeProcess, InputBridgeSource,
@@ -446,6 +454,8 @@ impl InputBridgeSource {
             refused: false,
             ending: None,
             idle_timeout: Duration::ZERO,
+            answered_at: Duration::ZERO,
+            ended: false,
         };
         let line = match session.line_within(self.bounds.hello_wait) {
             Ok(line) => line,
@@ -587,6 +597,12 @@ pub struct InputBridgeSession {
     /// Workflow #515 ACIPB-WIRE: how long the module lets the session stay idle, its hello's
     /// `idle_timeout_ms`.
     idle_timeout: Duration,
+    /// Workflow #515 ACIPB-KEEP: when the session's last answer was read, on its child's own
+    /// clock.
+    answered_at: Duration,
+    /// Workflow #515 ACIPB-KEEP: whether the child's end was read, or the Runtime ended it: its
+    /// `Drop` then leaves it as it is.
+    ended: bool,
 }
 
 impl fmt::Debug for InputBridgeSession {
@@ -621,6 +637,7 @@ impl InputBridgeSession {
             Err(_) if !written => return Err(self.refuse(not_written)),
             Err(problem) => return Err(self.refuse(InputBridgeProblem::Child(problem))),
         };
+        self.answered_at = self.process.elapsed();
         if is_exit_marker(&answer) {
             return Err(self.ended_in_handshake(answer));
         }
@@ -698,6 +715,36 @@ impl InputBridgeSession {
         }
     }
 
+    /// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 5 and
+    /// 12): whether the session, kept since its last answer, may take another gesture: no answer
+    /// said its connection is closing; it took fewer requests than the bounds' `session_requests`;
+    /// less time passed since its last answer, on its child's own clock, than its hello's idle time
+    /// less [`INPUTBRIDGE_IDLE_MARGIN_MS`]; its child has not ended and its errors read without
+    /// fault; and no line came that nothing asked for (read here and dropped, so that it is never
+    /// taken for the next request's answer). Nothing is written. A session that may not is its
+    /// caller's to close before another opens.
+    pub fn reusable(&mut self) -> bool {
+        if self.closing() || self.asked >= self.bounds.session_requests {
+            return false;
+        }
+        let idle = self.process.elapsed().saturating_sub(self.answered_at);
+        let limit = self
+            .idle_timeout
+            .saturating_sub(Duration::from_millis(INPUTBRIDGE_IDLE_MARGIN_MS));
+        if idle >= limit || !matches!(self.process.ended(), Ok(false)) {
+            return false;
+        }
+        self.readers.poll();
+        if self.readers.stream_problem().is_some() {
+            return false;
+        }
+        matches!(
+            self.process
+                .next_line(Duration::ZERO, self.bounds.line_limit),
+            InputBridgeLine::Nothing
+        )
+    }
+
     /// Writes `request` as one line under the session's next `id`: the `id`, and whether the line
     /// was written.
     fn send(&mut self, request: &InputBridgeRequest) -> (InputBridgeRequestId, bool) {
@@ -738,6 +785,7 @@ impl InputBridgeSession {
             Ok(answer) => answer,
             Err(problem) => return Err(self.refuse(InputBridgeProblem::Child(problem))),
         };
+        self.answered_at = self.process.elapsed();
         if is_exit_marker(&answer) {
             return Err(self.ended_before(answer));
         }
@@ -900,6 +948,8 @@ impl InputBridgeSession {
             };
             return Err(self.refuse(InputBridgeProblem::Child(seen)));
         }
+        // Workflow #515 ACIPB-KEEP: the child's end is read; nothing is left to end.
+        self.ended = true;
         let elapsed = self.process.elapsed();
         if !self.readers.settle(INPUTBRIDGE_END_WAIT) {
             let mut refused = InputBridgeRefused::child(InputBridgeChildProblem::AnswerIncomplete);
@@ -978,14 +1028,31 @@ impl InputBridgeSession {
         }
     }
 
-    /// Ends the session's child with `problem` as the cause ([`end_child`]).
+    /// Ends the session's child with `problem` as the cause ([`end_child`]). Workflow #515
+    /// ACIPB-KEEP: the Runtime ended it, whether or not its end was confirmed (what was not is in
+    /// the answer): its `Drop` ends nothing more.
     fn refuse(mut self, problem: InputBridgeProblem) -> InputBridgeRefused {
         drop(self.input.take());
+        self.ended = true;
         end_child(
             &mut *self.process,
             Some(&mut self.readers),
             Some(self.bounds.line_limit),
             problem,
         )
+    }
+}
+
+impl Drop for InputBridgeSession {
+    /// Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 11): the
+    /// fallback of a session dropped while its child may still run (a touch that kept it dropped
+    /// without its close): its input closed and its child ended. What that end meets has no one to
+    /// read it; a close that must be confirmed is the touch's own close.
+    fn drop(&mut self) {
+        if !self.ended {
+            self.ended = true;
+            drop(self.input.take());
+            self.process.end().ok();
+        }
     }
 }

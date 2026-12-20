@@ -1185,3 +1185,131 @@ fn da2b_b_fix1_a_run_ending_between_zones_sends_nothing_and_records_why() {
     assert!(run.inputs.is_empty(), "no input intent");
     assert_eq!(state.input_count.load(Ordering::Acquire), 0, "nothing sent");
 }
+
+/// Workflow #522 C2b: the instance's rule as its entry writes it by `calibrated`, its anchors on the
+/// screen.
+fn by_calibration() -> Value {
+    json!({"scale": {"by": "calibrated"}, "anchor_area": "screen"})
+}
+
+/// Workflow #522 C2b: whether `outcome` is the end of a run of a calibrated instance at a frame of
+/// `size` (width, height): `display_map_unresolved` with `calibration_missing` at
+/// `display_map_build` and the frame's size.
+fn calibration_missing(
+    outcome: &actingcommand_contract::outcome::Outcome,
+    (width, height): (u32, u32),
+) -> bool {
+    let word = |key: &str| outcome.value(key).and_then(Value::as_str);
+    let number = |key: &str| outcome.value(key).and_then(Value::as_u64);
+    outcome.code().as_str() == "display_map_unresolved"
+        && word("display_problem") == Some("calibration_missing")
+        && word("stage") == Some("display_map_build")
+        && number("frame_width") == Some(u64::from(width))
+        && number("frame_height") == Some(u64::from(height))
+}
+
+/// Workflow #522 C2b: the receipt of one instruction that sets `key` to `value`.
+fn configure_key(host: &RuntimeHost, key: &str, value: Value) -> RuntimeReceipt {
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    host.process_request_for_test(
+        &runtime_request(
+            &ids,
+            RuntimeOperation::ConfigureSettings {
+                expected_version: None,
+                changes: vec![ConfigSettingChange {
+                    key: key.to_owned(),
+                    value: Some(value),
+                }],
+            },
+        ),
+        ConnectionId::new(522).expect("connection"),
+    )
+    .expect("configure receipt")
+}
+
+/// Workflow #522 C2b (`contracts/runtime-config.md`, "An instance's display layout"; the
+/// coordinator's rulings of 12-20 on the first-run calibration, items 4, 5 and 14): an instance
+/// whose entry writes the rule by `calibrated` on the screen, on a game root without
+/// `display-layout.json`, of which this build holds no calibration. A run on 1560x720, and one on
+/// 1280x720, the package's own base, which a run without a rule maps as the identity, each fail at
+/// their first frame: the receipt and the run's terminal record carry `display_map_unresolved` with
+/// `calibration_missing` at `display_map_build` and the frame's size; the run recorded no effect
+/// intent and no geometry record, the ledger holds no input record of any kind, and the device
+/// received nothing.
+#[test]
+fn c2b_a_calibrated_instance_ends_each_run_at_its_first_frame_before_any_input() {
+    for size in [(1560, 720), (1280, 720)] {
+        let temp = TempDir::new().expect("tempdir");
+        let (host, state, _) = device_host(&temp, size, None, Some(by_calibration()));
+        let run = run(&host, &temp, "calibrated", &package());
+        let terminals = failed_terminals(&host);
+        let input_records = host
+            .query_persisted_events_for_test(EventQuery::default())
+            .expect("the ledger's records")
+            .iter()
+            .filter(|event| matches!(event.payload(), EventPayload::Input(_)))
+            .count();
+        host.close().expect("close runtime host");
+        assert_eq!(
+            run.receipt.state(),
+            RuntimeReceiptState::Failed,
+            "{size:?}: {:?}",
+            run.receipt
+        );
+        assert!(
+            calibration_missing(run.receipt.outcome(), size),
+            "{size:?}: {:?}",
+            run.receipt
+        );
+        assert!(
+            terminals
+                .iter()
+                .any(|outcome| calibration_missing(outcome, size)),
+            "{size:?}: the terminal record, {terminals:?}"
+        );
+        assert!(run.effects.is_empty(), "{size:?}: no effect intent");
+        assert!(run.inputs.is_empty(), "{size:?}: no input intent");
+        assert!(run.geometry.is_empty(), "{size:?}: no geometry record");
+        assert_eq!(input_records, 0, "{size:?}: no input record");
+        assert_eq!(
+            state.input_count.load(Ordering::Acquire),
+            0,
+            "{size:?}: nothing sent"
+        );
+    }
+}
+
+/// Workflow #522 C2b, item 9: the calibration's generation is settable while the Runtime runs. On
+/// the calibrated instance an instruction that sets
+/// `instance.<id>.display_layout.calibration.generation` to 3 completes and one of -1 is denied
+/// `config_value_invalid`; the next run on 1560x720 still ends at its first frame with
+/// `calibration_missing`, nothing sent.
+#[test]
+fn c2b_the_generation_is_settable_while_the_runtime_runs() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, state, instance) = device_host(&temp, (1560, 720), None, Some(by_calibration()));
+    let key = format!(
+        "instance.{}.display_layout.calibration.generation",
+        instance_text(instance)
+    );
+    let set = configure_key(&host, &key, json!(3));
+    let refused = configure_key(&host, &key, json!(-1));
+    let after = run(&host, &temp, "after", &package());
+    host.close().expect("close runtime host");
+    assert_eq!(set.state(), RuntimeReceiptState::Completed, "{set:?}");
+    assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
+    assert_eq!(refused.outcome().code().as_str(), "config_value_invalid");
+    assert_eq!(
+        after.receipt.state(),
+        RuntimeReceiptState::Failed,
+        "{:?}",
+        after.receipt
+    );
+    assert!(
+        calibration_missing(after.receipt.outcome(), (1560, 720)),
+        "{:?}",
+        after.receipt
+    );
+    assert!(after.inputs.is_empty(), "no input intent");
+    assert_eq!(state.input_count.load(Ordering::Acquire), 0, "nothing sent");
+}

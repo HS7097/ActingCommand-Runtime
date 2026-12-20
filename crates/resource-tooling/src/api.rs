@@ -63,6 +63,12 @@ pub struct StandardPackRootFiles {
     /// cross-check and held to the packages it names, then laid beside `bundle.json` byte for
     /// byte; a refused file refuses the bundle. Without it nothing of the output changes.
     pub realtime: Option<PathBuf>,
+    /// Workflow #522 C2a (`--display-calibration`): what the game's first-run calibration of a
+    /// wide display measures against, `display-calibration.json`
+    /// (`contracts/package-reference.md`, "Standard package root"): read after the cross-check and
+    /// held to the bundle's page list and feature packages, then laid beside `bundle.json` byte for
+    /// byte; a refused file refuses the bundle. Without it nothing of the output changes.
+    pub display_calibration: Option<PathBuf>,
 }
 
 /// Workflow #407 LOAD-1: `actinglab package loading --root-file <loading.json> --packs-root
@@ -159,7 +165,9 @@ pub struct StandardPackCheckResponse {
     /// checked as without the file. Realtime S1: then, with `realtime.json`, one
     /// `standard_pack_root_invalid` per problem of a refused file, in file order, or for an
     /// accepted one a `package_bundle_realtime_consensus` and a `package_bundle_realtime_model` per
-    /// entry whose package recognises slowly. Workflow #477 PC-1: last, with `pack-catalog.json`, one
+    /// entry whose package recognises slowly. Workflow #522 C2a: then, with
+    /// `display-calibration.json`, one `standard_pack_root_invalid` per problem of a refused file,
+    /// in file order. Workflow #477 PC-1: last, with `pack-catalog.json`, one
     /// `standard_pack_catalog_display_invalid` per display defect and one
     /// `standard_pack_catalog_schedule_differs` per difference between its business part and the
     /// rules of `schedule.json`; then one `standard_pack_ui_retired` when the root still holds

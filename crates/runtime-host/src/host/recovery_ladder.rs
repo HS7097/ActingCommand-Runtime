@@ -4072,6 +4072,15 @@ impl HostShared {
         // instance maps under: the game's, else the instance's own rule (fix round 1: settled in
         // the one place every run's preparation settles it).
         let layout = match self.prepare_run_interrupts(&pending.instance_alias, &prepared) {
+            // Workflow #522 C2b: an instance whose rule is `calibrated` has no factor in this
+            // build to compare a frame under; the comparison is not made.
+            Ok(standard_pack) if standard_pack.display_calibration.is_some() => {
+                return not_compared(RequestFailure::request(
+                    super::standard_pack::display_calibration_missing(None),
+                    RuntimeReceiptState::Failed,
+                    None,
+                ));
+            }
             Ok(standard_pack) => standard_pack.display_layout,
             Err(failure) => return not_compared(failure),
         };

@@ -105,7 +105,10 @@
 //! answers as before. Realtime S1 (the coordinator's rulings of 12-20): so is `realtime.json`,
 //! listed after `goal-tables.json`, held to the packages it names (`standard_pack_realtime`) and
 //! warned of after the goal files, with one warning per entry whose package recognises slowly;
-//! a root without it answers as before.
+//! a root without it answers as before. Workflow #522 C2a (the coordinator's rulings of 12-20 on
+//! the first-run calibration): so is `display-calibration.json`, listed after `realtime.json`,
+//! held to the root's page list and its feature packages (`standard_pack_display_calibration`)
+//! and warned of after `realtime.json`; a root without it answers as before.
 //!
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): before the goal
 //! declaration, the root check of the variables the packages' control declarations declare: each
@@ -144,6 +147,9 @@ use crate::codes::ResourceToolingCode;
 use crate::notices_directory::game_root_notices;
 use crate::package_directory::{PACK_DEADLINE, packs_empty};
 use crate::package_loading::{check_loading, refused, stale_copies};
+use crate::standard_pack_display_calibration::{
+    display_calibration_issues, read_display_calibration_file,
+};
 use crate::standard_pack_goals::{
     GoalFiles, goal_issues, goal_warnings, read_goal_tables_file, read_goals_file,
     root_irreversibility, variable_report,
@@ -160,13 +166,14 @@ use actingcommand_contract::{
     BundleIndex, CatalogScheduleFacts, InterruptThen, LabError, LabErrorClass, LabResult,
     NavigationProblem, NavigationRole, ProvidedCapability, RuntimeErrorCode,
     STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
-    STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE,
-    STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE,
-    STANDARD_PACK_PAGES_FILE, STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_RETIRED_UI_FILE,
-    STANDARD_PACK_SCHEDULE_FILE, SYSTEM_APPLICATION_IDS_MEMBER, StandardPackProblem,
-    StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue, catalog_display_outcome,
-    check_system_application_ids, parse_standard_pack_catalog_with, parse_standard_pack_schedule,
-    read_standard_pack_root, retired_ui_outcome, standard_pack_catalog_differences,
+    STANDARD_PACK_DISPLAY_CALIBRATION_FILE, STANDARD_PACK_DISPLAY_LAYOUT_FILE,
+    STANDARD_PACK_GOAL_TABLES_FILE, STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    STANDARD_PACK_LOADING_FILE, STANDARD_PACK_NAVIGATION_FILE, STANDARD_PACK_PAGES_FILE,
+    STANDARD_PACK_REALTIME_FILE, STANDARD_PACK_RETIRED_UI_FILE, STANDARD_PACK_SCHEDULE_FILE,
+    SYSTEM_APPLICATION_IDS_MEMBER, StandardPackProblem, StandardPackRoot, StandardPackRootBytes,
+    StandardPackRootIssue, catalog_display_outcome, check_system_application_ids,
+    parse_standard_pack_catalog_with, parse_standard_pack_schedule, read_standard_pack_root,
+    retired_ui_outcome, standard_pack_catalog_differences,
 };
 use actingcommand_execution_kernel::{
     ContainedTaskError, NavigationPackageDescriptor, PreparedContainedTask, RemedyDeclarations,
@@ -223,6 +230,10 @@ pub(crate) struct RootFileInputs {
     /// Realtime S1: `realtime.json`, which no root reader reads: checked against the packages it
     /// names (`standard_pack_realtime`) and laid beside `bundle.json`.
     realtime: Option<RootFile>,
+    /// Workflow #522 C2a: `display-calibration.json`, which no root reader reads: checked against
+    /// the root's page list and feature packages (`standard_pack_display_calibration`) and laid
+    /// beside `bundle.json`.
+    display_calibration: Option<RootFile>,
 }
 
 impl RootFileInputs {
@@ -253,6 +264,7 @@ impl RootFileInputs {
             goals: read(files.goals.as_ref())?,
             goal_tables: read(files.goal_tables.as_ref())?,
             realtime: read(files.realtime.as_ref())?,
+            display_calibration: read(files.display_calibration.as_ref())?,
         })
     }
 
@@ -271,6 +283,7 @@ impl RootFileInputs {
             && self.goals.is_none()
             && self.goal_tables.is_none()
             && self.realtime.is_none()
+            && self.display_calibration.is_none()
     }
 
     /// ROUT-L RL-1a: the `schedule.json` given, if any.
@@ -293,6 +306,11 @@ impl RootFileInputs {
         self.realtime.as_ref()
     }
 
+    /// Workflow #522 C2a: the `display-calibration.json` given, if any.
+    pub(crate) fn display_calibration(&self) -> Option<&RootFile> {
+        self.display_calibration.as_ref()
+    }
+
     /// Each given file under its root file name, in the order a game root lists them.
     pub(crate) fn files(&self) -> impl Iterator<Item = (&'static str, &RootFile)> {
         [
@@ -307,6 +325,11 @@ impl RootFileInputs {
             (STANDARD_PACK_GOAL_TABLES_FILE, &self.goal_tables),
             // Realtime S1.
             (STANDARD_PACK_REALTIME_FILE, &self.realtime),
+            // Workflow #522 C2a.
+            (
+                STANDARD_PACK_DISPLAY_CALIBRATION_FILE,
+                &self.display_calibration,
+            ),
         ]
         .into_iter()
         .filter_map(|(name, file)| file.as_ref().map(|file| (name, file)))
@@ -456,6 +479,13 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     let realtime = read_realtime_file(&root.join(STANDARD_PACK_REALTIME_FILE))?;
     if realtime.is_some() {
         present.push(STANDARD_PACK_REALTIME_FILE);
+    }
+    // Workflow #522 C2a: the calibration declaration beside them, through its own bound, checked
+    // after the realtime declaration.
+    let calibration =
+        read_display_calibration_file(&root.join(STANDARD_PACK_DISPLAY_CALIBRATION_FILE))?;
+    if calibration.is_some() {
+        present.push(STANDARD_PACK_DISPLAY_CALIBRATION_FILE);
     }
     let bytes = |name: &str| files.get(name).map(Vec::as_slice);
     let checked = read_standard_pack_root(
@@ -702,6 +732,19 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &found.issues,
         ));
         warnings.extend(found.warnings);
+    }
+    // Workflow #522 C2a: the calibration declaration, held to the root's page list and feature
+    // packages. Each problem of a refused file is one `standard_pack_root_invalid` warning, in file
+    // order, and the root stays as valid as it is without the file.
+    if let Some(bytes) = calibration.as_deref() {
+        let issues = display_calibration_issues(&game, &checked, bytes, &|directory: &str| {
+            root.join(directory)
+        })?;
+        warnings.extend(goal_warnings(
+            &game,
+            &root.join(STANDARD_PACK_DISPLAY_CALIBRATION_FILE),
+            &issues,
+        ));
     }
     // Workflow #477 PC-1 (register §1.438): the package declaration, last; a wrong business part
     // refuses the root.

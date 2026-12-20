@@ -30,6 +30,15 @@
 //! required and the factor refused; `anchor_area` always. Each refusal is `section_check` for the
 //! first key, in the order `scale.by`, `scale.area`, `anchor_area`, `scale.factor_milli`, that is
 //! missing or must not be there.
+//!
+//! Workflow #522 C2b (`actingd-config` revision 62; the coordinator's rulings of 12-20 on the
+//! first-run calibration, items 4, 5 and 9): `scale.by` has a fourth word, `calibrated`, a factor
+//! the Runtime finds on the display by itself, and a fifth key,
+//! `instance.<instance id>.display_layout.calibration.generation`, an integer, absent 0, whose
+//! change asks for a new calibration. Under `calibrated` `anchor_area` is required and `scale.area`
+//! and the factor are refused; the generation belongs to it alone. The word stays in this crate
+//! ([`InstanceDisplaySetting::Calibrated`]): it is no word of the declaration a run maps under
+//! (`DisplayScaleBy`), so no record names it.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -54,9 +63,12 @@ pub const SCALE_AREA: &str = "display_layout.scale.area";
 pub const ANCHOR_AREA: &str = "display_layout.anchor_area";
 /// Workflow #522 S1: the factor of a rule by `factor`, in thousandths (per instance only).
 pub const SCALE_FACTOR_MILLI: &str = "display_layout.scale.factor_milli";
-/// The words of [`SCALE_BY`]: the game file's `scale.by` and (Workflow #522 S1) `factor`, which
-/// only an instance writes.
-pub const SCALE_BY_TOKENS: &[&str] = &["height", "width", "factor"];
+/// Workflow #522 C2b: the generation of a rule by `calibrated` (per instance only); a change of it
+/// asks for a new calibration.
+pub const CALIBRATION_GENERATION: &str = "display_layout.calibration.generation";
+/// The words of [`SCALE_BY`]: the game file's `scale.by`, (Workflow #522 S1) `factor` and
+/// (Workflow #522 C2b) `calibrated`, which only an instance writes.
+pub const SCALE_BY_TOKENS: &[&str] = &["height", "width", "factor", "calibrated"];
 /// The words of [`SCALE_AREA`] and [`ANCHOR_AREA`], the game file's `scale.area` and
 /// `anchor_area`.
 pub const AREA_TOKENS: &[&str] = &["screen", "safe_area"];
@@ -65,6 +77,12 @@ pub const AREA_TOKENS: &[&str] = &["screen", "safe_area"];
 pub const SCALE_FACTOR_MILLI_RANGE: KeyRange = KeyRange::Integer {
     min: 1000,
     max: 8000,
+};
+/// Workflow #522 C2b: the range of [`CALIBRATION_GENERATION`], 0 to the largest 32-bit unsigned
+/// integer.
+pub const CALIBRATION_GENERATION_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: u32::MAX as i64,
 };
 
 /// The `display_layout` member of an `instances[]` entry: the mapping side of a game's display
@@ -79,6 +97,20 @@ pub struct InstanceDisplayLayoutFile {
     scale: Option<InstanceDisplayLayoutScaleFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     anchor_area: Option<Value>,
+    /// Workflow #522 C2b: the calibration of a rule by `calibrated` (`generation`).
+    // Interface anchor `actingd-config` revision 62: a Runtime before #522 C2b refuses an entry
+    // whose `display_layout` names it (the member denies unknown members), and its word
+    // `calibrated` of `scale.by` (`out_of_range`); an entry that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calibration: Option<InstanceDisplayCalibrationFile>,
+}
+
+/// Workflow #522 C2b: the `display_layout.calibration` member of an `instances[]` entry.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceDisplayCalibrationFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<Value>,
 }
 
 /// The `display_layout.scale` member of an `instances[]` entry.
@@ -112,9 +144,9 @@ const fn row(member: &'static str, value_type: ValueType, range: KeyRange) -> Ke
     }
 }
 
-/// The four rows, which `instance.rs` lists among its own: the three of Workflow #392 DA-2b-B and
-/// (Workflow #522 S1) the factor's.
-pub(crate) const INSTANCE_ROWS: [KeyRow; 4] = [
+/// The five rows, which `instance.rs` lists among its own: the three of Workflow #392 DA-2b-B,
+/// (Workflow #522 S1) the factor's and (Workflow #522 C2b) the calibration's generation.
+pub(crate) const INSTANCE_ROWS: [KeyRow; 5] = [
     row(
         SCALE_BY,
         ValueType::String,
@@ -133,6 +165,15 @@ pub(crate) const INSTANCE_ROWS: [KeyRow; 4] = [
             SCALE_FACTOR_MILLI,
             ValueType::Integer,
             SCALE_FACTOR_MILLI_RANGE,
+        )
+    },
+    KeyRow {
+        reader: "#522 C2b",
+        since: "0.12.183",
+        ..row(
+            CALIBRATION_GENERATION,
+            ValueType::Integer,
+            CALIBRATION_GENERATION_RANGE,
         )
     },
 ];
@@ -172,20 +213,57 @@ impl InstanceDisplayRule {
     }
 }
 
-/// The rule in effect for the instance whose registry id is `instance_id`: `None` when it names
+/// Workflow #522 C2b: an instance's rule by `calibrated`, whose factor the Runtime finds on the
+/// display by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstanceCalibratedRule {
+    /// The area the nine anchors lie on.
+    pub anchor_area: DisplayArea,
+    /// The calibration's generation, 0 when the configuration names none: a calibration made under
+    /// another generation is not the instance's.
+    pub generation: u32,
+}
+
+/// Workflow #522 C2b: an instance's display rule as its configuration gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceDisplaySetting {
+    /// A rule by `height`, `width` or `factor`, which a run maps under as written.
+    Rule(InstanceDisplayRule),
+    /// A rule by `calibrated`: no declaration until the Runtime has found the factor.
+    Calibrated(InstanceCalibratedRule),
+}
+
+/// The rule in effect for the instance whose registry id is `instance_id` (Workflow #522 C2b:
+/// [`instance_setting`]), when it is one a run maps under as written: `None` when the instance
+/// names none, and for a rule by `calibrated`.
+pub(crate) fn instance_rule(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<Option<InstanceDisplayRule>, ConfigFailure> {
+    Ok(match instance_setting(value, instance_id)? {
+        Some(InstanceDisplaySetting::Rule(rule)) => Some(rule),
+        Some(InstanceDisplaySetting::Calibrated(_)) | None => None,
+    })
+}
+
+/// The setting in effect for the instance whose registry id is `instance_id`: `None` when it names
 /// none of the keys; otherwise the keys its `scale.by` needs, each one of its words. One or two of
 /// the three of a rule by `height` or `width` alone is `config_value_invalid` (`section_check`) for
 /// the first key that is missing, a word outside a key's list `out_of_range` and another type
 /// `wrong_type` for that key. Workflow #522 S1: a rule by `height` or `width` that names the factor
 /// is `section_check` for the factor's key; one by `factor` is `section_check` for `scale.area`
 /// when it names it, else for the first of `anchor_area` and the factor's key it is missing; a
-/// factor outside 1000 to 8000 is `out_of_range`.
-pub(crate) fn instance_rule(
+/// factor outside 1000 to 8000 is `out_of_range`. Workflow #522 C2b: one by `calibrated` is
+/// `section_check` for `scale.area` when it names it, else for `anchor_area` when it is missing,
+/// else for the factor's key when it names it; a generation under any other word is
+/// `section_check` for its key, one outside its range `out_of_range`; absent, 0.
+pub(crate) fn instance_setting(
     value: &dyn Fn(&str) -> Option<FactScalar>,
     instance_id: &str,
-) -> Result<Option<InstanceDisplayRule>, ConfigFailure> {
+) -> Result<Option<InstanceDisplaySetting>, ConfigFailure> {
     let keys = [SCALE_BY, SCALE_AREA, ANCHOR_AREA].map(|member| instance_key(instance_id, member));
     let factor_key = instance_key(instance_id, SCALE_FACTOR_MILLI);
+    let generation_key = instance_key(instance_id, CALIBRATION_GENERATION);
     let words = keys
         .iter()
         .map(|key| match value(key) {
@@ -206,7 +284,16 @@ pub(crate) fn instance_rule(
         Some(FactScalar::Integer(number)) => Some(number),
         Some(_) => return Err(factor_invalid(ConfigValueProblem::WrongType)),
     };
-    if words.iter().all(Option::is_none) && factor.is_none() {
+    let generation_invalid = |problem| {
+        ConfigFailure::invalid_value(generation_key.clone(), problem)
+            .with_range(CALIBRATION_GENERATION_RANGE)
+    };
+    let generation = match value(&generation_key) {
+        None => None,
+        Some(FactScalar::Integer(number)) => Some(number),
+        Some(_) => return Err(generation_invalid(ConfigValueProblem::WrongType)),
+    };
+    if words.iter().all(Option::is_none) && factor.is_none() && generation.is_none() {
         return Ok(None);
     }
     let section_check =
@@ -232,6 +319,10 @@ pub(crate) fn instance_rule(
         let Some(factor) = factor else {
             return Err(section_check(&factor_key));
         };
+        // Workflow #522 C2b: the generation belongs to a rule by `calibrated` alone.
+        if generation.is_some() {
+            return Err(section_check(&generation_key));
+        }
         let anchor_area = area(2)?;
         let within = match SCALE_FACTOR_MILLI_RANGE {
             KeyRange::Integer { min, max } => (min..=max).contains(&factor),
@@ -241,12 +332,45 @@ pub(crate) fn instance_rule(
             .ok()
             .filter(|_| within)
             .ok_or_else(|| factor_invalid(ConfigValueProblem::OutOfRange))?;
-        return Ok(Some(InstanceDisplayRule {
+        return Ok(Some(InstanceDisplaySetting::Rule(InstanceDisplayRule {
             scale_by: DisplayScaleBy::Factor,
             scale_area: None,
             anchor_area,
             factor_milli: Some(factor),
-        }));
+        })));
+    }
+    // Workflow #522 C2b: a rule by `calibrated` measures nothing and is given no factor; its
+    // anchors are on the area it names, and its generation is 0 unless it names one.
+    if word(0) == "calibrated" {
+        if words[1].is_some() {
+            return Err(section_check(&keys[1]));
+        }
+        if words[2].is_none() {
+            return Err(section_check(&keys[2]));
+        }
+        if factor.is_some() {
+            return Err(section_check(&factor_key));
+        }
+        let anchor_area = area(2)?;
+        let generation = match generation {
+            None => 0,
+            Some(number) => {
+                let within = match CALIBRATION_GENERATION_RANGE {
+                    KeyRange::Integer { min, max } => (min..=max).contains(&number),
+                    KeyRange::Any | KeyRange::Tokens(_) => true,
+                };
+                u32::try_from(number)
+                    .ok()
+                    .filter(|_| within)
+                    .ok_or_else(|| generation_invalid(ConfigValueProblem::OutOfRange))?
+            }
+        };
+        return Ok(Some(InstanceDisplaySetting::Calibrated(
+            InstanceCalibratedRule {
+                anchor_area,
+                generation,
+            },
+        )));
     }
     if let Some(missing) = keys.iter().zip(&words).find(|(_, word)| word.is_none()) {
         return Err(section_check(missing.0));
@@ -254,15 +378,18 @@ pub(crate) fn instance_rule(
     if factor.is_some() {
         return Err(section_check(&factor_key));
     }
+    if generation.is_some() {
+        return Err(section_check(&generation_key));
+    }
     let scale_by = match word(0) {
         "height" => DisplayScaleBy::Height,
         "width" => DisplayScaleBy::Width,
         _ => return Err(out_of_range(&keys[0])),
     };
-    Ok(Some(InstanceDisplayRule {
+    Ok(Some(InstanceDisplaySetting::Rule(InstanceDisplayRule {
         scale_by,
         scale_area: Some(area(1)?),
         anchor_area: area(2)?,
         factor_milli: None,
-    }))
+    })))
 }
