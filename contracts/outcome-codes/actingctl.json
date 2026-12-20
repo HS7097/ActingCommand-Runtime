@@ -896,7 +896,7 @@
       "since": "0.12.0",
       "description": "A scheduled watchdog tick defers a start during the grace period. Watchdog status and overview only preview that decision. If the last scheduled tick stays stale, each read can show a new deadline without saving it.",
       "common_causes": "A gap of more than 90 seconds since the last scheduled tick ended, or an end before the current boot, opens a 300-second grace period. A previously saved grace period can still be active.",
-      "handling": "Verify that the scheduled task is running. Compare its run history with the last recorded tick and the grace deadline. A moving preview alone does not show that ticks are occurring."
+      "handling": "Check scheduled task history and last_task_tick_end_unix_ms against the boot time and grace deadline. Installation initializes that timestamp. A manual run-once can update last_tick_unix_ms, so that field alone does not prove the scheduled task ran. A moving status preview does not save a new deadline."
     },
     "watchdog_installer_busy": {
       "category": "info",
@@ -983,9 +983,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The installation selection differed on the second read. A watchdog tick stops before launch; status and overview can report the same finding during a read-only probe.",
-      "common_causes": "The active selection changed or disappeared, or one appeared in a layout where none had been selected.",
-      "handling": "Check the current installation selection before considering a start. A status report does not mean a scheduled tick ran."
+      "description": "The active installation selection differs from the selection used for the start probe. A watchdog tick stops before launch. Status and overview can report the same result without launching anything.",
+      "common_causes": "The selection changed, disappeared or appeared where none was selected. A long-running Windows Lab MCP process can keep an earlier selection for the same root and report the mismatch repeatedly while the disk selection differs.",
+      "handling": "Compare the selection held by the process with the current selection on disk for that root. Repeated reports need not mean repeated changes on disk. An unreadable selection is a probe error, and a status report does not prove a scheduled tick ran."
     },
     "watchdog_started_runtime": {
       "category": "info",

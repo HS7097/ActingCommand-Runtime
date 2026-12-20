@@ -18871,9 +18871,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.179",
-      "description": "The Runtime refused the entire QueryRuns page because its indexed search window exceeded the row limit.",
-      "common_causes": "Too many index rows fall between the later of the requested start and the index start, and the page snapshot. The count can include dispatch intents with no assigned instance.",
-      "handling": "Move since_unix_ms later or restrict the request to one instance. Lowering until_unix_ms alone will not reduce the count through the snapshot."
+      "description": "The Runtime refused the entire QueryRuns page because every applicable route to find its runs exceeded the index row limit.",
+      "common_causes": "The window counts index rows through the snapshot, including dispatch intents with no assigned instance. Without a prefix or when index coverage starts after position 1, only the window counts. With coverage from 1 through the snapshot and a nonempty window, a task_prefix or package_prefix also permits a key search. Both routes must be over budget for refusal. Initial route counts can stop at limit + 1. Where shown, key_rows can include additional instance rows scanned to check admissions, so it can exceed limit + 1.",
+      "handling": "Move since_unix_ms later, restrict the window to one instance or, with coverage from 1, use a more selective task_prefix or package_prefix. With both prefixes, the smaller key count guides the search and both filters still apply. Lowering until_unix_ms alone does not reduce the count through the snapshot."
     }
   },
   "locations": {
