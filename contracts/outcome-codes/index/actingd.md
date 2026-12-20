@@ -57,7 +57,7 @@ column means. 157 codes.
 | `fixture_frame_invalid` | error | none | 0.12.0 | active | settled | written | A fixture frame of a valid size cannot be built into a frame. |
 | `fixture_frame_size_invalid` | error | none | 0.12.0 | active | settled | written | A fixture frame's width and height give no valid RGB size, exceed the per-frame bound, or do not match the length of its pixel data. |
 | `fixture_resident_size_invalid` | error | none | 0.12.0 | active | settled | written | The fixture frames of one instance are larger together than the resident bound. |
-| `governance_allowed_clients_invalid` | error | none | 0.12.0 | active | pending | TBD | actingd refused its configuration: governance.allowed_clients is invalid. |
+| `governance_allowed_clients_invalid` | error | none | 0.12.0 | active | settled | written | actingd rejected governance.allowed_clients while constructing its governance policy. |
 | `governance_capability_retired` | error | none | 0.12.0 | active | settled | written | actingd's configuration names the retired governance capability member, which this build no longer accepts. |
 | `host_conflict` | error | none | 0.12.0 | active | settled | written | The failure provider startup records under instance_discovery_conflict when a discovery-bound instance's declared host differs from the host discovery reports:… |
 | `host_process_priority_applied` | info | none | 0.12.28 | active | pending | written | At start, right after the configuration is read and before the ledger opens, actingd set its own memory priority and I/O priority to the levels of… |

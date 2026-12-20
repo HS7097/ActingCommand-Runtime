@@ -6,7 +6,7 @@ by hand. The [summary](README.md) says what each column means. 12 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `agent_wake_config_invalid` | error | none | 0.12.37 | active | pending | written | The agent_wake section breaks a rule at start or in check-config (Workflow #432 AGT-1a; contracts/agent-wake.md): a key left out of the section, a rule's kind,… |
+| `agent_wake_config_invalid` | error | none | 0.12.37 | active | settled | written | The agent_wake section breaks a rule at start or in check-config (Workflow #432 AGT-1a; contracts/agent-wake.md): a key left out of the section, a rule's kind,… |
 | `blackout_config_invalid` | error | none | 0.12.0 | active | pending | written | A blackout entry of a configuration list (scheduling.blackout.host, or from Workflow #386 SR-4a1 an instance's own instance.\<instance id>.scheduling.blackout)… |
 | `config_key_not_settable` | error | none | 0.12.0 | active | pending | written | A ConfigureSettings change names a key the Runtime reads only at start; it cannot change while the Runtime runs, and the whole request is refused. |
 | `config_key_unknown` | error | none | 0.12.0 | active | pending | written | A ConfigureSettings change names a key the configuration key table does not have, or a per-instance key of an instance that is not configured; the whole request… |

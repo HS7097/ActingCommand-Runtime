@@ -30,12 +30,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab could not resolve the contained task package of run start.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab could not resolve the supplied contained-task package path to a canonical filesystem path.",
+      "common_causes": "The package path does not exist, a parent cannot be traversed or the filesystem rejected canonicalization.",
+      "handling": "Inspect path and the linked I/O error. Verify that the intended package is accessible from the process running the operation."
     },
     "actingctl_fact_record_invalid": {
       "category": "error",
@@ -1095,12 +1095,12 @@
       "values": {
         "log": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Watchdog decision: the Runtime's last start ended fatally; it is held until an external fix.",
+      "description": "The watchdog withheld a new start because it found a fatal terminal outcome for the Runtime.",
       "common_causes": "The newest actingd log written since the owner journal's last record (or, behind a close that no log covers, the newest log of an earlier owner) ends in a terminal outcome of category fatal, its last OUTCOME actingd: or OUTCOME acforward: line. The watchdog reads only that outcome's category.",
-      "handling": "Read the terminal outcome (the hold's caused_by link, the report's terminal member) and the log the value log names, and fix its cause. The watchdog starts nothing while it holds: start the Runtime formally afterwards (for example actinglab up)."
+      "handling": "Read the terminal cause and its log, correct that failure and verify the affected installation before a deliberate start. Do not clear the hold by cycling the watchdog."
     },
     "watchdog_formal_start_observed": {
       "category": "info",
@@ -1125,12 +1125,12 @@
       "values": {
         "name": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog task was registered.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The watchdog task was registered and its definition was verified. This does not establish that the Runtime is running.",
+      "common_causes": "The watchdog installation operation completed its task registration step.",
+      "handling": "No registration repair is needed. Check the Runtime's own health separately if availability matters."
     },
     "watchdog_uninstalled": {
       "category": "success",
@@ -1713,12 +1713,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab codes: the catalog entry of one outcome code, or one page of the code list, was printed from the outcome catalog this build embeds, as ac_outcome_code answers it (Workflow #389 MCP-14).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Lab returned a catalog entry or a page of entries from the catalog embedded in this build.",
+      "common_causes": "An outcome code lookup or list operation completed.",
+      "handling": "Use the returned build's catalog to interpret its outcomes. If investigating another build, compare the catalog for that build before drawing conclusions."
     },
     "run_evidence_reported": {
       "category": "success",
@@ -3225,12 +3225,12 @@
         "operation": "required",
         "install_operation_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "A step of the installer operation install_operation_id failed after it had changed the disk, or the operation could not end (its end journalled, install\\current.json not renamed), or its ledger verification was still running at its deadline (ledger_verify_failed with pid and config_key, nothing swapped yet); operation names the journalled command (release stage, adopt, update, rollback and the like). The journal names the step; until actinglab op resume or undo runs, the root cannot run normally (a half-swapped program tree), and for an update or rollback the watchdog stands aside (watchdog_installer_unfinished). The step's own failure is the caused_by link. Exit 2.",
-      "common_causes": "A file system error, a full disk, a process holding a file, or the installer killed in the middle of an operation.",
-      "handling": "Fix the cause, then run actinglab op resume <id> to finish the operation or actinglab undo <id> to reverse it."
+      "description": "The journalled installation operation did not finish cleanly. This does not establish that any program files were swapped. With the writer lock free, update, rollback, config_replace, new and vision_place block both watchdog and normal starts at the unfinished-operation check. So does pack_place unless its journal proves only hold release remains. An unfinished release_stage, adopt, stop, start or release_hold does not by itself block this check.",
+      "common_causes": "An operation step failed after a write, its journal or current marker could not be finalized, or ledger verification was still running at the deadline before any swap.",
+      "handling": "Inspect install_operation_id, the journal and caused_by. If the verification process is still running, check it first. Use the operation's supported resume or undo path after addressing the cause. An unreadable current marker can block startup without identifying a recoverable operation."
     },
     "lab_operation_completed": {
       "category": "success",
@@ -3361,10 +3361,10 @@
     "install_release_verify": {
       "owner": "actingctl",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The operation of the installer's command install release verify (Workflow #421 INST-1; contracts/install-cli.md)."
+      "description": "Verifying a candidate installation release and reporting its precheck findings."
     },
     "install_release_stage": {
       "owner": "actingctl",
