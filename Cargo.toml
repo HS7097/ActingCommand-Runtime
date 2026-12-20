@@ -22,6 +22,7 @@ members = [
     "crates/lab",
     "crates/lab-ops",
     "crates/lab-rescue",
+    "crates/live-view-surface",
     "crates/page-detector",
     "crates/pack-containment",
     "crates/policy",
@@ -62,6 +63,7 @@ actingcommand-ledger-forensics = { path = "crates/ledger-forensics" }
 actingcommand-lab = { path = "crates/lab" }
 actingcommand-lab-ops = { path = "crates/lab-ops" }
 actingcommand-lab-rescue = { path = "crates/lab-rescue" }
+actingcommand-live-view-surface = { path = "crates/live-view-surface" }
 actingcommand-onnx-provider-support = { path = "crates/onnx-provider-support" }
 actingcommand-page-detector = { path = "crates/page-detector" }
 actingcommand-pack-containment = { path = "crates/pack-containment" }

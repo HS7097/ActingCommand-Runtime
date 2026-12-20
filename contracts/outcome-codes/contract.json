@@ -18930,6 +18930,40 @@
       "description": "The Runtime refused the entire QueryRuns page because every applicable route to find its runs exceeded the index row limit.",
       "common_causes": "The window counts index rows through the snapshot, including dispatch intents with no assigned instance. Without a prefix or when index coverage starts after position 1, only the window counts. With coverage from 1 through the snapshot and a nonempty window, a task_prefix or package_prefix also permits a key search. Both routes must be over budget for refusal. Initial route counts can stop at limit + 1. Where shown, key_rows can include additional instance rows scanned to check admissions, so it can exceed limit + 1.",
       "handling": "Move since_unix_ms later, restrict the window to one instance or, with coverage from 1, use a more selective task_prefix or package_prefix. With both prefixes, the smaller key count guides the search and both filters still apply. Lowering until_unix_ms alone does not reduce the count through the snapshot."
+    },
+    "request_realtime_control_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33; contracts/runtime-interface.md, RealtimeControl): the Runtime answered a RealtimeControl under the takeover's hold: the application's mode and, for a realtime declaration, what the game root declares for its server. A declaration that answers this wrote or dropped the application's row of host.realtime_holds; an after-press answered normal captured nothing, took no lease and recorded nothing.",
+      "common_causes": "A takeover's holder declared the takeover realtime or normal, or asked what follows a press under a normal takeover.",
+      "handling": "Nothing to do; read the answer's mode and declaration."
+    },
+    "invalid_realtime_control": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33): a RealtimeControl request or answer of the wrong shape: a step whose run_ms is outside 1 to 10000 (MAX_REALTIME_STEP_MS), or an answer whose mode and declaration disagree (a declaration only with realtime) or whose declaration does not hold together. The Runtime denies such a request before anything is read; runtime-client refuses to send it and fails on such an answer. An alias or a hold reason that breaks its form keeps its own code (invalid_instance_alias, invalid_scheduling_pause_reason).",
+      "common_causes": "A client that built the request by hand with a step of no time or longer than ten seconds, or a peer of another build.",
+      "handling": "Send a step's run_ms within 1 to 10000, or step several times; report an answer of the wrong shape as a defect of the Runtime."
     }
   },
   "locations": {
@@ -19173,6 +19207,14 @@
       "status": "active",
       "since": "0.12.179",
       "description": "Requesting and serving one page of run history for a QueryRuns window, including the client's request and the host's handling of ledger refusals."
+    },
+    "realtime_control": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.181",
+      "description": "Realtime S2 (runtime-client 33): a RealtimeControl, a takeover's realtime state under its hold, as the client's request and the host's handling of it name it: the hold check, the read of the game root's realtime.json and of the package it names, and the write of host.realtime_holds."
     },
     "queue_lease": {
       "owner": "contract",

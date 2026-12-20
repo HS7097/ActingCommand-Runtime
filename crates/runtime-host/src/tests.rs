@@ -670,6 +670,9 @@ mod gate_signal_slow_s1;
 // Since 0.12.179 (`actingd-config` 60): a signal judged slow on an emulator instance scores no
 // host responsiveness for the controller until it recovers.
 mod gate_signal_slow_s2;
+// Since 0.12.181: a run that ends on a step it did not confirm names the span of the last input
+// that step committed (`touch_response_us`).
+mod gate_signal_slow_s3;
 // Workflow #427-B: the shared run limits bind in every pacing mode through the policy cycle, and
 // the schedule explanation read answers their numbers.
 mod gate_427b;
@@ -892,6 +895,13 @@ mod gate_468_s4b;
 // a question by the run index where it covers the window and run by run with a warning where it
 // does not, answering the same; a cursor goes on its own way, and the Runtime's refusals pass.
 mod gate_468_s5;
+
+// Realtime S2 (`runtime-client` 33): `RealtimeControl` under a takeover's hold: a realtime
+// declaration read from the game root and written to `host.realtime_holds`, a normal one dropping
+// the row; each refusal (absent, invalid by its word, a missing hold, no identity) writes nothing; a
+// row counts only under its hold, also after a restart; after a press under a normal takeover
+// nothing is captured, leased or recorded.
+mod gate_realtime_s2;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;

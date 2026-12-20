@@ -413,6 +413,14 @@ its warnings, after `perf_probe_unavailable`. The pacing and the recovery ladder
 since `actingd-config` 60 the controller leaves a signal in an episode out of host responsiveness
 ("Responsiveness input" above).
 
+Since 0.12.181 (the coordinator's ruling of 12-19) a contained run that ends on a step it did not
+confirm (`contained_task_step_unconfirmed`, `page_confirmation_failed`) names, on its terminal and
+its receipt, the value `touch_response_us`: the span of the last input that step committed (its
+last attempt's; a tap's, a drag's or a key's alike), as that input's `input.committed` records it,
+and none for a step that committed no input. It is one input's span, never a window's quantile
+(`observed_us`), read beside this judgment to tell a slow touch from a page the package does not
+know; nothing decides by it.
+
 ## Step pacing (Workflow #385 P-k)
 
 Under `pace` or `full` a contained run is stretched by its instance's pacing factor, never

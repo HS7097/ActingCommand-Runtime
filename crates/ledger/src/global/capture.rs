@@ -42,7 +42,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// `ledger_observer.tag.workbench_patterns`' default (§15).
-pub const DEFAULT_TAG_WORKBENCH_PATTERNS: [&str; 16] = [
+pub const DEFAULT_TAG_WORKBENCH_PATTERNS: [&str; 17] = [
     "task.*.last_duration_ms",
     "task.*.last_outcome",
     "task.*.failure_streak",
@@ -62,6 +62,8 @@ pub const DEFAULT_TAG_WORKBENCH_PATTERNS: [&str; 16] = [
     "host.state_root_installation",
     // Workflow #453 S2 (register §1.362): the entries whose first-start pause was applied.
     "host.start_pause_applied",
+    // Realtime S2: the takeovers declared realtime, each counting under its hold.
+    "host.realtime_holds",
 ];
 
 /// Workflow #453 S2: whether `patterns`, a `tag.workbench_patterns` list, tags `key` by the rule

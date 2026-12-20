@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "actingcommand-live-view-surface"
+# The console's live view, slice S1 (since 0.12.181; the coordinator's rulings of 12-20;
+# contracts/live-view-surface.md): one local named shared memory surface per view, which the
+# Runtime writes and the console maps read-only. runtime-host and execution-kernel forbid unsafe
+# code, so the section, its views and its security descriptor live in a crate of their own. Windows
+# only: on another platform the crate is empty, as the watchdog's and the rescue module's are.
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+# The bound of a frame's session alias (`MAX_INSTANCE_ALIAS_BYTES`, `validate_instance_alias`), the
+# capture geometry's words and the performance level the header names.
+actingcommand-contract = { workspace = true }
+# The surface's name: 16 bytes of the operating system's random source (`fill_system_random`), as
+# the Runtime mints its other random identifiers.
+actingcommand-host-metrics = { workspace = true }
+# The section backed by the paging file, its views and its security descriptor.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Memory", "Win32_System_Threading"] }
