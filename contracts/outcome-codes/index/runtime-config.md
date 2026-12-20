@@ -11,8 +11,8 @@ by hand. The [summary](README.md) says what each column means. 12 codes.
 | `config_key_not_settable` | error | none | 0.12.0 | active | settled | written | A settings instruction targeted a key that is known but not settable through this path. |
 | `config_key_unknown` | error | none | 0.12.0 | active | settled | written | The configuration lookup could not resolve a key in the applicable manifest, settings table or instance scope. |
 | `config_override_base_changed` | warning | none | 0.12.0 | active | settled | written | Restoration retained an instruction over an implicit default that differs from the default recorded with that instruction. |
-| `config_override_dropped` | warning | none | 0.12.0 | active | settled | written | The instruction does not survive restoration against this configuration. |
-| `config_override_superseded` | info | none | 0.12.0 | active | settled | written | A more recent file-layer choice supersedes the saved instruction. |
+| `config_override_dropped` | warning | none | 0.12.0 | active | settled | written | A saved run-time instruction cannot be restored. |
+| `config_override_superseded` | info | none | 0.12.0 | active | settled | written | A file setting takes precedence over a saved run-time instruction during restoration. |
 | `config_value_invalid` | error | none | 0.12.0 | active | settled | written | A value, key combination or derived setting failed a configuration check. |
 | `external_runner_unavailable` | warning | none | 0.12.165 | active | settled | written | A declared external runner did not pass its file availability or integrity check. |
 | `perf_config_invalid` | error | none | 0.12.0 | active | settled | written | The performance settings failed validation of the complete section. |

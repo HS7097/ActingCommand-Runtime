@@ -894,9 +894,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scheduled watchdog tick deferred a start during the fixed grace period after a gap.",
-      "common_causes": "The previous task tick ended more than 90 seconds ago or before the current boot. A gap starts a 300-second grace period for task ticks.",
-      "handling": "Check the recorded tick and grace deadline. Let scheduled checks continue; do not change a configuration key to adjust these fixed intervals."
+      "description": "A scheduled watchdog tick defers a start during the grace period. Watchdog status and overview only preview that decision. If the last scheduled tick stays stale, each read can show a new deadline without saving it.",
+      "common_causes": "A gap of more than 90 seconds since the last scheduled tick ended, or an end before the current boot, opens a 300-second grace period. A previously saved grace period can still be active.",
+      "handling": "Verify that the scheduled task is running. Compare its run history with the last recorded tick and the grace deadline. A moving preview alone does not show that ticks are occurring."
     },
     "watchdog_installer_busy": {
       "category": "info",
@@ -908,7 +908,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The installer's writer lock is busy. This can defer a watchdog start, refuse a manual start or block watchdog installation.",
+      "description": "The installer's writer lock is busy. This can defer a watchdog start, refuse a manual start or prevent watchdog installation. Status and overview can report the same lock observation without trying to start anything.",
       "common_causes": "The writer-lock probe reported a conflicting holder.",
       "handling": "Let the writer finish. Check for an unfinished operation before starting the Runtime or installing the watchdog. Never remove a lock to bypass the check."
     },
@@ -969,9 +969,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog found a Runtime process without a corresponding owner lock and has not yet classified it as a prolonged mismatch.",
-      "common_causes": "The process probe found a Runtime without a matching owner lock within the observation interval.",
-      "handling": "Observe the process and owner transition before considering another start."
+      "description": "A possible Runtime process blocks another start without an owner lock. Status and overview can preview this decision without starting the observation timer.",
+      "common_causes": "The probe found a process for this root, or could not rule it out by its image path. No saved observation spans ten minutes yet.",
+      "handling": "Check the process identity, owner lock and actual ticks before considering another launch. Avoid starting a second Runtime."
     },
     "watchdog_selection_changed": {
       "category": "info",
@@ -983,9 +983,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The installation selection changed while the watchdog was preparing its decision.",
-      "common_causes": "The installation selection changed during the watchdog tick.",
-      "handling": "Read the current selection afresh on the next tick. Do not start the previously selected target."
+      "description": "The installation selection differed on the second read. A watchdog tick stops before launch; status and overview can report the same finding during a read-only probe.",
+      "common_causes": "The active selection changed or disappeared, or one appeared in a layout where none had been selected.",
+      "handling": "Check the current installation selection before considering a start. A status report does not mean a scheduled tick ran."
     },
     "watchdog_started_runtime": {
       "category": "info",
@@ -1033,9 +1033,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog's attempt to start the selected Runtime did not complete successfully.",
-      "common_causes": "The watchdog attempted a Runtime start and the start operation failed.",
-      "handling": "Inspect the linked start failure and owner state before another attempt."
+      "description": "The watchdog could not complete its pre-start process check or its Runtime launch. Status and overview can report a failed probe without attempting a launch.",
+      "common_causes": "The host process probe failed, or a watchdog start attempt returned an error instead of a confirmed owner.",
+      "handling": "Read the linked cause to distinguish a probe failure from a launch failure. Check the actual owner, processes and any start log before another attempt."
     },
     "watchdog_owner_retained_unconfirmed": {
       "category": "error",
@@ -1065,9 +1065,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime process remained without its expected owner lock beyond the watchdog's observation allowance.",
-      "common_causes": "A Runtime process remained without the expected owner lock beyond the observation allowance.",
-      "handling": "Identify the remaining process and inspect its ownership evidence before a new start. Do not launch a duplicate."
+      "description": "The watchdog sees a possible Runtime process without the owner lock at least ten minutes after the recorded first observation. Status and overview can report the same result without running a tick.",
+      "common_causes": "The probe still finds a process and the recorded observation interval has reached the ten-minute threshold.",
+      "handling": "Check the process identity, installation path and owner evidence before any new start. Do not launch a duplicate."
     },
     "watchdog_budget_exhausted": {
       "category": "error",
@@ -1082,9 +1082,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The watchdog will not start another Runtime under its exhausted restart budget.",
-      "common_causes": "The recorded budget was already exhausted or the permitted starts in the window have been consumed without a separate panic-unrecovered decision.",
-      "handling": "Check the recorded start window and terminal causes. Resolve the underlying problem before an authorized formal start."
+      "description": "The restart budget blocks a watchdog start. Status and overview can report this as a preview without recording exhaustion or checking the start logs for a different terminal decision.",
+      "common_causes": "Exhaustion is already recorded, or three qualifying starts fall within the last 30 minutes after the last observed formal start. A running tick also evaluates the terminal outcomes for that window.",
+      "handling": "Check the saved exhaustion marker, qualifying starts and terminal evidence. Verify the actual tick result and resolve the underlying failure before a deliberate start."
     },
     "watchdog_fatal_hold": {
       "category": "fatal",
