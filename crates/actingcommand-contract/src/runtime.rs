@@ -207,7 +207,11 @@ pub use live_view::*;
 // Revision 34 (the console's live view, S0): the request kinds `OpenLiveView`, `RenewLiveView`,
 // `CloseLiveView` and `LiveViewStatus` with their results `LiveViewOpened`, `LiveViewRenewed`,
 // `LiveViewClosed` and `LiveViewStatusRead` (`live_view.rs`), which no client of 33 sends; every
-// earlier request is answered as before; `min` stays 18, declared [18, 34].
+// earlier request is answered as before; `min` stays 18, declared [18, 34]. Revision 35 (Realtime
+// S3, since 0.12.182): a realtime takeover's judgement, the answer members
+// `RealtimeControlAnswer.judgement`, `resumed` and `ran_ms` (`realtime.rs`) and a failed
+// `RealtimeControl` receipt that carries its answer, which only the kind of 33 gets and no client
+// of 33 or 34 sends (no Lab operation sends it); `min` stays 18, declared [18, 35].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -7124,10 +7128,15 @@ impl RuntimeReceipt {
                     && self.state == result.receipt_state()
                     && result.failure.as_ref().is_some_and(|failure| Some(failure.error.code) == runtime_code));
         // Realtime S3 (the coordinator's rulings of 12-20, item 1): a realtime judgement that fell
-        // short fails its request and its answer rides on the failed receipt.
+        // short fails its request and its answer rides on the failed receipt. Fix round 1 (the
+        // coordinator's rulings of 12-20 on S3, item 9): as the Lab operation's precedent compares
+        // its record's code with the top one, the top names the judgement's Runtime error code,
+        // `recognition_failed`, that both shortfalls carry.
         let recorded_realtime_failure = matches!(&self.result,
             Some(RuntimeResult::RealtimeControlled { answer })
-                if self.state == RuntimeReceiptState::Failed && answer.fell_short());
+                if self.state == RuntimeReceiptState::Failed
+                    && answer.fell_short()
+                    && runtime_code == Some(RuntimeErrorCode::RecognitionFailed));
         // A request that did not fail answers with its result; a refusal or failure with none,
         // except the lab operation, the material read and a realtime judgement, whose results
         // record their failure.

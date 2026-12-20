@@ -1231,8 +1231,13 @@ data files beside its package directories, one directory per game below the conf
   operable_while_paused}`, `id` and every page of the form of a page id, 1 to 8 pages per list,
   no page in two parts within a server. `pause` and `resume` are a navigation edge's single click,
   `{"kind": "target", "target_id"}`, `{"kind": "offset", "target_id", "offset": {x, y, width,
-  height}}` or `{"kind": "rect", x, y, width, height}` (never `point`), a target one that gives a
-  box (not click-only, composite or value test), a box within the package's base. Every member is
+  height}}` or `{"kind": "rect", x, y, width, height}` (never `point`), a box within the package's
+  base. A click that follows a target takes the box the Runtime's judgement presses, by the one
+  judgement both read (Realtime S3 fix round 1, from 0.12.182 on; the coordinator's rulings of 12-20
+  on S3, item 7): a `target` click a template target, or a colour, OCR or NN target that declares
+  its `click`; an `offset` click a template target only; any other target, a colour probe of a task
+  file among them, is `realtime_target_boxless` (before 0.12.182 every target but a click-only,
+  composite or value test one passed; no package used the file, so no revision moved). Every member is
   required; the bounds are the format's: `settle_within_ms` and `confirm_within_ms` 100 to 10000,
   `max_presses` 1 to 3, `repress_after_ms` 0 to 10000, `resume_lead_ms` 0 to 5000. A package that
   recognises over several frames (a target consensus) or with an OCR or NN model is warned of,

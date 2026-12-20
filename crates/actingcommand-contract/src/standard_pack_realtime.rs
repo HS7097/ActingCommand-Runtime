@@ -160,6 +160,39 @@ impl RealtimeClick {
             Self::Rect(_) => None,
         }
     }
+
+    /// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item 7):
+    /// whether the click gives a box to press on a frame on which the target it follows, one that
+    /// gives `boxed`, passed. The one judgement of a click's box: the tools' check of the
+    /// references ([`check_standard_pack_realtime_references`]) and the Runtime's judgement of a
+    /// frame both read it. A `rect` click is its own box; a `target` click takes the box its
+    /// template matched or the `click` it declares; an `offset` click only the box its template
+    /// matched, its offset being from that box.
+    pub fn presses_on(&self, boxed: RealtimeTargetBox) -> bool {
+        match self {
+            Self::Rect(_) => true,
+            Self::Target { .. } => matches!(
+                boxed,
+                RealtimeTargetBox::Matched | RealtimeTargetBox::Declared
+            ),
+            Self::Offset { .. } => boxed == RealtimeTargetBox::Matched,
+        }
+    }
+}
+
+/// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item 7): the
+/// box a recognition target gives a realtime click when it passed on a frame, as the kernel's
+/// `realtime_target_box` reads it from the package's recognition pack; [`RealtimeClick::presses_on`]
+/// judges a click by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RealtimeTargetBox {
+    /// The box its template matched on the frame: a template target.
+    Matched,
+    /// The `click` box it declares: a colour, OCR or NN target that declares one.
+    Declared,
+    /// None to press: a colour, OCR or NN target that declares no `click`, a colour digest, a
+    /// click-only, composite or value test target.
+    Boxless,
 }
 
 /// A box of a click, in base pixels: `x` and `y` at least 0 for a `rect` and of either sign for an
@@ -189,10 +222,9 @@ pub struct RealtimePackage {
     pub base: (u32, u32),
     /// Its page ids, without the game prefix.
     pub pages: BTreeSet<String>,
-    /// Its recognition targets by id, each with whether it gives a box to press: a template,
-    /// colour, colour digest, OCR or NN target does; a click-only, composite or value test target
-    /// does not.
-    pub targets: BTreeMap<String, bool>,
+    /// Its recognition targets by id, each with the box it gives a click to press
+    /// ([`RealtimeTargetBox`]; Realtime S3 fix round 1, since 0.12.182).
+    pub targets: BTreeMap<String, RealtimeTargetBox>,
     /// The frames one recognition of it takes: its target consensus's largest count, 1 without.
     pub sample_frames: usize,
     /// Its recognition pack reads with an OCR or NN model.
@@ -268,8 +300,10 @@ pub fn parse_standard_pack_realtime(
 /// - `realtime_page_unknown`: a page of a set is no page of the package (at the page);
 /// - `realtime_target_unknown`: a click's `target_id` is no recognition target of the package (at
 ///   it);
-/// - `realtime_target_boxless`: a click's `target_id` names a target that gives no box to press,
-///   a click-only, composite or value test target (at it);
+/// - `realtime_target_boxless`: a click's `target_id` names a target that gives the click no box
+///   to press ([`RealtimeClick::presses_on`], since 0.12.182: a `target` click a template target or
+///   a colour, OCR or NN target that declares its `click`, an `offset` click a template target;
+///   every other target none) (at it);
 /// - `realtime_click_outside`: a `rect` click's box does not lie within the package's base (at the
 ///   click), or an `offset` click's box is wider or higher than the base, or moved by the base's
 ///   width or height or more (at its `offset`).
@@ -367,11 +401,11 @@ fn click_references(
                 StandardPackProblem::RealtimeTargetUnknown,
                 at(pointer, "target_id"),
             ),
-            Some(false) => check.issue(
+            Some(boxed) if !click.presses_on(*boxed) => check.issue(
                 StandardPackProblem::RealtimeTargetBoxless,
                 at(pointer, "target_id"),
             ),
-            Some(true) => {}
+            Some(_) => {}
         }
     }
     let (width, height) = (i64::from(package.base.0), i64::from(package.base.1));

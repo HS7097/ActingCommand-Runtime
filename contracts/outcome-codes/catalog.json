@@ -3239,23 +3239,27 @@
     },
     "realtime_press": {
       "type": "vocab:realtime_press",
-      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
     },
     "realtime_evidence": {
       "type": "vocab:realtime_evidence",
-      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
     },
     "realtime_set": {
       "type": "id",
-      "description": "The id of the set of a realtime declaration whose page a realtime judgement saw, pressed on or looked for, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+      "description": "The id of the set of a realtime declaration whose page a realtime judgement saw, pressed on or looked for, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
     },
     "presses": {
       "type": "integer",
-      "description": "How many times a realtime judgement pressed its set's click, at most the set's max_presses, on realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+      "description": "How many times a realtime judgement pressed its set's click, at most the set's max_presses, on realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
     },
     "captures": {
       "type": "integer",
-      "description": "How many frames a realtime judgement read, each a capture transaction of its package's frame plan, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181)."
+      "description": "How many frames a realtime judgement read, each a capture transaction of its package's frame plan, on realtime_not_pressed and realtime_unconfirmed; its answer lists the last 64 of them (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+    },
+    "realtime_limit": {
+      "type": "vocab:realtime_limit",
+      "description": "The bound that ended a realtime judgement without its verdict, on realtime_not_pressed and realtime_unconfirmed; absent where a frame or a failure after a press ended it (Realtime S3, the coordinator's rulings of 12-20 on S3, items 3 and 4; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
     }
   },
   "vocabularies": {
@@ -9150,7 +9154,7 @@
           "description": "A target or offset click of realtime.json follows a target_id that is no recognition target of the package its server entry names, at the target_id (Realtime S1, since 0.12.181)."
         },
         "realtime_target_boxless": {
-          "description": "A target or offset click of realtime.json follows a target of the server's package that gives no box to press (a click-only, composite or value test target), at the target_id (Realtime S1, since 0.12.181)."
+          "description": "A target or offset click of realtime.json follows a target of the server's package that gives it no box to press, at the target_id (Realtime S1, since 0.12.181). Since 0.12.182 (Realtime S3 fix round 1, the coordinator's rulings of 12-20 on S3, item 7) by the one judgement the Runtime's judgement reads too: a target click takes a template target or a colour, OCR or NN target that declares its click, an offset click a template target only; before it, every target but a click-only, composite or value test one passed."
         },
         "realtime_click_outside": {
           "description": "A click's box of realtime.json does not fit the base of the server's package: a rect box that does not lie within the base, at the click; an offset box wider or higher than the base, or moved by the base's width or height or more, at its offset (Realtime S1, since 0.12.181)."
@@ -12714,15 +12718,18 @@
           "description": "A target or offset click follows a target that is no recognition target of the entry's package."
         },
         "target_boxless": {
-          "description": "A target or offset click follows a target of the entry's package that gives no box to press (a click-only, composite or value test target)."
+          "description": "A target or offset click follows a target of the entry's package that gives it no box to press (since 0.12.182, the one judgement the Runtime's judgement reads too: a target click takes a template target or a colour, OCR or NN target that declares its click, an offset click a template target only)."
         },
         "click_outside": {
           "description": "A click's box does not fit the base of the entry's package: a rect box not within it, or an offset box wider or higher than it or moved by its width or height or more."
+        },
+        "package_changed": {
+          "description": "The row a realtime takeover counts under names one package, and the package loaded again for it (after a restart) is another: the declaration of the server names another now (package_id), or the package read declares another id. The takeover is declared again (Realtime S3 fix round 1, the coordinator's rulings of 12-20 on S3, item 6; since 0.12.182)."
         }
       }
     },
     "realtime_press": {
-      "description": "The click of a set a realtime judgement is about, the value realtime_press of realtime_not_pressed and realtime_unconfirmed and a judgement's press in the answer (Realtime S3; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181).",
+      "description": "The click of a set a realtime judgement is about, the value realtime_press of realtime_not_pressed and realtime_unconfirmed and a judgement's press in the answer (Realtime S3; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
       "review": "pending",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
@@ -12738,7 +12745,7 @@
       }
     },
     "realtime_evidence": {
-      "description": "What the screen lacked for a press a realtime judgement could make safely, the value realtime_evidence of realtime_not_pressed, one word per cause; nothing was pressed (Realtime S3; the coordinator's rulings of 12-20, items 1, 7 and 9; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.181).",
+      "description": "What the screen lacked for a press a realtime judgement could make safely, the value realtime_evidence of realtime_not_pressed, one word per cause; nothing was pressed (Realtime S3; the coordinator's rulings of 12-20, items 1, 7 and 9; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
       "review": "pending",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
@@ -12753,6 +12760,28 @@
         },
         "ambiguous": {
           "description": "A frame showed pages of two sets, or a set's page beside another page of the package."
+        },
+        "pressed_recently": {
+          "description": "The last frame showed the set's page to press on, its capture begun before the set's repress_after_ms had passed since the application's last press of the same click, in this request or an earlier one, so it was not pressed again yet (the coordinator's rulings of 12-20 on S3, item 2)."
+        }
+      }
+    },
+    "realtime_limit": {
+      "description": "The bound that ended a realtime judgement without its verdict, the value realtime_limit of realtime_not_pressed and realtime_unconfirmed and a shortfall's limit in the answer, one word per bound (Realtime S3 fix round 1; the coordinator's rulings of 12-20 on S3, items 3 and 4; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
+        "enum": "RealtimeLimit"
+      },
+      "tokens": {
+        "settle": {
+          "description": "The entry's settle_within_ms passed while the judgement looked for a page to decide."
+        },
+        "confirm": {
+          "description": "The set's confirm_within_ms passed after its last press."
+        },
+        "total": {
+          "description": "The request's own bound passed (RealtimeAction::judging_bound_ms, the format's longest times for its action): the frames took longer than the declared times allow."
         }
       }
     }

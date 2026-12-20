@@ -470,7 +470,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   earlier request is answered as before, so `min` stays: [18, 33]. The console's live view, S0,
 ///   raises `max` to 34: the request kinds `OpenLiveView`, `RenewLiveView`, `CloseLiveView` and
 ///   `LiveViewStatus` with their results, which no client of 33 sends; every earlier request is
-///   answered as before, so `min` stays: [18, 34].
+///   answered as before, so `min` stays: [18, 34]. Realtime S3 raises `max` to 35: a realtime
+///   takeover's judgement in `RealtimeControlled`'s answer and a failed `RealtimeControl` receipt
+///   that carries it, which only the kind of 33 gets and no client of 33 or 34 sends; every earlier
+///   request is answered as before, so `min` stays: [18, 35].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -483,7 +486,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 18]),
     ("package", [3, 53]),
-    ("runtime-client", [18, 34]),
+    ("runtime-client", [18, 35]),
     ("runtime-outcomes", [1, 1]),
 ];
 

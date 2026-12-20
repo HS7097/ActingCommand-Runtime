@@ -15,14 +15,16 @@
 //! the value `realtime_problem` of `realtime_declaration_invalid` ([`RealtimeProblem`]).
 //!
 //! S2 builds the shapes, the hold check, the declaration and the fact. Realtime S3 (since
-//! 0.12.181) adds what the Runtime saw and pressed: a realtime takeover's after-press, its
-//! declaration (the coordinator's rulings of 12-20, item 2: judged once at once), a resume and a
-//! step answer their judgements ([`RealtimeJudgement`]), each frame they read with the pages it
-//! showed, and a step the time the battle ran. A judgement that pressed nothing for want of safe
-//! evidence (`realtime_not_pressed`) or pressed without seeing its page in time
+//! 0.12.182, `runtime-client` 35) adds what the Runtime saw and pressed: a realtime takeover's
+//! after-press, its declaration (the coordinator's rulings of 12-20, item 2: judged once at once),
+//! a resume and a step answer their judgements ([`RealtimeJudgement`]), the frames they read with
+//! the pages each showed, and a step the time the battle ran. A judgement that pressed nothing for
+//! want of safe evidence (`realtime_not_pressed`) or pressed without seeing its page in time
 //! (`realtime_unconfirmed`) fails its request, its answer carried on the failed receipt, as a
-//! contained Lab operation's record is (item 1); a declaration's first judgement never fails the
-//! declaration. Ids are opaque strings; no game is named here.
+//! contained Lab operation's record is (item 1); a declaration that ends so still stands (the
+//! coordinator's rulings of 12-20 on S3, item 5). The longest a request judges is a bound of the
+//! format ([`RealtimeAction::judging_bound_ms`]), which a client's receipt wait reads
+//! ([`realtime_control_receipt_wait`], item 3). Ids are opaque strings; no game is named here.
 
 use super::{
     LabOperationFrame, RuntimeContractError, RuntimeContractResult, validate_instance_alias,
@@ -31,10 +33,11 @@ use crate::codes::RuntimeContractCode;
 use crate::standard_pack::MAX_STANDARD_PACK_PAGE_ID_BYTES;
 use crate::{
     InstanceId, MAX_REALTIME_PRESSES, MAX_REALTIME_REFERENCE_BYTES, MAX_REALTIME_RESUME_LEAD_MS,
-    MAX_REALTIME_SERVER_BYTES, MAX_REALTIME_SETS, RequestId,
+    MAX_REALTIME_SERVER_BYTES, MAX_REALTIME_SETS, MAX_REALTIME_WINDOW_MS, RequestId,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 /// The runtime fact of the realtime takeovers (scope Runtime, a record list, source `runtime`):
 /// one row per application whose takeover was declared realtime, which counts only while the
@@ -45,10 +48,19 @@ pub const REALTIME_HOLDS_FACT_KEY: &str = "host.realtime_holds";
 /// constant); the shortest is 1.
 pub const MAX_REALTIME_STEP_MS: u64 = 10_000;
 
-/// Realtime S3: the most frames one judgement reads ([`RealtimeJudgement::frames`]). A bound of the
-/// answer's shape, which lists every frame it read, so that it fits one frame of the Runtime's
-/// connection; a judgement that reaches it before its declared time ends as at that time.
+/// Realtime S3: the most frames one judgement's answer lists ([`RealtimeJudgement::frames`]), so
+/// that it fits one frame of the Runtime's connection. A bound of the answer's shape alone (the
+/// coordinator's rulings of 12-20 on S3, item 4): a judgement reads frames until its declared time,
+/// however many, and its answer keeps the last ones, those nearest its end, counting every frame
+/// it read in [`RealtimeJudgement::captures`].
 pub const MAX_REALTIME_JUDGEMENT_FRAMES: usize = 64;
+
+/// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item 3): the
+/// longest one judgement that looks for its page and confirms its press takes under the format's
+/// bounds: `settle_within_ms` at its bound, then `max_presses` windows of `confirm_within_ms` at
+/// theirs (10 000 + 3 × 10 000 milliseconds).
+pub const REALTIME_JUDGEMENT_BOUND_MS: u64 =
+    MAX_REALTIME_WINDOW_MS + MAX_REALTIME_PRESSES * MAX_REALTIME_WINDOW_MS;
 
 /// Realtime S3: the schema of the terminal record of a `RealtimeControl` that judged
 /// ([`RealtimeControlRecord`]), an artifact of the request.
@@ -100,6 +112,43 @@ impl RealtimeAction {
             _ => Ok(()),
         }
     }
+
+    /// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item 3):
+    /// the longest the Runtime judges for this action under the format's bounds, in milliseconds,
+    /// from its judging's start: none for a normal declaration; one judgement
+    /// ([`REALTIME_JUDGEMENT_BOUND_MS`], 40 000) for a realtime declaration, an after-press and a
+    /// resume; for a step its resume's look (`settle_within_ms` at its bound, 10 000), the
+    /// countdown (`resume_lead_ms` at its bound, 5 000), its `run_ms` and its pause's judgement
+    /// (40 000). The Runtime ends a judgement that reaches it where it is (`realtime_limit`
+    /// `total`).
+    pub const fn judging_bound_ms(&self) -> u64 {
+        match self {
+            Self::Declare {
+                mode: RealtimeMode::Normal,
+            } => 0,
+            Self::Declare {
+                mode: RealtimeMode::Realtime,
+            }
+            | Self::AfterPress
+            | Self::Resume => REALTIME_JUDGEMENT_BOUND_MS,
+            Self::Step { run_ms } => MAX_REALTIME_WINDOW_MS
+                .saturating_add(MAX_REALTIME_RESUME_LEAD_MS)
+                .saturating_add(*run_ms)
+                .saturating_add(REALTIME_JUDGEMENT_BOUND_MS),
+        }
+    }
+}
+
+/// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item 3): how
+/// long a client waits for the receipt of a `RealtimeControl` of `action`, the official client and
+/// the Lab alike: [`RealtimeAction::judging_bound_ms`] plus the client's IO allowance
+/// `io_timeout`. A receipt that does not come in time is `runtime_receipt_timeout`, a result not
+/// known (the Runtime may have judged and pressed), never "not done". `None` on overflow.
+pub fn realtime_control_receipt_wait(
+    action: &RealtimeAction,
+    io_timeout: Duration,
+) -> Option<Duration> {
+    Duration::from_millis(action.judging_bound_ms()).checked_add(io_timeout)
 }
 
 /// One set of battle of a realtime declaration, as the agent is told of it: its id, whether the
@@ -155,7 +204,8 @@ pub struct RealtimeControlAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declaration: Option<RealtimeDeclarationView>,
     /// Realtime S3: the judgement of a realtime takeover's after-press, of its declaration (made
-    /// at once; it never fails the declaration), of a resume, or of a step's pause at its end.
+    /// at once; one that falls short fails the request and the declaration stands), of a resume,
+    /// or of a step's pause at its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judgement: Option<Box<RealtimeJudgement>>,
     /// Realtime S3: a step's start, the judgement of its resume, which is not confirmed on its own:
@@ -211,14 +261,14 @@ impl RealtimeControlAnswer {
 
     /// Realtime S3 (the coordinator's rulings of 12-20, item 1): whether a judgement of the action
     /// fell short (`realtime_not_pressed`, `realtime_unconfirmed`), which fails the request, its
-    /// answer carried on its failed receipt; a declaration's own judgement never does (item 2: the
-    /// declaration stands, the answer saying what the judgement saw).
+    /// answer carried on its failed receipt. A declaration's judgement too (the coordinator's
+    /// rulings of 12-20 on S3, item 5): its request fails so, and its row stands, as the answer's
+    /// declaration and mode say.
     pub fn fell_short(&self) -> bool {
-        self.declaration.is_none()
-            && [&self.judgement, &self.resumed]
-                .into_iter()
-                .flatten()
-                .any(|judged| judged.fell_short())
+        [&self.judgement, &self.resumed]
+            .into_iter()
+            .flatten()
+            .any(|judged| judged.fell_short())
     }
 }
 
@@ -253,6 +303,30 @@ crate::outcome_vocabulary! {
         TargetMissing => "target_missing",
         /// A frame showed pages of two sets, or a set's page beside another page of the package.
         Ambiguous => "ambiguous",
+        /// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item
+        /// 2): the last frame showed the page of a set to press on, its capture begun before the
+        /// set's `repress_after_ms` had passed since the application's last press of the same click
+        /// (in this request or an earlier one), so it was not pressed again yet.
+        PressedRecently => "pressed_recently",
+    }
+}
+
+crate::outcome_vocabulary! {
+    /// Realtime S3 fix round 1 (vocabulary `realtime_limit`, since 0.12.182; the coordinator's
+    /// rulings of 12-20 on S3, items 3 and 4): the bound that ended a judgement without its verdict,
+    /// the value `realtime_limit` of `realtime_not_pressed` and `realtime_unconfirmed` and a
+    /// shortfall's `limit` in the answer; absent where a frame ended it (pages of two sets) or a
+    /// failure after a press did.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum RealtimeLimit: "realtime_limit" {
+        /// The entry's `settle_within_ms` passed while the judgement looked for a page to decide.
+        Settle => "settle",
+        /// The set's `confirm_within_ms` passed after its last press.
+        Confirm => "confirm",
+        /// The request's own bound passed ([`RealtimeAction::judging_bound_ms`]): the frames took
+        /// longer than the format's times allow.
+        Total => "total",
     }
 }
 
@@ -288,15 +362,34 @@ impl RealtimeVerdict {
 }
 
 /// Realtime S3: why a judgement ended without its verdict ([`RealtimeJudgement::shortfall`]).
+/// Realtime S3 fix round 1 (since 0.12.182): `limit` is the bound that ended it, absent where a
+/// frame or a failure did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RealtimeShortfall {
     /// Nothing was pressed: the screen did not give the evidence a safe press needs
     /// (`realtime_not_pressed`); the game may still be running.
-    NotPressed { evidence: RealtimeEvidence },
-    /// The click was pressed and the page it leads to was not seen in time
-    /// (`realtime_unconfirmed`): the press was sent, the game's state is not known.
-    Unconfirmed,
+    NotPressed {
+        evidence: RealtimeEvidence,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<RealtimeLimit>,
+    },
+    /// The click was pressed and the page it leads to was not seen in time, or a failure came after
+    /// the press (the coordinator's rulings of 12-20 on S3, item 1: its code the receipt's
+    /// `caused_by`) (`realtime_unconfirmed`): the press was sent, the game's state is not known.
+    Unconfirmed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<RealtimeLimit>,
+    },
+}
+
+impl RealtimeShortfall {
+    /// The bound that ended the judgement, if one did.
+    pub const fn limit(self) -> Option<RealtimeLimit> {
+        match self {
+            Self::NotPressed { limit, .. } | Self::Unconfirmed { limit } => limit,
+        }
+    }
 }
 
 /// Realtime S3: one frame a judgement read ([`RealtimeJudgement::frames`]).
@@ -317,8 +410,9 @@ pub struct RealtimeFrame {
 }
 
 /// Realtime S3: what one judgement of a realtime takeover saw and did. It reads frames one after
-/// another, the first at once, until a page decides it, its declared time passed or
-/// [`MAX_REALTIME_JUDGEMENT_FRAMES`] were read; it ends with a verdict or a shortfall, exactly one.
+/// another, the first at once, until a page decides it or its declared time (or the request's
+/// bound) passed; it ends with a verdict or a shortfall, exactly one. Its answer lists the last
+/// [`MAX_REALTIME_JUDGEMENT_FRAMES`] frames it read and counts them all (`captures`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RealtimeJudgement {
@@ -338,6 +432,10 @@ pub struct RealtimeJudgement {
     pub presses: u64,
     /// The milliseconds from its start to its end, on the Runtime's clock.
     pub waited_ms: u64,
+    /// Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, item 4): every frame it
+    /// read, at least those `frames` lists.
+    pub captures: u64,
+    /// The last frames it read, at most [`MAX_REALTIME_JUDGEMENT_FRAMES`], oldest first.
     pub frames: Vec<RealtimeFrame>,
 }
 
@@ -351,8 +449,8 @@ impl RealtimeJudgement {
     /// before `already_paused`, `already_running` or `not_pressed`, at least one before `paused`,
     /// `resumed` and `unconfirmed`, never more than [`MAX_REALTIME_PRESSES`]; a set, with its flag,
     /// for every verdict and shortfall but `not_in_battle` and an `unrecognized` or `ambiguous`
-    /// screen; 1 to [`MAX_REALTIME_JUDGEMENT_FRAMES`] frames, each read within `waited_ms`, each
-    /// page id of the page id's bound.
+    /// screen; 1 to [`MAX_REALTIME_JUDGEMENT_FRAMES`] frames, no more than `captures`, each read
+    /// within `waited_ms`, each page id of the page id's bound.
     pub fn is_well_formed(&self) -> bool {
         let (presses_fit, needs_set) = match (self.verdict, self.shortfall) {
             (Some(verdict), None) if verdict.answers(self.press) => match verdict {
@@ -362,11 +460,14 @@ impl RealtimeJudgement {
                 RealtimeVerdict::Paused | RealtimeVerdict::Resumed => (self.presses >= 1, true),
                 RealtimeVerdict::NotInBattle => (true, false),
             },
-            (None, Some(RealtimeShortfall::NotPressed { evidence })) => (
+            (None, Some(RealtimeShortfall::NotPressed { evidence, .. })) => (
                 self.presses == 0,
-                evidence == RealtimeEvidence::TargetMissing,
+                matches!(
+                    evidence,
+                    RealtimeEvidence::TargetMissing | RealtimeEvidence::PressedRecently
+                ),
             ),
-            (None, Some(RealtimeShortfall::Unconfirmed)) => (self.presses >= 1, true),
+            (None, Some(RealtimeShortfall::Unconfirmed { .. })) => (self.presses >= 1, true),
             _ => (false, false),
         };
         presses_fit
@@ -378,6 +479,7 @@ impl RealtimeJudgement {
                 .as_deref()
                 .is_none_or(|set_id| realtime_text(set_id, MAX_STANDARD_PACK_PAGE_ID_BYTES))
             && (1..=MAX_REALTIME_JUDGEMENT_FRAMES).contains(&self.frames.len())
+            && u64::try_from(self.frames.len()).is_ok_and(|listed| listed <= self.captures)
             && self.frames.iter().all(|frame| {
                 frame.at_ms <= self.waited_ms
                     && frame
@@ -390,7 +492,8 @@ impl RealtimeJudgement {
 
 /// Realtime S3: the terminal record of a `RealtimeControl` that judged
 /// ([`REALTIME_CONTROL_RECORD_SCHEMA`]), an artifact of the request written once its lease was let
-/// go: the request, the application, the action and the answer, as the receipt carries it.
+/// go: the request, the application, the action, the package it judged by (`package_id`, the
+/// coordinator's rulings of 12-20 on S3, item 6) and the answer, as the receipt carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RealtimeControlRecord {
@@ -398,6 +501,7 @@ pub struct RealtimeControlRecord {
     pub request_id: RequestId,
     pub instance_id: InstanceId,
     pub action: RealtimeAction,
+    pub package_id: String,
     pub answer: RealtimeControlAnswer,
 }
 
@@ -424,10 +528,15 @@ crate::outcome_vocabulary! {
         PageUnknown => "page_unknown",
         /// A click follows a target that is no recognition target of the package.
         TargetUnknown => "target_unknown",
-        /// A click follows a target of the package that gives no box to press.
+        /// A click follows a target of the package that gives it no box to press.
         TargetBoxless => "target_boxless",
         /// A click's box does not fit the package's base.
         ClickOutside => "click_outside",
+        /// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item
+        /// 6): the row a realtime takeover counts under names one package, and the declaration of
+        /// its server now names another, or the package read under that name declares another id
+        /// (the root was placed again since the declaration): declare the takeover again.
+        PackageChanged => "package_changed",
     }
 }
 

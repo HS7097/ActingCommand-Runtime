@@ -1099,4 +1099,7 @@ outcome_keys! {
     realtime_set: id,
     presses: integer,
     captures: integer,
+    // Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, items 3 and 4): the bound
+    // that ended such a judgement.
+    realtime_limit: vocab(realtime_limit),
 }

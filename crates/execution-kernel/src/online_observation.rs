@@ -17,7 +17,8 @@ use actingcommand_contract::page_projection::{
 use actingcommand_contract::{
     CaptureInsets, DisplayMapKind, MAX_OBSERVATION_FRAMES, MAX_OBSERVATION_SERIES_FRAMES,
     ObservationFacts, ObservationFramePlan, ObservationSeriesPlan, PageObservationStatus,
-    PpocrDiagnostics, RealtimeBox, RealtimeClick, RuntimeContractResult, StandardPackDisplayLayout,
+    PpocrDiagnostics, RealtimeBox, RealtimeClick, RealtimeTargetBox, RuntimeContractResult,
+    StandardPackDisplayLayout,
 };
 use actingcommand_display_adapter::{
     DisplayCode, DisplayMap, DisplayMapUnresolved, Rect as DisplayRect, RegionClass,
@@ -2066,13 +2067,22 @@ fn target_geometry(
 /// `rect` click is its declared box, placed on a translation's scale frame as a declared box is
 /// ([`placed_geometry`]). `None` where the target did not pass, gives no box, does not lie inside
 /// the scale frame, was not evaluated, or its evaluations disagree, and for a box beyond an `i32`:
-/// such a click is not pressed on this frame.
+/// such a click is not pressed on this frame. Realtime S3 fix round 1 (the coordinator's rulings of
+/// 12-20 on S3, item 7): a click that follows a target resolves only where the one judgement of a
+/// click's box, [`RealtimeClick::presses_on`] over [`crate::realtime_target_box`], gives it one,
+/// the judgement the tools' check of the declaration reads too.
 fn realtime_click_geometry(
     click: &RealtimeClick,
     actual: &[(Option<String>, PageTargetEvaluation)],
     evaluator: &RecognitionEvaluator,
     translation: Option<&DisplayMap>,
 ) -> Result<Option<Geometry>, OnlineObservationError> {
+    if let Some(target_id) = click.target_id() {
+        let boxed = crate::contained_task::realtime_target_box_of(evaluator, target_id);
+        if !boxed.is_some_and(|boxed: RealtimeTargetBox| click.presses_on(boxed)) {
+            return Ok(None);
+        }
+    }
     let pack = |value: &RealtimeBox| -> Option<PackRect> {
         Some(PackRect {
             x: i32::try_from(value.x).ok()?,

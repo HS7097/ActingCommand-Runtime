@@ -34,6 +34,8 @@ use actingcommand_contract::{TaskPhaseRefusal, validate_task_phases_located};
 use actingcommand_contract::StandardPackDisplayLayout;
 // Workflow #522 S4c: the anchor a recognition target declares, which the input that follows it takes.
 use actingcommand_contract::DisplayAnchor;
+// Realtime S3 fix round 1: the box a recognition target gives a realtime click.
+use actingcommand_contract::RealtimeTargetBox;
 use display_gate::{FramePixels, ScaleFrame};
 // Workflow #392 DA-5ab: the Lab's frames and inputs take the frame gate's own map and resample.
 pub use display_gate::{LabBaseScene, lab_display_map, lab_scene_on_base};
@@ -5617,23 +5619,19 @@ impl PreparedContainedTask {
     }
 
     /// Realtime S1 (the tools' check of the package a server of a game root's `realtime.json`
-    /// names): each recognition target of this package's recognition pack by id, with whether it
-    /// gives a box to press, as a recognised target's region is read
-    /// (`recognized_target_region`): a template, colour, colour digest, OCR or NN target does; a
-    /// click-only, composite or value test target does not.
-    pub fn recognition_target_boxes(&self) -> BTreeMap<String, bool> {
+    /// names): each recognition target of this package's recognition pack by id, with the box it
+    /// gives a realtime click to press ([`realtime_target_box`]; Realtime S3 fix round 1, the one
+    /// judgement the Runtime's judgement of a frame reads too).
+    pub fn recognition_target_boxes(&self) -> BTreeMap<String, RealtimeTargetBox> {
         self.evaluator
             .pack()
             .targets
             .iter()
             .map(|target| {
-                let boxed = !matches!(
-                    target,
-                    RecognitionTarget::ClickOnly(_)
-                        | RecognitionTarget::Composite(_)
-                        | RecognitionTarget::ValueTest(_)
-                );
-                (recognition_target_id(target).to_owned(), boxed)
+                (
+                    recognition_target_id(target).to_owned(),
+                    realtime_target_box(target),
+                )
             })
             .collect()
     }
@@ -12064,6 +12062,48 @@ fn recognition_target_id(target: &RecognitionTarget) -> &str {
         RecognitionTarget::Composite(target) => &target.id,
         RecognitionTarget::ValueTest(target) => &target.id,
     }
+}
+
+/// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item 7): the
+/// box `target` gives a realtime click when it passed on a frame, as a projection's element of the
+/// same click resolves it: a template target the box its template matched; a colour, OCR or NN
+/// target that declares its `click` that box; every other target (one of those that declares none,
+/// a colour digest, which verifies a place, a click-only target, which reads nothing, a composite
+/// and a value test, which are checks) none. With
+/// `actingcommand_contract::RealtimeClick::presses_on` it is the one judgement of a click's box,
+/// which the tools' check of a `realtime.json` (through
+/// [`PreparedContainedTask::recognition_target_boxes`]) and the Runtime's judgement of a frame
+/// both read.
+pub fn realtime_target_box(target: &RecognitionTarget) -> RealtimeTargetBox {
+    let declared = match target {
+        RecognitionTarget::Template(_) => return RealtimeTargetBox::Matched,
+        RecognitionTarget::Color(target) => target.click.is_some(),
+        RecognitionTarget::Ocr(target) => target.click.is_some(),
+        RecognitionTarget::Nn(target) => target.click.is_some(),
+        RecognitionTarget::ClickOnly(_)
+        | RecognitionTarget::ColorDigest(_)
+        | RecognitionTarget::Composite(_)
+        | RecognitionTarget::ValueTest(_) => false,
+    };
+    if declared {
+        RealtimeTargetBox::Declared
+    } else {
+        RealtimeTargetBox::Boxless
+    }
+}
+
+/// [`realtime_target_box`] of the target `target_id` of `evaluator`'s pack; `None` for an id the
+/// pack has no target of.
+pub(crate) fn realtime_target_box_of(
+    evaluator: &RecognitionEvaluator,
+    target_id: &str,
+) -> Option<RealtimeTargetBox> {
+    evaluator
+        .pack()
+        .targets
+        .iter()
+        .find(|target| recognition_target_id(target) == target_id)
+        .map(realtime_target_box)
 }
 
 /// A reading's target is exactly one OCR target that reads its text without locating it

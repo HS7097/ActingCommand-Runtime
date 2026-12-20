@@ -35,6 +35,10 @@
 //! Every game, server, package, page and target is made up. A manual Runtime clock; nothing sleeps.
 //! Realtime S3: the fake devices' frames are the package's 16x9 and show, unless a test scripts
 //! otherwise, the page `result` in their first pixel; `gate_realtime_s3` builds on this harness.
+//! Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, item 7): every pack also has
+//! the template target `pause_icon`, a 4x4 icon of four flat quadrants searched at (8, 4), which the
+//! sound set's pause follows; the frames show it swapped (never matched) unless a test draws it,
+//! and a click that follows a colour probe, which gives no box to press, is `target_boxless` (d).
 
 use super::gate_369_s6c::of_request;
 use super::*;
@@ -74,6 +78,15 @@ const OTHER: &str = "neutral.other";
 const PERSON: &str = "person.stop";
 pub(super) const MINUTE_MS: u64 = 60_000;
 pub(super) const COMPLETED: &str = "request_realtime_control_completed";
+/// Realtime S3 fix round 1: the template target of every pack.
+pub(super) const PAUSE_ICON: &str = "pause_icon";
+/// The frames' width, in pixels.
+const FRAME_WIDTH: usize = 16;
+/// Where the icon is searched and drawn (its left and top pixel), and its side.
+const ICON_AT: (usize, usize) = (8, 4);
+const ICON_SIDE: usize = 4;
+const DARK: [u8; 3] = [30, 30, 30];
+const BRIGHT: [u8; 3] = [230, 230, 230];
 
 // ---- The packages and the game root.
 
@@ -101,6 +114,48 @@ pub(super) fn mark(page: &str) -> (usize, [u8; 3]) {
         "boss_paused" => (1, [255, 255, 0]),
         other => panic!("no page {other}"),
     }
+}
+
+/// Realtime S3 fix round 1: the icon's pixel at (`across`, `down`) within it, dark on its two
+/// diagonal quadrants and bright on the others; `swapped` the other way round, which the template
+/// never matches (its four quadrants each the opposite).
+fn icon_pixel(across: usize, down: usize, swapped: bool) -> [u8; 3] {
+    if ((across < ICON_SIDE / 2) == (down < ICON_SIDE / 2)) != swapped {
+        DARK
+    } else {
+        BRIGHT
+    }
+}
+
+/// Realtime S3 fix round 1: the frame's pixels (index, RGB) that draw the icon at its place when
+/// `shown`, else its swapped form, so that its search region never shows a flat field.
+pub(super) fn icon(shown: bool) -> Vec<(usize, [u8; 3])> {
+    (0..ICON_SIDE)
+        .flat_map(|down| {
+            (0..ICON_SIDE).map(move |across| {
+                (
+                    (ICON_AT.1 + down) * FRAME_WIDTH + ICON_AT.0 + across,
+                    icon_pixel(across, down, !shown),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The icon's template, a PNG of its 4x4 pixels.
+fn icon_png() -> Vec<u8> {
+    Frame::from_pixels(
+        ICON_SIDE as u32,
+        ICON_SIDE as u32,
+        (0..ICON_SIDE)
+            .flat_map(|down| (0..ICON_SIDE).flat_map(move |across| icon_pixel(across, down, false)))
+            .collect(),
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("the icon")
+    .png_for_artifact()
+    .expect("the icon's PNG")
 }
 
 impl Pack {
@@ -145,6 +200,14 @@ impl Pack {
                     })
                 })
                 .collect::<Vec<_>>(),
+            // Realtime S3 fix round 1: the template target a realtime click can follow.
+            "verify_templates": [{
+                "id": PAUSE_ICON,
+                "template": "assets/pause_icon.png",
+                "region": {"mode": "rect", "rect": {
+                    "x": ICON_AT.0, "y": ICON_AT.1, "width": ICON_SIDE, "height": ICON_SIDE
+                }}
+            }],
             "page_rules": pages
                 .iter()
                 .map(|page| ((*page).to_owned(), json!({"required": [format!("{page}_colour")]})))
@@ -177,6 +240,9 @@ impl Pack {
             fs::write(path, serde_json::to_vec_pretty(&value).expect("pack JSON"))
                 .expect("pack file");
         }
+        let template = directory.join("resources/operations/task/assets/pause_icon.png");
+        fs::create_dir_all(template.parent().expect("template parent")).expect("assets directory");
+        fs::write(template, icon_png()).expect("the icon's template");
     }
 }
 
@@ -288,13 +354,13 @@ fn battle_set(battle: &str, paused: &str, pause: Value, resume: Value) -> Value 
     })
 }
 
-/// The set that keeps every rule over the realtime pack: its pause follows a colour probe's box,
-/// its resume is a box within the base.
+/// The set that keeps every rule over the realtime pack: its pause follows the template target's
+/// box (Realtime S3 fix round 1: a colour probe gives none), its resume is a box within the base.
 fn sound_set() -> Value {
     battle_set(
         "battle_field",
         "battle_paused",
-        json!({"kind": "target", "target_id": "battle_field_colour"}),
+        json!({"kind": "target", "target_id": PAUSE_ICON}),
         json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
     )
 }
@@ -358,7 +424,9 @@ impl Realtime {
             state.physical_task_geometry.store(true, Ordering::Release);
             *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
                 move |_capture: usize, _inputs: usize| -> Vec<(usize, [u8; 3])> {
-                    vec![(pixel, colour)]
+                    let mut pixels = icon(false);
+                    pixels.push((pixel, colour));
+                    pixels
                 },
             ));
         }
@@ -384,6 +452,15 @@ impl Realtime {
     ) -> RuntimeHost {
         let config = config(root)
             .with_policy_inputs(identities())
+            // Realtime S3 fix round 1: a judgement may run to its request's bound (40 s and more on
+            // the manual clock, `gate_realtime_s3`'s t) under one lease, so the leases last the
+            // scheduler's default time, as a Runtime's do, not the test configuration's 5 s.
+            .with_scheduler(SchedulerConfig {
+                maximum_client_heartbeat_interval_ms: 20,
+                takeover_cooldown_ms: 40,
+                lease_ttl_ms: DEFAULT_LEASE_TTL_MS,
+                ..SchedulerConfig::default()
+            })
             .with_runtime_clock(clock.clone())
             .with_standard_packs_root(Some(packs.path().to_owned()))
             .with_stuck_recovery(
@@ -415,7 +492,7 @@ impl Realtime {
     }
 
     /// The host closed and started again on the same state root and the same packs.
-    fn restart(self) -> Self {
+    pub(super) fn restart(self) -> Self {
         let Self {
             host,
             clock,
@@ -827,7 +904,7 @@ fn realtime_s2_d_each_problem_of_the_declaration_is_invalid_with_its_word() {
                 battle_set(
                     "boss_field",
                     "battle_paused",
-                    json!({"kind": "target", "target_id": "battle_field_colour"}),
+                    json!({"kind": "target", "target_id": PAUSE_ICON}),
                     json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
                 ),
             )]),
@@ -852,6 +929,8 @@ fn realtime_s2_d_each_problem_of_the_declaration_is_invalid_with_its_word() {
             Some("realtime_target_unknown"),
             Some(REALTIME_PACK),
         ),
+        // Realtime S3 fix round 1 (the coordinator's rulings of 12-20 on S3, item 7): a click that
+        // follows a colour probe, which gives no box to press.
         (
             declaration(vec![entry(
                 SERVER,
@@ -860,6 +939,22 @@ fn realtime_s2_d_each_problem_of_the_declaration_is_invalid_with_its_word() {
                     "battle_field",
                     "battle_paused",
                     json!({"kind": "target", "target_id": "battle_field_colour"}),
+                    json!({"kind": "rect", "x": 0, "y": 0, "width": 4, "height": 4}),
+                ),
+            )]),
+            "target_boxless",
+            "/servers/0/sets/0/pause/target_id",
+            Some("realtime_target_boxless"),
+            Some(REALTIME_PACK),
+        ),
+        (
+            declaration(vec![entry(
+                SERVER,
+                REALTIME_PACK,
+                battle_set(
+                    "battle_field",
+                    "battle_paused",
+                    json!({"kind": "target", "target_id": PAUSE_ICON}),
                     outside,
                 ),
             )]),

@@ -887,11 +887,23 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the default `tag.workbench_patterns`. A record of another shape (another
   source, not a record list, a row this build does not write) fails the
   request that reads it (`invalid_runtime_state_fact`, operation
-  `realtime_control`). A build before it never reads or writes it. Realtime S3:
-  a realtime takeover's judgements read the row and keep the entry's package
-  loaded in memory for it, a cache only (dropped with the row or its hold, and
-  loaded again from the game root when wanted, so after a restart); nothing of
-  a judgement is a fact.
+  `realtime_control`). A build before it never reads or writes it. Realtime S3
+  (since 0.12.182, `runtime-client` 35): a realtime takeover's judgements read
+  the row and keep the entry's package loaded in memory for it, a cache only
+  (dropped with the row or its hold, and loaded again from the game root when
+  wanted, so after a restart); nothing of a judgement is a fact. The package so
+  kept holds the instance's template allowance, variants and display rule of
+  the moment it was loaded: a change of them reaches a realtime takeover once
+  it is declared again or the Runtime restarts. A package loaded again must be
+  the one the row names (the coordinator's rulings of 12-20 on S3, item 6): the
+  declaration of its server naming another, or the package read declaring
+  another id, refuses the judgement (`realtime_declaration_invalid`,
+  `package_changed`) until the takeover is declared again. A realtime
+  declaration whose request fails with no answer on its receipt writes the row
+  the application had before back (none for a first declaration; item 5). The
+  application's last press, which a later request's judgement keeps apart by
+  the set's `repress_after_ms` (item 2), is kept with the cached package in
+  memory alone, never in this fact.
 
 `contracts/actingd-check-config.md` lists the subsystems and parameters
 `actingd` reports; the Lab's `facts --program` returns both records as part of
