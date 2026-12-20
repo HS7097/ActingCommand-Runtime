@@ -285,6 +285,11 @@ mod gate_503_inst_disk;
 // and the renamed program files beyond their limits, and nothing else.
 #[cfg(test)]
 mod gate_503_inst_keep;
+// Test-only: DEPLOY-READ (the coordinator's ruling of 12-20), the end of an update or rollback
+// counts the files its `verify_tree` journalled, and `install status` reads the live manifests
+// alone: no tree hashed again for either.
+#[cfg(test)]
+mod gate_deploy_read;
 // Test-only: the coordinator's ruling of 12-08 on the Lab's gaps, second slice: `place --check`
 // (C2) and the plan's judgement of the variables of the packs (D2).
 #[cfg(test)]
