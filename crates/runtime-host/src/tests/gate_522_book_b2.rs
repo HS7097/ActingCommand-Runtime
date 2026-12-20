@@ -2801,13 +2801,15 @@ fn map_layer(directory: &Path, page: &str, bookings: bool) {
 }
 
 // A host of the NAV-3a fixtures (`gate_373_nav3a`: the first pixel is the screen) over the
-// standard-pack root `root`, on a manual Runtime clock.
+// standard-pack root `root`, on the Runtime's own clock, as `gate_373_nav3a::start` runs the same
+// fixtures. #71: this host had a manual clock that nothing moved while a layered run was under
+// way, and twice in CI the first layered run that completes did not answer within the support's
+// 10 s (`test_receipt_missing`, Idle), at that same run both times; a wait bounded by a clock
+// that stands still cannot end. Nothing e11 asserts of these runs is a time.
 fn layer_host(temp: &TempDir, state: &Arc<FakeState>, root: PathBuf) -> RuntimeHost {
     state.physical_task_geometry.store(true, Ordering::Release);
     RuntimeHost::start(
-        config(temp)
-            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
-            .with_standard_packs_root(Some(root)),
+        config(temp).with_standard_packs_root(Some(root)),
         Arc::new(FakeProvider::one(
             BOOK_ALIAS,
             instance_id(),
