@@ -323,7 +323,7 @@ scheduled run the daemon's own end cut short, settled at the next start as
 no failure of the task, so the restart that recorded it lifts it (see "Lifting"). Only the
 first interrupted settlement of a pair in a row is lifted; a second one in a row (the pair's
 previous execution was an interrupted settlement too, `consecutive_same_error` 2 or more)
-holds the pair as before, until its package changes, so a task that itself ends the daemon is
+holds the pair until a package change or a manual lift, so a task that ends the daemon is
 not re-admitted after every restart.
 
 A run that ends on a mapped key whose mapping declares a remedy (Workflow #411 B15,
@@ -1378,12 +1378,12 @@ configuration names), so a standard pack replaced in place counts at the next ch
 (`policy_settlement_interrupted`) is lifted without a package update (Workflow #361 M6) when
 it is the first of its pair in a row: the next dispatch of the pair is admitted as usual,
 within its loop and activity budgets (the interrupted admission already counted against them).
-A second one in a row is lifted by a package update only. The count is rebuilt from the
-execution records, so nothing persisted changes. The next dispatch is admitted as usual;
-a task that fails again starts a new streak, since a recorded hash changed. The first
-interrupted settlement in a row is lifted at the next start of this Runtime. A person lifts a
-pause by hand since 0.12.183 ("A lift by hand", below); the Lab's `run start` (a manual run) is
-not gated by the policy and does not lift a suspension.
+A restart alone does not lift a second one in a row. A package change can lift that pause.
+Since 0.12.183 a person can also lift it by hand ("A lift by hand", below). A manual lift
+leaves the recorded failure and its count intact. The next failure continues the streak if
+its code, failure identity and class all match. A changed hash in the identity starts a new
+streak. An interrupted settlement has no failure identity. The Lab's `run start` (a manual
+run) is not gated by the policy and does not lift a suspension.
 
 What such a failure leaves behind for a clock (#477 CK-2, since 0.12.81;
 [v012-register.md](v012-register.md) §1.516; [scheduling/README.md](scheduling/README.md),
@@ -1454,6 +1454,9 @@ names a pair (task, application alias), optionally the dispatch whose pause it l
   memory holds paused, the start looks up the `released` record of the streak's dispatch. A pause
   whose lookup fails stays held, the failure a daemon line of a skipped step. A replay never
   judges a pause, so it needs no lift.
+- On rollback to 0.12.182 the Runtime does not check the `released` record. If the restored
+  streak still holds the same paused dispatch and no package change lifts its pause, the pair
+  is paused again. A success that cleared the streak leaves no such pause to restore.
 
 ## `actingd suspended`
 
