@@ -1655,14 +1655,15 @@ live view ([live-view.md](live-view.md)) has frames, and how many a second, wher
   `surface_bytes`, `renewals`, and `view`, the Runtime's own `LiveViewStatus` entry. Success is
   `lab_operation_completed`; a paused view is no failure.
 - **Failed.** An open the Runtime refuses fails with the Runtime's code, nothing mapped or closed.
-  Every failure after the open closes the view first and carries `view_id` and `closed` (the
-  close's counts) or `close_failed` beside its outcome. A surface that cannot be mapped or read is
-  `lab_live_view_surface_unreadable`: `live_view_probe_step` the step (`open_file_mapping`,
-  `map_view_of_file`, `virtual_query`, `name`, `layout`, `header`, `frame`, `platform`), `os_error`
-  the system's code where a call refused; a Lab in another logon session than the Runtime's finds
-  no section of the name (`open_file_mapping`), a surface's name being local to its session. A view
-  whose header shows `ended` is answered with `end`, its counts the surface's, and is neither
-  renewed nor closed.
+  If a surface read, mapping, renewal or status query fails, the probe tries to close the view.
+  The failure carries `view_id` and `closed` (the close's counts) or `close_failed`. A surface
+  that cannot be mapped or read is `lab_live_view_surface_unreadable`: `live_view_probe_step`
+  gives the step (`name`, `open_file_mapping`, `map_view_of_file`, `virtual_query`, `layout`,
+  `header`, `frame`, `writer_error`, `platform`), and `os_error` gives the system's code when a
+  call fails. A Lab in another logon session than the Runtime's finds no section of the name
+  (`open_file_mapping`), a surface's name being local to its session. If the header shows
+  `ended`, the probe returns `end` and the surface's counts without renewing, querying status
+  or closing the view. A failed close after a complete read returns its error and the full answer.
 
 ### 9.4 Changing the table
 
