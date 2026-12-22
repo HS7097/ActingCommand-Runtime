@@ -88,7 +88,7 @@ fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 }
 
 // The template: an 8x8 checker of two colours.
-fn mark_png() -> Vec<u8> {
+pub(super) fn mark_png() -> Vec<u8> {
     encode_png(8, 8, |x, y| {
         if (x + y) % 2 == 0 {
             [250, 250, 250]

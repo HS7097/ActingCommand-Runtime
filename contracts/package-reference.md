@@ -419,6 +419,21 @@ read's `json_pointer` in the pack's recognition pack) per package of the registr
 that a layout's shared read would serve but whose `preprocess` chain differs from the read's, so
 that it reads on its own ([selection-graph.md](selection-graph.md), Shared OCR read,
 Preprocessing), in registry order and then the recognition pack's order; nothing is refused.
+Next, with or without `pages.json`, the anchors' cross-check (Workflow #522, since 0.12.184;
+the coordinator's rulings of 12-20 on the anchors' cross-check). On each common page, compare
+targets and candidate layouts of the same kind and id as in [display-adapter.md](display-adapter.md)
+section 14, "The boxes of a page". Compare the declared words, not inherited values:
+`display_anchor`, `click_display_anchor` and `color_check/display_anchor`. An operation's own click
+does not count. For each member the first package in registry order with that box is the baseline.
+A target without a click, for example, neither sets nor tests the baseline of a click.
+Different words, or a word missing on one side only, give one `package_bundle_anchor_divergent`
+warning per later package, target or layout and member, at the first differing page in its page set.
+It names `package_id`, `baseline_package_id`, `page_id` without the game prefix, `target_id` or
+`layout_id`, and `member`; `display_anchor` and `baseline_display_anchor` each appear only when
+declared. When a page or target id does not fit the key table, the check still compares it in
+full. The warning gives the page's zero-based `index` in its page set instead of `page_id`, or
+the target's `json_pointer` in the recognition pack instead of `target_id`, as needed.
+The warning changes neither admission nor the package revision.
 After them, the report of item 5: one `package_bundle_remedy_invalid` warning in `warnings` per finding,
 with `package_id`, `remedy_problem` (`capability_unprovided`: no package of the root provides the
 capability; `cycle`: one entry per package on the cycle; `parameters_mismatch`: two providers of

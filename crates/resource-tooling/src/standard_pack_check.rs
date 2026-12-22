@@ -71,6 +71,10 @@
 //! without an activity profile one `standard_pack_activity_profile_missing`
 //! (`schedule_time_warnings`); nothing is refused.
 //!
+//! Workflow #522: with or without `pages.json`, after the preprocessing warnings,
+//! `anchor_divergences` reports each conflicting display anchor across the packages of a
+//! shared page. A differing word or a missing one is a warning, never a refusal.
+//!
 //! Last, with or without `pages.json`, the remedy report (Workflow #411 B15, contracts/remedies.md
 //! section 10): every package of the root is read by the Runtime's metadata reader, and one
 //! `package_bundle_remedy_invalid` warning reports each capability a remedy names that no package
@@ -147,6 +151,7 @@ use crate::codes::ResourceToolingCode;
 use crate::notices_directory::game_root_notices;
 use crate::package_directory::{PACK_DEADLINE, packs_empty};
 use crate::package_loading::{check_loading, refused, stale_copies};
+use crate::standard_pack_anchors::anchor_divergences;
 use crate::standard_pack_display_calibration::{
     display_calibration_issues, read_display_calibration_file,
 };
@@ -900,6 +905,7 @@ fn cross_check_admitted(
     admitted: Admitted,
 ) -> LabResult<(Vec<Outcome>, Admitted)> {
     let (mut warnings, admitted) = navigation_check(game, root, pack_directory, admitted)?;
+    warnings.extend(anchor_divergences(root, pack_directory, &admitted)?);
     warnings.extend(remedy_report(root, pack_directory)?);
     Ok((warnings, admitted))
 }

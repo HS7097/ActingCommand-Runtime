@@ -248,6 +248,10 @@ mod gate_realtime_s1;
 #[cfg(test)]
 mod gate_522_c2a;
 
+// Workflow #522: the anchors' cross-check over the packages of a game root.
+#[cfg(test)]
+mod gate_522_anchor_crosscheck;
+
 // D1 (the coordinator's ruling of 12-08 on the Lab's gaps): standard-pack check refuses a root
 // whose packages' variables break the root check.
 #[cfg(test)]
@@ -268,6 +272,7 @@ mod package_variables;
 mod privacy_zones;
 mod resource_convert;
 mod resource_restore;
+mod standard_pack_anchors;
 // Workflow #477 PC-1: `standard-pack catalog`, the writer of a game root's `pack-catalog.json`.
 mod standard_pack_catalog;
 mod standard_pack_check;

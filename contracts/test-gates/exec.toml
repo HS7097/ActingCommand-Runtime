@@ -1080,6 +1080,18 @@ tests = [
 ]
 incident = ["#428 CFL-2"]
 
+# Workflow #522 (contracts/package-reference.md, the anchors' cross-check): standard-pack check compares declared anchors per member with the first comparable package on a common page. One warning per later package, target or layout and member; the root remains valid, and an unanchored root answers as before (5).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_522_anchor_crosscheck::anchors_each_later_pack_compares_with_the_first_once_across_pages",
+    "actingcommand-resource-tooling::lib::gate_522_anchor_crosscheck::anchors_only_the_declared_side_names_a_word_and_equal_words_are_quiet",
+    "actingcommand-resource-tooling::lib::gate_522_anchor_crosscheck::anchors_the_first_comparable_click_colour_check_and_layout_each_have_their_own_baseline",
+    "actingcommand-resource-tooling::lib::gate_522_anchor_crosscheck::anchors_distinguish_pages_and_kinds_and_ignore_operations_own_clicks",
+    "actingcommand-resource-tooling::lib::gate_522_anchor_crosscheck::anchors_a_root_without_words_keeps_the_whole_answer",
+]
+incident = ["#522 anchor cross-check"]
+
 # Workflow #390 READ-1 (forced compromise O-08): a current_capacity reading mark that declares capacity_fact_key writes its denominator as that second reading key; the declaration gate admits the second key only on a fraction mark, under the reading key rule and unique among the task's reading keys; the run gives both readings from the mark's one evaluation on its frame, a requested key set of the second key reads the mark, and the host publishes the denominator as its own instance fact, an observation of its own under the snapshot `run:<run>/frame:<frame>/<reading id>/capacity` (register RE2), with the mark's observation time, expiry, confidence and detector
 [[gate]]
 key = "61"
