@@ -96,13 +96,10 @@ use crate::display_base::{
     OfflineDisplayRule, scene_refused_under, scene_size_unsupported, scene_under_rule,
 };
 use crate::readonly::{load_evaluator, load_page_detector, recognition_scene};
-use crate::recording::marks::default_search;
-use crate::{
-    Clock, LAB_RECORDING_DEFAULT_SEARCH_MARGIN, Lab, LabPorts, ReadonlyRecognitionInput,
-    RecordRect, RecordSize, package_base,
-};
+use crate::{Clock, Lab, LabPorts, ReadonlyRecognitionInput, package_base};
 use actingcommand_contract::{
     CaptureExtent, CaptureInsets, DisplayArea, DisplayScaleBy, LabError, LabResult,
+    display_calibration_axis_place,
 };
 use actingcommand_display_adapter::{
     DisplayMap, DisplayMapError, DisplayObservation, DisplayProblem, DisplayRule, Orientation,
@@ -1678,9 +1675,18 @@ fn template_image<'i>(
     Ok((png, (own.width(), own.height())))
 }
 
+// Workflow #522 C3: the contract's reading of a mark's base place grows a crop by the recording's
+// own margin.
+const _: () = assert!(
+    crate::LAB_RECORDING_DEFAULT_SEARCH_MARGIN as i64
+        == actingcommand_contract::DISPLAY_CALIBRATION_SEARCH_MARGIN_PX
+);
+
 /// The base place of a template of `template` size (width, height) searched in the declared box
 /// `region` of the base `base`, axis by axis (see the module header); every axis unknown without a
-/// box.
+/// box. Workflow #522 C3 (the coordinator's rulings of 12-20 on the first-run calibration, item
+/// 24): each axis is read by the contract's one reading of a mark's base place
+/// (`display_calibration_axis_place`), which the Runtime's calibration takes too.
 fn base_place(region: Option<ProbeRect>, template: (u32, u32), base: (u32, u32)) -> ProbeBase {
     let Some(region) = region else {
         return ProbeBase {
@@ -1688,68 +1694,22 @@ fn base_place(region: Option<ProbeRect>, template: (u32, u32), base: (u32, u32))
             y: AxisPlace::of(None),
         };
     };
-    let across = axis_crop(
+    let across = display_calibration_axis_place(
         region.x,
         region.width,
         i64::from(template.0),
         i64::from(base.0),
-    )
-    .filter(|x| {
-        grown(*x, 0, template, base).is_some_and(|default_box| {
-            (i64::from(default_box.x), i64::from(default_box.width)) == (region.x, region.width)
-        })
-    });
-    let down = axis_crop(
+    );
+    let down = display_calibration_axis_place(
         region.y,
         region.height,
         i64::from(template.1),
         i64::from(base.1),
-    )
-    .filter(|y| {
-        grown(0, *y, template, base).is_some_and(|default_box| {
-            (i64::from(default_box.y), i64::from(default_box.height)) == (region.y, region.height)
-        })
-    });
+    );
     ProbeBase {
         x: AxisPlace::of(across),
         y: AxisPlace::of(down),
     }
-}
-
-/// Where on one axis the crop of a box starting at `start`, `length` long, began, by the
-/// recording's default growth read backwards, for a template `template` long in a base `frame`
-/// long: one margin inside a start off the edge; one margin and the template before an end off the
-/// edge, for a box at the start edge; `None` for a box across the whole axis or a crop outside the
-/// base. Whether the recording grows that crop back into the box is [`grown`]'s to say.
-fn axis_crop(start: i64, length: i64, template: i64, frame: i64) -> Option<i64> {
-    let margin = i64::from(LAB_RECORDING_DEFAULT_SEARCH_MARGIN);
-    let end = start + length;
-    let crop = if start > 0 {
-        start + margin
-    } else if start == 0 && end < frame {
-        end - margin - template
-    } else {
-        return None;
-    };
-    (0..=frame - template).contains(&crop).then_some(crop)
-}
-
-/// The recording's default box (`default_search`) of a crop of `template` size at (`x`, `y`) in
-/// the base `base`; `None` for a length outside the recording's range.
-fn grown(x: i64, y: i64, template: (u32, u32), base: (u32, u32)) -> Option<RecordRect> {
-    let crop = RecordRect {
-        x: i32::try_from(x).ok()?,
-        y: i32::try_from(y).ok()?,
-        width: i32::try_from(template.0).ok()?,
-        height: i32::try_from(template.1).ok()?,
-    };
-    Some(default_search(
-        crop,
-        RecordSize {
-            width: base.0,
-            height: base.1,
-        },
-    ))
 }
 
 /// A declared rectangle of the base.

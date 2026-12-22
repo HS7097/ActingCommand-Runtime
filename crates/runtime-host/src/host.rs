@@ -177,6 +177,7 @@ pub(crate) use chain_handover::chain_entry_holds_page;
 mod client_events;
 mod contained_task;
 mod device_diagnostic;
+mod display_calibration;
 // Workflow #437 MAPP-1b: the host's half of a device group: its members, its holder, the waits
 // of its members and the refusals of device-level actions.
 mod device_group;
@@ -2583,6 +2584,10 @@ impl RuntimeHost {
             ladder_claims_refused_for_test: AtomicU64::new(0),
             #[cfg(test)]
             frame_extent_fault_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            calibration_candidates: AtomicU64::new(0),
+            #[cfg(test)]
+            calibration_tick: Mutex::new(None),
             #[cfg(test)]
             action_seed_reuse_for_test: AtomicU64::new(0),
             #[cfg(test)]
@@ -8417,6 +8422,10 @@ struct HostShared {
     // Workflow #387 D1c-G, test only: the next task frame's geometry reads a zero width.
     #[cfg(test)]
     frame_extent_fault_for_test: AtomicBool,
+    #[cfg(test)]
+    calibration_candidates: AtomicU64,
+    #[cfg(test)]
+    calibration_tick: Mutex<Option<Box<dyn FnOnce(u64) + Send>>>,
     // Test only: how many action seeds runs ask for from now on before the one that counts as
     // handed out already in its run (that one included); 0, none.
     #[cfg(test)]

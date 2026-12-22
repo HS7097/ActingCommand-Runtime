@@ -247,6 +247,21 @@ pub fn check_standard_pack_display_calibration_references(
 /// back into the box. A box across the whole axis, or one of any other size (a search area someone
 /// declared), cannot be told.
 pub fn display_calibration_axis_known(start: i64, length: i64, template: i64, base: i64) -> bool {
+    display_calibration_axis_place(start, length, template, base).is_some()
+}
+
+/// Workflow #522 C3 (the coordinator's rulings of 12-20 on the first-run calibration, items 20 and
+/// 24): where on one axis a template `template` long, searched within a box of the base from
+/// `start` and `length` long on that axis of a base `base` long, starts in the base: the crop the
+/// box was grown from, read backwards as [`display_calibration_axis_known`] reads it; `None` where
+/// that place cannot be told. The one reading of a mark's base place: the tools' check of the file
+/// and the Runtime's calibration both take it.
+pub fn display_calibration_axis_place(
+    start: i64,
+    length: i64,
+    template: i64,
+    base: i64,
+) -> Option<i64> {
     let margin = DISPLAY_CALIBRATION_SEARCH_MARGIN_PX;
     let end = start.saturating_add(length);
     let crop = if start > 0 {
@@ -254,17 +269,17 @@ pub fn display_calibration_axis_known(start: i64, length: i64, template: i64, ba
     } else if start == 0 && end < base {
         end.saturating_sub(margin).saturating_sub(template)
     } else {
-        return false;
+        return None;
     };
     if !(0..=base.saturating_sub(template)).contains(&crop) {
-        return false;
+        return None;
     }
     let grown_start = crop.saturating_sub(margin).max(0);
     let grown_end = crop
         .saturating_add(template)
         .saturating_add(margin)
         .min(base);
-    (grown_start, grown_end.saturating_sub(grown_start)) == (start, length)
+    ((grown_start, grown_end.saturating_sub(grown_start)) == (start, length)).then_some(crop)
 }
 
 /// The problems of the mark `mark` in one feature package, in the order they are judged.

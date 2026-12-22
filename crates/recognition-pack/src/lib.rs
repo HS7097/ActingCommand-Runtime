@@ -2244,12 +2244,23 @@ impl RecognitionEvaluator {
     /// Workflow #522 C2a (the coordinator's rulings of 12-20 on the first-run calibration, item
     /// 3): the size, `(width, height)`, of the image the template target `target` is read from
     /// ([`Self::read_template`]), decoded as recognition decodes it. The tools' check of a game
-    /// root's `display-calibration.json` reads it to tell where a mark's template lies in its box;
-    /// no run reads it.
+    /// root's `display-calibration.json` and the calibrated run use it to locate the template.
     pub fn template_size(&self, target: &TemplateTarget) -> RecognitionPackResult<(u32, u32)> {
+        self.template_image(target).map(|(_, size)| size)
+    }
+
+    /// Workflow #522 C3 (the coordinator's rulings of 12-20 on the first-run calibration, item
+    /// 24): the image the template target `target` is read from ([`Self::read_template`], its
+    /// variant's where it has one) and its size, decoded as recognition decodes it. A run's
+    /// calibration searches a mark with it.
+    pub fn template_image(
+        &self,
+        target: &TemplateTarget,
+    ) -> RecognitionPackResult<(Vec<u8>, (u32, u32))> {
         let png = self.read_template(target)?;
         let image = Scene::from_png(&png).map_err(|err| primitive_error(&target.id, err))?;
-        Ok((image.width(), image.height()))
+        let size = (image.width(), image.height());
+        Ok((png, size))
     }
 
     /// Workflow #392 DA-2b-A (`contracts/display-adapter.md` sections 4 and 8): this evaluator as

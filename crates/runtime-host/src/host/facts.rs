@@ -300,6 +300,8 @@ pub(super) enum FactPublicationPurpose {
     /// judged as `RuntimeAvailability`'s, so a second write in one millisecond is taken. This slice
     /// has no writer outside tests.
     ResourceBook,
+    /// Workflow #522 C3: a verified display factor, written only inside the run.
+    DisplayCalibration,
 }
 
 /// #503 ISO-A (the coordinator's ruling 3): `record`, the Runtime's own availability record, is
@@ -623,6 +625,19 @@ impl HostShared {
                 )
                 .with_outcome_values(|outcome| outcome.fact_key(fact_key.as_str())));
             }
+            if purpose != FactPublicationPurpose::DisplayCalibration
+                && observation
+                    .records
+                    .iter()
+                    .any(|r| r.key == crate::display_calibration::KEY)
+            {
+                return Err(RuntimeHostError::request(
+                    actingcommand_display_adapter::DisplayCode::CalibrationKeyReserved,
+                    ContractLocation::PublishFacts,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| outcome.fact_key(crate::display_calibration::KEY)));
+            }
             // Workflow #428 S168-4: only a list reading writes under `inventory.list.`; every
             // other publication of such a key, from every origin, is refused before the gate.
             if purpose != FactPublicationPurpose::ListReading
@@ -665,6 +680,7 @@ impl HostShared {
                 | FactPublicationPurpose::GoalRecords
                 | FactPublicationPurpose::RuntimeAvailability
                 | FactPublicationPurpose::ResourceBook
+                | FactPublicationPurpose::DisplayCalibration
                 | FactPublicationPurpose::ResourceAdjustment { .. } => {
                     if observation
                         .records
@@ -796,11 +812,13 @@ impl HostShared {
         // what the store holds for its key, read in this hold of the gate, which every writer of
         // a fact takes, and is judged at its own observation: one a clock that has not moved past
         // the stored one (or has stepped back) leaves ahead of `now`. Workflow #522 BOOK-B1: so is
-        // the Runtime's own write of a resource book, observed at max(the clock, the stored
-        // record's observation + 1). Every other publication is judged at `now`, as before.
+        // the Runtime's own write of a resource book or calibration, observed at max(the
+        // clock, stored observation + 1). Other publications are judged at `now`.
         let now = if matches!(
             purpose,
-            FactPublicationPurpose::RuntimeAvailability | FactPublicationPurpose::ResourceBook
+            FactPublicationPurpose::RuntimeAvailability
+                | FactPublicationPurpose::ResourceBook
+                | FactPublicationPurpose::DisplayCalibration
         ) {
             let facts = lock(&self.facts, ContractLocation::PublishFact)?;
             observation
@@ -827,7 +845,8 @@ impl HostShared {
             | FactPublicationPurpose::Maintenance
             | FactPublicationPurpose::ListReading
             | FactPublicationPurpose::RuntimeAvailability
-            | FactPublicationPurpose::ResourceBook => None,
+            | FactPublicationPurpose::ResourceBook
+            | FactPublicationPurpose::DisplayCalibration => None,
         };
         if let Some(expected_version) = replayable {
             let record = &observation.records[0];
