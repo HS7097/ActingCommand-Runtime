@@ -34,6 +34,29 @@ pub(crate) struct Measurement {
     pub measured_at_unix_ms: u64,
 }
 
+/// Why the stored record cannot be used. Keep the cause and row number typed
+/// until a diagnostic needs the JSON pointer carried by the existing warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CalibrationDefect {
+    WrongSource,
+    NotRecordList,
+    InvalidHeader,
+    InvalidRowCount,
+    InvalidMeasurement { row: usize },
+    DuplicateShape { row: usize },
+}
+
+impl CalibrationDefect {
+    pub fn pointer(self) -> String {
+        match self {
+            Self::WrongSource => "/source_detector".into(),
+            Self::NotRecordList => "/content".into(),
+            Self::InvalidHeader | Self::InvalidRowCount => "/0".into(),
+            Self::InvalidMeasurement { row } | Self::DuplicateShape { row } => format!("/{row}"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Calibrations(Vec<Measurement>);
 
@@ -68,21 +91,25 @@ impl Calibrations {
         )
     }
 
-    pub fn read(content: &FactContent) -> Result<Self, String> {
+    pub fn read(content: &FactContent) -> Result<Self, CalibrationDefect> {
         let FactContent::Inline {
             value: FactValue::RecordList(rows),
         } = content
         else {
-            return Err("/content".into());
+            return Err(CalibrationDefect::NotRecordList);
         };
-        if rows.first() != Some(&Self::header()) || !(2..=LIMIT + 1).contains(&rows.len()) {
-            return Err("/0".into());
+        if !(2..=LIMIT + 1).contains(&rows.len()) {
+            return Err(CalibrationDefect::InvalidRowCount);
+        }
+        if rows.first() != Some(&Self::header()) {
+            return Err(CalibrationDefect::InvalidHeader);
         }
         let mut record = Self::default();
         for (i, fields) in rows.iter().enumerate().skip(1) {
-            let row = Measurement::read(fields).ok_or_else(|| format!("/{i}"))?;
+            let row = Measurement::read(fields)
+                .ok_or(CalibrationDefect::InvalidMeasurement { row: i })?;
             if record.factor(&row.shape).is_some() {
-                return Err(format!("/{i}"));
+                return Err(CalibrationDefect::DuplicateShape { row: i });
             }
             record.0.push(row);
         }

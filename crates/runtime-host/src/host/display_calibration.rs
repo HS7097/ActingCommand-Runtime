@@ -8,7 +8,7 @@ use super::contained_task::{RuntimeContainedTask, task_geometry_request_failure}
 use super::facts::FactPublicationPurpose;
 use super::standard_pack::RegisteredPack;
 use super::*;
-use crate::display_calibration::{Calibrations, KEY, Measurement, Shape};
+use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::{
     CaptureGeometryObservation, CaptureRotationObservation, DisplayArea, DisplayScaleBy,
     FactObservation, StandardPackDisplayCalibration, StandardPackDisplayLayout,
@@ -430,8 +430,8 @@ impl RuntimeContainedTask<'_> {
         };
         let previous = match stored {
             Ok(rows) => rows.factor(&shape),
-            Err(pointer) => {
-                self.warn_bad_calibration(pointer)?;
+            Err(defect) => {
+                self.warn_bad_calibration(defect)?;
                 None
             }
         };
@@ -509,7 +509,7 @@ impl RuntimeContainedTask<'_> {
         Ok(())
     }
 
-    fn warn_bad_calibration(&mut self, pointer: String) -> Result<(), RequestFailure> {
+    fn warn_bad_calibration(&mut self, defect: CalibrationDefect) -> Result<(), RequestFailure> {
         if let Some(state) = &mut self.display_calibration {
             if state.warned {
                 return Ok(());
@@ -520,7 +520,7 @@ impl RuntimeContainedTask<'_> {
             .operation(DisplayLocation::Calibration)
             .alias(self.instance_alias)
             .fact_key(KEY)
-            .json_pointer(pointer);
+            .json_pointer(defect.pointer());
         self.host.fatal.report_warning(&warning);
         self.host
             .append_event_raw(
@@ -556,7 +556,7 @@ impl RuntimeContainedTask<'_> {
             Err(_) if self.display_calibration.as_ref().is_some_and(|c| c.warned) => {
                 Calibrations::default()
             }
-            Err(pointer) => {
+            Err(defect) => {
                 return Err(refused(
                     RuntimeHostError::request(
                         DisplayCode::CalibrationRecordUnreadable,
@@ -566,7 +566,7 @@ impl RuntimeContainedTask<'_> {
                     .with_outcome_values(|o| {
                         o.alias(self.instance_alias)
                             .fact_key(KEY)
-                            .json_pointer(pointer)
+                            .json_pointer(defect.pointer())
                     }),
                 ));
             }
@@ -625,11 +625,13 @@ impl HostShared {
     fn read_calibration_under_gate(
         &self,
         alias: &str,
-    ) -> RuntimeHostResult<Result<Calibrations, String>> {
+    ) -> RuntimeHostResult<Result<Calibrations, CalibrationDefect>> {
         self.synchronize_fact_store_under_gate()?;
         let facts = lock(&self.facts, DisplayLocation::Calibration)?;
         Ok(match facts.active_record(&scope(alias), KEY) {
-            Some(record) if record.source_detector != DETECTOR => Err("/source_detector".into()),
+            Some(record) if record.source_detector != DETECTOR => {
+                Err(CalibrationDefect::WrongSource)
+            }
             Some(record) => Calibrations::read(&record.content),
             None => Ok(Calibrations::default()),
         })
@@ -647,7 +649,7 @@ impl RuntimeHost {
 
     pub(crate) fn interrupt_calibration_for_test(
         &self,
-        tick: Box<dyn FnOnce(u64) + Send>,
+        tick: CalibrationDeadlineHook,
     ) -> RuntimeHostResult<()> {
         let host = self.shared_ref(DisplayLocation::Calibration)?;
         *lock(&host.calibration_tick, DisplayLocation::Calibration)? = Some(tick);

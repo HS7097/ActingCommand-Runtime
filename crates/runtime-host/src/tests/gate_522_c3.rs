@@ -10,7 +10,7 @@ use super::gate_392_da2a::{ALIAS, HOME, TERMINAL, package_at};
 use super::gate_392_da2b_b::{configure_key, manifest};
 use super::gate_392_da3::{InputRun, run};
 use super::*;
-use crate::display_calibration::{Calibrations, KEY, Measurement, Shape};
+use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::{
     CaptureRotation, DisplayArea, DisplayScaleBy, FactScalar, RuntimePayload,
 };
@@ -408,7 +408,8 @@ fn c3_a_broken_record_warns_and_is_replaced_by_one_verified_row() {
             .iter()
             .filter(|event| {
                 matches!(event.payload(), EventPayload::Runtime(RuntimePayload::Failed(failure))
-            if failure.outcome().code().as_str() == "display_calibration_record_unreadable")
+            if failure.outcome().code().as_str() == "display_calibration_record_unreadable"
+                && failure.outcome().value("json_pointer") == Some(&json!("/0")))
             })
             .count(),
         1
@@ -513,6 +514,19 @@ fn c3_record_holds_the_latest_sixteen_shapes_and_rejects_partial_records() {
         panic!("record_list")
     };
     assert_eq!(fields.len(), 17);
+    let mut duplicate_rows = fields.clone();
+    duplicate_rows[16] = fields[1].clone();
+    let duplicate = FactContent::Inline {
+        value: ContractFactValue::RecordList(duplicate_rows),
+    };
+    assert_eq!(
+        Calibrations::read(&duplicate).err(),
+        Some(CalibrationDefect::DuplicateShape { row: 16 })
+    );
     fields[16].remove("factor_milli");
-    assert_eq!(Calibrations::read(&content).err().as_deref(), Some("/16"));
+    let Err(defect) = Calibrations::read(&content) else {
+        panic!("accepted an incomplete measurement");
+    };
+    assert_eq!(defect, CalibrationDefect::InvalidMeasurement { row: 16 });
+    assert_eq!(defect.pointer(), "/16");
 }

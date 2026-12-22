@@ -8030,6 +8030,10 @@ impl std::ops::Deref for HostWork<'_> {
 #[cfg(test)]
 type PpocrSealTestHook = Box<dyn FnOnce() + Send>;
 
+/// Workflow #522 C3: give the test clock the run's deadline during a calibration sweep.
+#[cfg(test)]
+type CalibrationDeadlineHook = Box<dyn FnOnce(u64) + Send>;
+
 struct HostShared {
     owner_epoch: actingcommand_contract::OwnerEpoch,
     shutdown_target: actingcommand_contract::RuntimeShutdownTarget,
@@ -8425,7 +8429,7 @@ struct HostShared {
     #[cfg(test)]
     calibration_candidates: AtomicU64,
     #[cfg(test)]
-    calibration_tick: Mutex<Option<Box<dyn FnOnce(u64) + Send>>>,
+    calibration_tick: Mutex<Option<CalibrationDeadlineHook>>,
     // Test only: how many action seeds runs ask for from now on before the one that counts as
     // handed out already in its run (that one included); 0, none.
     #[cfg(test)]
