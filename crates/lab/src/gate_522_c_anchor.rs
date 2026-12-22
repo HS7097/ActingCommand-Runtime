@@ -443,7 +443,7 @@ fn ca_the_identity_and_a_pure_scale_leave_every_layout_box_at_its_base_place() {
                 (PICK, SLOTS_ANCHOR),
                 (READ, ROWS_ANCHOR),
             ] {
-                let word = Some(word).filter(|_| anchored);
+                let word = anchored.then_some(word);
                 let boxes = boxes_of(anchored, owner);
                 assert!(!boxes.is_empty(), "{frame:?} {owner}");
                 for one in boxes {
