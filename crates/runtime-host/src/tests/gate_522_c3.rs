@@ -366,7 +366,13 @@ fn c3_the_run_deadline_interrupts_the_sweep_before_any_input_or_fact() {
             // The measurement has finished its own capture and must not still
             // hold the guard the verification frame needs.
             let _between_frames = admission.try_lock().expect("no admission spans the sweep");
-            clock.set_monotonic_ms(deadline);
+            // The run's deadline is elapsed milliseconds since host start. Both raw
+            // fixture clocks start at POLICY_NOW_UNIX_MS; advance them together.
+            let target = POLICY_NOW_UNIX_MS
+                .checked_add(deadline)
+                .expect("raw deadline");
+            advance_manual_clock_to(&clock, target);
+            assert_eq!(clock.monotonic_ms(), target);
         }))
         .expect("move the manual clock after the first factor");
     let run = fixture.run(FRAME, Picture::Good);

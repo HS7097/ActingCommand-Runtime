@@ -24,6 +24,8 @@ use actingcommand_runtime_config::{InstanceCalibratedRule, InstanceDisplayRule};
 
 pub(super) const VERIFY_GAP: Duration = Duration::from_millis(500);
 const DETECTOR: &str = "runtime.display-calibration";
+// Diagnostic detail tokens cannot contain the dot of the persisted detector name.
+const DIAGNOSTIC_CATEGORY: &str = "calibration_record";
 const ALGORITHM: &str = "first-run-v1";
 
 pub(super) struct Declaration {
@@ -534,7 +536,7 @@ impl RuntimeContainedTask<'_> {
                     EffectDisposition::NotPerformed,
                     warning,
                     DiagnosticDetailDraft::new(
-                        DETECTOR,
+                        DIAGNOSTIC_CATEGORY,
                         HostLocation::CommitFact,
                         "runtime_host",
                         DisplayLocation::Calibration.as_str(),
