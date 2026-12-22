@@ -356,9 +356,18 @@ fn c3_refused_measurements_never_send_an_input_or_write_a_factor() {
 fn c3_the_run_deadline_interrupts_the_sweep_before_any_input_or_fact() {
     let fixture = Fixture::new();
     let clock = fixture.clock.clone();
+    let admission = fixture
+        .host
+        .instance_admission_for_test(ALIAS)
+        .expect("admission");
     fixture
         .host
-        .interrupt_calibration_for_test(Box::new(move |deadline| clock.set_monotonic_ms(deadline)))
+        .interrupt_calibration_for_test(Box::new(move |deadline| {
+            // The measurement has finished its own capture and must not still
+            // hold the guard the verification frame needs.
+            let _between_frames = admission.try_lock().expect("no admission spans the sweep");
+            clock.set_monotonic_ms(deadline);
+        }))
         .expect("move the manual clock after the first factor");
     let run = fixture.run(FRAME, Picture::Good);
     fixture.assert_no_input_or_write(&run);

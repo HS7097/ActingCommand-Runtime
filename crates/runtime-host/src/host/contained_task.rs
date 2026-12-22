@@ -6209,10 +6209,10 @@ impl super::external_step::ProxyService for ProxyRun<'_, '_> {
 
 // RUN-SCOPE (0.12.149): the bodies of the run's requests above, each reached only through its
 // request (`RuntimeContainedTask::within_run`).
-pub(super) struct CapturedForDisplay {
-    pub frame: ObservedFrame,
-    pub id: IssuedFrameId,
-    pub session: CaptureGeometrySessionRef,
+struct CapturedForDisplay {
+    frame: ObservedFrame,
+    id: IssuedFrameId,
+    session: CaptureGeometrySessionRef,
 }
 
 impl RuntimeContainedTask<'_> {
@@ -6227,10 +6227,38 @@ impl RuntimeContainedTask<'_> {
         &mut self,
         source_step: Option<ActionId>,
     ) -> Result<ObservedFrame, RequestFailure> {
-        self.capture_then(source_step, |run, mut captured| {
-            if run.display_calibration.is_some() {
-                run.calibrate_capture(source_step, &mut captured)?;
+        // Each capture owns one device admission. A miss returns the first frame and
+        // its session witness, never the guard: release it before sweeping, waiting,
+        // and admitting the verification capture. Hits keep the original single
+        // guarded path, including the geometry that binds the next input.
+        let (first, pending) = self.capture_then(source_step, |run, captured| {
+            if let Some(pending) = run.prepare_display_calibration(&captured.frame.frame)? {
+                return Ok((captured.frame, Some((pending, captured.session))));
             }
+            run.retain_task_geometry(&captured.frame, captured.id, captured.session)?;
+            Ok((captured.frame, None))
+        })?;
+        let Some((pending, session)) = pending else {
+            return Ok(first);
+        };
+
+        let (page, point) = self.measure_display(&pending, &first.frame)?;
+        // Let the verification capture use the frame memory budget independently.
+        drop(first);
+        self.ensure_active()?;
+        let wait = self.wait_within_host_deadline(super::display_calibration::VERIFY_GAP);
+        self.host.kernel_pause(wait);
+        self.ensure_active()?;
+        self.capture_then(source_step, |run, captured| {
+            // A replacement session between frames must not certify the old one,
+            // even if the new producer happens to deliver the same display shape.
+            if !session.same_session(&captured.session) {
+                return Err(task_geometry_request_failure(
+                    task_geometry_error(HostCode::ContainedTaskGeometryProducerBindingMismatch),
+                    None,
+                ));
+            }
+            run.verify_display(&pending, &captured.frame.frame, page, point)?;
             run.retain_task_geometry(&captured.frame, captured.id, captured.session)?;
             Ok(captured.frame)
         })
@@ -6238,7 +6266,7 @@ impl RuntimeContainedTask<'_> {
 
     /// The measuring and verification frames have the same capture, timing and evidence
     /// as an ordinary run frame. Only the frame handed to the kernel binds the next input.
-    pub(super) fn capture_then<T>(
+    fn capture_then<T>(
         &mut self,
         source_step: Option<ActionId>,
         next: impl FnOnce(&mut Self, CapturedForDisplay) -> Result<T, RequestFailure>,

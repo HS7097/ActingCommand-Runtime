@@ -4,9 +4,7 @@
 //! frame and writes a measurement. No operation here has an input capability of
 //! its own. Only a resolved factor can reach the run's geometry prerequisite.
 
-use super::contained_task::{
-    CapturedForDisplay, RuntimeContainedTask, task_geometry_request_failure,
-};
+use super::contained_task::{RuntimeContainedTask, task_geometry_request_failure};
 use super::facts::FactPublicationPurpose;
 use super::standard_pack::RegisteredPack;
 use super::*;
@@ -24,7 +22,7 @@ use actingcommand_execution_kernel::{
 };
 use actingcommand_runtime_config::{InstanceCalibratedRule, InstanceDisplayRule};
 
-const VERIFY_GAP: Duration = Duration::from_millis(500);
+pub(super) const VERIFY_GAP: Duration = Duration::from_millis(500);
 const DETECTOR: &str = "runtime.display-calibration";
 const ALGORITHM: &str = "first-run-v1";
 
@@ -51,6 +49,14 @@ impl RunCalibration {
             warned: false,
         }
     }
+}
+
+/// What crosses the admission boundary between two run captures. No lock
+/// or live device handle is carried by this plan.
+pub(super) struct PendingCalibration {
+    features: Arc<Features>,
+    shape: Shape,
+    rule: InstanceCalibratedRule,
 }
 
 struct Features {
@@ -384,35 +390,34 @@ impl RuntimeContainedTask<'_> {
         self.ensure_active()
     }
 
-    /// On a miss only the second, verified frame reaches the caller. In particular,
-    /// the most recent retained frame, geometry and input reference always agree.
-    pub(super) fn calibrate_capture(
+    /// Resolve a known factor now; otherwise return work to do after the
+    /// measurement frame's guarded capture has finished.
+    pub(super) fn prepare_display_calibration(
         &mut self,
-        source: Option<ActionId>,
-        captured: &mut CapturedForDisplay,
-    ) -> Result<(), RequestFailure> {
+        frame: &Frame,
+    ) -> Result<Option<PendingCalibration>, RequestFailure> {
         let Some(state) = self.display_calibration.as_ref() else {
-            return Ok(());
+            return Ok(None);
         };
         let rule = state.rule;
         let features = match &state.loaded {
             Some(features) => Arc::clone(features),
             None => {
                 self.ensure_active()?;
-                let loaded = self.load_calibration(&captured.frame.frame)?;
+                let loaded = self.load_calibration(frame)?;
                 if let Some(state) = &mut self.display_calibration {
                     state.loaded = Some(Arc::clone(&loaded));
                 }
                 loaded
             }
         };
-        let shape = features.shape(&captured.frame.frame, rule);
+        let shape = features.shape(frame, rule);
         if self
             .display_calibration
             .as_ref()
             .is_some_and(|c| c.settled.as_ref() == Some(&shape))
         {
-            return Ok(());
+            return Ok(None);
         }
         // Never use the previous shape's factor on an unverified frame.
         self.display_layout = None;
@@ -430,39 +435,52 @@ impl RuntimeContainedTask<'_> {
                 None
             }
         };
-        let factor = match previous {
-            Some(factor) => factor,
-            None => self.measure_display(source, captured, &features, &shape, rule)?,
+        let Some(factor) = previous else {
+            return Ok(Some(PendingCalibration {
+                features,
+                shape,
+                rule,
+            }));
         };
-        self.display_layout = Some(layout(features.package.game(), rule.anchor_area, factor));
+        self.set_display_factor(&features, shape, factor);
+        Ok(None)
+    }
+
+    fn set_display_factor(&mut self, features: &Features, shape: Shape, factor: u32) {
+        self.display_layout = Some(layout(features.package.game(), shape.anchor_area, factor));
         if let Some(state) = &mut self.display_calibration {
             state.settled = Some(shape);
         }
-        Ok(())
     }
 
-    fn measure_display(
+    pub(super) fn measure_display<'a>(
+        &self,
+        pending: &'a PendingCalibration,
+        frame: &Frame,
+    ) -> Result<(&'a str, CalibrationPoint), RequestFailure> {
+        pending
+            .features
+            .measure(frame, &pending.shape, || self.check_calibration_time())
+    }
+
+    pub(super) fn verify_display(
         &mut self,
-        source: Option<ActionId>,
-        captured: &mut CapturedForDisplay,
-        features: &Features,
-        shape: &Shape,
-        rule: InstanceCalibratedRule,
-    ) -> Result<u32, RequestFailure> {
-        let (page, point) = features.measure(&captured.frame.frame, shape, || {
-            self.check_calibration_time()
-        })?;
+        pending: &PendingCalibration,
+        verify: &Frame,
+        page: &str,
+        point: CalibrationPoint,
+    ) -> Result<(), RequestFailure> {
+        let PendingCalibration {
+            features,
+            shape,
+            rule,
+        } = pending;
         let mapped = layout(
             features.package.game(),
             shape.anchor_area,
             point.factor_milli,
         );
-        let wait = self.wait_within_host_deadline(VERIFY_GAP);
-        self.host.kernel_pause(wait);
-        self.ensure_active()?;
-        let second = self.capture_then(source, |_, packet| Ok(packet))?;
-        let verify = &second.frame.frame;
-        if features.shape(verify, rule) != *shape || !features.verify(verify, &mapped, page)? {
+        if features.shape(verify, *rule) != *shape || !features.verify(verify, &mapped, page)? {
             return Err(refused(unresolved(
                 verify,
                 features.package.resolution(),
@@ -487,8 +505,8 @@ impl RuntimeContainedTask<'_> {
             measured_at_unix_ms: self.host.clock.sample()?.unix_ms,
         };
         self.store_measurement(measurement)?;
-        *captured = second;
-        Ok(point.factor_milli)
+        self.set_display_factor(features, shape.clone(), point.factor_milli);
+        Ok(())
     }
 
     fn warn_bad_calibration(&mut self, pointer: String) -> Result<(), RequestFailure> {
