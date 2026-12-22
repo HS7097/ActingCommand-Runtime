@@ -12,7 +12,8 @@ use super::gate_392_da3::{InputRun, run};
 use super::*;
 use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::{
-    CaptureRotation, DisplayArea, DisplayScaleBy, FactScalar, RuntimePayload,
+    CaptureRotation, ContainedTaskCancellationReason, ContainedTaskLeaseTerminal, DisplayArea,
+    DisplayScaleBy, FactScalar, RuntimePayload,
 };
 use serde_json::{Value, json};
 
@@ -218,12 +219,6 @@ impl Fixture {
     }
 
     fn assert_no_input_or_write(&self, run: &InputRun) {
-        assert_eq!(
-            run.receipt.state(),
-            RuntimeReceiptState::Failed,
-            "{:?}",
-            run.receipt
-        );
         assert!(run.inputs.is_empty() && run.effects.is_empty() && run.geometry.is_empty());
         assert!(self.written().is_empty());
         assert_eq!(self.state.input_count.load(Ordering::Acquire), 0);
@@ -335,6 +330,12 @@ fn c3_refused_measurements_never_send_an_input_or_write_a_factor() {
     ] {
         let fixture = Fixture::new();
         let run = fixture.run(FRAME, picture);
+        assert_eq!(
+            run.receipt.state(),
+            RuntimeReceiptState::Failed,
+            "{:?}",
+            run.receipt
+        );
         fixture.assert_no_input_or_write(&run);
         let outcome = run.receipt.outcome();
         assert_eq!(
@@ -378,10 +379,76 @@ fn c3_the_run_deadline_interrupts_the_sweep_before_any_input_or_fact() {
     let run = fixture.run(FRAME, Picture::Good);
     fixture.assert_no_input_or_write(&run);
     assert_eq!(fixture.checks(), 3);
+    // A direct run reports a cancellation to its caller. The reason's code is
+    // on the run's terminal, not the envelope of the request.
     assert_eq!(
-        run.receipt.outcome().code().as_str(),
-        "contained_task_deadline_exceeded"
+        run.receipt.state(),
+        RuntimeReceiptState::Cancelled,
+        "{:?}",
+        run.receipt
     );
+    assert_eq!(run.receipt.outcome().code().as_str(), "request_cancelled");
+    let Some(RuntimeResult::ContainedTaskCancelled {
+        run_id,
+        task_request_id,
+        reason: ContainedTaskCancellationReason::DeadlineExceeded,
+        lease_terminal: Some(ContainedTaskLeaseTerminal::Released),
+        response_deadline_monotonic_ms: Some(deadline),
+        ..
+    }) = run.receipt.result()
+    else {
+        panic!(
+            "expected a released direct run at its host deadline: {:?}",
+            run.receipt
+        );
+    };
+    assert_eq!(*task_request_id, run.receipt.request_id());
+    let terminal = run.receipt.terminal().expect("the run's terminal");
+    let records = fixture
+        .host
+        .query_persisted_events_for_test(EventQuery {
+            run_id: Some(*run_id),
+            ..EventQuery::default()
+        })
+        .expect("the cancelled run's records");
+    let admitted = records.iter().find_map(|record| match record.payload() {
+        EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+            TaskSemanticFact::PackageAdmitted {
+                response_deadline_monotonic_ms,
+                ..
+            } => *response_deadline_monotonic_ms,
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(admitted, Some(*deadline));
+    let terminals: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.event_type(),
+                EventType::TaskCompleted | EventType::TaskCancelled | EventType::TaskFailed
+            )
+        })
+        .collect();
+    let [record] = terminals.as_slice() else {
+        panic!("expected exactly one terminal for the cancelled run");
+    };
+    assert_eq!(record.event_type(), EventType::TaskCancelled);
+    assert_eq!(record.sequence(), terminal.sequence);
+    assert_eq!(*record.event_id(), terminal.event_id);
+    let EventPayload::Task(TaskPayload::Semantic(payload)) = record.payload() else {
+        panic!("expected a task record");
+    };
+    let TaskSemanticFact::TerminalCommitted {
+        task_result: TaskOutcome::Cancelled,
+        outcome: Some(outcome),
+        ..
+    } = payload.fact()
+    else {
+        panic!("expected a cancelled task terminal with its own reason");
+    };
+    assert_eq!(outcome.code().as_str(), "contained_task_deadline_exceeded");
     fixture.host.close().expect("close");
 }
 
