@@ -897,6 +897,13 @@ naming this file.
   pixel and no text read from the frame. A scene of another orientation, lower than the base or
   narrower than its ratio is refused `lab_scene_size_unsupported` (`orientation_mismatch`,
   `scale_below_base`, `ratio_below_base`).
+  With `calibration_root` (Workflow #522 C4), supply the game directory containing `bundle.json`,
+  `pages.json` and `display-calibration.json`, the server's declared feature package and one
+  `scene`. The template options, anchor area, insets and `sweep_limit_s` apply; omit `page`,
+  `tolerance_px`, `factor_milli`, `sweep` and the other sweep options. The run's three-step
+  search and full page checks give only a `first_frame_candidate` with the rule, marks, range,
+  lowest score and worst residual. A timeout or no match fails. No input or fact is written;
+  the Runtime must still verify a second frame.
 - **The boxes of a page** (Workflow #522 C, 0.12.183; `contracts/display-adapter.md` section 14,
   "The boxes of a page"). `ac_layout_boxes` (`scene`, or `frame_width_px` and `frame_height_px`
   instead of a frame; `package` or `zip`; `page`; the rule `factor_milli`, `anchor_area` and the

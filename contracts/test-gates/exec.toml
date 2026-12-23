@@ -6244,3 +6244,12 @@ tests = [
     "actingcommand-execution-kernel::lib::contained_task::gate_392_da2b_s::gate_522_s4e::s4e_fix1_a_scans_page_flip_follows_its_layouts_anchor",
 ]
 incident = ["#522 S4e"]
+
+# Workflow #522 C4 (contracts/display-adapter.md section 14): the saved first frame of the run's synthetic two-mark display gives the same placement and residual. The root determines whole pages and overlays, page order and marks; safe insets lower only the start. A conflicting option, a bad reference, the wrong feature package and a blank picture yield no candidate.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_522_c4::c4_the_first_frame_uses_the_runs_placement_and_checks_every_page",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_522_c4::c4_a_conflict_bad_declaration_wrong_package_or_unmatched_frame_gives_no_candidate",
+]
+incident = ["#522 C4"]

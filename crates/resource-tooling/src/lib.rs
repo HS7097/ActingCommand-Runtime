@@ -354,6 +354,7 @@ pub use resource_convert::{
 pub use resource_restore::*;
 pub use standard_pack_catalog::{cut_standard_pack_catalog, write_standard_pack_catalog};
 pub use standard_pack_check::check_standard_pack_root;
+pub use standard_pack_display_calibration::read_probe_calibration;
 pub use standard_pack_ready::{
     InstallationRead, ItemState, PackReadiness, ReadinessAnswer, ReadinessBasis, ReadinessBinding,
     ReadinessHold, ReadinessInstallation, ReadinessModel, ReadinessSuspension,

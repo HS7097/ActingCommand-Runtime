@@ -250,6 +250,8 @@ mod lab_run_api;
 // Workflow #522 C: the layout boxes, where every box of a page lands on a display under a rule,
 // offline.
 mod layout_boxes;
+// Workflow #522 C4: the layout probe's explicit first-frame calibration mode.
+mod layout_calibration;
 // Workflow #392 DA-L0: the layout probe, where each template mark of a page went on a saved frame
 // of the base's ratio or wider.
 mod layout_probe;
@@ -310,6 +312,7 @@ pub use layout_boxes::{
     LAYOUT_BOXES_FRAME_SIDE_RANGE_PX, LayoutBox, LayoutBoxesRequest, LayoutBoxesResponse,
     OwnerKind,
 };
+pub use layout_calibration::{LayoutCalibration, LayoutCalibrationCandidate};
 // Workflow #392 DA-L0: the layout probe's request, its answer and its default tolerance.
 pub use layout_probe::{
     AxisPlace, BasePlaceBy, ClassCounts, DxCount, LAYOUT_PROBE_DEFAULT_TOLERANCE_PX,

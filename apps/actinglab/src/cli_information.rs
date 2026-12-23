@@ -291,7 +291,8 @@ pub(super) fn help_data() -> Value {
             actingcommand_lab::LAYOUT_PROBE_SWEEP_COARSE_STEP_MILLI,
             actingcommand_lab::LAYOUT_PROBE_SWEEP_FINE_STEP_MILLI,
             actingcommand_lab::LAYOUT_PROBE_SWEEP_LIMIT_S
-        )
+        ),
+        "--calibration-root <game directory> (first-frame candidate only; give that server's feature package; takes the anchor area, insets and --sweep-limit-s, not --page, --tolerance-px, --factor-milli, --sweep or its other options)"
     ]);
     // Workflow #522 C: where every box of a page lands on a display under a rule, offline.
     let (least, most) = actingcommand_lab::LAYOUT_BOXES_FRAME_SIDE_RANGE_PX;

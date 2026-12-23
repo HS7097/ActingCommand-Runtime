@@ -13,17 +13,21 @@
 //!
 //! `standard-pack check` reports each problem as a `standard_pack_root_invalid` warning and never
 //! fails the root for it; `package bundle` refuses a refused file as it refuses a refused
-//! `goals.json`. No Runtime reader opens the file in this slice.
+//! `goals.json`. The offline calibration probe reads only the root's registry, page list and
+//! calibration file, checking the one supplied feature package, not all servers' packages.
 
 use crate::package_directory::PACK_DEADLINE;
-use crate::standard_pack_check::CHECK_LABEL;
+use crate::standard_pack_check::{CHECK_LABEL, read_bounded, root_invalid};
 use crate::standard_pack_goals::read_bounded_file;
 use actingcommand_contract::{
-    LabError, LabResult, MAX_STANDARD_PACK_DISPLAY_CALIBRATION_BYTES, StandardPackRoot,
-    StandardPackRootIssue, check_standard_pack_display_calibration_references,
-    parse_standard_pack_display_calibration,
+    LabError, LabResult, MAX_STANDARD_PACK_DISPLAY_CALIBRATION_BYTES, STANDARD_PACK_BUNDLE_FILE,
+    STANDARD_PACK_DISPLAY_CALIBRATION_FILE, STANDARD_PACK_PAGES_FILE,
+    StandardPackDisplayCalibration, StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue,
+    check_standard_pack_display_calibration_references, parse_standard_pack_display_calibration,
+    read_standard_pack_root,
 };
 use actingcommand_execution_kernel::PreparedContainedTask;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -33,6 +37,80 @@ use std::time::Instant;
 /// cannot be read is a usage error naming it.
 pub(crate) fn read_display_calibration_file(path: &Path) -> LabResult<Option<Vec<u8>>> {
     read_bounded_file(path, MAX_STANDARD_PACK_DISPLAY_CALIBRATION_BYTES)
+}
+
+/// Workflow #522 C4: bind the package admitted by the caller to the game's declaration.
+/// Read no other package. The page kinds belong to this root, not to the saved picture.
+pub fn read_probe_calibration(
+    root: &Path,
+    package: &PreparedContainedTask,
+) -> LabResult<(StandardPackDisplayCalibration, BTreeSet<String>)> {
+    let root = std::path::absolute(root)
+        .map_err(|error| LabError::usage(format!("{}: {error}", root.display())))?;
+    let game = package.game();
+    if root.file_name().and_then(|name| name.to_str()) != Some(game) {
+        return Err(LabError::package_invalid(format!(
+            "--calibration-root {} must name the game directory {game}",
+            root.display()
+        )));
+    }
+    let invalid = |issue: &StandardPackRootIssue| root_invalid(game, &root.join(issue.file), issue);
+    let missing = |file: &str| {
+        LabError::package_invalid(format!(
+            "missing calibration declaration file {}",
+            root.join(file).display()
+        ))
+    };
+    let bundle = read_bounded(&root.join(STANDARD_PACK_BUNDLE_FILE))?
+        .ok_or_else(|| missing(STANDARD_PACK_BUNDLE_FILE))?;
+    let pages = read_bounded(&root.join(STANDARD_PACK_PAGES_FILE))?
+        .ok_or_else(|| missing(STANDARD_PACK_PAGES_FILE))?;
+    let declared = read_standard_pack_root(
+        StandardPackRootBytes {
+            bundle: Some(&bundle),
+            pages: Some(&pages),
+            ..Default::default()
+        },
+        game,
+    )
+    .map_err(|issue| invalid(&issue))?
+    .ok_or_else(|| missing(STANDARD_PACK_BUNDLE_FILE))?;
+    let pages = declared
+        .pages
+        .ok_or_else(|| missing(STANDARD_PACK_PAGES_FILE))?;
+    if declared
+        .registry
+        .for_server(&pages.features, package.server())
+        != Some(package.package_label())
+    {
+        return Err(LabError::package_invalid(format!(
+            "{} is not the declared feature package of {game} on {}",
+            package.package_label(),
+            package.server(),
+        )));
+    }
+    let whole_pages = package.calibration_whole_pages(&pages).ok_or_else(|| {
+        LabError::package_invalid(
+            "calibration requires a recognize_only package with exactly the game's pages",
+        )
+    })?;
+    let bytes = read_display_calibration_file(&root.join(STANDARD_PACK_DISPLAY_CALIBRATION_FILE))?
+        .ok_or_else(|| missing(STANDARD_PACK_DISPLAY_CALIBRATION_FILE))?;
+    let calibration = parse_standard_pack_display_calibration(&bytes, game).map_err(|issues| {
+        match issues.first() {
+            Some(issue) => invalid(issue),
+            None => LabError::package_invalid("invalid display-calibration.json"),
+        }
+    })?;
+    let marks = package
+        .declared_calibration_marks(&calibration)
+        .map_err(|error| LabError::package_invalid(error.to_string()))?;
+    let issues =
+        check_standard_pack_display_calibration_references(&calibration, Some(&pages), &[marks]);
+    if let Some(issue) = issues.first() {
+        return Err(invalid(issue));
+    }
+    Ok((calibration, whole_pages))
 }
 
 /// The problems of the bytes `bytes` of `display-calibration.json` of the game root `root` of

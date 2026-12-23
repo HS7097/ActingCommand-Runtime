@@ -14,7 +14,7 @@
 use super::{CliError, CliOutcome, FlagArgs};
 use crate::flag_args::reads::ReadPart;
 use actingcommand_contract::{CaptureInsets, DisplayArea};
-use actingcommand_lab::OfflineDisplayRule;
+use actingcommand_lab::{LayoutCalibration, OfflineDisplayRule, ProbeScale};
 use serde_json::{Value, json};
 
 /// The option that gives the factor, in thousandths.
@@ -49,6 +49,7 @@ pub(super) const DISPLAY_RULE_READS: ReadPart = ReadPart {
 
 /// The switch that sweeps the factor (`layout probe`).
 pub(super) const SWEEP_FLAG: &str = "--sweep";
+pub(super) const CALIBRATION_ROOT_FLAG: &str = "--calibration-root";
 /// The sweep's options: its range, its steps, its marks and its time limit.
 pub(super) const SWEEP_FROM_FLAG: &str = "--sweep-from-milli";
 pub(super) const SWEEP_TO_FLAG: &str = "--sweep-to-milli";
@@ -226,12 +227,69 @@ fn needs_factor(flag: &str, or: &str) -> CliError {
     )
 }
 
+pub(super) enum ProbeMode {
+    Measure(ProbeScale),
+    Calibrate(LayoutCalibration),
+}
+
+/// Workflow #522 C4: only the explicit root selects first-frame calibration.
+/// The declaration and kernel own the pages, marks, tolerance, range and steps.
+pub(super) fn probe_mode(flags: &FlagArgs) -> CliOutcome<ProbeMode> {
+    let Some(root) = flags.optional(CALIBRATION_ROOT_FLAG) else {
+        return probe_scale(flags).map(ProbeMode::Measure);
+    };
+    if root == "true" || root.is_empty() {
+        return Err(refused(
+            CALIBRATION_ROOT_FLAG,
+            "value_missing",
+            format!("{CALIBRATION_ROOT_FLAG} names the game directory"),
+            None,
+        ));
+    }
+    for flag in [
+        "--page",
+        "--tolerance-px",
+        FACTOR_FLAG,
+        SWEEP_FLAG,
+        SWEEP_FROM_FLAG,
+        SWEEP_TO_FLAG,
+        SWEEP_COARSE_FLAG,
+        SWEEP_FINE_FLAG,
+        SWEEP_MARKS_FLAG,
+    ] {
+        if flags.given(flag) {
+            return Err(refused(
+                flag,
+                "conflicting",
+                format!("{flag} cannot be used with {CALIBRATION_ROOT_FLAG}"),
+                None,
+            ));
+        }
+    }
+    let options = rule_options(flags)?;
+    Ok(ProbeMode::Calibrate(LayoutCalibration {
+        root: root.into(),
+        anchor_area: options.anchor_area,
+        insets: options.insets,
+        limit_s: sweep_limit(flags)?.unwrap_or(actingcommand_lab::LAYOUT_PROBE_SWEEP_LIMIT_S),
+    }))
+}
+
+fn sweep_limit(flags: &FlagArgs) -> CliOutcome<Option<u32>> {
+    whole(
+        flags,
+        SWEEP_LIMIT_FLAG,
+        SWEEP_LIMIT_RANGE_S,
+        "the sweep's time limit, in seconds",
+    )
+}
+
 /// `layout probe`'s scale: by height without the rule's options and `--sweep`; under the rule
 /// with `--factor-milli`; the factor swept with `--sweep` (its options defaulted as
 /// `actingcommand_lab`'s constants say). `--sweep` with `--factor-milli` is `conflicting`, as is a
 /// sweep option without `--sweep` and the anchor area or an inset with neither.
-pub(super) fn probe_scale(flags: &FlagArgs) -> CliOutcome<actingcommand_lab::ProbeScale> {
-    use actingcommand_lab::{LayoutSweep, ProbeScale};
+fn probe_scale(flags: &FlagArgs) -> CliOutcome<ProbeScale> {
+    use actingcommand_lab::LayoutSweep;
     let options = rule_options(flags)?;
     let sweep = flags.bool(SWEEP_FLAG);
     let (least, most) = actingcommand_lab::display_factor_bounds();
@@ -260,12 +318,7 @@ pub(super) fn probe_scale(flags: &FlagArgs) -> CliOutcome<actingcommand_lab::Pro
         "the sweep's fine step, in thousandths",
     )?;
     let marks = sweep_marks(flags)?;
-    let limit_s = whole(
-        flags,
-        SWEEP_LIMIT_FLAG,
-        SWEEP_LIMIT_RANGE_S,
-        "the sweep's time limit, in seconds",
-    )?;
+    let limit_s = sweep_limit(flags)?;
     if !sweep {
         let given = [
             (SWEEP_FROM_FLAG, from_milli.is_some()),
