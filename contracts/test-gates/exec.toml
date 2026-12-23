@@ -5943,6 +5943,17 @@ tests = [
 ]
 incident = ["#522 C"]
 
+# Workflow #522 C (contracts/display-adapter.md section 14, "The boxes of a page"; 0.12.184): the Lab places each layout box as the run does, with and without a declared layout anchor. On a translation: fixed slots and their clicks, band and shared read (1); a repeated anchor's band and shared read, its template retaining its own placement (2); the tracking areas of a select step and a list reading follow the respective layouts (3). The identity and a pure scale leave every box at its base place (4).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_a_fixed_slots_layouts_boxes_take_its_anchor_on_a_translation",
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_a_repeated_anchor_layouts_band_and_shared_read_take_its_anchor_on_a_translation",
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_a_scan_over_an_anchored_layout_tracks_where_its_layouts_anchor_puts_it",
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_the_identity_and_a_pure_scale_leave_every_layout_box_at_its_base_place",
+]
+incident = ["#522 C"]
+
 # Workflow #522 S3a (contracts/display-adapter.md sections 3 and 4; contracts/runtime-config.md, "An instance's display layout"): under a rule by factor a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame. On 2400x1080 by 1734 (867/500) with insets of 30 left and right on the safe area: the scale frame 1384x623, the anchor area (17, 0, 1350, 623), rooms 70 and -97; (77, 680, 49, 18) is (94, 583, 119, 40) and (1165, 667, 58, 23) is (1182, 570, 128, 53) (1). On a 12x6 base by the factor 2 on 30x14, 40x16, 20x10 and 16x8 (rooms 3 and 1, 8 and 2, -2 and -1, -4 and -2) every box of positive size is the hand growth, never refused, covering the box moved whole by each zone along each axis where that keeps a pixel (2). The same frame and boxes by height (1600x720, room 280 across) and by width (1280x576, rooms -32 and -144) are placed by their corners' zones as before, and so is every box of the 12x6 base by height on 15x6 and 10x6 and by width on 12x9 and 16x6 (3). By the factor a colour probe and a rect click box move whole with their centre's zone and a fixed point by its own, as before (4). A search hint over the whole base is the whole scale frame with the anchors on the screen, the anchor area on the safe area (5). Through the kernel's frame gate, a 12x12 template searched in (10, 20, 28, 20) of a 120x60 base and drawn where the middle zone moves it, (46, 24) of a 160x60 scale frame: by the factor 2 its search hint is (10, 20, 68, 20) and it is found at (46, 24), by height (10, 20, 28, 20) and not found (6); drawn at its base place it is found under either rule (7)
 [[gate]]
 coverage = "Y"
