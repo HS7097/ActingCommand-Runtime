@@ -154,7 +154,9 @@ pub struct StandardPackCheckResponse {
     /// shared interrupt page it declares itself (none without `interrupts.json`); then
     /// (STORE-FG-1) one `package_bundle_store_tap_unlocated` per package and store step that taps
     /// a fixed place; then (Workflow #428 CFL-2) one `package_bundle_preprocess_divergent` per
-    /// package, OCR target and shared read whose chains differ; then (Workflow #411 B15) one
+    /// package, OCR target and shared read whose chains differ; then (Workflow #522) one
+    /// `package_bundle_anchor_divergent` per package, target or layout and member whose display
+    /// anchor differs from the first package's on a common page; then (Workflow #411 B15) one
     /// `package_bundle_remedy_invalid` per remedy finding. With `schedule.json`, the
     /// composition's warnings follow, then (SS-2b) one `standard_pack_benefit_undeclared` per
     /// judged rule that declares no value, then (SS-2c) one `standard_pack_priority_tier_mismatch`
@@ -406,7 +408,9 @@ pub struct PackageBundleResponse {
     /// list does not all list; Workflow #411 B35: with `--interrupts`, one
     /// `package_bundle_interrupt_page_shadowed` per pack and shared interrupt page it declares
     /// itself; STORE-FG-1: with any root file, one `package_bundle_store_tap_unlocated` per pack
-    /// and store step that taps a fixed place; Workflow #411 B15: with any root file, one
+    /// and store step that taps a fixed place; Workflow #522: with any root file, one
+    /// `package_bundle_anchor_divergent` per differing display anchor as in the game root's
+    /// check; Workflow #411 B15: with any root file, one
     /// `package_bundle_remedy_invalid` per remedy finding; with `--schedule`, the composition's
     /// warnings, then (SS-2b) one `standard_pack_benefit_undeclared` per judged rule that
     /// declares no value, then (SS-2c) one `standard_pack_priority_tier_mismatch` per rule whose

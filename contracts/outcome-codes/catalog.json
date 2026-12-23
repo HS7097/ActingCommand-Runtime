@@ -1953,6 +1953,22 @@
       "type": "list<name>",
       "description": "Package ids a standard-pack registry lost since it was last read."
     },
+    "layout_id": {
+      "type": "id",
+      "description": "The id of a candidate layout in a recognition pack."
+    },
+    "baseline_package_id": {
+      "type": "name",
+      "description": "The first package in registry order with the box being compared on this page."
+    },
+    "display_anchor": {
+      "type": "token",
+      "description": "The display anchor word the package declares on the named member, absent when omitted."
+    },
+    "baseline_display_anchor": {
+      "type": "token",
+      "description": "The display anchor word the baseline package declares on the named member, absent when omitted."
+    },
     "catalog_side": {
       "type": "vocab:catalog_side",
       "description": "The side of a package's business part in a game root's pack-catalog.json a pool stands on (Workflow #477 PC-1)."

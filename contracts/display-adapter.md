@@ -193,6 +193,8 @@ frame–display check below.
   the device pixel 2265), a text area (512, 400, 60, 30) under `right` at (599, 351, 60, 30) (1039),
   a search region (100, 200, 40, 40) under `left` at (117, 151, 40, 40) (203 across, 262 down), and
   a colour check (1200, 650, 60, 40) under `bottom_right` at (1287, 553, 60, 40).
+  Since 0.12.184 the [standard-pack cross-check](package-reference.md) warns when packages disagree
+  on a target's or candidate layout's anchor on a shared page (`package_bundle_anchor_divergent`).
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel

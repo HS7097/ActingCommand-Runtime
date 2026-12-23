@@ -537,6 +537,11 @@ outcome_keys! {
     added_package_ids: list(name),
     removed_package_ids: list(name),
     // ---- Workflow #373 NAV-6: end ----
+    // Workflow #522: the anchors' cross-check of a game root's packages.
+    layout_id: id,
+    baseline_package_id: name,
+    display_anchor: token,
+    baseline_display_anchor: token,
     // Workflow #477 PC-1 (contracts/pack-catalog.md): the side of a package's business part a
     // pool stands on, and which of `pack-catalog.json` and `schedule.json` lacks it.
     catalog_side: vocab(catalog_side),

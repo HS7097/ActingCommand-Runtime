@@ -1209,6 +1209,31 @@
       "common_causes": "The chain was edited on the shared read or on the slot target only, or copied with its colors in another order.",
       "handling": "Copy the shared read's preprocess to the target verbatim, or remove it from both, unless the target must read on its own."
     },
+    "package_bundle_anchor_divergent": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "resource-tooling",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "page_id": "optional",
+        "index": "optional",
+        "target_id": "optional",
+        "json_pointer": "optional",
+        "layout_id": "optional",
+        "member": "required",
+        "baseline_package_id": "required",
+        "display_anchor": "optional",
+        "baseline_display_anchor": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.184",
+      "description": "Workflow #522 (contracts/package-reference.md, standard-pack cross-check; the coordinator's rulings of 12-20 on the anchors' cross-check): on page_id the target_id or layout_id of package_id differs from the same kind and id in baseline_package_id at member. The first package in registry order with that box is the baseline. Each side's word is given only if declared. If an id does not fit the key table, index names the page in its page set from zero instead of page_id, json_pointer the target in its recognition pack instead of target_id. One warning per package, target or layout and member; nothing is refused.",
+      "common_causes": "One package moved a box with a different edge or omitted an anchor declared in another package.",
+      "handling": "Compare the declarations and their placement on the same display. Set the same anchor on both boxes if they should move together."
+    },
     "package_bundle_realtime_consensus": {
       "category": "warning",
       "ladder_class": "none",
