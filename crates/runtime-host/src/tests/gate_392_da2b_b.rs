@@ -1193,23 +1193,23 @@ fn by_calibration() -> Value {
 }
 
 /// Workflow #522 C2b: whether `outcome` is the end of a run of a calibrated instance at a frame of
-/// `size` (width, height): `display_map_unresolved` with `calibration_missing` at
-/// `display_map_build` and the frame's size.
-fn calibration_missing(
+/// `size` (width, height): `display_map_unresolved` with `calibration_undeclared` at
+/// `display_calibration` and the frame's size.
+fn calibration_undeclared(
     outcome: &actingcommand_contract::outcome::Outcome,
     (width, height): (u32, u32),
 ) -> bool {
     let word = |key: &str| outcome.value(key).and_then(Value::as_str);
     let number = |key: &str| outcome.value(key).and_then(Value::as_u64);
     outcome.code().as_str() == "display_map_unresolved"
-        && word("display_problem") == Some("calibration_missing")
-        && word("stage") == Some("display_map_build")
+        && word("display_problem") == Some("calibration_undeclared")
+        && word("stage") == Some("display_calibration")
         && number("frame_width") == Some(u64::from(width))
         && number("frame_height") == Some(u64::from(height))
 }
 
 /// Workflow #522 C2b: the receipt of one instruction that sets `key` to `value`.
-fn configure_key(host: &RuntimeHost, key: &str, value: Value) -> RuntimeReceipt {
+pub(super) fn configure_key(host: &RuntimeHost, key: &str, value: Value) -> RuntimeReceipt {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     host.process_request_for_test(
         &runtime_request(
@@ -1230,10 +1230,10 @@ fn configure_key(host: &RuntimeHost, key: &str, value: Value) -> RuntimeReceipt 
 /// Workflow #522 C2b (`contracts/runtime-config.md`, "An instance's display layout"; the
 /// coordinator's rulings of 12-20 on the first-run calibration, items 4, 5 and 14): an instance
 /// whose entry writes the rule by `calibrated` on the screen, on a game root without
-/// `display-layout.json`, of which this build holds no calibration. A run on 1560x720, and one on
+/// `display-layout.json`, without any calibration declaration. A run on 1560x720, and one on
 /// 1280x720, the package's own base, which a run without a rule maps as the identity, each fail at
 /// their first frame: the receipt and the run's terminal record carry `display_map_unresolved` with
-/// `calibration_missing` at `display_map_build` and the frame's size; the run recorded no effect
+/// `calibration_undeclared` at `display_calibration` and the frame's size; the run recorded no effect
 /// intent and no geometry record, the ledger holds no input record of any kind, and the device
 /// received nothing.
 #[test]
@@ -1257,14 +1257,14 @@ fn c2b_a_calibrated_instance_ends_each_run_at_its_first_frame_before_any_input()
             run.receipt
         );
         assert!(
-            calibration_missing(run.receipt.outcome(), size),
+            calibration_undeclared(run.receipt.outcome(), size),
             "{size:?}: {:?}",
             run.receipt
         );
         assert!(
             terminals
                 .iter()
-                .any(|outcome| calibration_missing(outcome, size)),
+                .any(|outcome| calibration_undeclared(outcome, size)),
             "{size:?}: the terminal record, {terminals:?}"
         );
         assert!(run.effects.is_empty(), "{size:?}: no effect intent");
@@ -1283,7 +1283,7 @@ fn c2b_a_calibrated_instance_ends_each_run_at_its_first_frame_before_any_input()
 /// the calibrated instance an instruction that sets
 /// `instance.<id>.display_layout.calibration.generation` to 3 completes and one of -1 is denied
 /// `config_value_invalid`; the next run on 1560x720 still ends at its first frame with
-/// `calibration_missing`, nothing sent.
+/// `calibration_undeclared`, nothing sent.
 #[test]
 fn c2b_the_generation_is_settable_while_the_runtime_runs() {
     let temp = TempDir::new().expect("tempdir");
@@ -1306,7 +1306,7 @@ fn c2b_the_generation_is_settable_while_the_runtime_runs() {
         after.receipt
     );
     assert!(
-        calibration_missing(after.receipt.outcome(), (1560, 720)),
+        calibration_undeclared(after.receipt.outcome(), (1560, 720)),
         "{:?}",
         after.receipt
     );

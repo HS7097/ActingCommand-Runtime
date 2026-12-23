@@ -2,12 +2,10 @@
 
 //! The display adapter's outcome codes, its vocabulary `display_problem` and its locations
 //! (Workflow #392 DA-1; model 392 v1.2 §9.1). Every entry is listed in the fragment
-//! `contracts/outcome-codes/display-adapter.json`; the outcome guard (G1, G7) checks both
-//! directions. #420 S4: the adapter adds two codes and reuses existing ones for everything
-//! else. Every entry is pending.
+//! `contracts/outcome-codes/display-adapter.json`; the outcome guard checks both directions.
 
 actingcommand_contract::outcome_codes! {
-    /// The display adapter's two codes.
+    /// Mapping, geometry and first-run calibration.
     pub enum DisplayCode {
         /// A frame, a region or an input box cannot be mapped (value `display_problem`): the run
         /// ends with no input, or the code is the cause of the run's own end (an orientation
@@ -17,6 +15,14 @@ actingcommand_contract::outcome_codes! {
         /// nothing. Workflow #392 DA-3 emits it: the host sends no input decided on a frame of
         /// another size than the frame the run's map was built for, and the run ends with it.
         MapStale => "display_map_stale": warning / stability_warning,
+        /// Workflow #522 C3 (the coordinator's rulings of 12-20 on the first-run calibration, item
+        /// 23): a publication other than the Runtime's own write of an instance's calibration
+        /// named `display.calibration`. Refused before the fact write gate; nothing is appended.
+        CalibrationKeyReserved => "display_calibration_key_reserved": error / none,
+        /// Workflow #522 C3 (item 23; Fail Loud): a run of a calibrated instance met a stored
+        /// `display.calibration` record its format cannot read whole: no row of it is taken, and
+        /// the run's next calibration replaces it whole.
+        CalibrationRecordUnreadable => "display_calibration_record_unreadable": warning / none,
     }
 }
 
@@ -123,11 +129,26 @@ actingcommand_contract::outcome_vocabulary! {
         RotationUnknown => "rotation_unknown",
         /// Workflow #522 C2b (the coordinator's rulings of 12-20 on the first-run calibration,
         /// items 4 and 5): the instance's rule is `calibrated` and the Runtime holds no
-        /// calibration of the display, so there is no factor to map by. This build finds none: a
-        /// run of such an instance ends at its first frame with it, before any input; a Lab
-        /// request, a ladder's comparison and a `DisplayRuleView` of it are answered it. No map
-        /// refuses with it.
+        /// calibration of the display to use. Since C3 a run finds its own; a request that
+        /// cannot calibrate a display still answers this word.
         CalibrationMissing => "calibration_missing",
+        /// Workflow #522 C3 (the coordinator's rulings of 12-20 on the first-run calibration, items
+        /// 2, 11 and 27): a run's calibration of its first frame of a display found no candidate
+        /// factor on which each mark of a declared page is found exactly once, over the frame's
+        /// range and the factor's whole range.
+        CalibrationUnmatched => "calibration_unmatched",
+        /// Workflow #522 C3 (items 2, 12 and 27): a run's calibration found qualifying candidates,
+        /// but the one whose marks lie nearest where the map moves them lies beyond the tolerance.
+        CalibrationMisplaced => "calibration_misplaced",
+        /// Workflow #522 C3 (items 7, 25 and 27): a run's calibration placed a factor, but under it
+        /// the feature package's pages did not recognise the declared page alone, on the frame it
+        /// was found on or on the frame taken after it.
+        CalibrationUnverified => "calibration_unverified",
+        /// Workflow #522 C3 (item 27): the instance's rule is `calibrated`, but its game root
+        /// holds no `display-calibration.json` (or one the Runtime refuses), no `pages.json`, or no
+        /// feature package of the run's server, or a mark of the declaration is not one the
+        /// feature package can measure by.
+        CalibrationUndeclared => "calibration_undeclared",
     }
 }
 
@@ -140,5 +161,9 @@ actingcommand_contract::outcome_locations! {
         RegionMap => "display_region_map",
         /// Mapping an input box or point of the package to the device frame.
         InputMap => "display_input_map",
+        /// Workflow #522 C3 (the coordinator's rulings of 12-20 on the first-run calibration, item
+        /// 27): a run's calibration of a display's factor on its frame (its sweep, its placement,
+        /// its verification and its record).
+        Calibration => "display_calibration",
     }
 }

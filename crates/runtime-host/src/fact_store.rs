@@ -2232,6 +2232,7 @@ impl InstanceFactStore {
                 || priority_offset_task_id(&stored.record.key).is_some()
                 || stored.record.key == crate::run_duration::RUN_DURATION_FACT_KEY
                 || stored.record.key == actingcommand_contract::RESOURCE_BOOK_FACT_KEY
+                || stored.record.key == crate::display_calibration::KEY
                 || actingcommand_contract::is_list_reading_key(&stored.record.key)
             {
                 continue;
