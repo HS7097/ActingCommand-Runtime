@@ -124,6 +124,10 @@ actingcommand_contract::outcome_codes! {
         /// recognition pack). `package bundle` and `actinglab standard-pack check` list one per
         /// package, target and shared read in `warnings`; nothing is refused.
         PackageBundlePreprocessDivergent => "package_bundle_preprocess_divergent": warning / none,
+        /// Workflow #522: a target or layout on a page declares another display anchor than
+        /// the first package with that box, including a word missing on one side. The
+        /// standard-pack cross-check warns once per package, target or layout and member.
+        PackageBundleAnchorDivergent => "package_bundle_anchor_divergent": warning / none,
         /// Warning (Realtime S1, since 0.12.181): the `recognize_only` package a server of the
         /// game root's `realtime.json` names takes several frames for each recognition (its target
         /// consensus; keys `package_id`, `server`, `json_pointer`, the entry's `package_id`, and

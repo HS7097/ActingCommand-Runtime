@@ -194,6 +194,8 @@ frame–display check below.
   the device pixel 2265), a text area (512, 400, 60, 30) under `right` at (599, 351, 60, 30) (1039),
   a search region (100, 200, 40, 40) under `left` at (117, 151, 40, 40) (203 across, 262 down), and
   a colour check (1200, 650, 60, 40) under `bottom_right` at (1287, 553, 60, 40).
+  Since 0.12.184 the [standard-pack cross-check](package-reference.md) warns when packages disagree
+  on a target's or candidate layout's anchor on a shared page (`package_bundle_anchor_divergent`).
 - Workflow #392 DA-2b-A (the coordinator's ruling of 2026-12-03): under a translation a positional box
   (section 4) without an anchor moves whole with the zones of its **centre**,
   `(x + width / 2, y + height / 2)`, and keeps its size. The centre is judged exactly, a half pixel
@@ -1940,22 +1942,30 @@ records and recognises nothing; no code is added and no interface revision moves
   `device` (its device box outward for a region, inward for an input box, the pixel of a point) and
   `status`: `inside` (wholly in the scale frame), `clipped` (a run reads or presses the part the
   frame keeps) or `outside` (a run takes nothing of it: nothing of it in the frame, or a box placed
-  strictly with an anchor not wholly in it). `anchor.by` is `declared` (its word), `derived` (the
-  rule the map placed it by: `centre_zone` with the anchor of its centre's zones, `own_zone` for a
-  point drawn in no box, `corner_zones`, or `every_zone` for a search hint grown under a rule by
-  `factor`) or, where the map is the identity or a pure scale and no anchor moves anything,
-  `inactive` (with the word its package declares, if any): there every box lies at its base place,
-  `inside`. The candidate layouts' boxes take no anchor in this build.
+  strictly with an anchor not wholly in it). On a translation, `anchor.by` is `declared` (the
+  box's anchor), `layout` (the candidate layout's anchor) or `derived` (the rule the map placed
+  it by: `centre_zone` with the anchor of its centre's zones, `own_zone` for a point drawn in no
+  box, `corner_zones`, or `every_zone` for a search hint grown under a rule by `factor`). Both
+  `declared` and `layout` give the declared `word` and a null `rule`. Under the identity or a pure
+  scale, `anchor.by` is `inactive` with the declared word, if any: every box lies at its base
+  place, `inside`.
+- **A layout's anchor** (0.12.184; section 8). A layout's `display_anchor` places its slots'
+  rectangles and clicks, readable band, rectangular shared read and each scan's tracking area.
+  This includes scans owned by a select step or list reading. With the anchor, the shared read
+  is a strict positional box; without it, a search hint as before. A repeated anchor's template
+  keeps its own placement. Each status judges one box: an `outside` anchored slot rectangle,
+  band or shared read prevents projection of the layout in a run, an `outside` anchored slot
+  click prevents that tap, and an `outside` anchored tracking area prevents the scan.
 - **The answer** holds `frame`, `base`, `rule` (with a rule only), `map {kind, factor,
   factor_down, scale_frame, anchor_area, room, room_down}`, `boxes`, `counts {inside, clipped,
   outside}` and `out` (with `out` only): ids, words and rectangles, no pixel, no text read from the
   frame and no recognition result.
 - **The picture.** With `out` the frame (given only its size, a black frame of that size), every
   placed box's device rectangle outlined on a copy by the recording review's drawing: a box with a
-  declared anchor in green, every other one in blue, a box that does not fit in red, over the
-  others. It is written to a temporary file beside `out` and renamed over it; nothing else is
-  written, nothing enters the ledger or an export directory, and under `--dry-run` it is refused
-  (`dry_run_unsupported`).
+  declared anchor in use (`declared` or `layout`) in green, every other one in blue, a box that
+  does not fit in red, over the others. It is written to a temporary file beside `out` and renamed
+  over it; nothing else is written, nothing enters the ledger or an export directory, and under
+  `--dry-run` it is refused (`dry_run_unsupported`).
 
 ## 15 First-run calibration
 

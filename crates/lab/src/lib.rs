@@ -242,6 +242,9 @@ mod gate_522_s2;
 // translation, a pure scale and the identity, and those of a page's candidate layouts and scans.
 #[cfg(test)]
 mod gate_522_c;
+// Workflow #522 C: a candidate layout's anchor also places its boxes and its scans' tracking areas.
+#[cfg(test)]
+mod gate_522_c_anchor;
 mod lab_run;
 mod lab_run_api;
 // Workflow #522 C: the layout boxes, where every box of a page lands on a display under a rule,
