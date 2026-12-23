@@ -15,6 +15,7 @@
 //! Nothing is captured, pressed or sent; nothing is written but the picture `--out` names.
 
 use super::lab2_cli::refuse_repeated_options;
+use super::offline_rule::{CALIBRATION_ROOT_FLAG, ProbeMode};
 use super::{CliError, CliOutcome, FlagArgs, GlobalOptions};
 use crate::flag_args::reads::{FlagReads, ReadPart};
 use actingcommand_lab::{
@@ -32,7 +33,7 @@ pub(super) const LAYOUT_PROBE_READS: FlagReads = FlagReads {
     row: "layout probe",
     parts: &[
         &ReadPart {
-            options: &["--scene", "--page", "--tolerance-px"],
+            options: &["--scene", "--page", "--tolerance-px", CALIBRATION_ROOT_FLAG],
             switches: &[],
             refused: &[],
         },
@@ -211,7 +212,8 @@ fn argument_refused(flag: &str, problem: &str, message: String) -> CliError {
 /// [--inset-bottom-px <n>]`, a display rule given, or `--sweep` with `[--sweep-from-milli <n>]
 /// [--sweep-to-milli <n>] [--sweep-coarse-milli <n>] [--sweep-fine-milli <n>] [--sweep-marks
 /// <id>[,<id>...]] [--sweep-limit-s <n>]` and the anchor area and insets, the factor swept
-/// (`offline_rule::probe_scale`); refused before the package is loaded or the scene read.
+/// (`offline_rule::probe_mode`). Workflow #522 C4: `--calibration-root <game directory>`
+/// takes the anchors, insets and time limit, refusing the other modes' options before loading.
 fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_reading(args, &LAYOUT_PROBE_READS)?;
     refuse_repeated_options(&flags, "layout probe", &[])?;
@@ -242,30 +244,41 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let template_variants = super::offline_variants::template_variants_option(&flags)?;
     // Workflow #522 S2: by height, under a rule given or the factor swept, refused before the
     // package is loaded or the scene read.
-    let scale = super::offline_rule::probe_scale(&flags)?;
+    let mode = super::offline_rule::probe_mode(&flags)?;
     let resources = super::contained_resources::load(&flags, "layout-probe")?;
     let resources =
         super::offline_variants::package_for_variants(resources, template_variants.as_deref())?;
     let mut lab = super::env_detection::build_readonly_lab()?;
-    let response = lab.layout_probe(LayoutProbeRequest {
-        input: ReadonlyRecognitionInput {
+    let allowance =
+        template_allowance.unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE);
+    let answer = match mode {
+        ProbeMode::Calibrate(calibration) => serde_json::to_value(lab.probe_calibration(
+            calibration,
+            &scene_path,
             resources,
-            scene: None,
-            scene_path: Some(scene_path),
-            sample_scenes: Vec::new(),
-            capture_config: None,
-            require_fresh: false,
-            fresh_delay: Duration::ZERO,
-            template_allowance: template_allowance
-                .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
-            // Workflow #522 S2: the probe takes its rule as its scale, not as a reader's.
-            display_rule: None,
-        },
-        page,
-        tolerance_px,
-        scale,
-    })?;
-    let answer = serde_json::to_value(response).map_err(|error| {
+            allowance,
+        )?),
+        ProbeMode::Measure(scale) => {
+            serde_json::to_value(lab.layout_probe(LayoutProbeRequest {
+                input: ReadonlyRecognitionInput {
+                    resources,
+                    scene: None,
+                    scene_path: Some(scene_path),
+                    sample_scenes: Vec::new(),
+                    capture_config: None,
+                    require_fresh: false,
+                    fresh_delay: Duration::ZERO,
+                    template_allowance: allowance,
+                    // Workflow #522 S2: the probe takes its rule as its scale, not as a reader's.
+                    display_rule: None,
+                },
+                page,
+                tolerance_px,
+                scale,
+            })?)
+        }
+    }
+    .map_err(|error| {
         CliError::device(format!(
             "failed to serialize the layout probe's answer: {error}"
         ))

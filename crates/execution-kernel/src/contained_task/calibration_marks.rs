@@ -4,28 +4,30 @@
 //! and 3): what the tools read of a package's recognition targets when a game root's
 //! `display-calibration.json` names them as its marks
 //! ([`actingcommand_contract::DisplayCalibrationPackage`]). The tools check every target;
-//! at run time (C3) the server's feature package supplies the declared marks, with the
-//! instance's template variants and allowance.
+//! on a run's first frame and a saved frame (C3/C4) the server's feature package supplies
+//! the declared marks, with the instance's template variants and allowance.
 
 use super::{
     ContainedTaskError, PreparedContainedTask, contained_task_admission_error,
     recognition_target_id,
 };
-use crate::ExternallyVerifiedBundle;
 use crate::codes::ExecutionKernelCode;
 use crate::{
-    CalibrationMark, CalibrationMatching, CalibrationPlan, CalibrationSweep, calibration_layout,
-    sweep_calibration,
+    CALIBRATION_TOLERANCE_PX, CalibrationMark, CalibrationMatching, CalibrationPlacement,
+    CalibrationPlan, CalibrationPoint, CalibrationSweep, ExternallyVerifiedBundle, LabBaseScene,
+    calibration_layout, canonical_page_anchor, lab_scene_under, sweep_calibration,
 };
 use actingcommand_contract::{
-    DisplayCalibrationBox, DisplayCalibrationPackage, DisplayCalibrationTarget,
-    DisplayCalibrationTemplate,
+    CaptureInsets, DisplayCalibrationBox, DisplayCalibrationPackage, DisplayCalibrationPage,
+    DisplayCalibrationTarget, DisplayCalibrationTemplate, StandardPackDisplayCalibration,
+    StandardPackDisplayLayout, StandardPackPageKind, StandardPackPages,
+    display_calibration_axis_place,
 };
-use actingcommand_contract::{StandardPackDisplayLayout, display_calibration_axis_place};
 use actingcommand_device::Frame;
-use actingcommand_recognition::SearchClock;
+use actingcommand_display_adapter::DisplayProblem;
+use actingcommand_recognition::{Scene, SearchClock};
 use actingcommand_recognition_pack::{PackRegion, RecognitionTarget, searched_factors};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl PreparedContainedTask {
     /// Workflow #522 C2a: [`Self::describe_path`]'s admission of the package `locator` names,
@@ -111,12 +113,39 @@ impl PreparedContainedTask {
         })
     }
 
-    /// Score the declared marks on a run's first frame. The run owns cancellation and
-    /// its deadline: ask *before* scoring even the first factor. Never turn a failed
-    /// recognition operation or a broken frame into a zero score.
-    pub fn sweep_display<E>(
+    /// The root classifies the pages; the feature package must recognise that exact set.
+    pub fn calibration_whole_pages(&self, pages: &StandardPackPages) -> Option<BTreeSet<String>> {
+        let ids = self
+            .page_ids()
+            .into_iter()
+            .map(|page| canonical_page_anchor(self.game(), page))
+            .collect::<BTreeSet<_>>();
+        if self.execution_mode() != "recognize_only"
+            || self.game() != pages.game.as_str()
+            || ids
+                != pages
+                    .pages
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .collect::<BTreeSet<_>>()
+        {
+            return None;
+        }
+        Some(
+            pages
+                .pages
+                .iter()
+                .filter(|p| p.kind == StandardPackPageKind::Page)
+                .map(|p| p.id.clone())
+                .collect(),
+        )
+    }
+
+    /// Ask before scoring even the first factor. Never turn a failed recognition
+    /// operation or a broken frame into a zero score.
+    fn sweep_display<E>(
         &self,
-        frame: &Frame,
+        image: &CalibrationImage<'_>,
         rule: &StandardPackDisplayLayout,
         ids: &[String],
         plan: &CalibrationPlan,
@@ -181,31 +210,139 @@ impl PreparedContainedTask {
             |factor| {
                 active()?;
                 let layout = calibration_layout(rule, factor);
-                let scale = self
-                    .control
-                    .resolution
-                    .validate_frame(frame, Some(&layout))
-                    .map_err(&failure)?;
-                let scene = scale.scene().map_err(&failure)?;
+                let scale = image.under(self, &layout).map_err(&failure)?;
                 matching
-                    .score(factor, scale.map(), &scene)
+                    .score(factor, &scale.map, &scale.scene)
                     .map_err(|error| invalid(format!("calibration search: {error:?}")))
             },
             || Ok(false),
         )
     }
+}
 
-    /// The same gate and page evaluation as a run, under its candidate rule.
-    pub fn calibration_pages_on_frame(
+/// A saved frame has no producer geometry. Both paths use the kernel's frame gate
+/// for the map, resampling and placement of the scene under the candidate rule.
+pub enum CalibrationImage<'a> {
+    Captured(&'a Frame),
+    Saved {
+        scene: &'a Scene,
+        safe_insets: Option<CaptureInsets>,
+    },
+}
+
+impl CalibrationImage<'_> {
+    fn under(
         &self,
-        frame: &Frame,
+        package: &PreparedContainedTask,
         layout: &StandardPackDisplayLayout,
-        pages: &[&str],
-    ) -> Result<Vec<String>, ContainedTaskError> {
-        let scale = self
-            .control
-            .resolution
-            .validate_frame(frame, Some(layout))?;
-        self.matching_pages_on_scene(&scale.scene()?, pages)
+    ) -> Result<LabBaseScene, ContainedTaskError> {
+        match self {
+            Self::Captured(frame) => {
+                let scale = package
+                    .control
+                    .resolution
+                    .validate_frame(frame, Some(layout))?;
+                Ok(LabBaseScene {
+                    map: *scale.map(),
+                    scene: scale.scene()?,
+                })
+            }
+            Self::Saved { scene, safe_insets } => {
+                lab_scene_under(package.resolution(), scene, Some(layout), *safe_insets)?
+                    .ok_or_else(|| {
+                        ContainedTaskError::with_detail(
+                            ExecutionKernelCode::ContainedTaskRecognitionInvalid.code(),
+                            "no scale frame under the calibration rule",
+                        )
+                    })
+            }
+        }
+    }
+}
+
+/// A candidate is good for this frame only. The run alone can verify a second one.
+pub enum CalibrationDecision<'a> {
+    Candidate {
+        page: &'a DisplayCalibrationPage,
+        point: CalibrationPoint,
+        widened: bool,
+    },
+    Refused(DisplayProblem),
+    Unfinished,
+}
+
+pub struct CalibrationProbe<'a> {
+    pub package: &'a PreparedContainedTask,
+    pub image: CalibrationImage<'a>,
+    pub whole_pages: &'a BTreeSet<String>,
+}
+
+impl CalibrationProbe<'_> {
+    /// All page rules apply. Overlays may coexist; another whole page may not.
+    pub fn verify(
+        &self,
+        layout: &StandardPackDisplayLayout,
+        page: &str,
+    ) -> Result<bool, ContainedTaskError> {
+        let pages = self.package.page_ids();
+        let scale = self.image.under(self.package, layout)?;
+        let found = self.package.matching_pages_on_scene(&scale.scene, &pages)?;
+        let mut recognised = false;
+        for matched in found {
+            let anchor = canonical_page_anchor(self.package.game(), &matched);
+            if anchor == page {
+                recognised = true;
+            } else if self.whole_pages.contains(&anchor) {
+                return Ok(false);
+            }
+        }
+        Ok(recognised)
+    }
+
+    /// Try declared pages in order. A score peak alone is neither a placement
+    /// nor a page match. The caller owns the deadline across all pages.
+    pub fn first_frame<'d, E>(
+        &self,
+        declarations: &'d StandardPackDisplayCalibration,
+        rule: &StandardPackDisplayLayout,
+        plan: &CalibrationPlan,
+        mut active: impl FnMut() -> Result<(), E>,
+        failure: impl Fn(ContainedTaskError) -> E,
+    ) -> Result<CalibrationDecision<'d>, E> {
+        let mut problem = DisplayProblem::CalibrationUnmatched;
+        for page in &declarations.pages {
+            active()?;
+            let sweep = self.package.sweep_display(
+                &self.image,
+                rule,
+                &page.marks,
+                plan,
+                &mut active,
+                &failure,
+            )?;
+            active()?;
+            match sweep.placement(CALIBRATION_TOLERANCE_PX) {
+                CalibrationPlacement::Placed(point) => {
+                    let mapped = calibration_layout(rule, point.factor_milli);
+                    if self.verify(&mapped, &page.page).map_err(&failure)? {
+                        return Ok(CalibrationDecision::Candidate {
+                            page,
+                            point,
+                            widened: sweep.widened,
+                        });
+                    }
+                    problem = DisplayProblem::CalibrationUnverified;
+                }
+                CalibrationPlacement::Misplaced(_) => {
+                    if problem == DisplayProblem::CalibrationUnmatched {
+                        problem = DisplayProblem::CalibrationMisplaced;
+                    }
+                }
+                CalibrationPlacement::Unmatched => {}
+                CalibrationPlacement::Unfinished => return Ok(CalibrationDecision::Unfinished),
+            }
+        }
+        active()?;
+        Ok(CalibrationDecision::Refused(problem))
     }
 }

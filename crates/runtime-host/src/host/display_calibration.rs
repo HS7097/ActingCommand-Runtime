@@ -11,14 +11,14 @@ use super::*;
 use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::{
     CaptureGeometryObservation, CaptureRotationObservation, DisplayArea, DisplayScaleBy,
-    FactObservation, StandardPackDisplayCalibration, StandardPackDisplayLayout,
-    StandardPackPageKind, StandardPackPages, StandardPackRootIssue,
-    check_standard_pack_display_calibration_references, parse_standard_pack_display_calibration,
+    FactObservation, StandardPackDisplayCalibration, StandardPackDisplayLayout, StandardPackPages,
+    StandardPackRootIssue, check_standard_pack_display_calibration_references,
+    parse_standard_pack_display_calibration,
 };
 use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
 use actingcommand_execution_kernel::{
-    CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationPlacement, CalibrationPlan,
-    CalibrationPoint, ContainedTaskError, calibration_frame_range, canonical_page_anchor,
+    CalibrationDecision, CalibrationImage, CalibrationPlan, CalibrationPoint, CalibrationProbe,
+    ContainedTaskError,
 };
 use actingcommand_runtime_config::{InstanceCalibratedRule, InstanceDisplayRule};
 
@@ -167,111 +167,56 @@ impl Features {
     }
 
     fn plan(&self, shape: &Shape) -> Result<CalibrationPlan, RequestFailure> {
-        let base = self.package.resolution();
-        // The same limits as an instance rule by factor. The safe area may bring
-        // the lower bound down; the full frame still determines the upper bound.
-        let bounds = (1_000, 8_000);
-        let mut range = calibration_frame_range((shape.width, shape.height), base, bounds);
-        if shape.anchor_area == DisplayArea::SafeArea
-            && let Some(insets) = shape.insets
-        {
-            let safe = (
-                shape
-                    .width
-                    .saturating_sub(insets.left)
-                    .saturating_sub(insets.right),
-                shape
-                    .height
-                    .saturating_sub(insets.top)
-                    .saturating_sub(insets.bottom),
-            );
-            range.0 = range.0.min(calibration_frame_range(safe, base, bounds).0);
-        }
-        CalibrationPlan::new(range, Some(bounds), CALIBRATION_STEPS_MILLI.to_vec())
-            .map(CalibrationPlan::follow_place)
-            .map_err(|_| {
-                refused(RuntimeHostError::request(
-                    HostCode::ContainedTaskGeometryFrameExtentInvalid,
-                    HostLocation::ObserveTaskGeometry,
-                    RuntimeErrorCode::CaptureFailed,
-                ))
-            })
+        CalibrationPlan::first_frame(
+            (shape.width, shape.height),
+            self.package.resolution(),
+            shape.anchor_area,
+            shape.insets,
+        )
+        .map_err(|_| {
+            refused(RuntimeHostError::request(
+                HostCode::ContainedTaskGeometryFrameExtentInvalid,
+                HostLocation::ObserveTaskGeometry,
+                RuntimeErrorCode::CaptureFailed,
+            ))
+        })
     }
 
-    fn verify(
-        &self,
-        frame: &Frame,
-        layout: &StandardPackDisplayLayout,
-        page: &str,
-    ) -> Result<bool, RequestFailure> {
-        let pages = self.package.page_ids();
-        let found = self
-            .package
-            .calibration_pages_on_frame(frame, layout, &pages)
-            .map_err(analysis_failed)?;
-        let mut recognised = false;
-        for matched in found {
-            let anchor = canonical_page_anchor(self.package.game(), &matched);
-            if anchor == page {
-                recognised = true;
-            } else if self.whole_pages.contains(&anchor) {
-                return Ok(false);
-            }
+    fn probe<'a>(&'a self, frame: &'a Frame) -> CalibrationProbe<'a> {
+        CalibrationProbe {
+            package: &self.package,
+            image: CalibrationImage::Captured(frame),
+            whole_pages: &self.whole_pages,
         }
-        Ok(recognised)
     }
 
     fn measure(
         &self,
         frame: &Frame,
         shape: &Shape,
-        mut active: impl FnMut() -> Result<(), RequestFailure>,
+        active: impl FnMut() -> Result<(), RequestFailure>,
     ) -> Result<(&str, CalibrationPoint), RequestFailure> {
         let plan = self.plan(shape)?;
-        let mut problem = DisplayProblem::CalibrationUnmatched;
         let rule = layout(self.package.game(), shape.anchor_area, plan.range().0);
-        for page in &self.declarations.pages {
-            active()?;
-            let sweep = self.package.sweep_display(
+        match self.probe(frame).first_frame(
+            &self.declarations,
+            &rule,
+            &plan,
+            active,
+            analysis_failed,
+        )? {
+            CalibrationDecision::Candidate { page, point, .. } => Ok((&page.page, point)),
+            CalibrationDecision::Refused(problem) => Err(refused(unresolved(
                 frame,
-                &rule,
-                &page.marks,
-                &plan,
-                &mut active,
-                analysis_failed,
-            )?;
-            active()?;
-            match sweep.placement(CALIBRATION_TOLERANCE_PX) {
-                CalibrationPlacement::Placed(point) => {
-                    let mapped = layout(self.package.game(), shape.anchor_area, point.factor_milli);
-                    if self.verify(frame, &mapped, &page.page)? {
-                        return Ok((&page.page, point));
-                    }
-                    problem = DisplayProblem::CalibrationUnverified;
-                }
-                CalibrationPlacement::Misplaced(_) => {
-                    if problem == DisplayProblem::CalibrationUnmatched {
-                        problem = DisplayProblem::CalibrationMisplaced;
-                    }
-                }
-                CalibrationPlacement::Unmatched => {}
-                // The sweep never reports time up as a partial result: the
-                // callback propagates cancellation as a run failure instead.
-                CalibrationPlacement::Unfinished => {
-                    return Err(refused(RuntimeHostError::request(
-                        RuntimeErrorCode::ContainedTaskDeadlineExceeded,
-                        HostLocation::ObserveTaskGeometry,
-                        RuntimeErrorCode::ContainedTaskDeadlineExceeded,
-                    )));
-                }
-            }
+                self.package.resolution(),
+                problem,
+            ))),
+            CalibrationDecision::Unfinished => Err(refused(RuntimeHostError::request(
+                RuntimeErrorCode::ContainedTaskDeadlineExceeded,
+                HostLocation::ObserveTaskGeometry,
+                RuntimeErrorCode::ContainedTaskDeadlineExceeded,
+            ))),
         }
-        active()?;
-        Err(refused(unresolved(
-            frame,
-            self.package.resolution(),
-            problem,
-        )))
     }
 }
 
@@ -319,22 +264,12 @@ impl RuntimeContainedTask<'_> {
             return Err(refused(undeclared()));
         };
         let package = templates.task(admitted);
-        let pages: BTreeSet<_> = package
-            .page_ids()
-            .into_iter()
-            .map(|page| canonical_page_anchor(game, page))
-            .collect();
-        if package.execution_mode() != "recognize_only"
-            || package.game() != game.as_str()
+        let whole_pages = package
+            .calibration_whole_pages(&declared.pages)
+            .ok_or_else(|| refused(undeclared()))?;
+        if package.game() != game.as_str()
             || package.server() != server.as_str()
             || package.resolution() != base
-            || pages
-                != declared
-                    .pages
-                    .pages
-                    .iter()
-                    .map(|item| item.id.clone())
-                    .collect::<BTreeSet<_>>()
         {
             return Err(refused(undeclared()));
         }
@@ -360,13 +295,6 @@ impl RuntimeContainedTask<'_> {
             templates.allowance.milli(),
             templates.smoothed_retry,
         ))?;
-        let whole_pages = declared
-            .pages
-            .pages
-            .into_iter()
-            .filter(|p| p.kind == StandardPackPageKind::Page)
-            .map(|p| p.id)
-            .collect();
         Ok(Arc::new(Features {
             digest,
             declarations,
@@ -482,7 +410,12 @@ impl RuntimeContainedTask<'_> {
             shape.anchor_area,
             point.factor_milli,
         );
-        if features.shape(verify, *rule) != *shape || !features.verify(verify, &mapped, page)? {
+        if features.shape(verify, *rule) != *shape
+            || !features
+                .probe(verify)
+                .verify(&mapped, page)
+                .map_err(analysis_failed)?
+        {
             return Err(refused(unresolved(
                 verify,
                 features.package.resolution(),

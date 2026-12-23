@@ -45,7 +45,8 @@
 
 use crate::{ContainedTaskError, lab_scene_under};
 use actingcommand_contract::{
-    CaptureInsets, DisplayAnchor, DisplayScaleBy, StandardPackDisplayLayout, TemplateAllowance,
+    CaptureInsets, DisplayAnchor, DisplayArea, DisplayScaleBy, StandardPackDisplayLayout,
+    TemplateAllowance,
 };
 use actingcommand_display_adapter::{Anchor, DisplayMap, Zone};
 use actingcommand_recognition::resample::scaled_length;
@@ -189,6 +190,37 @@ impl CalibrationPlan {
             CALIBRATION_STEPS_MILLI.to_vec(),
         )
         .map(Self::follow_place)
+    }
+
+    /// The first-frame plan, for a run and for a saved frame. With anchors on the
+    /// safe area its ratios can lower the start, never the full frame's upper bound.
+    pub fn first_frame(
+        frame: (u32, u32),
+        base: (u32, u32),
+        anchor_area: DisplayArea,
+        insets: Option<CaptureInsets>,
+    ) -> Result<Self, CalibrationPlanError> {
+        let bounds = (1_000, 8_000);
+        let mut plan = Self::calibration(frame, base, bounds)?;
+        if anchor_area == DisplayArea::SafeArea
+            && let Some(insets) = insets
+        {
+            let safe = (
+                frame
+                    .0
+                    .saturating_sub(insets.left)
+                    .saturating_sub(insets.right),
+                frame
+                    .1
+                    .saturating_sub(insets.top)
+                    .saturating_sub(insets.bottom),
+            );
+            plan.range.0 = plan
+                .range
+                .0
+                .min(calibration_frame_range(safe, base, bounds).0);
+        }
+        Ok(plan)
     }
 
     /// The plan with its finest step following the place (see the module header).

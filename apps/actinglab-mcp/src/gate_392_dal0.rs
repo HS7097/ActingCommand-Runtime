@@ -77,11 +77,13 @@ fn dal0_t8_the_layout_probe_is_offered_as_ac_layout_probe() {
             "sweep_coarse_milli",
             "sweep_fine_milli",
             "sweep_marks",
-            "sweep_limit_s"
+            "sweep_limit_s",
+            "calibration_root"
         ],
         "{schema}"
     );
     assert_eq!(schema["required"], json!(["scene"]), "{schema}");
+    assert_eq!(schema["properties"]["calibration_root"]["type"], "string");
     assert_eq!(
         schema["additionalProperties"],
         Value::Bool(false),

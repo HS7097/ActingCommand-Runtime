@@ -525,6 +525,9 @@ mod gate_522_s4b;
 // readers of a saved frame under a rule given.
 #[path = "gate_522_s2.rs"]
 mod gate_522_s2;
+// Workflow #522 C4: a calibration candidate on one saved frame, offline.
+#[path = "gate_522_c4.rs"]
+mod gate_522_c4;
 // Workflow #522 C: `layout boxes`, every box of a page on a translation, the identity and a pure
 // scale, its answer's members and its picture, and its refusals.
 #[path = "gate_522_c.rs"]

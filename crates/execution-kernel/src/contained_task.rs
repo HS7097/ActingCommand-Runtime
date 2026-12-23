@@ -215,9 +215,9 @@ mod observation_window;
 mod readings;
 // Workflow #411 B15 R1: declared remedies and provided capabilities.
 mod remedies;
-// Workflow #522 C2a: what the tools read of a package's recognition targets as the marks of a game
-// root's `display-calibration.json`; no run reads it.
+// Workflow #522 C2a, C3 and C4: a game root's marks and the first-frame measurement.
 mod calibration_marks;
+pub use calibration_marks::{CalibrationDecision, CalibrationImage, CalibrationProbe};
 // Workflow #386 SR-1.
 mod sample_retry;
 // #411 A43b: a wait on a still screen it cannot recognise is counted unpaced.

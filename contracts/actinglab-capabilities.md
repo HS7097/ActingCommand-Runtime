@@ -134,6 +134,14 @@ takes under it, both rooms and each mark's place along each axis answered; `--sw
 best, with the curve. `recognize`, `detect-page`, `current-page` and `is-visible` take the same
 rule's options and read their saved frames under it, their answers naming `display_rule`.
 
+Workflow #522 C4 ([display-adapter.md](display-adapter.md) section 14): `layout probe` with
+`--calibration-root <game directory>` (MCP `calibration_root`) reads the root's registry, page
+list and calibration declaration, that server's feature package and one saved scene. It takes
+the template options, anchor area, insets and `--sweep-limit-s`, refusing a manual factor, page,
+tolerance or sweep. The run's three steps and page rules yield only a `first_frame_candidate`;
+expiry or a failed match yields no candidate. The Runtime alone takes a second frame and stores
+a verified result.
+
 Workflow #522 C (0.12.183; [display-adapter.md](display-adapter.md) section 14, "The boxes of a
 page"): `layout boxes (--scene <png> | --frame-width-px <n> --frame-height-px <n>) (--package
 <path> | --zip <file>) [--page <id>] [--factor-milli <n>] [--anchor-area screen|safe_area]

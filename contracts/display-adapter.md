@@ -24,6 +24,7 @@ onto whatever frame the device delivers. This document grows slice by slice:
 | DA-L0 | the Lab's layout probe: where each template mark of a page went on a saved frame of the base's ratio or wider, offline | section 14, 0.12.83 |
 | #522 S1 | a rule that gives its factor (`by` `factor`, an instance's own rule only); a translation whose anchor area is smaller than the base mapped and sent under like any other uncropped, upright one; a search hint placed as the envelope of the region moved whole by each corner's zone; a found box where the stretches overlap goes back to the first of start, middle, end; the records' word `factor` (the coordinator's ruling of 12-14 on board #522) | sections 2, 2.3, 3, 4, 8 and 10, the release after 0.12.164 |
 | #522 S2 | the Lab, offline: the layout probe under a rule given (a factor, the anchor area, the safe area's insets) and its sweep of the factor; `recognize`, `detect-page`, `current-page` and `is-visible` on a saved frame under a rule given (the coordinator's ruling of 12-14 on board #522) | sections 12 and 14 |
+| #522 C4 | the Lab's offline layout probe with a calibration root: a first-frame candidate from the run's three steps, placement and page checks | section 14 |
 | #522 S3a | under a rule by `factor` a search hint without an anchor is, along each axis, the envelope of the box moved whole by the start's, the middle's and the end's zone, the box grown by the room's absolute value towards the room's side, cut to the frame; every other placement and every rule by `height` or `width` as before | sections 3 and 4 |
 | #522 S4a | the adapter's placements for a box or a point with an anchor, which no package can declare yet and no production caller gives (every one gives none, so every run is as before, byte for byte): a search hint moved whole with its anchor and never grown, cut to the frame; a positional box or an input box placed strictly, wholly inside the scale frame or `outside_frame`, never cut; an input's boxes and points given their anchors; a found box and a `target_center` tap brought back to the base in the given anchor's zones alone, never `between_zones` | sections 3, 4 and 10, 0.12.170 |
 | #522 S4b | a package declares a box's anchor on the recognition side (`display_anchor`, `package` 49): a recognition target's own box and its rectangular colour check are placed with it by S4a's placements; such a box that does not fit leaves its own target unread, and a page recognition judges a page by that target only where the page's match depends on it (fix round 1); the placed copies are kept per map and per kind of rule; a target without the member, every `click` and every input as before, byte for byte | sections 3, 4 and 8, 0.12.170 |
@@ -1800,8 +1801,8 @@ as a translation, section 8, "Translations").
   `centre` or `end`, the earlier at a tie) and how far from it, signed (both null where that axis's
   base place is unknown). The answer names `rule {factor_milli, anchor_area, insets{left, top,
   right, bottom}}` after `base`; a frame the gate refuses under the rule is
-  `lab_scene_size_unsupported` with the gate's word. The anchor area or an inset without a factor
-  or a sweep, and an inset above 0 with the anchors on the screen, are `validation_failed`
+  `lab_scene_size_unsupported` with the gate's word. The anchor area or an inset without a factor,
+  sweep or calibration root, and an inset above 0 with the anchors on the screen, are `validation_failed`
   (`conflicting`) before anything is read.
 - **The sweep** (Workflow #522 S2; the coordinator's ruling of 12-14 on board #522). With `sweep`
   the factor is not given but found. The range is `sweep_from_milli` to `sweep_to_milli`, by
@@ -1866,6 +1867,40 @@ as a translation, section 8, "Translations").
   S2 the same: the rule given and the sweep are the Lab's, offline; they write no record, no fact
   and no declaration, and no code is added (the refusals are `validation_failed` and
   `lab_scene_size_unsupported`, an unfinished sweep the answer's `complete`).
+
+### A first-frame candidate (Workflow #522 C4)
+
+`layout probe --scene <png> (--package <path> | --zip <file>) --calibration-root <game directory>`
+(MCP `ac_layout_probe`, `calibration_root`) opts into a separate answer. The root's directory
+name, `bundle.json`, `pages.json` and `display-calibration.json` must agree with the package's
+game. The given package must be the listed `recognize_only` feature package for its server,
+with the exact page set. The probe checks **all** declared page and mark references against that
+package with the template variants given. It opens no other package. A missing file or wrong
+package is `package_invalid`; the root readers' declaration and reference failures are
+`standard_pack_root_invalid` with their problem and JSON pointer.
+
+The template allowance, template variants, anchor area and four insets apply as above.
+`sweep_limit_s` (1 to 600, default 60) bounds the whole measurement, including its page checks.
+`page`, `tolerance_px`, `factor_milli`, `sweep` and the other sweep options conflict with
+`calibration_root` (`validation_failed`). Without the root the original answers, including the
+two-step sweep and its partial answer on expiry, are unchanged.
+
+The kernel uses the run's first-frame plan: the frame range above, lowering its start to include
+the safe area's ratios when anchored there; steps 100, 10 and 1 in thousandths, with the same
+early stop, fallback to 1000–8000 and finest step following the marks' positions. It tries pages
+in declaration order. A placement must qualify and have a worst position residual at most two
+scale-frame pixels. At its factor the full package page rules must match the declared page and
+no other whole page on this same frame; overlays may coexist. An unsuccessful measurement fails
+`display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
+`calibration_misplaced` or `calibration_unverified`); gate and recognition failures keep their
+own code. Expiry is `contained_task_deadline_exceeded`, never a partial candidate.
+
+The first such page answers `status: first_frame_candidate`, `second_frame_required: true`,
+`page`, `marks`, `frame`, `base`, `rule` as above (its `factor_milli` the candidate),
+`from_milli` and `to_milli` (initial range), `steps_milli`, `widened` (this page used the
+fallback), `limit_s`, `score` (lowest mark score), `misplaced_px` (worst residual) and
+`tolerance_px`. The probe reads one saved image. It does not contact the Runtime, take a second
+frame, send input, select an instance rule or write a fact. Only a run verifies a second frame.
 
 ### The boxes of a page (Workflow #522 C)
 
