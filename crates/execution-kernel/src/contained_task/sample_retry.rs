@@ -196,6 +196,17 @@ pub(super) fn is_turned_frame<E>(failure: &ContainedTaskRunError<E>) -> bool {
     ) && says("stage", DisplayLocation::MapBuild.as_str())
 }
 
+/// A calibration failure that another frame might remedy. The two callers also
+/// require the immediately preceding application effect to have started the app.
+pub(super) fn is_uncalibrated_capture<R: ContainedTaskRuntime>(
+    failure: &ContainedTaskRunError<R::Error>,
+) -> bool {
+    matches!(
+        failure,
+        ContainedTaskRunError::NonfatalOperation(error) if R::capture_uncalibrated(error)
+    )
+}
+
 /// Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black picture"):
 /// whether `failure` is a capture that saw no picture this time
 /// ([`ContainedTaskRuntime::capture_saw_no_picture`]), which its runtime classified as nonfatal:

@@ -181,8 +181,8 @@ use super::{
     PostAdmissionOcrCollector, PreparedContainedTask, RecheckedInput, SampleRetries,
     SharedInterruptShown, StepDraw, StepKey, StepPacing, TaskControl, TaskOperation, TaskProgram,
     UnrecordedScreenEnd, budget_elapsed_since, budget_now, budget_observation_now,
-    invariant_broken, is_geometry_change, is_turned_frame, pace_pause, paced_step,
-    resolve_page_reference, runtime_touch_choice, sample_budget_invalid, selection,
+    invariant_broken, is_geometry_change, is_turned_frame, is_uncalibrated_capture, pace_pause,
+    paced_step, resolve_page_reference, runtime_touch_choice, sample_budget_invalid, selection,
 };
 use crate::codes::{ConfirmationProblem, ExecutionKernelCode, ExecutionKernelLocation};
 use crate::{InputFrameContext, RunOperationPolicy};
@@ -4833,7 +4833,10 @@ impl PreparedContainedTask {
                         if (matches!(purpose, LinearWaitPurpose::AfterInput)
                             && (is_geometry_change(&observation.failure)
                                 || (run.after_application
-                                    && is_turned_frame(&observation.failure))))
+                                    && (is_turned_frame(&observation.failure)
+                                        || is_uncalibrated_capture::<R>(
+                                            &observation.failure,
+                                        )))))
                             || observation.no_picture =>
                     {
                         missed = true;

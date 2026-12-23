@@ -901,6 +901,32 @@ a fatal refusal marks the Runtime fatal as every `publish_facts` does.
 **No reader.** `display.aspect` is recorded only: no Runtime code reads it to decide anything
 (architecture guard `da_a_t3_display_aspect_has_no_reader`).
 
+## Display calibration (Workflow #522 C3, since 0.12.184)
+
+The only state of a [first-run calibration](display-adapter.md#15-first-run-calibration)
+is the instance's `display.calibration`, one inline `record_list` from
+`runtime.display-calibration`, with full confidence and no expiry or invalidation.
+The Runtime is its only writer. Any other publication is refused before the fact write
+gate (`display_calibration_key_reserved`, `fact_key`), the whole publication unwritten.
+The fact is excluded from the policy projection, as the resource book is.
+
+The first row is `{row: "header", schema_version: "actingcommand.display-calibration-record.v1"}`.
+One to sixteen rows follow, oldest first. Each carries:
+
+- The frame's integer `width`, `height`, its `rotation` (`unknown`, `r0`, `r90`, `r180`, `r270`),
+  and the four pixel insets (`left`, `top`, `right`, `bottom`) together when observed.
+- The rule's `anchor_area` (`screen` or `safe_area`), `generation` and the declaration's
+  `digest`. These and the frame fields are the exact key of one stored measurement.
+- `factor_milli`, `score_milli` (the weakest mark), `misplaced_px` (the worst residual),
+  `page`, `run` and the timestamp `measured_at_unix_ms`. No picture is stored here.
+
+A malformed header, row or duplicate shape invalidates the entire record: one warning
+`display_calibration_record_unreadable` per run, with the alias, key and JSON pointer.
+The next successful measurement writes a fresh record. Under the fact write gate a
+successful run measurement replaces the matching row, or appends one and drops the oldest
+if needed. Its observation advances beyond the prior revision even if the clock has not
+moved. A refused publication fails the capture; no input is made on the measurement.
+
 ## Reading the seeds
 
 The seeds are visible as `fact.published` events of origin module `fact-store`

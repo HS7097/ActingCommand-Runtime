@@ -2252,7 +2252,7 @@ pub(super) struct RuntimeContainedTask<'a> {
     pub(super) control: Arc<ContainedRunControl>,
     /// The admitted package's `control.json` `game` / `server`, published as `task.game` /
     /// `task.server` once `task.package_admitted` is appended.
-    declared_game_server: (String, String),
+    pub(super) declared_game_server: (String, String),
     /// Workflow #463 CH-1 (register §1.455): what the run's admission record carries beside its
     /// package's label: the content hash its admission measured on the bytes it read
     /// (`PackageLoad::content_hash`) and the values handed to the run from outside, sorted by
@@ -2320,15 +2320,11 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// them. Under the identity nothing is kept. Workflow #522 S4c: with the anchor each box's
     /// sampling region carries (`display_anchor`), in the same order.
     input_boxes: Option<InputBoxes>,
-    /// Workflow #392 DA-2a (model 392 v1.2 §4.1): the run's game's display declaration, read in
-    /// its preparation and fixed for the run, and the run's package base, which every layer of
-    /// the run shares.
-    display_layout: Option<actingcommand_contract::StandardPackDisplayLayout>,
-    /// Workflow #522 C2b: the instance's rule by `calibrated`, when it is the run's (then
-    /// `display_layout` is none); the run ends at its first frame
-    /// ([`Self::refuse_uncalibrated_display`]).
-    display_calibration: Option<actingcommand_runtime_config::InstanceCalibratedRule>,
-    display_base: Option<CaptureExtent>,
+    /// The game's declaration or the instance's effective rule. With a calibrated
+    /// instance this is the factor resolved on the frame before it reaches the gate.
+    pub(super) display_layout: Option<actingcommand_contract::StandardPackDisplayLayout>,
+    pub(super) display_calibration: Option<Box<super::display_calibration::RunCalibration>>,
+    pub(super) display_base: Option<CaptureExtent>,
     geometry_deadline: Option<Instant>,
     geometry_rechecked: bool,
     /// Workflow #479 IOS-ENTRY (0.12.119): how many frames of the run (every layer's) reached its
@@ -2691,6 +2687,10 @@ impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
         RuntimeContainedTask::capture_saw_no_picture(error)
     }
 
+    fn capture_uncalibrated(error: &Self::Error) -> bool {
+        RuntimeContainedTask::capture_uncalibrated(error)
+    }
+
     fn capture(&mut self) -> Result<ObservedFrame, Self::Error> {
         self.inner.capture()
     }
@@ -3022,7 +3022,7 @@ pub(super) fn safe_area_refusal(
     })
 }
 
-fn task_geometry_request_failure(
+pub(super) fn task_geometry_request_failure(
     error: RuntimeHostError,
     event: Option<&PersistedEvent>,
 ) -> RequestFailure {
@@ -3309,7 +3309,7 @@ impl RuntimeContainedTask<'_> {
     /// has passed, and whole for a run without one. A failed clock read is kept, as the
     /// kernel's own reads keep theirs, so the run's next capture, input or record ends it with
     /// that failure; the wait is then none.
-    fn wait_within_host_deadline(&mut self, wait: Duration) -> Duration {
+    pub(super) fn wait_within_host_deadline(&mut self, wait: Duration) -> Duration {
         let deadline_ms = self.control.deadline();
         if deadline_ms == 0 {
             return wait;
@@ -3530,6 +3530,10 @@ impl RuntimeContainedTask<'_> {
             .display_layout
             .as_ref()
             .is_some_and(|layout| layout.scale.area == safe_area || layout.anchor_area == safe_area)
+            && !self
+                .display_calibration
+                .as_ref()
+                .is_some_and(|c| c.rule.anchor_area == safe_area)
         {
             return Ok(());
         }
@@ -3590,24 +3594,6 @@ impl RuntimeContainedTask<'_> {
                 height,
             ))),
         }
-    }
-
-    /// Workflow #522 C2b (`contracts/runtime-config.md`, "An instance's display layout"; the
-    /// coordinator's rulings of 12-20 on the first-run calibration, items 4, 5 and 14): a run of an
-    /// instance whose rule is `calibrated` (its game declaring no display layout) has no factor
-    /// until the Runtime finds one on the display, which this build does not do. Its first frame
-    /// ends it here, before the frame is judged, recognised or pressed on and before its geometry
-    /// is recorded: `display_map_unresolved` with `calibration_missing` at `display_map_build` and
-    /// the frame's size. Nothing is stored; every run of the instance ends so. Any other run passes
-    /// as before.
-    fn refuse_uncalibrated_display(&self, frame: &Frame) -> Result<(), RequestFailure> {
-        if self.display_calibration.is_none() {
-            return Ok(());
-        }
-        Err(task_geometry_request_failure(
-            super::standard_pack::display_calibration_missing(Some((frame.width, frame.height))),
-            None,
-        ))
     }
 
     fn retain_task_geometry(
@@ -4272,7 +4258,7 @@ impl RuntimeContainedTask<'_> {
         }
     }
 
-    fn ensure_active(&self) -> Result<(), RequestFailure> {
+    pub(super) fn ensure_active(&self) -> Result<(), RequestFailure> {
         let Some(reason) = self.control.cancellation_reason(
             self.host
                 .monotonic_ms()
@@ -5961,6 +5947,10 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         saw_no_picture(error)
     }
 
+    fn capture_uncalibrated(error: &Self::Error) -> bool {
+        super::display_calibration::may_retry_at_arrival(error)
+    }
+
     // RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2): each request below is the run's
     // own (`RuntimeContainedTask::within_run`): the run's breach answers it before it captures,
     // sends an input or records anything, and a breach it meets is kept for the run.
@@ -6219,6 +6209,12 @@ impl super::external_step::ProxyService for ProxyRun<'_, '_> {
 
 // RUN-SCOPE (0.12.149): the bodies of the run's requests above, each reached only through its
 // request (`RuntimeContainedTask::within_run`).
+struct CapturedForDisplay {
+    frame: ObservedFrame,
+    id: IssuedFrameId,
+    session: CaptureGeometrySessionRef,
+}
+
 impl RuntimeContainedTask<'_> {
     fn capture_frame(&mut self) -> Result<ObservedFrame, RequestFailure> {
         self.capture_frame_for(None)
@@ -6231,6 +6227,50 @@ impl RuntimeContainedTask<'_> {
         &mut self,
         source_step: Option<ActionId>,
     ) -> Result<ObservedFrame, RequestFailure> {
+        // Each capture owns one device admission. A miss returns the first frame and
+        // its session witness, never the guard: release it before sweeping, waiting,
+        // and admitting the verification capture. Hits keep the original single
+        // guarded path, including the geometry that binds the next input.
+        let (first, pending) = self.capture_then(source_step, |run, captured| {
+            if let Some(pending) = run.prepare_display_calibration(&captured.frame.frame)? {
+                return Ok((captured.frame, Some((pending, captured.session))));
+            }
+            run.retain_task_geometry(&captured.frame, captured.id, captured.session)?;
+            Ok((captured.frame, None))
+        })?;
+        let Some((pending, session)) = pending else {
+            return Ok(first);
+        };
+
+        let (page, point) = self.measure_display(&pending, &first.frame)?;
+        // Let the verification capture use the frame memory budget independently.
+        drop(first);
+        self.ensure_active()?;
+        let wait = self.wait_within_host_deadline(super::display_calibration::VERIFY_GAP);
+        self.host.kernel_pause(wait);
+        self.ensure_active()?;
+        self.capture_then(source_step, |run, captured| {
+            // A replacement session between frames must not certify the old one,
+            // even if the new producer happens to deliver the same display shape.
+            if !session.same_session(&captured.session) {
+                return Err(task_geometry_request_failure(
+                    task_geometry_error(HostCode::ContainedTaskGeometryProducerBindingMismatch),
+                    None,
+                ));
+            }
+            run.verify_display(&pending, &captured.frame.frame, page, point)?;
+            run.retain_task_geometry(&captured.frame, captured.id, captured.session)?;
+            Ok(captured.frame)
+        })
+    }
+
+    /// The measuring and verification frames have the same capture, timing and evidence
+    /// as an ordinary run frame. Only the frame handed to the kernel binds the next input.
+    fn capture_then<T>(
+        &mut self,
+        source_step: Option<ActionId>,
+        next: impl FnOnce(&mut Self, CapturedForDisplay) -> Result<T, RequestFailure>,
+    ) -> Result<T, RequestFailure> {
         use actingcommand_contract::TaskTimingBoundary as Boundary;
         self.kernel_clock_read()?;
         let capture_started = self
@@ -6543,9 +6583,14 @@ impl RuntimeContainedTask<'_> {
                         .finish_boundary(material_started, material.is_ok());
                     let mut frame = material?;
                     self.declare_safe_area(&mut frame.frame)?;
-                    self.refuse_uncalibrated_display(&frame.frame)?;
-                    self.retain_task_geometry(&frame, frame_id, geometry_session)?;
-                    Ok(frame)
+                    next(
+                        self,
+                        CapturedForDisplay {
+                            frame,
+                            id: frame_id,
+                            session: geometry_session,
+                        },
+                    )
                 }
                 Err(error) => {
                     // Workflow #479 IOS-BLACK fix round 1 (ruling 8): the opens of a capture that

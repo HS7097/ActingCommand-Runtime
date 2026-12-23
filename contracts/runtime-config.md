@@ -2834,11 +2834,12 @@ writes it:
   and no section key, console tier `hidden`. A rule by `factor` stays a factor given and is never
   calibrated; a game root's `display-layout.json` still decides over both.
   The word is the configuration's own: no record names it (`display_map.scale_by` keeps its words).
-  This release holds no calibration yet. Every run of such an instance ends at its first frame,
-  before the frame is judged or pressed on and before its geometry is recorded:
-  `display_map_unresolved` with `calibration_missing` at `display_map_build` and the frame's size.
-  A Lab request of it and a ladder's comparison of a frame with its entry are refused the same
-  way; a `DisplayRuleView` answers it with `rule_source` `instance`. Nothing is stored. A Runtime
+  Since 0.12.184, each run that needs this rule resolves a factor on its first frame and
+  whenever the display shape changes ([display-adapter.md](display-adapter.md) section 15).
+  A measured factor is stored in the instance's `display.calibration` fact. A manually given
+  factor and a game declaration neither read nor write that fact. A Lab request, a recovery
+  ladder comparison and `DisplayRuleView` still return `calibration_missing` under this
+  rule; none starts a calibration. A Runtime
   before 62 refuses a file that writes the word or the member: take such a rule out of the instance
   (or write it by `height`, `width` or `factor`) before going back.
 

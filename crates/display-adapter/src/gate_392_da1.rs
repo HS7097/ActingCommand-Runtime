@@ -932,8 +932,7 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
     // Workflow #392 DA-2b-A retires `straddles_zones`, which nothing gives any more; Workflow #392
     // (`runtime-client` 22) adds two `DisplayRuleView` gives without a base (`base_undeclared`,
     // `base_not_unique`) and one it gives without a known rotation (`rotation_unknown`); Workflow
-    // #522 C2b adds one the host gives an instance whose rule is `calibrated`
-    // (`calibration_missing`); every other token of the vocabulary has its row here.
+    // #522 C2b and C3 add the host's calibration problems. Every other token has a row here.
     let outside_the_map = [
         DisplayProblem::StraddlesZones,
         DisplayProblem::TranslationUnsupported,
@@ -948,6 +947,10 @@ fn da1_t16_every_display_problem_is_display_map_unresolved() {
         DisplayProblem::BaseNotUnique,
         DisplayProblem::RotationUnknown,
         DisplayProblem::CalibrationMissing,
+        DisplayProblem::CalibrationUnmatched,
+        DisplayProblem::CalibrationMisplaced,
+        DisplayProblem::CalibrationUnverified,
+        DisplayProblem::CalibrationUndeclared,
     ];
     assert_eq!(
         seen,

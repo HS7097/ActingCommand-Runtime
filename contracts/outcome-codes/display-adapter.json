@@ -53,6 +53,50 @@
       "description": "The display geometry changed after a frame was taken and before its input (Workflow #392, model 392 v1.2 §6.6): that step sends no input. Registered by DA-1; first emitted by DA-3 (stage display_input_map): under a map that is not the plain identity the host sends no input decided on a frame of another size than the frame the run's map was built for, and the run ends with it.",
       "common_causes": "TBD",
       "handling": "TBD"
+    },
+    "display_calibration_key_reserved": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "display-adapter",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "fact_key": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.184",
+      "description": "Workflow #522 C3: only the Runtime's own calibration may publish an instance's display.calibration (fact_key). Nothing was written.",
+      "common_causes": "Another writer supplied the reserved key in a facts publication.",
+      "handling": "Remove that key from the publication. Change the calibration generation to ask the next run to measure again."
+    },
+    "display_calibration_record_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "display-adapter",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "fact_key": "required",
+        "json_pointer": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.184",
+      "description": "Workflow #522 C3: the instance's stored calibration cannot be read whole. No row is used.",
+      "common_causes": "The header version, a row or a required value at json_pointer is not of this format.",
+      "handling": "Check the record at json_pointer. The next successful calibration replaces the record."
     }
   },
   "locations": {
@@ -79,6 +123,14 @@
       "status": "active",
       "since": "0.12.15",
       "description": "Mapping an input box or point of a task package to the device frame (Workflow #392 DA-1)."
+    },
+    "display_calibration": {
+      "owner": "display-adapter",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.184",
+      "description": "Workflow #522 C3: resolving an instance's factor on a frame before the run records geometry."
     }
   }
 }

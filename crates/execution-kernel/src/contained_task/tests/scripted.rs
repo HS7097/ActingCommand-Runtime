@@ -64,7 +64,7 @@
 //
 // Workflow #479 IOS-BLACK: a frame of a script may be a capture that sees no picture
 // (`ScriptedFrame::no_picture`): the capture fails with `NO_PICTURE`, which the runtime classifies
-// as nonfatal and as a capture that saw no picture; every other error it gives stays unclassified.
+// as nonfatal. Workflow #522 C3 adds a separate nonfatal calibration miss for the arrival.
 
 use super::super::*;
 use actingcommand_device::CaptureBackendName;
@@ -98,8 +98,7 @@ pub(crate) struct ScriptedFrame {
     pixels: Vec<u8>,
     latency: Duration,
     geometry: Option<actingcommand_contract::CaptureGeometryObservation>,
-    // Workflow #479 IOS-BLACK: false for a capture that sees no picture.
-    picture: bool,
+    capture_error: Option<&'static str>,
 }
 
 impl ScriptedFrame {
@@ -116,7 +115,7 @@ impl ScriptedFrame {
             pixels: pixels.concat(),
             latency: Duration::ZERO,
             geometry: None,
-            picture: true,
+            capture_error: None,
         }
     }
 
@@ -129,7 +128,14 @@ impl ScriptedFrame {
             pixels: Vec::new(),
             latency: Duration::ZERO,
             geometry: None,
-            picture: false,
+            capture_error: Some(NO_PICTURE),
+        }
+    }
+
+    pub(crate) fn uncalibrated() -> Self {
+        Self {
+            capture_error: Some(UNCALIBRATED),
+            ..Self::no_picture()
         }
     }
 
@@ -229,6 +235,7 @@ pub(crate) const INJECTED_CAPTURE_FAILURE: &str = "injected capture failure";
 // Workflow #479 IOS-BLACK: the error of a capture that sees no picture
 // (`ScriptedFrame::no_picture`).
 pub(crate) const NO_PICTURE: &str = "capture saw no picture";
+const UNCALIBRATED: &str = "frame did not calibrate";
 
 impl ScriptedRuntime {
     // A device that shows `screens[n]` after `n` inputs; its steps get no observe-only retry.
@@ -598,16 +605,14 @@ impl ContainedTaskRuntime for ScriptedRuntime {
         *shown += 1;
         self.captures += 1;
         self.offset += scripted.latency;
-        if !scripted.picture {
-            return Err(NO_PICTURE);
+        if let Some(error) = scripted.capture_error {
+            return Err(error);
         }
         Ok(scripted.frame().into())
     }
 
-    // Workflow #479 IOS-BLACK: a capture that saw no picture is nonfatal; every other error stays
-    // unclassified, as before.
     fn classify_error(error: &Self::Error) -> ContainedTaskRuntimeErrorClass {
-        if *error == NO_PICTURE {
+        if matches!(*error, NO_PICTURE | UNCALIBRATED) {
             ContainedTaskRuntimeErrorClass::Nonfatal
         } else {
             ContainedTaskRuntimeErrorClass::Unknown
@@ -616,6 +621,10 @@ impl ContainedTaskRuntime for ScriptedRuntime {
 
     fn capture_saw_no_picture(error: &Self::Error) -> bool {
         *error == NO_PICTURE
+    }
+
+    fn capture_uncalibrated(error: &Self::Error) -> bool {
+        *error == UNCALIBRATED
     }
 
     fn display_layout(&self) -> Option<&StandardPackDisplayLayout> {
