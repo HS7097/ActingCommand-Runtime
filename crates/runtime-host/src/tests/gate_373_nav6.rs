@@ -2072,7 +2072,12 @@ fn n6_12_a_handler_unfit_for_its_part_ends_the_run_before_any_input() {
             1
         )]));
         script(&state, |_, _| frame(RED, Some(Overlay::Notice)));
-        let host = start(&temp, &state, Some(&root));
+        // Handler validation should not depend on wall time spent closing the host.
+        let host = start_with(
+            config(&temp).with_runtime_clock(Arc::new(ManualRuntimeClock::new(1_000, 0))),
+            &state,
+            Some(&root),
+        );
         let run = run(&host, &temp, "run", &away_to_home());
         host.close().expect("close runtime host");
 
