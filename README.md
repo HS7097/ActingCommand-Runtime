@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
-  <img src="https://img.shields.io/badge/release-v0.12.182%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.182 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.183%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.183 pre-release">
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -48,7 +48,7 @@ Directory layout (PowerShell): `.\release\` holds both original ZIPs and `SHA256
 ## Release artifacts and interface compatibility
 
 <details>
-<summary><strong>v0.12.182 (pre-release · 2026-12-20) artifacts and interface revision matrix</strong></summary>
+<summary><strong>v0.12.183 (pre-release · 2026-12-23) artifacts and interface revision matrix</strong></summary>
 
 <br/>
 
@@ -57,18 +57,18 @@ Directory layout (PowerShell): `.\release\` holds both original ZIPs and `SHA256
 
 Components ship independently; compatibility is governed by declared interface revision ranges rather than matching version numbers (the latest UI `v0.12.84` declares `ledger [3, 18]` and `runtime-client [12, 31]` and pairs with this release):
 
-| Interface | Runtime `v0.12.182` revisions | Notes |
+| Interface | Runtime `v0.12.183` revisions | Notes |
 |---|---|---|
-| `actingd-config` | `[5, 61]` | Primary runtime configuration contract |
+| `actingd-config` | `[5, 62]` | Primary runtime configuration contract |
 | `install-selection` | `[1, 1]` | Installation root version selection |
 | `install-control` | `[0, 0]` | Installation control surface |
 | `ledger` | `[3, 18]` | SQLite event ledger (pairs with UI `v0.12.84` `[3, 18]`) |
-| `runtime-client` | `[18, 35]` | Local IPC client protocol (pairs with UI `v0.12.84` `[12, 31]`) |
-| `package` | `[3, 54]` | Standard pack and task package schema |
+| `runtime-client` | `[18, 36]` | Local IPC client protocol (pairs with UI `v0.12.84` `[12, 31]`) |
+| `package` | `[3, 56]` | Standard pack and task package schema |
 | `runtime-outcomes` | `[1, 1]` | Standard outcome code set |
 | `external-proxy` | `[1, 1]` | External backend proxy contract |
 
-> For unreleased interface revisions on `main` ahead of `v0.12.182`, see [component-interfaces.json](distribution/windows/component-interfaces.json).
+> For unreleased interface revisions on `main` ahead of `v0.12.183`, see [component-interfaces.json](distribution/windows/component-interfaces.json).
 
 </details>
 
