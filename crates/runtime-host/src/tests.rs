@@ -805,6 +805,8 @@ mod gate_392_da3b;
 mod gate_392_da5ab;
 // Workflow #392 DA-2b-B: a translated run's taps and drags under an instance's display layout rule.
 mod gate_392_da2b_b;
+// Workflow #522 C3: calibrated runs and the instance record.
+mod gate_522_c3;
 // Workflow #392 DA-2b-R: a reading off the base keeps its OCR observation bound to its frame.
 mod gate_392_da2b_r;
 // Workflow #392 DA-2b-C1: the Lab's observation and presses under the rule a run of the instance

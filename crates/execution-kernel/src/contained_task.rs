@@ -52,7 +52,7 @@ use loading::{Charge, FrameRow, LoadingAllowance, LoadingFrame, LoadingLimit};
 use observation_window::{InputRecheck, RecheckedInput};
 use sample_retry::{
     ExtraRounds, FirstCapture, ObservationFailure, SampleRetries, is_geometry_change,
-    is_turned_frame,
+    is_turned_frame, is_uncalibrated_capture,
 };
 use still_wait::StillUnrecognised;
 use timing::PaceClock;
@@ -3066,6 +3066,12 @@ pub trait ContainedTaskRuntime {
     /// before. A runtime whose captures never answer so
     /// (offline simulation, fixtures) answers `false`.
     fn capture_saw_no_picture(_error: &Self::Error) -> bool {
+        false
+    }
+
+    /// A transient calibration miss on a capture. Only a launch or restart arrival wait
+    /// may take it as an unconfirmed frame, within that wait's own deadline.
+    fn capture_uncalibrated(_error: &Self::Error) -> bool {
         false
     }
 
@@ -9487,7 +9493,8 @@ impl PreparedContainedTask {
                     Err(observation)
                         if is_geometry_change(&observation.failure)
                             || (operation.starts_application()
-                                && is_turned_frame(&observation.failure))
+                                && (is_turned_frame(&observation.failure)
+                                    || is_uncalibrated_capture::<R>(&observation.failure)))
                             || observation.no_picture =>
                     {
                         last_frame_page = None;

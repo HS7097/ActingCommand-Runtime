@@ -5391,6 +5391,14 @@ tests = [
 ]
 incident = ["#479 IOS-BLACK"]
 
+# Workflow #522 C3: only a launch/restart arrival can retry a calibration miss, in its own window.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_479_ios_black::calibration_miss_only_the_application_arrival_may_try_another_frame",
+]
+incident = ["#522 C3"]
+
 # Workflow #479 IOS-BLACK fix round 1 (0.12.135; the coordinator's rulings 6 and 9 of 12-05; contracts/device-binding.md, "The black picture"): only an observation's own first capture that saw no picture is a frame of a wait for a page (FirstCapture, ObservationFailure); the arrival test (1) of the block above pins its captures and its pauses equal to the run without such captures plus one each. On the scripted runtime: a page-graph tap from home to result with no entry page, one or two such captures before home (the page wait) or after the tap (its confirmation, declared and with the settled path, poll 50 ms): the run succeeds with its one tap, as many captures and as many pauses more in that stretch, the other stretch's pauses as they were; a step plan's tap with a retry (600 ms confirmation, two attempts 100 ms apart, step timeout 1 000 ms): 13 dark frames after the tap, then every capture such: the run fails page_confirmation_failed with the retry decision's 1 000 ms limit after the one tap, 13 + 21 + 1 captures after it. On gate_405_cf2's countdown package (its agreement of three frames 1 000 ms apart), the mark on home or on terminal: the agreement's frame after the frame the page wait or the confirmation took sees no picture: the run ends NonfatalOperation with that capture's error after 2 (no input) or 3 (one tap) captures, one ResourceReadingFrame and no Finalizing.
 [[gate]]
 coverage = "Y"
@@ -5944,6 +5952,17 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_522_c::c_t3_the_answer_holds_no_pixel_and_out_alone_is_written",
     "actingcommand-actinglab::bin:actinglab::tests::gate_522_c::c_t4_a_page_the_package_has_not_is_refused_naming_its_pages",
     "actingcommand-actinglab::bin:actinglab::tests::gate_522_c::c_t5_arguments_out_of_bounds_are_refused_before_any_file_is_read",
+]
+incident = ["#522 C"]
+
+# Workflow #522 C (contracts/display-adapter.md section 14, "The boxes of a page"; 0.12.184): the Lab places each layout box as the run does, with and without a declared layout anchor. On a translation: fixed slots and their clicks, band and shared read (1); a repeated anchor's band and shared read, its template retaining its own placement (2); the tracking areas of a select step and a list reading follow the respective layouts (3). The identity and a pure scale leave every box at its base place (4).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_a_fixed_slots_layouts_boxes_take_its_anchor_on_a_translation",
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_a_repeated_anchor_layouts_band_and_shared_read_take_its_anchor_on_a_translation",
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_a_scan_over_an_anchored_layout_tracks_where_its_layouts_anchor_puts_it",
+    "actingcommand-lab::lib::gate_522_c_anchor::ca_the_identity_and_a_pure_scale_leave_every_layout_box_at_its_base_place",
 ]
 incident = ["#522 C"]
 

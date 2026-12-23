@@ -904,11 +904,13 @@ naming this file.
   nothing: for every box of the chosen pages (a target's own boxes and `click`, a candidate
   layout's slots, slot clicks, readable band and shared read, an operation's own click boxes and
   points, a scan's tracking area) where a run places it on that display, by the display adapter's
-  own placement: its base rectangle, its anchor (`declared`, `derived` with the rule the map
-  placed it by, or `inactive` where the map is no translation), where it lands in the scale frame
-  before the frame cuts it, its device rectangle and `inside`, `clipped` or `outside`. The answer
-  holds ids, words and rectangles, no pixel and no text read from the frame. With `out` (an
-  absolute path) it writes the frame with every box drawn on it to that file, and nothing else.
+  own placement: its base rectangle, its anchor (`declared`, `layout` for the candidate layout's
+  anchor since 0.12.184, `derived` with the rule the map placed it by, or `inactive` where the
+  map is no translation), where it lands in the scale frame before the frame cuts it, its device
+  rectangle and `inside`, `clipped` or `outside`. A scan's tracking area follows its layout's
+  anchor too. The answer holds ids, words and rectangles, no pixel and no text read from the
+  frame. With `out` (an absolute path) it writes the frame with every box drawn on it to that
+  file, and nothing else.
 - **A select the package fixes** (Workflow #463 SEL-F, 0.12.83; `contracts/lab-recording.md`,
   "A select the package fixes" and "Converting a package from its own files"). A recording's
   select step declares its wanted item either `wanted: {name, default}` (a package variable) or

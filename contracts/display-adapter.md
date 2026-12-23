@@ -338,9 +338,8 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   exactly one form of the frame's size); it
   does not say a run would be refused.
   Workflow #522 C2b (0.12.183) adds `calibration_missing`, which no map gives either: the
-  instance's rule is `calibrated` and the Runtime holds no calibration of the display; a run's
-  first frame ends the run with it at `display_map_build` with the frame's size, before any input
-  ([runtime-config.md](runtime-config.md), "An instance's display layout").
+  instance's rule is `calibrated` and the entry has no factor with which to judge a frame.
+  Since C3 a run resolves its own factor (section 15); the other entries do not measure.
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -1841,7 +1840,7 @@ as a translation, section 8, "Translations").
   `factor_milli` it is `validation_failed` (`conflicting`), as is a sweep option without `sweep`.
   Workflow #522 C1 (since 0.12.183; the coordinator's rulings of 12-20 on the first-run
   calibration): the sweep and the scoring of a candidate are the execution kernel's
-  (`display_calibration`), the code the Runtime's first-run calibration is to run, which besides
+  (`display_calibration`), the code the Runtime's first-run calibration runs, which besides
   takes steps of 0.1, 0.01 and 0.001, a wider range swept only when the frame's range has no
   qualifying candidate, and a placement by where the marks lie; the probe gives it its range and
   its two steps and none of these, so its answer is as before. A candidate whose scale frame cannot
@@ -1908,19 +1907,65 @@ records and recognises nothing; no code is added and no interface revision moves
   `device` (its device box outward for a region, inward for an input box, the pixel of a point) and
   `status`: `inside` (wholly in the scale frame), `clipped` (a run reads or presses the part the
   frame keeps) or `outside` (a run takes nothing of it: nothing of it in the frame, or a box placed
-  strictly with an anchor not wholly in it). `anchor.by` is `declared` (its word), `derived` (the
-  rule the map placed it by: `centre_zone` with the anchor of its centre's zones, `own_zone` for a
-  point drawn in no box, `corner_zones`, or `every_zone` for a search hint grown under a rule by
-  `factor`) or, where the map is the identity or a pure scale and no anchor moves anything,
-  `inactive` (with the word its package declares, if any): there every box lies at its base place,
-  `inside`. The candidate layouts' boxes take no anchor in this build.
+  strictly with an anchor not wholly in it). On a translation, `anchor.by` is `declared` (the
+  box's anchor), `layout` (the candidate layout's anchor) or `derived` (the rule the map placed
+  it by: `centre_zone` with the anchor of its centre's zones, `own_zone` for a point drawn in no
+  box, `corner_zones`, or `every_zone` for a search hint grown under a rule by `factor`). Both
+  `declared` and `layout` give the declared `word` and a null `rule`. Under the identity or a pure
+  scale, `anchor.by` is `inactive` with the declared word, if any: every box lies at its base
+  place, `inside`.
+- **A layout's anchor** (0.12.184; section 8). A layout's `display_anchor` places its slots'
+  rectangles and clicks, readable band, rectangular shared read and each scan's tracking area.
+  This includes scans owned by a select step or list reading. With the anchor, the shared read
+  is a strict positional box; without it, a search hint as before. A repeated anchor's template
+  keeps its own placement. Each status judges one box: an `outside` anchored slot rectangle,
+  band or shared read prevents projection of the layout in a run, an `outside` anchored slot
+  click prevents that tap, and an `outside` anchored tracking area prevents the scan.
 - **The answer** holds `frame`, `base`, `rule` (with a rule only), `map {kind, factor,
   factor_down, scale_frame, anchor_area, room, room_down}`, `boxes`, `counts {inside, clipped,
   outside}` and `out` (with `out` only): ids, words and rectangles, no pixel, no text read from the
   frame and no recognition result.
 - **The picture.** With `out` the frame (given only its size, a black frame of that size), every
   placed box's device rectangle outlined on a copy by the recording review's drawing: a box with a
-  declared anchor in green, every other one in blue, a box that does not fit in red, over the
-  others. It is written to a temporary file beside `out` and renamed over it; nothing else is
-  written, nothing enters the ledger or an export directory, and under `--dry-run` it is refused
-  (`dry_run_unsupported`).
+  declared anchor in use (`declared` or `layout`) in green, every other one in blue, a box that
+  does not fit in red, over the others. It is written to a temporary file beside `out` and renamed
+  over it; nothing else is written, nothing enters the ledger or an export directory, and under
+  `--dry-run` it is refused (`dry_run_unsupported`).
+
+## 15 First-run calibration
+
+Workflow #522 C3, since 0.12.184. Where the game has no `display-layout.json` and
+the instance declares `calibrated`, the run resolves its factor after declaring the
+safe area on its frame and before retaining geometry. This holds for every capture
+of the run, including its layers. A new frame of the same shape keeps its factor.
+A different shape reads its own [instance record](instance-fact-store.md#display-calibration-workflow-522-c3-since-012184).
+A hit uses the recorded factor without measuring. The key includes the display geometry,
+the anchor area and generation, and a SHA-256 over the algorithm version, declaration
+bytes, page roles, feature package identity and measured content hash, and the instance's template
+settings. The game declaration, or a rule that already gives a factor, takes precedence
+as before.
+
+On a miss the run tries `display-calibration.json` pages in order, on its own frame,
+with its server's feature package, variants and allowance. It uses section 14's exact
+scores, steps 100, 10 and 1 in thousandths. The first range spans the frame/base ratios
+(also the lower bound of the inset area for safe-area anchors); only a miss widens it to
+1000 through 8000. Every factor consumes the run's deadline. Each template must match
+exactly once. The finest step follows placement: of the qualifying candidates take
+the smallest worst position difference, then the highest worst score and the middle
+of a tied run. The tolerance is two scale-frame pixels.
+
+Under the candidate's ordinary `factor` rule, the feature package must recognise the
+declared page and no other whole page (overlays may coexist), on this frame and on a
+second frame of the same shape about 500 ms later. Both are run captures. Only the
+verified second frame is returned to the kernel, after storing the result. Mapping,
+geometry evidence and input use the existing factor path and ledger vocabulary.
+
+Failure is `display_map_unresolved`, stage `display_calibration`, frame and base sizes,
+with `calibration_undeclared` for missing declarations, features or unusable marks;
+`calibration_unmatched` for no qualifying factor; `calibration_misplaced` for a residual
+beyond tolerance; `calibration_unverified` when verification does not hold. No factor
+is stored or input sent on failure. Only the last three can count as a missed frame in
+the arrival wait after launch or restart: that wait keeps its original window and
+failure. An exhausted run deadline, failed capture or failed publication keeps its own
+error. Lab requests, recovery comparisons and rule inspection do not run a sweep;
+in this slice they retain their `calibration_missing` answer.

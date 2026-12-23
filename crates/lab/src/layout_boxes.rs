@@ -35,22 +35,35 @@
 //!   `DisplayMap::map_input_box` (an input box) say whether a run reads or presses it, cut or not;
 //!   `DisplayMap::map_point` whether a point drawn in no box lands in the frame. The anchor a run
 //!   gives a box is the one its package declares, and only on a translation (the kernel's
-//!   `translated_anchor`). `inside`: placed whole in the scale frame; `clipped`: placed, the frame
-//!   cutting it; `outside`: a run reads or presses nothing of it there (nothing of it in the frame,
-//!   or a positional box with an anchor not wholly in it). The device rectangle is the box's device
-//!   box as a run's evidence names it (outward) for a region, its device box as the host bounds a
-//!   press in it (inward) for an input box, and the device pixel of a point.
-//! - **Its anchor.** On a translation `declared` with its word, or `derived` with the rule the map
-//!   placed it by: `centre_zone` (a positional box or an input box moved whole with the zones of its
+//!   `translated_anchor`). Workflow #522 C, the layout's anchor (0.12.184; the coordinator's
+//!   rulings of 12-20 on the layout boxes row): a candidate layout's boxes and the tracking area of
+//!   a scan over a layout take the anchor that layout declares (`display_anchor`, Workflow #522
+//!   S4e), each as a run takes it: the slots' rectangles and the readable band as the recognition
+//!   pack's scene placement places them (positional), the shared read with the anchor as a
+//!   positional box too, placed strictly (without it a search hint, as before), a slot's click as
+//!   an input box (the kernel's `own_box_fits`) and the tracking area as
+//!   the scan places it (positional, the kernel's `scan_geometry_rect`); a layout without the
+//!   member is placed as before, byte for byte. `inside`: placed whole in the scale frame;
+//!   `clipped`: placed, the frame cutting it; `outside`: a run reads or presses nothing of it there
+//!   (nothing of it in the frame, or a positional box with an anchor not wholly in it). The device
+//!   rectangle is the box's device box as a run's evidence names it (outward) for a region, its
+//!   device box as the host bounds a press in it (inward) for an input box, and the device pixel of
+//!   a point. Each status judges just that box. In a run, a misplaced anchored slot rectangle,
+//!   band or shared read prevents projection of its whole layout. A misplaced anchored slot click
+//!   prevents the tap; a misplaced anchored tracking area prevents the scan (sections 8 and 10).
+//! - **Its anchor.** On a translation `declared` with its word, `layout` with the word of the
+//!   candidate layout whose anchor it takes (a box of that layout, or the tracking area of a scan
+//!   over it, neither of which declares one of its own), or `derived` with the rule the map placed
+//!   it by: `centre_zone` (a positional box or an input box moved whole with the zones of its
 //!   centre, the anchor of those zones its word), `own_zone` (a point by its own zones, their
 //!   anchor), `corner_zones` (a search hint by its corners' zones) or `every_zone` (a search hint
 //!   under a rule by `factor`, grown by the room). Under every other map no anchor moves anything:
-//!   `inactive`, with the word its package declares, if any.
+//!   `inactive`, with the word its package declares for it or for its layout, if any.
 //! - **The picture** ([`draw`]). With `out`, the frame (or, given only its size, a black frame of
 //!   that size) with every placed box's device rectangle drawn on a copy by the recording review's
-//!   own drawing (`recording::preview::render`): a box with a declared anchor in one colour, every
-//!   other in another, a box that does not fit in a third, last; written to a temporary file beside
-//!   `out` and renamed over it, and nowhere else.
+//!   own drawing (`recording::preview::render`): a box with a declared anchor (its own, or its
+//!   layout's) in one colour, every other in another, a box that does not fit in a third, last;
+//!   written to a temporary file beside `out` and renamed over it, and nowhere else.
 
 use crate::display_base::{OfflineDisplayRule, scene_png, scene_refused, scene_refused_under};
 use crate::layout_probe::{ProbeFactor, ProbeRect, ProbeSize, chosen_pages};
@@ -82,7 +95,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// size, three bytes a pixel.
 pub const LAYOUT_BOXES_FRAME_SIDE_RANGE_PX: (u32, u32) = (1, 8192);
 
-/// The colour of a box whose package declares the anchor a run places it with.
+/// The colour of a box whose package declares the anchor a run places it with (for the box, or for
+/// its candidate layout).
 const DECLARED_COLOUR: Colour = [0, 255, 0];
 /// The colour of every other box that fits, cut or not.
 const DERIVED_COLOUR: Colour = [0, 160, 255];
@@ -206,6 +220,8 @@ pub enum BoxKind {
 pub enum AnchorBy {
     /// The package declares it, and the map moves the box with it.
     Declared,
+    /// The box or its scan takes the candidate layout's declared anchor.
+    Layout,
     /// The package declares none: the map places the box by a rule of its own.
     Derived,
     /// The map is no translation: every zone places a coordinate alike, so no anchor moves
@@ -227,8 +243,8 @@ pub enum DerivedRule {
     EveryZone,
 }
 
-/// A box's anchor: how it was taken, its word (declared; derived from one pair of zones; or,
-/// inactive, the word its package declares) and, derived, the rule.
+/// A box's anchor: how it was taken, its word (declared, for the box or for its layout; derived
+/// from one pair of zones; or, inactive, the word its package declares) and, derived, the rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct BoxAnchor {
     pub by: AnchorBy,
@@ -439,7 +455,9 @@ pub(crate) enum Shape {
 }
 
 /// One box as its package declares it: its page, its owner, which box it is, its rectangle in the
-/// base, how a run places it and the anchor its package declares for it.
+/// base, how a run places it and the anchor its package declares for it (Workflow #522 C, the
+/// layout's anchor: for a box of a candidate layout and a scan's tracking area, the one the layout
+/// declares).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Declared {
     pub(crate) page: String,
@@ -455,7 +473,8 @@ impl Declared {
     /// The box as `map` places it (see the module header): the adapter's placement
     /// (`place_region`) for where it lands and by what, and the run's own function for whether it
     /// fits: `map_region` for a region, `map_input_box` for an input box, `map_point` for a point
-    /// drawn in no box. The anchor a run gives it is the declared one, on a translation alone.
+    /// drawn in no box. The anchor a run gives it is the declared one (its own, or its layout's),
+    /// on a translation alone.
     pub(crate) fn place(self, map: &DisplayMap) -> LayoutBox {
         let translated = map.kind() == DisplayMapKind::Translate;
         let given = self.anchor.filter(|_| translated).map(Anchor::from);
@@ -505,7 +524,7 @@ impl Declared {
             }
         });
         LayoutBox {
-            anchor: anchor_of(self.anchor, translated, placement),
+            anchor: anchor_of(&self, translated, placement),
             page: self.page,
             owner: self.owner,
             kind: self.kind,
@@ -539,24 +558,28 @@ fn status_of(placement: Option<RegionPlacement>, taken: Option<Rect>) -> BoxStat
     }
 }
 
-/// The anchor of a box whose package declares `declared`, placed at `placement` by a map that is a
-/// translation (`translated`) or not.
+/// The anchor the map placed this box by. Only a translation uses a declared anchor.
 fn anchor_of(
-    declared: Option<DisplayAnchor>,
+    declared: &Declared,
     translated: bool,
     placement: Option<RegionPlacement>,
 ) -> BoxAnchor {
     if !translated {
         return BoxAnchor {
             by: AnchorBy::Inactive,
-            word: declared,
+            word: declared.anchor,
             rule: None,
         };
     }
-    if declared.is_some() {
+    if declared.anchor.is_some() {
+        // A tracking area belongs to its operation, but inherits its layout's anchor.
         return BoxAnchor {
-            by: AnchorBy::Declared,
-            word: declared,
+            by: if declared.owner.kind == OwnerKind::Layout || declared.kind == BoxKind::Track {
+                AnchorBy::Layout
+            } else {
+                AnchorBy::Declared
+            },
+            word: declared.anchor,
             rule: None,
         };
     }
@@ -814,10 +837,11 @@ fn target_boxes(page: &str, target: &RecognitionTarget, boxes: &mut Vec<Declared
     }
 }
 
-/// The boxes of the candidate layout `layout` on the page `page`: its slots' rectangles (positional)
-/// and clicks (input boxes), its readable band (positional) and its shared read's region (a search
-/// hint). A run places every box of a candidate layout without an anchor in this build.
+/// The layout's boxes on `page`, placed with its declared anchor as in `place_candidate_layout`
+/// (regions) and `own_box_fits` (a fixed slot's click). A repeated anchor's click is relative to
+/// a match, so has no box of its own to list.
 fn candidate_layout_boxes(page: &str, layout: &CandidateLayout, boxes: &mut Vec<Declared>) {
+    let anchor = layout.display_anchor;
     let mut add = |kind: BoxKind, member: String, rect: PackRect, shape: Shape| {
         boxes.push(Declared {
             page: page.to_owned(),
@@ -829,7 +853,7 @@ fn candidate_layout_boxes(page: &str, layout: &CandidateLayout, boxes: &mut Vec<
             member,
             base: pack_rect(rect),
             shape,
-            anchor: None,
+            anchor,
         });
     };
     let positional = Shape::Region(RegionClass::Positional);
@@ -853,11 +877,17 @@ fn candidate_layout_boxes(page: &str, layout: &CandidateLayout, boxes: &mut Vec<
     if let Some(shared) = &layout.shared_ocr
         && let PackRegion::Rect(rect) = &shared.region
     {
+        // Workflow #522 S4e: placed with its layout's anchor, a shared read is placed strictly, a
+        // positional box never cut; without one it is a search hint, as before.
+        let class = match anchor {
+            Some(_) => RegionClass::Positional,
+            None => RegionClass::SearchHint,
+        };
         add(
             BoxKind::SharedRead,
             "shared_ocr/region".to_owned(),
             *rect,
-            Shape::Region(RegionClass::SearchHint),
+            Shape::Region(class),
         );
     }
 }
@@ -865,7 +895,9 @@ fn candidate_layout_boxes(page: &str, layout: &CandidateLayout, boxes: &mut Vec<
 /// The boxes the operations of the operation document `document` declare on the page `page`: the
 /// tracking area of each scan over a candidate layout of the page (`layouts`), and the own boxes
 /// and points of each click whose operation's `from` names the page (its id, or, written without
-/// a game, the id the game `game` gives it).
+/// a game, the id the game `game` gives it). Workflow #522 C, the layout's anchor (0.12.184): a
+/// tracking area takes the anchor its scan's layout declares (`display_anchor`), with which a scan
+/// places it (`scan_geometry_rect`, Workflow #522 S4e); it declares none of its own.
 fn operation_boxes(
     document: &Value,
     page: &str,
@@ -885,11 +917,14 @@ fn operation_boxes(
             let Some(reading) = step.get(member) else {
                 continue;
             };
-            let over_page = reading
+            let Some(layout) = reading
                 .get("layout_id")
                 .and_then(Value::as_str)
-                .is_some_and(|layout_id| layouts.iter().any(|layout| layout.id == layout_id));
-            let Some(area) = reading.pointer("/scan/track/area").filter(|_| over_page) else {
+                .and_then(|layout_id| layouts.iter().find(|layout| layout.id == layout_id))
+            else {
+                continue;
+            };
+            let Some(area) = reading.pointer("/scan/track/area") else {
                 continue;
             };
             let member = format!("{member}/scan/track/area");
@@ -904,7 +939,8 @@ fn operation_boxes(
                 member,
                 base: rect,
                 shape: Shape::Region(RegionClass::Positional),
-                anchor: None,
+                // Workflow #522 S4e: the anchor its scan's layout declares.
+                anchor: layout.display_anchor,
             });
         }
         let from_page = step
@@ -1103,7 +1139,7 @@ fn draw(
             };
             let colour = if last {
                 OUTSIDE_COLOUR
-            } else if one.anchor.by == AnchorBy::Declared {
+            } else if matches!(one.anchor.by, AnchorBy::Declared | AnchorBy::Layout) {
                 DECLARED_COLOUR
             } else {
                 DERIVED_COLOUR

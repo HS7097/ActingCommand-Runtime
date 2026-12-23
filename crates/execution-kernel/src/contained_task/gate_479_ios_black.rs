@@ -265,6 +265,41 @@ fn ios_black_a_window_of_captures_with_no_picture_ends_the_wait_with_its_own_cod
     }
 }
 
+// Workflow #522 C3: a calibration miss has the same bounded arrival treatment as
+// a turned frame, not the general no-picture treatment of every wait.
+#[test]
+fn calibration_miss_only_the_application_arrival_may_try_another_frame() {
+    for (case, code) in [
+        ("graph", PAGE_NOT_CONFIRMED),
+        ("linear", APPLICATION_UNCONFIRMED),
+    ] {
+        let mut runtime = started(vec![
+            ScriptedFrame::uncalibrated(),
+            ScriptedFrame::uncalibrated(),
+            home(),
+        ]);
+        let outcome = run(case, &mut runtime).expect("arrival on third frame");
+        assert_eq!(outcome.outcome, TaskOutcome::Success);
+        assert_eq!(runtime.captures(), 3);
+        assert!(runtime.inputs().is_empty());
+
+        let mut runtime = started(vec![ScriptedFrame::uncalibrated()]);
+        let Err(ContainedTaskRunError::Task(error)) = run(case, &mut runtime) else {
+            panic!("an exhausted arrival must fail the step");
+        };
+        assert_eq!(error.code().as_str(), code);
+        assert_eq!(error.timing().map(|t| t.limit_ms), Some(STEP_TIMEOUT_MS));
+        assert!(runtime.inputs().is_empty());
+    }
+    let (result, runtime) = tap_run(vec![vec![ScriptedFrame::uncalibrated(), home()]], false);
+    assert!(matches!(
+        result,
+        Err(ContainedTaskRunError::NonfatalOperation(_))
+    ));
+    assert_eq!(runtime.captures(), 1);
+    assert!(runtime.inputs().is_empty());
+}
+
 // The ruling's third case: a capture failure of another cause between captures that see no picture
 // ends the run at once with that failure, as before.
 #[test]

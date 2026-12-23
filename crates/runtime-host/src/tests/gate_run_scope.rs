@@ -1921,31 +1921,31 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         &[Kept::SharedState],
     ),
     ("reading_join_timeout", "map", &[Kept::Configuration]),
-    // Workflow #501 P2: the run's capture's body is `capture_frame_for` (the step of a proxy
-    // program that asked for it named on its records), `capture_frame` its call for the run's own.
+    // Workflow #522 C3: capture_then owns the guarded capture for both frames,
+    // including the proxy step on the requested record (Workflow #501 P2).
     (
-        "capture_frame_for",
+        "capture_then",
         "runtime_identifier_error",
         &[Kept::Identifier],
     ),
     (
-        "capture_frame_for",
+        "capture_then",
         "append_backend_open_observations",
         &[Kept::Ledger],
     ),
-    ("capture_frame_for", "unix_ms_now", &[Kept::Clock]),
+    ("capture_then", "unix_ms_now", &[Kept::Clock]),
     (
-        "capture_frame_for",
+        "capture_then",
         "append_run_capture_failure_observations",
         &[Kept::Ledger],
     ),
     (
-        "capture_frame_for",
+        "capture_then",
         "finish_capture_failure_while_guarded",
         &[Kept::Unconfirmed],
     ),
-    ("capture_frame_for", "runtime_error", &[Kept::Unconfirmed]),
-    ("capture_frame_for", "fatal", &[Kept::Unconfirmed]),
+    ("capture_then", "runtime_error", &[Kept::Unconfirmed]),
+    ("capture_then", "fatal", &[Kept::Unconfirmed]),
     ("touch_keys", "touch_config", &[Kept::Configuration]),
     (
         "touch_candidate",
