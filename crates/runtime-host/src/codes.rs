@@ -4958,8 +4958,9 @@ actingcommand_contract::outcome_vocabulary! {
 // ---- The console's live view, S2: end ----
 
 // ---- The owner's direction of 12-25, a screen no page is recognised on (since 0.12.185; the
-// coordinator's rulings of 12-25 on the unknown screen, items 3, 6, 11, 14 and 15;
-// contracts/contained-page-observation.md, "A screen no page is recognised on"): begin ----
+// coordinator's rulings of 12-25 on the unknown screen, items 3, 6, 11, 14 and 15, and of 12-26,
+// items 23 to 25; contracts/contained-page-observation.md, "A screen no page is recognised on"):
+// begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's codes of what a run on its way to the home page did about a screen no page is
     /// recognised on, by its game root's `unknown_screen`. No existing code fits: the shared
@@ -4978,12 +4979,13 @@ actingcommand_contract::outcome_codes! {
         Cleared => "contained_task_unknown_screen_cleared": info / none,
         /// Warning (since 0.12.185). The run left the screen as it is: why is `unknown_screen_stop`,
         /// after `presses` presses of the handling, with the failure behind it as its cause where
-        /// there is one. The run goes on as without the declaration; where a press brought another
-        /// application whose frames the run cannot use, it ends (`contained_task_page_unknown`).
+        /// there is one. The run goes on as without the declaration; where a press brought a frame the
+        /// run cannot use, it ends (`contained_task_page_unknown`).
         Left => "contained_task_unknown_screen_left": warning / none,
         /// Error (since 0.12.185). The screen asks something: a choice word (`choice_words_shown`),
-        /// or more than one close word (`close_words_shown`). Nothing of it was pressed, whatever
-        /// the handling pressed before it (`presses`), and the run ends.
+        /// or more than one close word (`close_words_shown`), each in a box of its own or in a row in
+        /// one. Nothing of it was pressed, whatever the handling pressed before it (`presses`), and
+        /// the run ends.
         Choice => "contained_task_unknown_screen_choice": error / pack_logic_mismatch,
     }
 }
@@ -5024,6 +5026,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// An iOS handset's read of what is in front before its coordinate input refused the press:
         /// nothing was sent.
         PressRefused => "press_refused",
+        /// A press brought a frame the run cannot use, with the instance's own application in front
+        /// or with no answer to what is.
+        FrameUnusable => "frame_unusable",
         /// It is a page only the feature package knows, reached by a press, and asks something.
         ChoiceShown => "choice_shown",
     }

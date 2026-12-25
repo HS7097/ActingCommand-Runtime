@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15, and of 12-26 on the
-//! review of its loop (contracts/contained-page-observation.md, "A screen no page is recognised
-//! on"): the judgement of one frame by a declaration of neutral words, and whether two reads of a
-//! screen read the same. No clock is read here.
+//! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15, of 12-26 on the
+//! review of its loop, and of 12-26 on the unknown screen, item 23
+//! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the judgement of
+//! one frame by a declaration of neutral words, and whether two reads of a screen read the same. No
+//! clock is read here.
 
 use super::unknown_screen::{
     UnknownScreenButton, UnknownScreenSight, UnknownScreenUnread, UnknownScreenVerdict,
@@ -128,6 +129,71 @@ fn us2_the_judgement_presses_one_close_word_and_nothing_else() {
             unknown_screen_verdict(&declared(), &sight),
             verdict,
             "{sight:?}"
+        );
+    }
+}
+
+/// Item 23 of the rulings of 12-26: one box whose whole text is two or more declared words in a row,
+/// of either list and one of them twice as well, is as many buttons read as one and asks something,
+/// each word counted, with a button beside it too. A text that only holds declared words, before,
+/// after or between others, is none; one read below the target's floor leaves the text unread. Where
+/// one word begins as another does, the row is found whichever of them it takes, a word alone stays
+/// the button it is, and one that is two others in a row is not told from two buttons.
+#[test]
+fn us2_declared_words_in_a_row_ask_something() {
+    let sure = Some(0.9);
+    let choice = |close_words, choice_words| UnknownScreenVerdict::Choice {
+        close_words,
+        choice_words,
+    };
+    for (sight, verdict) in [
+        (screen(&[("close-achoice-a", sure)]), choice(1, 1)),
+        (screen(&[("choice-a　ＣＬＯＳＥ　b", sure)]), choice(1, 1)),
+        (screen(&[("close-a Close B", sure)]), choice(2, 0)),
+        (screen(&[("choice-a choice-a", sure)]), choice(0, 2)),
+        (screen(&[("close-a close-a close-a", sure)]), choice(3, 0)),
+        (
+            screen(&[("close-a", sure), ("close-a choice-a", sure)]),
+            choice(2, 1),
+        ),
+        (
+            screen(&[("close-a or choice-a", sure)]),
+            UnknownScreenVerdict::NoWord,
+        ),
+        (
+            screen(&[("the close-a choice-a", sure)]),
+            UnknownScreenVerdict::NoWord,
+        ),
+        (
+            screen(&[("close-a choice-a.", sure), ("close-a choice", sure)]),
+            UnknownScreenVerdict::NoWord,
+        ),
+        (
+            screen(&[("close-a choice-a", Some(0.7))]),
+            UnknownScreenVerdict::Unread(UnknownScreenUnread::Uncertain),
+        ),
+    ] {
+        assert_eq!(
+            unknown_screen_verdict(&declared(), &sight),
+            verdict,
+            "{sight:?}"
+        );
+    }
+
+    let mut declared = declared();
+    declared.close_words = ["go", "go on", "go go"].map(str::to_owned).to_vec();
+    declared.choice_words = vec!["on it".to_owned()];
+    for (text, verdict) in [
+        ("go on", press("go on", 0)),
+        ("go on it", choice(1, 1)),
+        ("go on go", choice(2, 0)),
+        ("go go", choice(2, 0)),
+        ("go on on", UnknownScreenVerdict::NoWord),
+    ] {
+        assert_eq!(
+            unknown_screen_verdict(&declared, &screen(&[(text, sure)])),
+            verdict,
+            "{text}"
         );
     }
 }

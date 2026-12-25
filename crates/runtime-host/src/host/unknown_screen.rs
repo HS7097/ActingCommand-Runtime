@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen and of
-//! 12-26 on the review of its loop (since 0.12.185; `contracts/contained-page-observation.md`, "A
-//! screen no page is recognised on"): what a run on its way to the home page does by itself on such
-//! a screen, by its game root's `unknown_screen` ([`StandardPackUnknownScreen`]). A root without the
-//! member hands nothing here, and its runs are what they were.
+//! The owner's direction of 12-25 and the coordinator's rulings of 12-25 and 12-26 on the unknown
+//! screen (since 0.12.185; `contracts/contained-page-observation.md`, "A screen no page is recognised
+//! on"): what a run on its way to the home page does by itself on such a screen, by its game root's
+//! `unknown_screen` ([`StandardPackUnknownScreen`]). A root without the member hands nothing here,
+//! and its runs are what they were.
 //!
 //! - **Where.** The kernel offers each frame that did not give the running package what it awaited
 //!   to the shared interrupt pages (`host/standard_pack.rs`); one on which none of them matches
@@ -16,10 +16,10 @@
 //!   for `settle_ms`, which this waits out itself: a step's own limit may be shorter. A screen that
 //!   changes, or shows a page, goes back to the wait with nothing done.
 //! - **What.** The whole screen is read. One button with a close word is pressed; one with a choice
-//!   word, or a second button, ends the run with nothing of it pressed; a text that could not be
-//!   read whole leaves the screen as it is; without any declared word the declared positions are
-//!   tried in their order. The declaration's icons, its back key and a moving screen are not used in
-//!   this revision.
+//!   word, a second button, or one box of several declared words in a row, ends the run with nothing
+//!   of it pressed; a text that could not be read whole leaves the screen as it is; without any
+//!   declared word the declared positions are tried in their order. The declaration's icons, its back
+//!   key and a moving screen are not used in this revision.
 //! - **Each press** follows one read of what is in front (another application: the screen is left;
 //!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
 //!   page: a page that came is never pressed on, and a frame that changed a little since the read
@@ -35,11 +35,12 @@
 //!   words, the other texts but for their numbers, each within a few pixels of its place): the press
 //!   did nothing, and the next thing is tried.
 //!   Anything else: a new screen, from the first. A page only the feature package knows is pressed by
-//!   its one close word alone, never at a position, and handed back without one.
+//!   its one close word alone, never at a position; without one the wait has it back, and where its
+//!   word did nothing or a limit came it is left as any screen is.
 //! - **The end.** Nothing left to try, or a limit: the screen is left and not tried again in this
-//!   run, but for a read that only ran out of its time, which a later frame may have again. Every
-//!   press and every end is a `navigation_warning` of the run; the texts of the screen go to its
-//!   diagnostics alone.
+//!   run, but for a read that only ran out of its time, which a later frame may have again. A frame
+//!   the run cannot use after a press ends the run, whatever is in front. Every press and every end
+//!   is a `navigation_warning` of the run; the texts of the screen go to its diagnostics alone.
 
 use super::contained_task::{
     RuntimeContainedTask, ScreenMoment, ScreenPlace, orientation_refusal, saw_no_picture,
@@ -502,7 +503,7 @@ impl RuntimeContainedTask<'_> {
             let next = match self.look(handling, &declared)? {
                 Look::Screen(next) => next,
                 Look::NoPicture => return Ok(SharedInterruptVerdict::Handled),
-                Look::Unusable(refused) => return self.turned_away(run, handling, *refused),
+                Look::Unusable(refused) => return self.turned_away(run, handling, &refused),
             };
             if next.changed_from(&screen)? {
                 return Ok(SharedInterruptVerdict::Handled);
@@ -519,7 +520,7 @@ impl RuntimeContainedTask<'_> {
         let mut judged: Option<Judged> = None;
         loop {
             if let Some(stop) = self.limit_reached(run, handling, read_time) {
-                return self.hand_back(run, handling, listed, &screen, stop);
+                return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
             }
             let reading = handling
                 .features
@@ -540,9 +541,12 @@ impl RuntimeContainedTask<'_> {
                         .collect()
                 }
                 (UnknownScreenVerdict::NoWord, None) => positions.collect(),
-                // Ruling 12: a page the feature package knows is pressed by its word alone.
+                // Ruling 12: a page the feature package knows is pressed by its word alone, and the
+                // wait has it back without one.
                 (UnknownScreenVerdict::Press(button), Some(_)) => vec![Gesture::CloseWord(button)],
-                (UnknownScreenVerdict::NoWord, Some(_)) => Vec::new(),
+                (UnknownScreenVerdict::NoWord, Some(page)) => {
+                    return self.cleared(handling, page.clone());
+                }
                 // What such a page asks, the page's own package answers.
                 (UnknownScreenVerdict::Choice { .. }, Some(_)) => {
                     let stop = UnknownScreenStop::ChoiceShown;
@@ -623,15 +627,15 @@ impl RuntimeContainedTask<'_> {
                 .skip(current.tried)
                 .find(|(_, gesture)| self.screen_tap(gesture.place()).is_some())
             else {
-                let stop = if current.tried > 0 || listed.is_some() {
+                let stop = if current.tried > 0 {
                     UnknownScreenStop::NoGestureLeft
                 } else {
                     UnknownScreenStop::PositionUnplaced
                 };
-                return self.hand_back(run, handling, listed, &screen, stop);
+                return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
             };
             if let Some(stop) = self.limit_reached(run, handling, press_time) {
-                return self.hand_back(run, handling, listed, &screen, stop);
+                return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
             }
             let unread = match self.front()? {
                 Front::Assigned => None,
@@ -644,7 +648,7 @@ impl RuntimeContainedTask<'_> {
             // The frame the press is decided on, taken last: the screen that was read, and no page
             // on it but the one it was read with.
             let same = match self.look(handling, &declared)? {
-                Look::Unusable(refused) => return self.turned_away(run, handling, *refused),
+                Look::Unusable(refused) => return self.turned_away(run, handling, &refused),
                 Look::NoPicture => None,
                 Look::Screen(now) => {
                     let as_read = match handling.page_on(interrupts, &now.scene) {
@@ -736,16 +740,15 @@ impl RuntimeContainedTask<'_> {
         let mut earlier: Option<(Screen, Option<String>)> = None;
         loop {
             if let Some(stop) = self.time_limit(run, handling, LOOK_INTERVAL) {
-                return match earlier {
-                    Some((screen, page)) => self.hand_back(run, handling, page, &screen, stop),
-                    None => self.leave_screen(run, handling, None, stop, None),
-                }
-                .map(Next::Done);
+                let digest = earlier.as_ref().map(|(screen, _)| &screen.digest);
+                return self
+                    .leave_screen(run, handling, digest, stop, None)
+                    .map(Next::Done);
             }
             match self.look(handling, &declared)? {
                 Look::NoPicture => earlier = None,
                 Look::Unusable(refused) => {
-                    return self.turned_away(run, handling, *refused).map(Next::Done);
+                    return self.turned_away(run, handling, &refused).map(Next::Done);
                 }
                 Look::Screen(screen) => {
                     let page = match handling.page_on(interrupts, &screen.scene) {
@@ -787,40 +790,39 @@ impl RuntimeContainedTask<'_> {
             .map_err(operation_failure)
     }
 
-    /// A look gave a frame the run cannot use (`refused`; the coordinator's rulings of 12-26 on the
-    /// review of the unknown screen's loop, item 1 of those that do not block). Before a press
-    /// nothing is done and the wait goes on by its own rules, which go on over such a frame after a
-    /// started application. After one, the press may have opened another application, a store or a
-    /// browser in its own orientation: with one in front the run ends as on a page its package does
-    /// not know, the refusal its cause, so that its recovery brings the application back; otherwise
-    /// it ends with the refusal.
+    /// A look gave a frame the run cannot use (`refused`). Before a press nothing is done and the
+    /// wait goes on by its own rules, which go on over such a frame after a started application. After
+    /// one (the coordinator's rulings of 12-26 on the unknown screen, item 24) the press may have
+    /// opened a store or a browser in its own orientation, or a turned page of the application's own:
+    /// whatever is in front, the screen is left and the run ends as on a page its package does not
+    /// know, the refusal its cause, so that its recovery starts the application again. What is in
+    /// front, read once, says only why the screen was left.
     fn turned_away(
         &mut self,
         run: &mut RunUnknownScreen,
         handling: &Handling<'_>,
-        refused: ContainedTaskRunError<RequestFailure>,
+        refused: &ContainedTaskRunError<RequestFailure>,
     ) -> Answer<SharedInterruptVerdict> {
         if handling.presses == 0 {
             return Ok(SharedInterruptVerdict::NotHandled);
         }
-        if !matches!(self.front()?, Front::Other) {
-            return Err(refused);
-        }
-        self.leave_screen(
-            run,
-            handling,
-            None,
-            UnknownScreenStop::OtherApplication,
-            None,
-        )?;
-        let cause = match &refused {
+        let refusal = match refused {
             ContainedTaskRunError::Task(error) => error.outcome(),
             ContainedTaskRunError::NonfatalOperation(failure)
             | ContainedTaskRunError::Boundary(failure) => failure.error.outcome(),
         };
+        let (stop, cause) = match self.front()? {
+            Front::Other => (UnknownScreenStop::OtherApplication, None),
+            Front::Assigned => (UnknownScreenStop::FrameUnusable, Some(refusal.clone())),
+            Front::Unread(unread) => (
+                UnknownScreenStop::FrameUnusable,
+                Some(refusal.clone().joined(CauseRelation::Related, unread)),
+            ),
+        };
+        self.leave_screen(run, handling, None, stop, cause)?;
         Err(ContainedTaskRunError::task_with_outcome(
             SharedCode::ContainedTaskPageUnknown,
-            Outcome::new(SharedCode::ContainedTaskPageUnknown).caused_by(cause),
+            Outcome::new(SharedCode::ContainedTaskPageUnknown).caused_by(refusal),
         ))
     }
 
@@ -941,22 +943,6 @@ impl RuntimeContainedTask<'_> {
         )
         .map_err(ContainedTaskRunError::Boundary)?;
         Ok(SharedInterruptVerdict::Handled)
-    }
-
-    /// The end of a handling that has nothing more to do on `screen`: handed back as the page
-    /// `listed` only the feature package knows, where it shows one, else left for `stop`.
-    fn hand_back(
-        &self,
-        run: &mut RunUnknownScreen,
-        handling: &Handling<'_>,
-        listed: Option<String>,
-        screen: &Screen,
-        stop: UnknownScreenStop,
-    ) -> Answer<SharedInterruptVerdict> {
-        match listed {
-            Some(page) => self.cleared(handling, page),
-            None => self.leave_screen(run, handling, Some(&screen.digest), stop, None),
-        }
     }
 
     /// The run leaves the screen of `digest`, on which `refused` kept it from telling whether a page

@@ -530,6 +530,10 @@ crate::outcome_vocabulary! {
         /// A feature package's OCR target `unknown_screen`'s `text_target` names does not read
         /// block by block (it declares no `locate` with `blocks: "detect"`), at the id (the tools).
         UnknownScreenTextNotDetected => "unknown_screen_text_not_detected",
+        /// The `line_merge` of a feature package's OCR target `unknown_screen`'s `text_target` names
+        /// is a `gap_factor` above 2: two buttons side by side would be read as one box, at the id
+        /// (the tools).
+        UnknownScreenTextMergeWide => "unknown_screen_text_merge_wide",
         /// The `timeout_ms` of a feature package's OCR target `unknown_screen`'s `text_target` names
         /// is above 10000: a read of the whole screen holds its recognition model until it ends, and
         /// every other read by that model waits, at the id (the tools).

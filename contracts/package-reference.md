@@ -1121,7 +1121,7 @@ data files beside its package directories, one directory per game below the conf
 
     | Member | Bound | What it is |
     |---|---|---|
-    | `text_target` | 1–128 bytes | the OCR target of every feature package of `pages.json` that reads the whole screen: its region `full_frame`, `locate` with `blocks: "detect"`, its `timeout_ms` at most 10000, since the read holds its recognition model from its first box to its last and every other instance's read by that model waits behind it |
+    | `text_target` | 1–128 bytes | the OCR target of every feature package of `pages.json` that reads the whole screen: its region `full_frame`; `locate` with `blocks: "detect"` and a `line_merge` of `"none"` or a `gap_factor` of at most 2, since a larger one reads two buttons side by side as one box, whose text is neither's word; its `timeout_ms` at most 10000, since the read holds its recognition model from its first box to its last and every other instance's read by that model waits behind it (the time the request's own first load of the model takes is not counted in it) |
     | `close_words` | 1–32 words of 1–32 characters | the texts of a button that closes the screen or goes back |
     | `choice_words` | 0–64 words of 1–32 characters | the texts of a button that answers a question: a screen that shows one is left alone |
     | `icon_targets` | 0–8 ids of 1–128 bytes | template targets of every feature package: icons that close the screen or go back |
@@ -1145,8 +1145,10 @@ data files beside its package directories, one directory per game below the conf
     `unknown_screen_word_blank` for one that normalizes to nothing) and to every feature package:
     `unknown_screen_target_unknown`, `unknown_screen_text_not_ocr`,
     `unknown_screen_text_not_full_frame`, `unknown_screen_text_not_detected`,
-    `unknown_screen_text_timeout_long`, `unknown_screen_icon_not_template` and (at `max_ms`)
-    `unknown_screen_max_ms_short`. Either refuses the whole root
+    `unknown_screen_text_merge_wide`, `unknown_screen_text_timeout_long`,
+    `unknown_screen_icon_not_template` and (at `max_ms`) `unknown_screen_max_ms_short`. A
+    `text_target` refused for anything but its time reads nothing in a run of a root placed without
+    them either. Either refuses the whole root
     (`standard_pack_root_invalid`). A target named here need not stand in any page of the feature
     package: a target no page names is admitted as it is. A file that writes the member joins
     `package` revision 57: a Runtime before 0.12.185 refuses it (`malformed`); a file without it

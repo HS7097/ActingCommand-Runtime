@@ -1085,6 +1085,14 @@ tests = [
 ]
 incident = ["unknown screen S2 review"]
 
+# The coordinator's rulings of 12-26 on the unknown screen, item 22 (0.12.185; contracts/package-reference.md, "Standard package root", unknown_screen): the references of the member take a text target that merges no boxes of a line, or those within a gap_factor of 0 or 2, and refuse one of 3 and of 16 (unknown_screen_text_merge_wide, at the target, told once over several feature packages), beside the target's other problems
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us2_a_text_target_that_merges_boxes_farther_apart_is_refused",
+]
+incident = ["unknown screen S2 second review"]
+
 # Workflow #455 RR4a (0.12.100; register §1.546; brief rd-1123/brief-455-rr4a.md with its addendum 1; contracts/standard-pack-goal-tables.md, "Names for people"; contracts/standard-pack-goals.md, "Texts and limits"), the contract crate: goal-tables.json may write names. The contract's first example with its example of names (items; a table's keys, columns, subs, classes and a condition; the positions of a column of width 1, of one of width 2 with two prefixes and the empty prefix's fallback, of a column of per sub with one sub's own list) reads, every name and list as written, and its game, items and tables are those of the same file without names, whose names are none (tests 1 and 4); each refusal at its pointer, the only problem: a name of an item, a table, a key, a column, a sub, a class or a condition the file does not declare, a sub named under a column not of per sub, an unknown member of a table's names and of names, a prefix longer than the width (a per sub column's too), two segments of one prefix, a placeholder at the width, a lone opening or closing brace and a brace of no placeholder, each malformed; 65 segments and none, and a 129-byte string, table_out_of_limits; of sub_positions a column not of per sub and a sub the column does not have malformed at the key, a prefix over the sub's own width at it; 64 segments and a 128-byte string read (test 2); a position said by the longest prefix that is its first elements, the empty prefix the fallback, its placeholders filled with decimal numbers (a negative one too) in every language the segment writes and no other, nothing for a column without a list or a placeholder past the position, a sub's own list alone for that sub and the column's list for a sub without one (test 3)
 [[gate]]
 coverage = "Y"

@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen and of
-//! 12-26 on the review of its loop (contracts/contained-page-observation.md, "A screen no page is
-//! recognised on"): what a run on its way to the home page does by itself on such a screen, by its
-//! game root's `unknown_screen`.
+//! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen, of
+//! 12-26 on the review of its loop, and of 12-26 on the unknown screen, items 22 to 25
+//! (contracts/contained-page-observation.md, "A screen no page is recognised on"): what a run on its
+//! way to the home page does by itself on such a screen, by its game root's `unknown_screen`.
 //!
 //! A synthetic `neutral` game on the manual Runtime clock, which every wait of a run moves on at
 //! once: no clock is read here and nothing sleeps. A screen is one colour, or its first pixel and
 //! one colour ([`rest_of`]); its first pixel tells the page, or the texts the fake OCR provider
-//! reads. After `n` effects (inputs and application
-//! commands) the device shows the `n`-th screens a test names ([`Bench::show`]), or it is a game that
-//! shows its title after each start of its application and a popup after its title is pressed
-//! ([`game`]).
+//! reads. After `n` effects (inputs and application commands) the device shows the `n`-th screens a
+//! test names ([`Bench::show`]), or it is a game that shows its title after each start of its
+//! application and a popup after its title is pressed ([`game`]).
 //! The words are made up. The page list holds `home`, `listed`, `shelf`, `asking` and `faint`; the
 //! startup package knows `title`, `home` and `other`, and presses `title` once.
 
@@ -72,6 +71,9 @@ const PLAIN_TOO: Colour = [80, 160, 80];
 const TWO_BUTTONS: Colour = [200, 200, 40];
 const CHOICE: Colour = [40, 40, 120];
 const SAME_TWICE: Colour = [120, 200, 200];
+/// Two buttons read as one box: `close-a` and `choice-a`, and `close-a` and `close-b`.
+const ONE_BOX_ASKS: Colour = [120, 120, 200];
+const ONE_BOX_CLOSES: Colour = [200, 160, 120];
 /// `close-a` below the target's floor.
 const UNSURE: Colour = [200, 80, 160];
 /// The read's time runs out.
@@ -180,6 +182,8 @@ fn reading(colour: Colour, width: u32, earlier: usize) -> Reading {
             Reading::Texts(counting.into_iter().chain(buttons).collect())
         }
         SAME_TWICE => Reading::Texts(vec![close_a, ("close-a", second, 0.9)]),
+        ONE_BOX_ASKS => Reading::Texts(vec![sentence, ("close-a choice-a", first, 0.9)]),
+        ONE_BOX_CLOSES => Reading::Texts(vec![sentence, ("close-aclose-b", first, 0.9)]),
         UNSURE => Reading::Texts(vec![("close-a", first, 0.3)]),
         LATE => Reading::TimedOut,
         DROPPED | POPUP_DROPPED => Reading::Dropped(vec![close_a]),
@@ -527,12 +531,23 @@ fn two_steps(linear: bool) -> Package {
     )
 }
 
-/// The feature package: the pages of `pages.json`, and the target that reads the whole screen.
+/// The feature package: the pages of `pages.json`, the target that reads the whole screen, and one
+/// that reads it merging boxes of a line farther apart than the tools take, `unknown/wide`.
 fn features(base: (u32, u32)) -> Package {
     let see = |page: &str| {
         let mut operation = press(page, "home");
         operation["id"] = json!(format!("see_{page}"));
         operation
+    };
+    let text = |id: &str, gap_factor: u32| {
+        json!({
+            "id": id, "region": {"mode": "full_frame"}, "languages": ["en"],
+            "timeout_ms": 1000, "match_mode": "exact", "expected": ["close-a"],
+            "case_sensitive": false, "minimum_confidence": 0.5,
+            "model_ref": "neutral-ocr-model", "model_sha256": MODEL_SHA256,
+            "locate": {"normalize": "identity_v1", "blocks": "detect",
+                       "line_merge": {"gap_factor": gap_factor}}
+        })
     };
     let mut package = Package::new(
         FEATURES,
@@ -542,14 +557,7 @@ fn features(base: (u32, u32)) -> Package {
             "entry_page": "home",
             "target_page": "home",
             "operations": [see("listed"), see("shelf"), see("asking"), see("faint")],
-            "ocr_targets": [{
-                "id": "unknown/text", "region": {"mode": "full_frame"}, "languages": ["en"],
-                "timeout_ms": 1000, "match_mode": "exact", "expected": ["close-a"],
-                "case_sensitive": false, "minimum_confidence": 0.5,
-                "model_ref": "neutral-ocr-model", "model_sha256": MODEL_SHA256,
-                "locate": {"normalize": "identity_v1", "blocks": "detect",
-                           "line_merge": {"gap_factor": 1}}
-            }]
+            "ocr_targets": [text("unknown/text", 1), text("unknown/wide", 3)]
         }),
     );
     package.base = base;
@@ -1218,9 +1226,22 @@ fn us2_screens_without_a_word_are_tried_at_the_positions_in_their_order() {
 /// code, which counts what was shown.
 #[test]
 fn us2_a_screen_that_asks_something_ends_the_run_with_nothing_pressed() {
-    for (screen, close_words, choice_words) in
-        [(TWO_BUTTONS, 2, 0), (CHOICE, 0, 1), (SAME_TWICE, 2, 0)]
-    {
+    assert_asking(&[(TWO_BUTTONS, 2, 0), (CHOICE, 0, 1), (SAME_TWICE, 2, 0)]);
+}
+
+/// Item 23 of the rulings of 12-26: two buttons side by side that a read gives as one box, whose text
+/// is a declared word right after another. It is no screen without a word: no position is pressed,
+/// and the run ends as on two boxes, both words counted.
+#[test]
+fn us2_two_buttons_read_as_one_box_end_the_run_with_nothing_pressed() {
+    assert_asking(&[(ONE_BOX_ASKS, 1, 1), (ONE_BOX_CLOSES, 2, 0)]);
+}
+
+/// Each of `screens`, met after the startup package's press, ends the run as one that asks something,
+/// with the close words and the choice words it shows, and nothing is pressed on it.
+#[track_caller]
+fn assert_asking(screens: &[(Colour, u32, u32)]) {
+    for &(screen, close_words, choice_words) in screens {
         let bench = bench(&Game::declaring(member()));
         bench.show(vec![vec![TITLE], vec![screen]]);
         let run = bench.run(STARTUP);
@@ -1977,7 +1998,10 @@ fn us2_an_entry_looked_at_again_is_on_the_way_home_only_after_a_return_home() {
         package.members["entry_page"] = json!([page]);
         package
     };
-    // A page of the page list for as long as the layer that leads to it needs it, then the screen.
+    // A page of the page list, then the screen. No input comes between the end of the layer that leads
+    // there and the look at the entry after it, so frames tell them apart: the layer ends on the first
+    // (a hop on the second, its own check), and the entry is looked at every 200 ms for 1000, on up to
+    // six frames, the screen on the fourth of them at the latest.
     let covered = |page: Colour| vec![page, page, page, page, POPUP];
     let mut game = Game::declaring(member());
     game.packs.push(route(WAKE, "sleep", "home"));
@@ -2023,12 +2047,14 @@ fn us2_an_entry_looked_at_again_is_on_the_way_home_only_after_a_return_home() {
     assert_eq!(returned.inputs(), [STEP, STEP, CLOSE_A, STEP]);
     returned.close();
 
+    // The prerequisite writes its entry as a set: one that is a page's name alone is not looked at by
+    // the gate, and no return-home package stands before it.
     let mut game = Game::declaring(member());
     game.packs.push(route(RETURN_HOME, "sleep", "home"));
     game.uses.push((RETURN_HOME, "return_home"));
     game.packs.push(Package {
         recoloured: vec![("home", ENTRY)],
-        ..route(LEAD, "home", "title")
+        ..entered(LEAD, "home", "title")
     });
     let main = Package {
         prerequisite: Some(LEAD),
@@ -2043,31 +2069,55 @@ fn us2_an_entry_looked_at_again_is_on_the_way_home_only_after_a_return_home() {
         vec![DONE],
     ]);
     let run = gated.run_unlisted(&main);
+    assert_eq!(
+        layers(&run),
+        [
+            (LEAD.to_owned(), Some(TaskEntryRecoveryRole::Prerequisite)),
+            (
+                RETURN_HOME.to_owned(),
+                Some(TaskEntryRecoveryRole::ReturnHome)
+            ),
+        ]
+    );
     assert!(run.succeeded(), "{:?}", run.receipt);
     assert_eq!(
         run.said(),
         ["pressed 1/8 close_word close-a", "cleared home after 1"]
     );
+    // The screen was closed after the return-home package's end, not in a wait of its own.
+    let place = |wanted: &dyn Fn(&TaskSemanticFact) -> bool| {
+        facts(&run.events)
+            .position(|(_, fact)| wanted(fact))
+            .expect("the record")
+    };
+    let returned_home = place(&|fact| {
+        matches!(
+            fact,
+            TaskSemanticFact::EntryRecoveryCompleted { package_label, .. }
+                if package_label == RETURN_HOME
+        )
+    });
+    let pressed = place(&|fact| matches!(fact, TaskSemanticFact::NavigationWarning { .. }));
+    assert!(returned_home < pressed, "{returned_home} {pressed}");
     assert_eq!(gated.inputs(), [STEP, CLOSE_A, STEP, STEP]);
     gated.close();
 }
 
-/// The first that does not block: a press opens another application, whose frames are of the other
-/// orientation. With that application in front the screen is left and the run ends as on a page its
-/// package does not know, the refused frame its cause; with the instance's own in front it ends with
-/// the refusal.
+/// Item 24 of the rulings of 12-26: a press brings frames of the other orientation. Whatever is in
+/// front then (another application, the instance's own, or no answer), the screen is left and the run
+/// ends as on a page its package does not know, the refused frame its cause; what is in front tells
+/// only why the screen was left, and a read of it that said nothing stands beside the refusal.
 #[test]
-fn us2_a_press_into_another_application_ends_the_run_as_an_unknown_page() {
+fn us2_a_frame_of_no_use_after_a_press_ends_the_run_as_an_unknown_page() {
     const TURNED: &str = "display_map_unresolved";
-    for (other, code, cause) in [
-        (true, "contained_task_page_unknown", Some(TURNED)),
-        (false, TURNED, None),
+    for (front, stop, why) in [
+        (Some("neutral.other"), "other_application", vec![]),
+        (Some("neutral.application"), "frame_unusable", vec![TURNED]),
+        (None, "frame_unusable", vec![TURNED]),
     ] {
         let bench = bench(&Game::declaring(member()));
         bench.show(vec![vec![TITLE], vec![POPUP]]);
-        if other {
-            bench.front_from(2, Some("neutral.other"));
-        }
+        bench.front_from(2, front);
         // The input after the read is the press.
         let device = Arc::clone(&bench.state);
         bench.on_read(move |state| {
@@ -2077,14 +2127,29 @@ fn us2_a_press_into_another_application_ends_the_run_as_an_unknown_page() {
         });
         let run = bench.run(STARTUP);
         assert!(!run.succeeded(), "{:?}", run.receipt);
-        let mut notes = vec!["pressed 1/8 close_word close-a"];
-        if other {
-            notes.push("left other_application after 1");
-        }
-        assert_eq!(run.said(), notes);
+        assert_eq!(
+            run.said(),
+            [
+                "pressed 1/8 close_word close-a".to_owned(),
+                format!("left {stop} after 1")
+            ]
+        );
+        let left = noted(&run.events, "left");
+        assert_eq!(causes(&left), why, "{front:?}");
+        assert_eq!(
+            left.codes()
+                .iter()
+                .any(|code| code.as_str() == "application_foreground_unknown"),
+            front.is_none(),
+            "{front:?}"
+        );
         let failure = run.failure();
-        assert_eq!(failure.code().as_str(), code, "{failure}");
-        assert_eq!(causes(&failure), Vec::from_iter(cause), "{failure}");
+        assert_eq!(
+            failure.code().as_str(),
+            "contained_task_page_unknown",
+            "{front:?}: {failure}"
+        );
+        assert_eq!(causes(&failure), [TURNED], "{front:?}: {failure}");
         assert_eq!(bench.inputs(), [STEP, CLOSE_A]);
         bench.close();
     }
@@ -2210,25 +2275,29 @@ fn us2_a_read_out_of_time_is_made_again_on_a_later_frame() {
     dropped.close();
 }
 
-/// Of the eighth: a `text_target` that does not read the whole frame block by block, which the tools
-/// refuse, reads nothing here and presses nothing.
+/// Of the eighth, and item 22 of the rulings of 12-26: a `text_target` that is no read of the whole
+/// frame block by block, and one that merges boxes of a line within a gap factor of 3, both of which
+/// the tools refuse, read nothing here and press nothing, no position either.
 #[test]
-fn us2_a_text_target_of_another_kind_reads_nothing() {
-    let bench = bench(&Game::declaring(member_with(&[(
-        "text_target",
-        json!("first_home"),
-    )])));
-    bench.show(vec![vec![TITLE], vec![PLAIN]]);
-    let run = bench.run(STARTUP);
-    assert!(!run.succeeded(), "{:?}", run.receipt);
-    assert_eq!(run.said(), ["left text_unread after 0"]);
-    assert_eq!(
-        causes(&noted(&run.events, "left")),
-        ["recognition_pack_target_unsupported"]
-    );
-    assert_eq!(bench.reader.reads(), 0);
-    assert_eq!(bench.inputs(), [STEP]);
-    bench.close();
+fn us2_a_text_target_the_tools_refuse_reads_nothing() {
+    for target in ["first_home", "unknown/wide"] {
+        let bench = bench(&Game::declaring(member_with(&[(
+            "text_target",
+            json!(target),
+        )])));
+        bench.show(vec![vec![TITLE], vec![PLAIN]]);
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{target}: {:?}", run.receipt);
+        assert_eq!(run.said(), ["left text_unread after 0"], "{target}");
+        assert_eq!(
+            causes(&noted(&run.events, "left")),
+            ["recognition_pack_target_unsupported"],
+            "{target}"
+        );
+        assert_eq!(bench.reader.reads(), 0, "{target}");
+        assert_eq!(bench.inputs(), [STEP], "{target}");
+        bench.close();
+    }
 }
 
 /// Of the eighth: a press leads to a page only the page list holds, which asks something or cannot be
@@ -2249,6 +2318,50 @@ fn us2_a_listed_page_that_asks_or_is_unread_is_left_and_says_why() {
         assert_eq!(
             run.failure().code().as_str(),
             failure_without_the_member(&screens)
+        );
+        bench.close();
+    }
+}
+
+/// Item 25 of the rulings of 12-26: a press leads to a page only the page list holds, whose one word
+/// does not take it away. Its button is pressed once and did nothing, or the presses or the time of
+/// the declaration are used up before: each time the record says why the page was left, not that the
+/// way was cleared, no position is tried, and the run fails as it does on such a page without the
+/// member.
+#[test]
+fn us2_a_listed_page_its_word_does_not_close_is_left_and_says_why() {
+    for (member, notes, inputs) in [
+        (
+            member(),
+            vec![
+                "pressed 1/8 close_word close-a",
+                "pressed 2/8 close_word close-b changed",
+                "left no_gesture_left after 2",
+            ],
+            vec![STEP, CLOSE_A, CLOSE_B],
+        ),
+        (
+            member_with(&[("max_presses", json!(1))]),
+            vec![
+                "pressed 1/1 close_word close-a",
+                "left presses_used after 1",
+            ],
+            vec![STEP, CLOSE_A],
+        ),
+        (
+            member_with(&[("max_ms", json!(30_000)), ("after_press_ms", json!(2_000))]),
+            vec!["pressed 1/8 close_word close-a", "left time_used after 1"],
+            vec![STEP, CLOSE_A],
+        ),
+    ] {
+        let bench = bench(&Game::declaring(member));
+        bench.show(vec![vec![TITLE], vec![POPUP], vec![LISTED]]);
+        let run = bench.run(STARTUP);
+        assert_eq!(run.said(), notes);
+        assert_eq!(bench.inputs(), inputs);
+        assert_eq!(
+            run.failure().code().as_str(),
+            failure_without_the_member(&[vec![TITLE], vec![LISTED]])
         );
         bench.close();
     }

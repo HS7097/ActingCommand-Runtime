@@ -13,13 +13,16 @@ use super::{
 };
 use crate::ExternallyVerifiedBundle;
 use actingcommand_contract::{UnknownScreenPackage, UnknownScreenTarget};
-use actingcommand_recognition_pack::{OcrLocateBlocks, PackRegion, RecognitionTarget};
+use actingcommand_recognition_pack::{
+    OcrLocateBlocks, OcrLocateLineMerge, PackRegion, RecognitionTarget,
+};
 
 impl PreparedContainedTask {
     /// [`Self::describe_path`]'s admission of the package `locator` names, returning what the
     /// tools' check of `unknown_screen` reads of it: its base and the kind of each recognition
     /// target of its recognition pack by id, an OCR target with whether its region is `full_frame`,
-    /// whether it declares `locate` with `blocks: "detect"` and its `timeout_ms`.
+    /// whether it declares `locate` with `blocks: "detect"`, the `gap_factor` of its `line_merge` and
+    /// its `timeout_ms`.
     pub fn describe_unknown_screen_path(
         instance_label: &str,
         locator: &std::path::Path,
@@ -56,6 +59,10 @@ pub(super) fn target_kind(target: &RecognitionTarget) -> UnknownScreenTarget {
                 .locate
                 .as_ref()
                 .is_some_and(|locate| locate.blocks == OcrLocateBlocks::Detect),
+            gap_factor: match text.locate.as_ref().and_then(|locate| locate.line_merge) {
+                Some(OcrLocateLineMerge::Factor(factor)) => Some(factor.gap_factor),
+                Some(OcrLocateLineMerge::Keyword(_)) | None => None,
+            },
             timeout_ms: text.timeout_ms,
         },
         RecognitionTarget::Template(_) => UnknownScreenTarget::Template,

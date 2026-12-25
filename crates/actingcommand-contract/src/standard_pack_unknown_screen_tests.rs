@@ -445,6 +445,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
     const READS: Target = Target::Text {
         full_frame: true,
         detects: true,
+        gap_factor: Some(1),
         timeout_ms: 1_000,
     };
     const TEXT: &str = "/unknown_screen/text_target";
@@ -493,6 +494,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
             vec![text_of(Target::Text {
                 full_frame: false,
                 detects: true,
+                gap_factor: Some(1),
                 timeout_ms: 1_000,
             })],
             vec![at(Problem::UnknownScreenTextNotFullFrame, TEXT)],
@@ -502,6 +504,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
             vec![text_of(Target::Text {
                 full_frame: true,
                 detects: false,
+                gap_factor: None,
                 timeout_ms: 1_000,
             })],
             vec![at(Problem::UnknownScreenTextNotDetected, TEXT)],
@@ -512,6 +515,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
                 text_of(Target::Text {
                     full_frame: false,
                     detects: false,
+                    gap_factor: None,
                     timeout_ms: 1_000,
                 }),
                 package(&[("unknown/back", Target::Template)]),
@@ -555,6 +559,59 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
     }
 }
 
+// The coordinator's rulings of 12-26 on the unknown screen, item 22. The text target merges no boxes
+// of a line, or those within a `gap_factor` of 2 at most; above it (3, and 16, the most a pack may
+// write) it is `unknown_screen_text_merge_wide` at the target, beside its other problems, and told
+// once for two packages.
+#[test]
+fn us2_a_text_target_that_merges_boxes_farther_apart_is_refused() {
+    use StandardPackProblem as Problem;
+    const TEXT: &str = "/unknown_screen/text_target";
+    let reads = |full_frame: bool, gap_factor: Option<u32>| {
+        package(&[
+            (
+                "unknown/text",
+                UnknownScreenTarget::Text {
+                    full_frame,
+                    detects: true,
+                    gap_factor,
+                    timeout_ms: 1_000,
+                },
+            ),
+            ("unknown/back", UnknownScreenTarget::Template),
+        ])
+    };
+    let declared = read(unknown_screen())
+        .expect("a member that keeps every rule")
+        .unknown_screen
+        .expect("the member");
+    let wide = at(Problem::UnknownScreenTextMergeWide, TEXT);
+    for (features, expected) in [
+        (vec![reads(true, None)], vec![]),
+        (vec![reads(true, Some(0))], vec![]),
+        (vec![reads(true, Some(2))], vec![]),
+        (vec![reads(true, Some(3))], vec![wide.clone()]),
+        (
+            vec![
+                reads(true, Some(2)),
+                reads(true, Some(3)),
+                reads(true, Some(16)),
+            ],
+            vec![wide.clone()],
+        ),
+        (
+            vec![reads(false, Some(3))],
+            vec![at(Problem::UnknownScreenTextNotFullFrame, TEXT), wide],
+        ),
+    ] {
+        assert_eq!(
+            check_standard_pack_unknown_screen_references(&declared, &features),
+            expected,
+            "{features:?}"
+        );
+    }
+}
+
 // The coordinator's rulings of 12-26 on the review of the unknown screen's loop. A read of the whole
 // screen may take 10000 ms and no more (`unknown_screen_text_timeout_long`, at the target). The
 // member's `max_ms` holds at least one press: `settle_ms`, the target's `timeout_ms`,
@@ -573,6 +630,7 @@ fn us2_a_read_too_long_and_a_time_too_short_for_one_press_are_refused() {
         with_target(Target::Text {
             full_frame: true,
             detects: true,
+            gap_factor: Some(1),
             timeout_ms,
         })
     };

@@ -254,11 +254,11 @@ text was read there.
 
 ## A screen no page is recognised on
 
-Since 0.12.185 (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown
-screen and of 12-26 on the review of its loop). A run on its way to the home page may meet a screen
-no package knows: a notice, a gift, a greeting. Where the game root's `interrupts.json` writes
-`unknown_screen` ([package-reference.md](package-reference.md), "Standard package root"), the run
-deals with it by itself; without the member every run is as before.
+Since 0.12.185 (the owner's direction of 12-25; the coordinator's rulings of 12-25 and 12-26 on the
+unknown screen). A run on its way to the home page may meet a screen no package knows: a notice, a
+gift, a greeting. Where the game root's `interrupts.json` writes `unknown_screen`
+([package-reference.md](package-reference.md), "Standard package root"), the run deals with it by
+itself; without the member every run is as before.
 
 - **When.** A frame of a wait did not show what the running package awaited and no shared interrupt
   page matched ([README.md](README.md), "Shared interrupt pages"). The package is on the way home:
@@ -278,12 +278,15 @@ deals with it by itself; without the member every run is as before.
   limit may be shorter; the wait's clock stands still for the time a handling took that hands the
   screen back to it, the task's does not. A page that is only recognised on two frames or more
   (`target_consensus`) cannot be judged on the one frame looked at here: a package or a feature
-  package with such pages always leaves the screen.
+  package with such pages always leaves the screen. An offline trial of a stored frame knows
+  the feature package's pages alone; a run also knows the running package's own pages, its loading
+  pages included, so a frame such a trial takes for an unknown screen may be a page to a run.
 - **What.** The whole screen is read by `text_target`. A box is a word only when its whole
   normalized text equals it. One close word and no choice word: it is pressed in the middle of its
   box, where it was seen. None of the words: the `positions` are pressed in their order, each placed
   on the display as an input's box is. A choice word, even alone, or more than one close word, the
-  same one twice included: nothing is pressed and the run ends with
+  same one twice included, or one box whose whole text is two or more of the words in a row and
+  nothing else, as two buttons side by side may be read: nothing is pressed and the run ends with
   `contained_task_unknown_screen_choice`, which the ladder takes by its class; where what is in front,
   read once first, is another application, the screen is left instead. A word pressed in vain is
   followed by the positions.
@@ -306,22 +309,26 @@ deals with it by itself; without the member every run is as before.
   each word and each text with its box's middle at most 8 pixels from where it was. So a countdown
   or a box a detector draws a pixel apart is no new screen, and a button more, less, with another
   word or farther away is one. Anything else: a new screen, from the first thing. A page only the
-  feature package knows is pressed by its one close word, never at a position; one that asks
-  something or cannot be read is left, and one without a word is handed back to the wait.
+  feature package knows is pressed by its one close word, never at a position; one without a word is
+  handed back to the wait as a page that came, and one that asks something, cannot be read, whose
+  word did nothing or that a limit comes on is left, with that as the reason.
 - **When it stops.** Everything was tried; `max_presses` or `max_ms` of the run is used up, after
   which the run handles no such screen any more; the run's own time is too short for the next step
   (a press keeps 23000 ms beside `after_press_ms` on every device, for the reads of what is in front,
-  two on an iOS handset, and three looks); the text could not be read whole (its time ran out, no model, boxes dropped), or a box
-  below the target's `minimum_confidence` equals a word; whether a page is on the screen could not be
-  judged; no position lies on this display. The screen is left and not tried again in the run, but
-  where only a read's time ran out, its wait for a model another instance holds included: a later
-  frame may bring it again, within `max_ms`. The run goes on as without the member, and the time the
-  handling took counts in the wait it interrupted, which may end with it.
+  two on an iOS handset, and three looks); the text could not be read whole (its time ran out, no
+  model, boxes dropped, or a `text_target` the tools refuse), or a box below the target's
+  `minimum_confidence` equals a word or is several in a row; whether a page is on the screen could
+  not be judged; no position lies on this display. The screen is left and not tried again in the
+  run, but where only a read's time ran out, its wait for a model another instance holds included: a
+  later frame may bring it again, within `max_ms`. The run goes on as without the member, and the
+  time the handling took counts in the wait it interrupted, which may end with it.
 - **A frame the run cannot use** (of the other orientation than its package's, or of a display not
   calibrated yet): before any press nothing is done, and the wait goes on by its own rules. After
-  one, with another application in front, the screen is left and the run ends with
-  `contained_task_page_unknown`, the refused frame its cause, so that its recovery brings the
-  application back; otherwise it ends with the refusal.
+  one, whatever is in front, the screen is left and the run ends with `contained_task_page_unknown`,
+  the frame's refusal its cause, so that its recovery starts the application again: a store or a
+  browser the press opened, a page of the game turned the other way, and a device that does not say
+  what is in front end alike. What is in front, read once, tells only why the screen was left:
+  `other_application`, or `frame_unusable` for the instance's own and for no answer.
 - **Records**, each a `navigation_warning` of `task.entry_preflight`:
   `contained_task_unknown_screen_pressed` for each press, linked to its input's action, with the word
   or the position's id; `_cleared` with the page that came; `_left` with why

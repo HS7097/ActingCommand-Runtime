@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen,
-//! items 3, 12, 14, 15 and 20, and of 12-26 on the review of its loop
-//! (`contracts/contained-page-observation.md`, "A screen no page is
+//! items 3, 12, 14, 15 and 20, of 12-26 on the review of its loop, and of 12-26 on the unknown
+//! screen, items 22 and 23 (`contracts/contained-page-observation.md`, "A screen no page is
 //! recognised on"): what one frame shows, as a game root's `unknown_screen` reads it. The
 //! judgement ([`unknown_screen_verdict`]) is a pure function of what was read of the frame and of
 //! the declaration: it touches no device, reads no clock and records nothing, so the Runtime's
@@ -10,14 +10,18 @@
 //!
 //! A block of text is a button when its whole text equals a declared word, both under the identity
 //! normalization of names ([`normalize_name`]: full width folded, lower case, white space
-//! removed). Never by containment: a sentence that quotes a button's word is no button. Every other
-//! text is no word of the declaration, whatever it says.
+//! removed). Never by containment: a sentence that quotes a button's word is no button. A block
+//! whose whole text is two or more declared words in a row is as many buttons read as one box (the
+//! coordinator's rulings of 12-26 on the unknown screen, item 23), so its screen asks something.
+//! Every other text is no word of the declaration, whatever it says.
 
 use super::observation_window::StillScreen;
 use super::unknown_screen_targets::target_kind;
 use super::{ColorDigest, ContainedTaskError, PreparedContainedTask, Scene, recognition_target_id};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{StandardPackUnknownScreen, UnknownScreenTarget};
+use actingcommand_contract::{
+    MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR, StandardPackUnknownScreen, UnknownScreenTarget,
+};
 use actingcommand_recognition_pack::{
     OcrTextEvidence, PackRect, RecognitionPackCode, RecognitionPackError, RecognitionPackErrorCode,
     RecognitionPackResult, RecognitionTarget, TargetEvaluation, normalize_name,
@@ -37,7 +41,8 @@ pub enum UnknownScreenUnread {
     Failed,
     /// The read may have left boxes out: the detector found more than its model reads.
     Incomplete,
-    /// A block below the target's `minimum_confidence` equals a declared word: it may be a button.
+    /// A block below the target's `minimum_confidence` equals a declared word, or is two or more of
+    /// them in a row: it may be a button.
     Uncertain,
 }
 
@@ -69,9 +74,11 @@ pub struct UnknownScreenButton {
 pub enum UnknownScreenVerdict {
     /// A page: it is no unknown screen.
     Recognised,
-    /// It asks something (rulings 2 and 3): a choice word, or more than one close word, the same
-    /// one in two places included. Nothing of it may be pressed. How many blocks equal a close word
-    /// and how many a choice word; a word both lists hold once normalized is a choice word.
+    /// It asks something (rulings 2, 3 and 23): a choice word, or more than one close word, the same
+    /// one in two places included, or one block that is two or more declared words in a row.
+    /// Nothing of it may be pressed. How many blocks equal a close word and how many a choice word,
+    /// a block of several counted once for each of them; a word both lists hold once normalized is
+    /// a choice word.
     Choice { close_words: u32, choice_words: u32 },
     /// Exactly one close word and no choice word.
     Press(UnknownScreenButton),
@@ -105,16 +112,25 @@ pub fn unknown_screen_verdict(
         normalized(&declared.close_words),
         normalized(&declared.choice_words),
     );
+    // The tools refuse a word of both lists; a root placed without them asks something with it.
+    let words = choice
+        .keys()
+        .map(|word| (word.as_str(), true))
+        .chain(close.keys().map(|word| (word.as_str(), false)))
+        .collect::<Vec<_>>();
     let mut buttons = Vec::new();
-    let mut choice_words = 0_u32;
+    // The close words read in a row with others, and the choice words, alone or in such a row.
+    let (mut close_in_rows, mut choice_words) = (0_u32, 0_u32);
     for block in blocks {
         let Some(text) = normalize_name(&block.text, &confusions) else {
             continue;
         };
-        // The tools refuse a word of both lists; a root placed without them asks something with it.
+        // Before the word the text may equal as well: two buttons read as one box are not told from
+        // one button of that word.
+        let row = words_in_a_row(&text, &words);
         let asks = choice.contains_key(&text);
         let closes = close.get(&text).filter(|_| !asks);
-        if closes.is_none() && !asks {
+        if row.is_none() && closes.is_none() && !asks {
             continue;
         }
         if block
@@ -123,22 +139,67 @@ pub fn unknown_screen_verdict(
         {
             return UnknownScreenVerdict::Unread(UnknownScreenUnread::Uncertain);
         }
-        match closes {
-            Some(word) => buttons.push(UnknownScreenButton {
+        match (row, closes) {
+            (Some(row), _) => {
+                close_in_rows += row.close_words;
+                choice_words += row.choice_words;
+            }
+            (None, Some(word)) => buttons.push(UnknownScreenButton {
                 word: word.clone(),
                 rect: block.rect,
             }),
-            None => choice_words += 1,
+            (None, None) => choice_words += 1,
         }
     }
-    match (choice_words, buttons.as_slice()) {
+    match (close_in_rows + choice_words, buttons.as_slice()) {
         (0, []) => UnknownScreenVerdict::NoWord,
         (0, [button]) => UnknownScreenVerdict::Press(button.clone()),
         (_, buttons) => UnknownScreenVerdict::Choice {
-            close_words: u32::try_from(buttons.len()).unwrap_or(u32::MAX),
+            close_words: u32::try_from(buttons.len())
+                .unwrap_or(u32::MAX)
+                .saturating_add(close_in_rows),
             choice_words,
         },
     }
+}
+
+/// Two or more declared words one text is made of, how many of each list.
+#[derive(Clone, Copy, Default)]
+struct WordRow {
+    close_words: u32,
+    choice_words: u32,
+}
+
+/// The words `text` is made of when it is two or more of `words` in a row and nothing else, a word
+/// as often as it comes; none where it is not, one word alone included. `words` and `text` are
+/// normalized, each word with whether it is a choice word. Every way to cut the text is looked at,
+/// since one word may begin as another does; the counts are of the first way found, and any way is
+/// a row.
+fn words_in_a_row(text: &str, words: &[(&str, bool)]) -> Option<WordRow> {
+    // What each part of the text from its start is made of, by the part's length in bytes.
+    let mut parts = vec![Some(WordRow::default())];
+    for end in 1..=text.len() {
+        let part = words.iter().find_map(|(word, asks)| {
+            let start = end.checked_sub(word.len())?;
+            let before = (*parts.get(start)?)?;
+            let alone = start == 0 && end == text.len();
+            (!alone && text.as_bytes()[start..end] == *word.as_bytes()).then(|| {
+                if *asks {
+                    WordRow {
+                        choice_words: before.choice_words + 1,
+                        ..before
+                    }
+                } else {
+                    WordRow {
+                        close_words: before.close_words + 1,
+                        ..before
+                    }
+                }
+            })
+        });
+        parts.push(part);
+    }
+    parts.pop().flatten()
 }
 
 /// Whether two reads of a screen read the same (the coordinator's rulings of 12-26 on the review of
@@ -310,8 +371,10 @@ impl PreparedContainedTask {
     }
 
     /// The whole text of `scene` by this package's OCR target `text_target`, one read of the frame.
-    /// A target that does not read the whole frame block by block, which the tools refuse, reads
-    /// nothing: a text it leaves out would not be told from one that is not there.
+    /// A target that does not read the whole frame block by block, or merges the boxes of a line
+    /// farther apart than [`MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR`], both of which the tools refuse,
+    /// reads nothing: a text it leaves out, or one it hides in another, would not be told from one
+    /// that is not there.
     pub fn read_unknown_screen(&self, scene: &Scene, text_target: &str) -> UnknownScreenReading {
         let unfit = self
             .evaluator
@@ -319,21 +382,27 @@ impl PreparedContainedTask {
             .targets
             .iter()
             .find(|target| recognition_target_id(target) == text_target)
-            .is_some_and(|target| {
-                !matches!(
-                    target_kind(target),
-                    UnknownScreenTarget::Text {
-                        full_frame: true,
-                        detects: true,
-                        ..
-                    }
-                )
+            .is_some_and(|target| match target_kind(target) {
+                UnknownScreenTarget::Text {
+                    full_frame,
+                    detects,
+                    gap_factor,
+                    ..
+                } => {
+                    let wide = gap_factor
+                        .is_some_and(|factor| factor > MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR);
+                    !full_frame || !detects || wide
+                }
+                UnknownScreenTarget::Template | UnknownScreenTarget::Other => true,
             });
         UnknownScreenReading {
             evaluation: if unfit {
                 Err(RecognitionPackError::fatal_with_code(
                     RecognitionPackErrorCode::UnsupportedTarget,
-                    format!("target '{text_target}' does not read the whole frame block by block"),
+                    format!(
+                        "target '{text_target}' does not read the whole frame block by block, each \
+                         block a box of its own"
+                    ),
                 ))
             } else {
                 self.evaluator.evaluate_target(scene, text_target)
