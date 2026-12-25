@@ -7,10 +7,12 @@
 
 use super::gate_373_nav6::GameRoot;
 use super::gate_392_da2a::{ALIAS, HOME, TERMINAL, package_at};
-use super::gate_392_da2b_b::{configure_key, manifest};
+use super::gate_392_da2b_b::{configure_key, failed_terminals, manifest};
 use super::gate_392_da3::{InputRun, run};
+use super::gate_412_b3_s2::lab_client;
 use super::*;
 use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CaptureRotation, ContainedTaskCancellationReason, ContainedTaskLeaseTerminal, DisplayArea,
     DisplayScaleBy, FactScalar, RuntimePayload,
@@ -354,6 +356,87 @@ fn c3_refused_measurements_never_send_an_input_or_write_a_factor() {
             "{outcome:?}"
         );
         assert_eq!(outcome.value("stage"), Some(&json!("display_calibration")));
+        fixture.host.close().expect("close");
+    }
+}
+
+/// Since 0.12.186 (the coordinator's ruling of 12-25): a game root whose
+/// `display-calibration.json` is not one (another schema version, refused by its reader) or names a
+/// page `pages.json` does not list (refused by its references' check) ends a run at its first frame
+/// with everything section 15 names, `calibration_undeclared` at `display_calibration` with the
+/// frame's and the base's sizes, beside the file and the pointer where it breaks: on the receipt and
+/// on the run's own failure record. `DisplayRuleView` carries the same as the cause of its
+/// `calibration_missing`. Until then the file and the pointer stood alone, in place of the rest.
+#[test]
+fn c3_a_broken_declaration_ends_a_run_with_its_word_and_the_sizes_and_where_it_breaks() {
+    let pages = |page: &str| json!([{"page": page, "marks": ["first", "last"]}]);
+    for (case, version, page, pointer) in [
+        ("another version", "v0", "home", "/schema_version"),
+        ("an unlisted page", "v1", "absent", "/pages/0/page"),
+    ] {
+        let fixture = Fixture::new();
+        write_json(
+            &fixture
+                .temp
+                .path()
+                .join("packages/neutral/display-calibration.json"),
+            json!({
+                "schema_version": format!("actingcommand.display-calibration.{version}"),
+                "game": "neutral",
+                "pages": pages(page)
+            }),
+        );
+        let run = fixture.run(FRAME, Picture::Good);
+        let recorded = failed_terminals(&fixture.host);
+        let client = lab_client(&fixture.temp);
+        let view = client
+            .display_rule_view(ALIAS, "neutral", FRAME, Some((128, 72)), None)
+            .expect("the rule view");
+        drop(client);
+
+        let undeclared = |outcome: &Outcome| {
+            let word = |key: &str| outcome.value(key).and_then(Value::as_str);
+            let size = |width: &str, height: &str| {
+                let number = |key: &str| outcome.value(key).and_then(Value::as_u64);
+                number(width).zip(number(height))
+            };
+            outcome.code().as_str() == "display_map_unresolved"
+                && word("display_problem") == Some("calibration_undeclared")
+                && word("stage") == Some("display_calibration")
+                && size("frame_width", "frame_height") == Some((280, 112))
+                && size("base_width", "base_height") == Some((128, 72))
+                && word("json_pointer") == Some(pointer)
+        };
+        assert_eq!(
+            run.receipt.state(),
+            RuntimeReceiptState::Failed,
+            "{case}: {:?}",
+            run.receipt
+        );
+        let outcome = run.receipt.outcome();
+        assert!(undeclared(outcome), "{case}: the receipt, {outcome:?}");
+        assert!(
+            outcome
+                .value("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| path.ends_with("display-calibration.json")),
+            "{case}: the file, {outcome:?}"
+        );
+        assert!(
+            matches!(recorded.as_slice(), [record] if undeclared(record)),
+            "{case}: the run's failure record, {recorded:?}"
+        );
+        let unresolved = view.unresolved.as_ref().expect("no map");
+        assert_eq!(
+            unresolved.value("display_problem"),
+            Some(&json!("calibration_missing")),
+            "{case}: {unresolved:?}"
+        );
+        assert!(
+            matches!(unresolved.causes(), [cause] if undeclared(cause.outcome())),
+            "{case}: the view's cause, {unresolved:?}"
+        );
+        fixture.assert_no_input_or_write(&run);
         fixture.host.close().expect("close");
     }
 }

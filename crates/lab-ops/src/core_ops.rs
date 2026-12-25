@@ -62,9 +62,8 @@ use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     ContainedTaskPrerequisitePath, ContainedTaskRecoveryBinding, ContainedTaskRequest,
     LiveViewEdge, MAX_LIVE_VIEW_FPS, MAX_LIVE_VIEW_MAX_EDGE, MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
-    MIN_LIVE_VIEW_MAX_EDGE, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, RealtimeMode, RequestId,
-    RuntimeReceiptState, RuntimeResult, SchedulingPauseExpectation, SchedulingPauseReason,
-    TaskPauseLiftReason,
+    MIN_LIVE_VIEW_MAX_EDGE, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, OwnerEpoch, RealtimeMode,
+    RequestId, RuntimeReceiptState, RuntimeResult, SchedulingPauseReason, TaskPauseLiftReason,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
@@ -97,6 +96,11 @@ const CANDIDATE: &str = "config";
 /// install root in place of the module's ([`handed_words`]).
 const DEVICES: &str = "devices";
 const ROOT_PARAM: &str = "root";
+/// The developer text of an `expect` of `resume` that names no pause
+/// (`scheduling::pause_expectation`): where one is read.
+const EXPECT_TEXT: &str = "expect takes a pause as the Lab answered it, whole: status's \
+     instances[].pause or global_pause, or the answer of pause; a JSON object with owner_epoch and \
+     revision";
 
 /// Workflow #434 LAB-5G1: where the program acts, as it finds it (actinglab's CLI module: from its
 /// own place, `apps/actinglab/src/cli_module/place.rs`).
@@ -1081,17 +1085,17 @@ fn served(
             let paused =
                 scheduling::pause_standing(client, scheduling::pause_scope(alias), reason, drain)
                     .map_err(|error| client_failed(&error))?;
-            reported_pause(&paused)
+            reported_pause(&paused, client.runtime_info().owner_epoch())?
         }
         "resume" => {
-            let scope = scheduling::pause_scope(optional_alias(client, params)?);
+            // Since 0.12.186: the pause as an answer of the Lab showed it, handed back whole; a value
+            // that names none is refused before the instance is resolved or anything is lifted.
             let expected = params
                 .get("expect")
-                .map(|expected| {
-                    serde_json::from_value::<SchedulingPauseExpectation>(expected.clone())
-                        .map_err(|_| usage("--expect", ArgumentProblem::WrongType))
-                })
-                .transpose()?;
+                .map(scheduling::pause_expectation)
+                .transpose()
+                .map_err(|refused| cli_line::failure(&refused.outcome(), Some(EXPECT_TEXT)))?;
+            let scope = scheduling::pause_scope(optional_alias(client, params)?);
             // #480 PG-2d: the result with the receipt's outcome, whose cause the answer carries.
             // #479 PERSON fix round 1: `dealt_with`, a person's word that the page the instance
             // waits on is dealt with, also ends its wait for a person.
@@ -1102,7 +1106,7 @@ fn served(
             }
             .map_err(|error| client_failed(&error))?;
             reported_with_cause(
-                &resumed.result,
+                result_members(&resumed.result)?,
                 &resumed.outcome,
                 ActingctlCode::RuntimeSchedulingResumed,
             )
@@ -1914,36 +1918,53 @@ fn reported(result: &impl Serialize, code: ActingctlCode) -> Exit {
 /// when the receipt's outcome carries a cause (a pause that stands and is not yet quiet,
 /// `scheduling_pause_standing` with its stage and what is in the way, or one a shutdown or a
 /// resume ended), that outcome as the line's cause, unchanged: facts only. Exit 0 either way.
-fn reported_pause(paused: &actingcommand_runtime_client::SchedulingPauseAnswer) -> Exit {
-    reported_with_cause(
-        &paused.result,
+/// Since 0.12.186: with `owner_epoch`, the epoch of the Runtime that answered, in which the
+/// result's `revision` counts, so that the whole answer is what `resume`'s `expect` takes
+/// (`scheduling::pause_expectation`).
+fn reported_pause(
+    paused: &actingcommand_runtime_client::SchedulingPauseAnswer,
+    owner_epoch: OwnerEpoch,
+) -> Result<Exit, Exit> {
+    let mut members = result_members(&paused.result)?;
+    members.insert(
+        scheduling::PAUSE_OWNER_EPOCH.to_owned(),
+        serde_json::to_value(owner_epoch).map_err(|error| output_failed(&error))?,
+    );
+    Ok(reported_with_cause(
+        members,
         &paused.outcome,
         ActingctlCode::RuntimeSchedulingPaused,
-    )
+    ))
 }
 
-/// #480 PG-2c, and since #480 PG-2d the `resume` row's answer too: `code` beside the Runtime's
-/// `result`; when the completed receipt's `outcome` carries a cause (`resume`, one of three:
-/// `scheduling_resume_without_reconnect`, a person's pause lifted before it was quiet, with no
-/// reconnect; Workflow #479 F-2, `scheduling_resume_without_backend`, an instance whose device
-/// system has no backend in this build, an iOS handset, resumed with no reconnect attempted; or,
-/// RESUME-DEFER, `scheduling_resume_reconnect_deferred`, a member of a device group resumed while
-/// another member held the device, its reconnect to follow once the device is free), that outcome
-/// as the line's cause, unchanged: facts only. Decided by the presence of a cause, never by its
-/// code. Exit 0 either way.
-fn reported_with_cause(result: &RuntimeResult, outcome: &Outcome, code: ActingctlCode) -> Exit {
-    match serde_json::to_value(result) {
-        Ok(value) => {
-            let line = Outcome::new(code);
-            let line = if outcome.causes().is_empty() {
-                line
-            } else {
-                line.caused_by(outcome.clone())
-            };
-            cli_line::success(cli_line::members(value, RESULT_MEMBER), &line)
-        }
-        Err(error) => output_failed(&error),
-    }
+/// The Runtime's `result` as the members of a line.
+fn result_members(result: &RuntimeResult) -> Result<Map<String, Value>, Exit> {
+    serde_json::to_value(result)
+        .map(|value| cli_line::members(value, RESULT_MEMBER))
+        .map_err(|error| output_failed(&error))
+}
+
+/// #480 PG-2c, and since #480 PG-2d the `resume` row's answer too: `code` beside the `members` of
+/// the Runtime's result ([`result_members`]); when the completed receipt's `outcome` carries a
+/// cause (`resume`, one of three: `scheduling_resume_without_reconnect`, a person's pause lifted
+/// before it was quiet, with no reconnect; Workflow #479 F-2, `scheduling_resume_without_backend`,
+/// an instance whose device system has no backend in this build, an iOS handset, resumed with no
+/// reconnect attempted; or, RESUME-DEFER, `scheduling_resume_reconnect_deferred`, a member of a
+/// device group resumed while another member held the device, its reconnect to follow once the
+/// device is free), that outcome as the line's cause, unchanged: facts only. Decided by the
+/// presence of a cause, never by its code. Exit 0 either way.
+fn reported_with_cause(
+    members: Map<String, Value>,
+    outcome: &Outcome,
+    code: ActingctlCode,
+) -> Exit {
+    let line = Outcome::new(code);
+    let line = if outcome.causes().is_empty() {
+        line
+    } else {
+        line.caused_by(outcome.clone())
+    };
+    cli_line::success(members, &line)
 }
 
 /// An answer of an operation whose only source was an MCP tool: `lab_operation_completed`

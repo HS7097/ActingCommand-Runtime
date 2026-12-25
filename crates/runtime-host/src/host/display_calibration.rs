@@ -302,8 +302,9 @@ impl HostShared {
         let Some(declared) = self.calibration_declaration(game, server)? else {
             return Err(LoadRefused::Undeclared(undeclared()));
         };
+        // Where the declaration breaks, added to the word and the sizes the refusal already names.
         let invalid = |issues: &[StandardPackRootIssue]| {
-            LoadRefused::Undeclared(undeclared().with_outcome_values(|outcome| {
+            LoadRefused::Undeclared(undeclared().with_more_outcome_values(|outcome| {
                 let outcome = outcome.path(&declared.path);
                 match issues.first() {
                     Some(issue) => outcome.json_pointer(issue.pointer.clone()),

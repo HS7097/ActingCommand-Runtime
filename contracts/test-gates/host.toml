@@ -6989,6 +6989,14 @@ tests = [
 ]
 incident = ["#522 C3"]
 
+# Workflow #522, since 0.12.186 (contracts/display-adapter.md section 15; the coordinator's ruling of 12-25): a game root whose display-calibration.json is no declaration (another schema version) or names a page pages.json does not list ends a run at its first frame with calibration_undeclared at display_calibration, the frame's and the base's sizes, the file and the pointer where it breaks, on the receipt and (but for the file, not asserted there) on the run's failure record, one record; DisplayRuleView carries the same as the one cause of its calibration_missing; no input, no fact.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_c3::c3_a_broken_declaration_ends_a_run_with_its_word_and_the_sizes_and_where_it_breaks",
+]
+incident = ["#522"]
+
 # Workflow #522 (contracts/display-adapter.md section 15, "The entries that only read"; the coordinator's rulings of 12-20 on the first-run calibration, items 21, 22 and 26): on a calibrated instance a Lab request (its press included), a ladder's comparison and DisplayRuleView map by the row a run stored for their frame's exact shape as by the factor given; without it calibration_missing, no input record and the fact as it was, byte for byte.
 [[gate]]
 coverage = "Y"

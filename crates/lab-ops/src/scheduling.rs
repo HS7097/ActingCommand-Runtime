@@ -28,7 +28,8 @@
 //! two functions, its pause with a deadline ([`pause_tool_hold`]); fix round 1: released only
 //! where both its reason and its deadline are its own ([`release_hold_where`]).
 
-use crate::codes::ActingctlCode;
+use crate::cli_line;
+use crate::codes::{ActingctlCode, ArgumentProblem};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -148,6 +149,71 @@ pub fn resume_dealt_with_as(
     expected: Option<SchedulingPauseExpectation>,
 ) -> Result<SchedulingResumeAnswer, RuntimeClientError> {
     client.resume_scheduling_dealt_with_as(scope, expected)
+}
+
+/// The two members of a pause the `resume` row's `expect` names it by, as the Lab's answers and
+/// `SchedulingPauseExpectation` spell them.
+pub const PAUSE_OWNER_EPOCH: &str = "owner_epoch";
+pub const PAUSE_REVISION: &str = "revision";
+
+/// Why a value given as `expect` names no pause ([`pause_expectation`]): one word of
+/// `argument_problem` for one cause, and the member at fault when the cause is a member's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpectationRefused {
+    pub problem: ArgumentProblem,
+    pub member: Option<&'static str>,
+}
+
+impl ExpectationRefused {
+    /// The refusal of `--expect`: `actingctl_usage_invalid` with the word and the member.
+    pub fn outcome(self) -> Outcome {
+        let refused = cli_line::usage_invalid(Some("--expect"), self.problem);
+        match self.member {
+            Some(member) => refused.member(member),
+            None => refused,
+        }
+    }
+}
+
+/// Since 0.12.186 (`contracts/scheduling-pause.md`, "Conditional resume"; the coordinator's ruling
+/// of 12-25): the pause `given`, the `resume` row's `expect`, names. It is a pause as an answer of
+/// the Lab shows it, handed back whole: `status`'s `instances[].pause` or `global_pause`, or the
+/// answer of `pause`, each of which holds the pause's `revision` and the `owner_epoch` it counts in.
+/// Only these two members are read; the others (the stage, the reason, ...) say what the caller saw
+/// and are held to nothing, since the Runtime compares the pause itself. `{owner_epoch, revision}`
+/// alone does as well. The command line gives the JSON its text holds; an MCP call gives the
+/// object, or the JSON text of it (the tool's schema types no JSON value, so a client may send
+/// either).
+///
+/// Refused, each by its own word: a value that is no JSON object, or text that is not the JSON of
+/// one, `wrong_type`; an object without one of the two members `required`, naming it; a member that
+/// is no owner epoch or no whole number `unusable`, naming it.
+pub fn pause_expectation(given: &Value) -> Result<SchedulingPauseExpectation, ExpectationRefused> {
+    let refused = |problem, member| ExpectationRefused { problem, member };
+    let no_object = || refused(ArgumentProblem::WrongType, None);
+    let read = match given {
+        Value::String(text) => Some(serde_json::from_str::<Value>(text).map_err(|_| no_object())?),
+        _ => None,
+    };
+    let pause = read
+        .as_ref()
+        .unwrap_or(given)
+        .as_object()
+        .ok_or_else(no_object)?;
+    let member = |name: &'static str| {
+        pause
+            .get(name)
+            .ok_or_else(|| refused(ArgumentProblem::Required, Some(name)))
+    };
+    let owner_epoch = serde_json::from_value::<OwnerEpoch>(member(PAUSE_OWNER_EPOCH)?.clone())
+        .map_err(|_| refused(ArgumentProblem::Unusable, Some(PAUSE_OWNER_EPOCH)))?;
+    let revision = member(PAUSE_REVISION)?
+        .as_u64()
+        .ok_or_else(|| refused(ArgumentProblem::Unusable, Some(PAUSE_REVISION)))?;
+    Ok(SchedulingPauseExpectation {
+        owner_epoch,
+        revision,
+    })
 }
 
 /// MCP's answer of a resume: `{resumed}`.
