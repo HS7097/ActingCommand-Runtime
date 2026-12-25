@@ -340,7 +340,8 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   does not say a run would be refused.
   Workflow #522 C2b (0.12.183) adds `calibration_missing`, which no map gives either: the
   instance's rule is `calibrated` and the entry has no factor with which to judge a frame.
-  Since C3 a run resolves its own factor (section 15); the other entries do not measure.
+  Since 0.12.184 a run resolves its own factor, and the entries that do not measure answer it
+  only where none is stored for the frame's shape (section 15).
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
@@ -1198,9 +1199,11 @@ translation", below).
   1): without the file the game declares none; a file that cannot be read or is not a declaration
   of the game refuses the request with the root's code (`standard_pack_root_unreadable`,
   `standard_pack_root_invalid`); the root's other files, broken or not, change nothing (a run still
-  refuses a broken root). `lab_scene_under` and `lab_display_map_under` are the two above with
-  that rule, the frame gate's own code with it, a frame of the base's size included (without a
-  rule they are the two themselves); a declared operation's frames take the kernel's frame gate
+  refuses a broken root), except under an instance's rule by `calibrated`, which reads the root's
+  calibration and takes each frame's stored factor (section 15). `lab_scene_under` and
+  `lab_display_map_under` are the two above with that rule, the frame gate's own code with it, a
+  frame of the base's size included (without a rule they are the two themselves); a declared
+  operation's frames take the kernel's frame gate
   under it as a run's, and its input leaves under the same rule. A frame read back from its picture
   records no insets; under a rule that measures on the safe area such a request takes them from
   the source a run's frames take theirs from (fix round 1; section 9.3): an instance that is not a
@@ -2002,5 +2005,29 @@ beyond tolerance; `calibration_unverified` when verification does not hold. No f
 is stored or input sent on failure. Only the last three can count as a missed frame in
 the arrival wait after launch or restart: that wait keeps its original window and
 failure. An exhausted run deadline, failed capture or failed publication keeps its own
-error. Lab requests, recovery comparisons and rule inspection do not run a sweep;
-in this slice they retain their `calibration_missing` answer.
+error.
+
+**The entries that only read** (the coordinator's rulings of 12-20 on the first-run
+calibration, items 21, 22 and 26). A Lab request the Runtime serves (`observe --capture`, a
+Lab operation, a realtime judgement), a recovery ladder's comparison of a frame with the
+return-home package's entry pages, and `DisplayRuleView` never sweep and never store: they
+look for the row of their frame's exact key by the run's own load and lookup, and where it
+is there they map by its factor as by a rule that gives it (`by` `factor`), an input
+included. Without one they answer `display_map_unresolved` (`calibration_missing`) at
+`display_map_build` with the frame's size, and send nothing.
+
+- **The key.** A Lab request and a comparison take the size, the rotation and the insets of
+  the frame the Runtime captured for them, the insets as under a factor given (section 9.3),
+  each frame its own; the server is their package's. `DisplayRuleView` takes the size it is
+  asked, the rotation it states and the insets it answers a factor given by, and the server
+  of the instance's configured identity, else of the last package admitted on it. A rotation
+  not stated is an unknown one, which only a row measured on a source that records none has.
+- **No key.** Where a frame's insets cannot be known, or the view has no base, the answer is
+  the one a factor given gets there (`safe_area_unavailable`, the declaration's refusal,
+  `rotation_unknown`, `base_undeclared`, `base_not_unique`).
+- **More than a missing row.** Where the calibration is undeclared, `calibration_missing` is
+  caused by that `calibration_undeclared` (a Lab request is then refused before it captures
+  anything). A record that cannot be read whole holds no row: `calibration_missing` is caused
+  by `display_calibration_record_unreadable`, warned once per request as a run warns, by the
+  view, which records nothing, in the daemon's log alone. A game root that cannot be read
+  refuses the entry with the root's code, as it refuses a run.
