@@ -159,7 +159,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   5 to 60 are still read, so [5, 61]. Workflow #522 C2b (0.12.183) raises it to 62: the word
 ///   `calibrated` of an instance entry's `display_layout.scale.by` and its member
 ///   `display_layout.calibration.generation`, which an earlier Runtime refuses; revisions 5 to 61
-///   are still read, so [5, 62].
+///   are still read, so [5, 62]. The console's live view, S6 (0.12.185), raises it to 63: the
+///   member `display_stream` of the section `live_view` (`instances`, `video_bit_rate`, `max_fps`,
+///   `retry_ms`, `linger_ms`, five keys), which an earlier Runtime refuses; revisions 5 to 62 are
+///   still read, so [5, 63].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -496,7 +499,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 62]),
+    ("actingd-config", [5, 63]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),

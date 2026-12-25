@@ -27,7 +27,8 @@
 // - s3_h10: an original view takes the stream's video size, not the latest frame's (item 7); a
 //   larger picture ends it `geometry_outgrew`.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock, and the fake
-// stream's wait blocks on its condition variable at most as long as the writer asks.
+// stream's wait blocks on its condition variable at most as long as the writer asks. The fake
+// stream and what is marked `pub(super)` serve the S6 gate too (`gate_live_view_s6`).
 
 use super::gate_live_view_s2::{
     ALIAS, FRAME, assert_same_run, configured_state, connection, header_of, latest_frame,
@@ -49,12 +50,12 @@ use std::sync::{Condvar, Mutex};
 use std::time::UNIX_EPOCH;
 
 /// The milliseconds between two pictures at the default cap of 60 a second.
-const INTERVAL_AT_60: u64 = 17;
+pub(super) const INTERVAL_AT_60: u64 = 17;
 
 /// The fake device's stream: the newest picture a test published (its sequence, size and byte
 /// value), the video size, and whether it ended.
 #[derive(Default)]
-struct FakeStream {
+pub(super) struct FakeStream {
     state: Mutex<FakeStreamState>,
     changed: Condvar,
 }
@@ -69,16 +70,22 @@ struct FakeStreamState {
 impl FakeStream {
     /// A stream whose first picture, of `size`, is all `value`, the one the capture backend of
     /// `state` hands from now on.
-    fn handed_by(state: &FakeState, size: (u32, u32), value: u8) -> Arc<Self> {
-        let stream = Arc::new(Self::default());
-        stream.publish(size, value);
-        let source: Arc<dyn LiveStreamSource> = Arc::clone(&stream) as _;
-        *state.live_stream.lock().expect("fake live stream") = Some(LiveStream::new(source));
+    pub(super) fn handed_by(state: &FakeState, size: (u32, u32), value: u8) -> Arc<Self> {
+        let (stream, handle) = Self::started(size, value);
+        *state.live_stream.lock().expect("fake live stream") = Some(handle);
         stream
     }
 
+    /// A stream whose first picture, of `size`, is all `value`, and its handle.
+    pub(super) fn started(size: (u32, u32), value: u8) -> (Arc<Self>, LiveStream) {
+        let stream = Arc::new(Self::default());
+        stream.publish(size, value);
+        let source: Arc<dyn LiveStreamSource> = Arc::clone(&stream) as _;
+        (stream, LiveStream::new(source))
+    }
+
     /// A picture of `size`, all `value`, the newest from now on; its sequence.
-    fn publish(&self, size: (u32, u32), value: u8) -> u64 {
+    pub(super) fn publish(&self, size: (u32, u32), value: u8) -> u64 {
         let mut state = self.state.lock().expect("fake stream");
         let sequence = state.newest.map_or(1, |(sequence, ..)| sequence + 1);
         state.newest = Some((sequence, size, value));
@@ -88,9 +95,13 @@ impl FakeStream {
         sequence
     }
 
-    fn end(&self) {
+    pub(super) fn end(&self) {
         self.state.lock().expect("fake stream").ended = true;
         self.changed.notify_all();
+    }
+
+    pub(super) fn has_ended(&self) -> bool {
+        self.state.lock().expect("fake stream").ended
     }
 }
 
@@ -147,7 +158,7 @@ fn streaming_state() -> (Arc<FakeState>, Arc<FakeStream>) {
 }
 
 /// Every pixel of `frame` is `value`, opaque.
-fn all_of(frame: &LiveFrame, value: u8) -> bool {
+pub(super) fn all_of(frame: &LiveFrame, value: u8) -> bool {
     frame
         .pixels
         .as_chunks::<4>()
@@ -434,27 +445,20 @@ fn s3_h6_at_a_cap_of_n_at_most_n_pictures_a_second_are_written_the_skipped_dropp
     view.host.close().expect("close host");
 }
 
-#[test]
-fn s3_h7_at_the_level_of_no_frames_the_stream_is_not_read_and_the_view_pauses_host_busy() {
-    let view = Streaming::open(4_307, longest_lease());
-    let reader = reader_of(&view.opened);
-    assert_eq!(view.status().frames_delivered, 1);
-    view.clock.advance(INTERVAL_AT_60);
-    // Host responsiveness samples of 4 000 basis points, two a level, until the whole host's
-    // directive defers dispatch (Suspended or higher).
+/// Host responsiveness samples of 4 000 basis points, two a level, until the whole host's directive
+/// defers dispatch (Suspended or higher), where the views' frames a second are 0; the directive.
+pub(super) fn defer_dispatch(host: &RuntimeHost) -> crate::PerformanceControlDirective {
     let spacing = 2_000;
     let samples = 12;
     for index in 0..samples {
-        view.host
-            .observe_performance_control_for_test(crate::PerformanceControlObservation {
-                observed_at_unix_ms: POLICY_NOW_UNIX_MS - (samples - 1 - index) * spacing,
-                host_responsiveness_basis_points: Some(4_000),
-                third_party_pressure_basis_points: None,
-                foreground_fullscreen: false,
-            })
-            .expect("a host responsiveness sample");
-        if view
-            .host
+        host.observe_performance_control_for_test(crate::PerformanceControlObservation {
+            observed_at_unix_ms: POLICY_NOW_UNIX_MS - (samples - 1 - index) * spacing,
+            host_responsiveness_basis_points: Some(4_000),
+            third_party_pressure_basis_points: None,
+            foreground_fullscreen: false,
+        })
+        .expect("a host responsiveness sample");
+        if host
             .performance_control_directive(ALIAS)
             .expect("the directive")
             .suspend_requested
@@ -462,11 +466,20 @@ fn s3_h7_at_the_level_of_no_frames_the_stream_is_not_read_and_the_view_pauses_ho
             break;
         }
     }
-    let directive = view
-        .host
+    let directive = host
         .performance_control_directive(ALIAS)
         .expect("the directive");
     assert!(directive.suspend_requested, "{directive:?}");
+    directive
+}
+
+#[test]
+fn s3_h7_at_the_level_of_no_frames_the_stream_is_not_read_and_the_view_pauses_host_busy() {
+    let view = Streaming::open(4_307, longest_lease());
+    let reader = reader_of(&view.opened);
+    assert_eq!(view.status().frames_delivered, 1);
+    view.clock.advance(INTERVAL_AT_60);
+    let directive = defer_dispatch(&view.host);
     view.stream.publish(FRAME, 50);
     let busy = view.status();
     assert_eq!(

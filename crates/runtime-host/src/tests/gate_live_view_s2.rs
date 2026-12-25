@@ -25,8 +25,8 @@
 //   refused `live_view_unknown`.
 // - s2_g10: another application's session on the same device takes a frame: it reaches the view.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock.
-// The helpers marked `pub(super)` serve the S3 gate too (`gate_live_view_s3`), so both gates open,
-// read and compare views and ledgers the same way.
+// The helpers marked `pub(super)` serve the S3 and S6 gates too (`gate_live_view_s3`,
+// `gate_live_view_s6`), so the gates open, read and compare views and ledgers the same way.
 
 use super::*;
 use actingcommand_contract::{
@@ -521,13 +521,29 @@ pub(super) struct RunTrace {
     pub(super) opened_source: Option<LiveViewSource>,
 }
 
+/// How a traced run's host starts: on its root and clock, with its fake device.
+pub(super) type StartsHost<'a> =
+    &'a dyn Fn(&TempDir, &Arc<ManualRuntimeClock>, Arc<FakeState>) -> RuntimeHost;
+/// What a traced run does once its view, whose id it is given, is open and before the task runs.
+pub(super) type OnceOpen<'a> = &'a dyn Fn(&RuntimeHost, &IdentifierIssuer, ConnectionId, u64);
+
 /// The neutral task run once on a fresh host of the fake device `state` after an observation,
 /// with a view open around it (opened before the run; renewed, read and closed after it) or
 /// without. With the view, no record names any of its four requests.
 pub(super) fn traced_run_on(state: Arc<FakeState>, with_view: bool) -> RunTrace {
+    traced_run_in(state, with_view, &lone_host, &|_, _, _, _| {})
+}
+
+/// [`traced_run_on`] on the host `starts` gives, `once_open` done between the open and the run.
+pub(super) fn traced_run_in(
+    state: Arc<FakeState>,
+    with_view: bool,
+    starts: StartsHost<'_>,
+    once_open: OnceOpen<'_>,
+) -> RunTrace {
     let root = TempDir::new().expect("tempdir");
     let clock = manual_clock();
-    let host = lone_host(&root, &clock, Arc::clone(&state));
+    let host = starts(&root, &clock, Arc::clone(&state));
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let console = connection(4_202);
     observe(&host, &ids, console, ALIAS);
@@ -549,6 +565,9 @@ pub(super) fn traced_run_on(state: Arc<FakeState>, with_view: bool) -> RunTrace 
         };
         (opened.view_id, opened.source)
     });
+    if let Some((view_id, _)) = opened {
+        once_open(&host, &ids, console, view_id);
+    }
     let (_, receipt) = run_task(&host, &ids, &root, console, "traced");
     if let Some((view_id, _)) = opened {
         for operation in [

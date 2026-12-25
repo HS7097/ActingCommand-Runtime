@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::ExecutionKernelCode;
+use crate::display_stream::DisplayStreams;
 use crate::frame_tap::FrameTaps;
 use crate::{
-    ExecutionBackendProvider, ExecutionInputOutcome, ExecutionKernelError, ExecutionKernelResult,
-    ExecutionResourceCloseOutcome, ExecutionSession, FrameOwner, FrameTapPoint, InputFrameContext,
-    PreparedInputAction, ResolvedExecutionInstance,
+    DisplayStreamFailure, ExecutionBackendProvider, ExecutionInputOutcome, ExecutionKernelError,
+    ExecutionKernelResult, ExecutionResourceCloseOutcome, ExecutionSession, FrameOwner,
+    FrameTapPoint, InputFrameContext, PreparedInputAction, ResolvedExecutionInstance,
 };
 use actingcommand_contract::{
     ApplicationLifecycleAction, CaptureGeometryObservation, EmulatorInstanceAction, FencedWrite,
     FrameId, InputAction, InputFrameReference, InstanceId, MonitorObservation,
 };
 use actingcommand_device::{
-    DeviceCloseAuthority, EmulatorControlOutcome, EmulatorControlResult, Frame, InputOperationCheck,
+    DeviceCloseAuthority, DisplayStreamSettings, EmulatorControlOutcome, EmulatorControlResult,
+    Frame, InputOperationCheck, LiveStream,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
@@ -38,6 +40,9 @@ pub struct ExecutionKernel {
     /// session of that application hands its frames. Taken under `state` when a session starts,
     /// and alone by [`Self::frame_tap`].
     frame_taps: FrameTaps,
+    /// The console's live view, S6: the streams kept for the live views alone, by alias; no
+    /// session's, with locks of their own that nothing takes under `state`.
+    display_streams: DisplayStreams,
 }
 
 /// Weak association with the exact session that produced a retained frame.
@@ -69,6 +74,7 @@ impl ExecutionKernel {
                 instance_closes: BTreeMap::new(),
             }),
             frame_taps: FrameTaps::default(),
+            display_streams: DisplayStreams::default(),
         }
     }
 
@@ -78,6 +84,42 @@ impl ExecutionKernel {
     /// device.
     pub fn frame_tap(&self, instance_alias: &str) -> Arc<FrameTapPoint> {
         self.frame_taps.point(instance_alias)
+    }
+
+    /// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): opens a
+    /// stream of the device of `instance_alias` for the live views alone and keeps it, apart from
+    /// every session, lease and record; its read-only handle, or `None` when the provider opens
+    /// none for this application. Blocks as long as the open does, given up at its next step once
+    /// `stopped` answers true. What the application's last stream left not confirmed closed is
+    /// tried again first, and while any of it remains no other is opened.
+    pub fn open_display_stream(
+        &self,
+        instance_alias: &str,
+        settings: &DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<LiveStream>, DisplayStreamFailure> {
+        self.display_streams
+            .open(self.provider.as_ref(), instance_alias, settings, stopped)
+    }
+
+    /// The console's live view, S6: why the application's stream of the views stopped by itself;
+    /// `None` while it lives, and when the application has none.
+    pub fn display_stream_fault(&self, instance_alias: &str) -> Option<DisplayStreamFailure> {
+        self.display_streams.fault(instance_alias)
+    }
+
+    /// The console's live view, S6: closes the application's stream of the views, if it has one;
+    /// its handle answers from then on that it ended. Returns how many of its resources are not
+    /// confirmed closed (0 when all are): they are tried again before the application's next open
+    /// and concern no session of it.
+    pub fn close_display_stream(&self, instance_alias: &str) -> u16 {
+        self.display_streams.close(instance_alias)
+    }
+
+    /// The console's live view, S6: closes every stream of the views and opens none from now on;
+    /// each application of whose stream a resource is not confirmed closed, with how many.
+    pub fn close_display_streams(&self) -> Vec<(String, u16)> {
+        self.display_streams.close_all()
     }
 
     pub fn resolve(
@@ -779,6 +821,10 @@ impl ExecutionKernel {
     }
 
     pub fn close(&self) -> ExecutionKernelResult<()> {
+        // The console's live view, S6: the host closed the streams of the views before and said
+        // what was left of them; one it did not close is closed here. A stream of the views
+        // never makes the kernel's own close fail or its owner's resources unconfirmed.
+        self.close_display_streams();
         let mut state = self.lock_state()?;
         if let Some(result) = &state.close_result {
             return result.clone();

@@ -40,7 +40,8 @@
 //!   `named_tap` (Workflow #515 NAMED-TAP: the packages a client's plain tap may name as the one
 //!   whose window it is for, only from the configuration file);
 //!   `live_view` (the console's live view, S2: how many views may be open, the frames a second
-//!   each performance level allows them and the original tier's largest picture);
+//!   each performance level allows them and the original tier's largest picture; S6: the stream
+//!   the Runtime manages for them, for whose device, its rates, its next try and its linger);
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
 //!   absent, with no default anywhere); `external_runners` (Workflow #501 S2: the programs an
 //!   external step may run, with the digests of their files, only from the configuration file;
@@ -175,7 +176,7 @@ pub use instance::{
     STUCK_RECOVERY_COOLDOWN_SECS, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS, backend_switch_instance,
 };
 pub use ledger_observer::{CaptureTiers, LedgerObserverConfig, LedgerObserverFile};
-pub use live_view::{LiveViewConfig, LiveViewFile, LiveViewLevelFps};
+pub use live_view::{LiveViewConfig, LiveViewDisplayStream, LiveViewFile, LiveViewLevelFps};
 pub use named_tap::{NamedTapConfig, NamedTapFile};
 pub use performance::PerformanceFile;
 pub use recovery_ladder::{
@@ -344,6 +345,10 @@ mod gate_store_fg2;
 // Workflow #515 NAMED-TAP: the `named_tap` section's key.
 #[cfg(test)]
 mod gate_515_named_tap;
+
+// The console's live view, S6: the `live_view.display_stream` keys.
+#[cfg(test)]
+mod gate_live_view_s6;
 
 // Workflow #526 A1: the value `return_home` of `idle.action`.
 #[cfg(test)]

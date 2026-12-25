@@ -251,6 +251,11 @@ mod lab_operation;
 mod ladder_busy_hold;
 mod lease;
 mod lifecycle;
+// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): when a stream of a
+// device is opened for its live views alone, closed and tried again.
+mod display_stream;
+#[cfg(test)]
+pub(crate) use display_stream::DisplayStreamForTest;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
@@ -7559,8 +7564,8 @@ impl RuntimeHost {
             );
         }
         // The console's live view, S2: before the connections end, so every open view ends
-        // `runtime_stopping` (not `connection_closed`); its writers are joined. It records nothing
-        // and cannot fail.
+        // `runtime_stopping` (not `connection_closed`); its writers are joined, and (S6) the
+        // streams managed for the views closed. It records nothing and cannot fail.
         shared.stop_live_views();
         shared.record_lifecycle_result(
             RuntimeLifecycleFailureStage::ShutdownJoin,
@@ -8753,8 +8758,9 @@ struct HostShared {
     pause_carry_ons: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
     /// #480 PG-2c: this host's own handle, given to those threads (weak, set once at the start).
     own_handle: OnceLock<std::sync::Weak<HostShared>>,
-    /// The console's live view, S2 (`live_view.rs`): the views, open and ended, and their writer
-    /// threads (memory only; the module says which lock is taken under which).
+    /// The console's live view, S2 (`live_view.rs`): the views, open and ended, their writer
+    /// threads and (S6, `display_stream.rs`) the streams managed for them (memory only; the
+    /// modules say which lock is taken under which).
     live_views: live_view::LiveViews,
 }
 

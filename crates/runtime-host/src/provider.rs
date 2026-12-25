@@ -25,12 +25,13 @@ use actingcommand_contract::{
 use actingcommand_device::{
     AcibCaptureSource, Adb, AdbConfig, CaptureBackend, CaptureBackendChoice, CaptureBackendConfig,
     DeviceError, DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceErrorSensitivity,
-    DeviceLocation, DeviceResult, DeviceTarget, HandsetApplication, InputBackend,
-    ManagerVersionFailure, MumuApplicationState, MumuDiscoveryReport, MumuManagerReads,
-    MumuManagerVersion, NemuAppIndex, NemuAppIndexProblem, NemuApplicationTarget, NemuInputConfig,
-    NemuIpcSession, NemuResolutionReason, NemuSessionBackends, PreparedSegmentedSwipePlan,
-    SystemMumuManagerReads, TouchBackendChoice, TouchBackendConfig,
-    create_touch_backend_for_fenced_input, discover_mumu_installation, mumu_state_wait,
+    DeviceLocation, DeviceResult, DeviceTarget, DisplayStreamOpenFailure, DisplayStreamSettings,
+    HandsetApplication, InputBackend, ManagerVersionFailure, MumuApplicationState,
+    MumuDiscoveryReport, MumuManagerReads, MumuManagerVersion, NemuAppIndex, NemuAppIndexProblem,
+    NemuApplicationTarget, NemuInputConfig, NemuIpcSession, NemuResolutionReason,
+    NemuSessionBackends, OpenedDisplayStream, PreparedSegmentedSwipePlan, SystemMumuManagerReads,
+    TouchBackendChoice, TouchBackendConfig, create_touch_backend_for_fenced_input,
+    discover_mumu_installation, mumu_state_wait,
 };
 use actingcommand_device::{AdbDeviceStateShell, DeviceStateShell};
 use actingcommand_device::{AdbTrackDevices, DeviceSerial, TrackDevicesEvent, TrackDevicesStopper};
@@ -1069,6 +1070,32 @@ impl ExecutionBackendEntry {
             source,
             binding.device_key().as_str(),
         ))
+    }
+
+    /// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): a scrcpy
+    /// stream of the entry's emulator for the live views alone, through the adb and the target of
+    /// its application commands; its own capture is not looked at. `None` for a handset, Android
+    /// or iOS, bound or not (this slice opens none on a phone, whatever the configuration names),
+    /// and while the endpoint is pending (a stopped emulator has no port).
+    fn open_display_stream(
+        &self,
+        settings: &DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
+        let target = {
+            let endpoint = self.endpoint();
+            if endpoint.handset().is_some() || endpoint.state.bound().is_none() {
+                return Ok(None);
+            }
+            endpoint.application_target.clone()
+        };
+        actingcommand_device::open_scrcpy_display_stream(
+            self.application_adb.clone(),
+            target,
+            settings,
+            stopped,
+        )
+        .map(Some)
     }
 
     fn open_nemu_session(
@@ -2332,6 +2359,23 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             RegistryEntry::Real(entry) => entry.open_capture(_memory, &self.instance_state_reader),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => fixture.open_capture(),
+        }
+    }
+
+    /// The console's live view, S6: a real entry's stream for the live views; a fixture has none.
+    fn open_display_stream(
+        &self,
+        instance_alias: &str,
+        settings: &DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
+        let Some(entry) = self.registered(instance_alias) else {
+            return Ok(None);
+        };
+        match &*entry {
+            RegistryEntry::Real(entry) => entry.open_display_stream(settings, stopped),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Ok(None),
         }
     }
 
