@@ -1,0 +1,11 @@
+{
+  "schema_version": "actingcommand.outcome-codes.release.v2",
+  "release": "0.12.185",
+  "codes": {
+    "application_named_tap_not_allowed": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"alias": {"type": "name", "required": true}, "application_id": {"type": "name", "required": true}, "operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}},
+    "application_named_tap_not_android_handset": {"category": "error", "ladder_class": "none", "review": "pending", "status": "retired", "values": {"alias": {"type": "name", "required": true}, "application_id": {"type": "name", "required": true}, "operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}},
+    "invalid_input_named_action": {"category": "error", "ladder_class": "none", "review": "settled", "status": "retired", "values": {"operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}},
+    "invalid_input_named_application": {"category": "error", "ladder_class": "none", "review": "settled", "status": "retired", "values": {"operation": {"type": "location", "required": false}, "runtime_code": {"type": "code", "required": false}, "host_halted": {"type": "boolean", "required": false}, "receipt_state": {"type": "vocab:receipt_state", "required": false}, "request_id": {"type": "id", "required": false}}}
+  },
+  "locations": {}
+}
