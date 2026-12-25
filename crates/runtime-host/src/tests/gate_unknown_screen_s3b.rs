@@ -192,7 +192,7 @@ fn card_bench() -> Bench {
     bench
 }
 
-/// A bench of the startup package over the plain member, a step of which waits for `step_ms`.
+/// A bench of the startup package over the plain member, a step of which waits for `step_ms`, at most 60 s.
 fn long_bench(step_ms: u64) -> Bench {
     let mut game = Game::declaring(member());
     game.packs = vec![Package {
@@ -888,22 +888,45 @@ fn us3b_a_long_animation_leaves_the_time_for_the_dialog_after_it() {
     }
 }
 
-/// Item 52: an animation without a word goes on while the step waits for 80 s. The time to the next two
-/// reads of it doubles from 3000 ms to 24000, eight times `settle_ms`, and stays there: it starts with the
-/// frame after the last look of the two before, a second after the first of them. A fifth time would
-/// otherwise be 48000 and no fifth two were made.
+/// Item 52: an animation without a word goes on while the press waits for its page for 80 s, which its own
+/// `expect_after` says, as a package's `step_timeout_ms` is at most 60 s; and the request gives the run 100
+/// s, not the 60 a request has that says nothing. The time to the next two reads of the animation doubles
+/// from 3000 ms to 24000, eight times `settle_ms`, and stays there: it starts with the frame after the last
+/// look of the two before, a second after the first of them. A fifth time would otherwise be 48000 and no
+/// fifth two were made. The wait then runs out and leaves the step unconfirmed.
 #[test]
 fn us3b_the_reads_of_an_animation_are_at_most_eight_settle_ms_apart() {
-    let bench = long_bench(80_000);
+    let mut package = Package {
+        timeout_ms: 100_000,
+        ..startup()
+    };
+    package.members["operations"][0]["expect_after"] =
+        json!({"page_id": "home", "timeout_ms": 80_000});
+    let mut game = Game::declaring(member());
+    game.packs = vec![package];
+    let bench = bench(&game);
     let times = note_reads(&bench, |_| None);
     film(&bench, |_, frame| {
         Picture::Of([PLAIN, PLAIN_TOO][frame % 2])
     });
-    let run = bench.run(STARTUP);
-    assert!(!run.succeeded(), "{:?}", run.receipt);
-    assert!(run.said().is_empty(), "{:?}", run.said());
-    assert_eq!(bench.inputs(), [STEP]);
-    assert_eq!(pairs(&times), [0, 7_000, 20_000, 45_000, 70_000]);
+    let request = request_at(&bench.packages.join(GAME).join(STARTUP))
+        .with_response_deadline_ms(100_000)
+        .expect("the request's deadline");
+    let run = bench.run_request(request);
+    assert_eq!(
+        run.failure().code().as_str(),
+        "contained_task_step_unconfirmed",
+        "{:?}",
+        run.receipt
+    );
+    assert_eq!(bench.inputs(), [STEP], "{:?}", run.receipt);
+    assert_eq!(
+        pairs(&times),
+        [0, 7_000, 20_000, 45_000, 70_000],
+        "{:?}",
+        run.receipt
+    );
+    assert!(run.said().is_empty(), "{:?}: {:?}", run.said(), run.receipt);
     bench.close();
 }
 
@@ -1386,10 +1409,16 @@ fn bench_left_moving(read_ms: u64, into_ms: u64, after: fn(usize) -> Colour) -> 
 /// close it. The first look after it differs from the one before it by a change, and the screen goes on a
 /// step every 1300 ms, without a word: two looks a second apart never differ by a change, and no step stays
 /// for `settle_ms`. It is the same screen, which never stands: neither a position nor the back key is
-/// pressed on it until `max_ms` is used.
+/// pressed on it until the time for it is used. The run has 60 s from its request on and `max_ms` is as
+/// many, of which the step's own wait before the two handlings, 800 ms, takes none: so the run's time is
+/// short first, by 200 ms where a read takes 700 ms. After the last two reads of 3000 ms each the next step
+/// needs 7500 ms and `max_ms` has 3700 left, which is what is said where both are too short.
 #[test]
 fn us3b_a_screen_that_moves_on_after_its_press_is_pressed_at_no_position() {
-    for (read_ms, into_ms) in [(700, 700), (3_000, 0)] {
+    for (read_ms, into_ms, left) in [
+        (700, 700, "left run_time_short after 1"),
+        (3_000, 0, "left time_used after 1"),
+    ] {
         let bench = bench_left_moving(read_ms, into_ms, |step| drift(step, ONE_NOTICE));
         let run = bench.run(STARTUP);
         assert!(!run.succeeded(), "{read_ms}: {:?}", run.receipt);
@@ -1398,9 +1427,10 @@ fn us3b_a_screen_that_moves_on_after_its_press_is_pressed_at_no_position() {
             [
                 "left screen_moving after 0",
                 "pressed 1/8 close_word close-a",
-                "left time_used after 1"
+                left
             ],
-            "{read_ms}"
+            "{read_ms}: {:?}",
+            run.receipt
         );
         assert_eq!(bench.inputs(), [STEP, CLOSE_A], "{read_ms}");
         bench.close();
