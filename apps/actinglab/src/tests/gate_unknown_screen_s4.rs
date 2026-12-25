@@ -121,7 +121,7 @@ fn write_json(path: &Path, value: &Value) {
 }
 
 /// The game root with an `unknown_screen`, its feature package reading the whole frame, and the
-/// saved frame, a green one.
+/// saved frame, a green one but for its last pixel (one of one colour alone would be no screen).
 fn fixture(temp: &TempDir) -> (PathBuf, PathBuf) {
     let root = game_root(temp, HOME_TO_SHOP);
     let task = root
@@ -157,10 +157,11 @@ fn fixture(temp: &TempDir) -> (PathBuf, PathBuf) {
         }),
     );
     let scene = temp.path().join("frame.png");
+    let pixels = [[0, 255, 0].repeat(16 * 9 - 1), vec![0; 3]].concat();
     let png = Frame::from_pixels(
         16,
         9,
-        [0, 255, 0].repeat(16 * 9),
+        pixels,
         PixelFormat::Rgb8,
         CaptureBackendName::FixtureSimulation,
     )

@@ -224,8 +224,9 @@ mod unknown_screen_targets;
 // by the game root's `unknown_screen`; pure, for the Runtime's own handling and an offline trial.
 mod unknown_screen;
 pub use unknown_screen::{
-    UnknownScreenButton, UnknownScreenReading, UnknownScreenSight, UnknownScreenUnread,
-    UnknownScreenVerdict, judged_screen_moved, unknown_screen_reads_same,
+    UnknownScreenButton, UnknownScreenIconReading, UnknownScreenMovingVerdict,
+    UnknownScreenReading, UnknownScreenSight, UnknownScreenUnread, UnknownScreenVerdict,
+    blank_screen, judged_screen_moved, unknown_screen_moving_verdict, unknown_screen_reads_same,
     unknown_screen_same_button, unknown_screen_verdict, unknown_screen_word_is_joined,
     whole_screen_digest, whole_screen_moved,
 };

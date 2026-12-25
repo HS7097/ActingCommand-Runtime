@@ -1,0 +1,940 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The coordinator's rulings of 12-26 on the unknown screen, items 33 to 37 and 46 to 48
+//! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the icons of the
+//! declaration, the back key, a screen that does not stand still, and a frame that shows no screen. The
+//! fixture, its screens, words and packages are `gate_unknown_screen_s2`'s, on the manual Runtime
+//! clock, which moves on by the waits of a run alone.
+//!
+//! The package's press is followed by the frames of its own wait, 200 ms apart while each differs from
+//! the one before it by a change. The icons are two pictures of four flat quadrants, 4 by 4 pixels, each
+//! the other's opposite.
+
+use super::super::gate_463_train_key::registry_tables;
+use super::gate_unknown_screen_s3a::{
+    CLOSING, ONE_NOTICE, counted_pages, drift, frames_between_inputs, moving_texts,
+};
+use super::*;
+use actingcommand_execution_kernel::StepKey;
+
+// ---- The icons.
+
+const ICON_SIDE: usize = 4;
+const FIRST_ICON: &str = "icon/first";
+const SECOND_ICON: &str = "icon/second";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Icon {
+    First,
+    Second,
+}
+
+/// Each icon alone, and both.
+const FIRST: &[Icon] = &[Icon::First];
+const BOTH: &[Icon] = &[Icon::First, Icon::Second];
+
+/// The middles of the icons' boxes, on the base.
+const FIRST_AT: InputAction = InputAction::Tap { x: 11, y: 4 };
+const SECOND_AT: InputAction = InputAction::Tap { x: 5, y: 5 };
+
+impl Icon {
+    /// The left and top pixel it is drawn at, on a frame of the base's size.
+    const fn corner(self) -> (usize, usize) {
+        match self {
+            Self::First => (9, 2),
+            Self::Second => (3, 3),
+        }
+    }
+
+    fn pixel(self, across: usize, down: usize) -> Colour {
+        let falling = (across < ICON_SIDE / 2) == (down < ICON_SIDE / 2);
+        if falling == (self == Self::First) {
+            [30, 30, 30]
+        } else {
+            [230, 230, 230]
+        }
+    }
+
+    /// Its template, a PNG.
+    fn picture(self) -> Vec<u8> {
+        let side = u32::try_from(ICON_SIDE).expect("a small side");
+        let pixels = (0..ICON_SIDE)
+            .flat_map(|down| (0..ICON_SIDE).flat_map(move |across| self.pixel(across, down)))
+            .collect();
+        Frame::from_pixels(
+            side,
+            side,
+            pixels,
+            PixelFormat::Rgb8,
+            CaptureBackendName::FixtureSimulation,
+        )
+        .expect("the icon")
+        .png_for_artifact()
+        .expect("the icon's PNG")
+    }
+}
+
+/// Gives the feature package `package` a template of each icon, searched on the whole frame.
+pub(super) fn add_icons(package: &mut Package) {
+    package.members["defaults"] = json!({
+        "template_threshold": 0.9, "color_max_distance": 0.0, "match_metric": "ccoeff_normed"
+    });
+    package.members["verify_templates"] = json!([
+        {"id": FIRST_ICON, "template": "assets/first.png", "region": {"mode": "full_frame"}},
+        {"id": SECOND_ICON, "template": "assets/second.png", "region": {"mode": "full_frame"}}
+    ]);
+    package.pictures = vec![
+        (
+            "resources/operations/task/assets/first.png",
+            Icon::First.picture(),
+        ),
+        (
+            "resources/operations/task/assets/second.png",
+            Icon::Second.picture(),
+        ),
+    ];
+}
+
+// ---- What the device shows.
+
+/// One frame of the device.
+#[derive(Debug, Clone, Copy)]
+enum Picture {
+    /// A screen, as [`paint`] draws it.
+    Of(Colour),
+    /// The same with icons on it.
+    With(Colour, &'static [Icon]),
+    /// A frame of this colour alone.
+    Blank(Colour),
+}
+
+/// The colour of a blank frame no screen is near to.
+const DARK: Colour = [16, 16, 16];
+
+/// `title` before the first input; after it what `picture` answers for the inputs so far, from 1, and
+/// how many frames were taken since the last of them.
+fn film(bench: &Bench, picture: impl Fn(usize, usize) -> Picture + Send + Sync + 'static) {
+    let shown = std::sync::Mutex::new((usize::MAX, 0_usize));
+    draw(&bench.state, move |inputs, pixels| {
+        let mut shown = shown.lock().expect("the shown frames");
+        if shown.0 != inputs {
+            *shown = (inputs, 0);
+        }
+        let picture = if inputs == 0 {
+            Picture::Of(TITLE)
+        } else {
+            picture(inputs, shown.1)
+        };
+        shown.1 += 1;
+        match picture {
+            Picture::Of(colour) => (colour, Vec::new()),
+            Picture::With(colour, icons) => (colour, drawn(icons)),
+            Picture::Blank(colour) => (colour, vec![(pixels - 1, colour)]),
+        }
+    });
+}
+
+/// The pixels of `icons` on a frame of the base's size.
+fn drawn(icons: &[Icon]) -> Pixels {
+    let width = usize::try_from(BASE.0).expect("the base's width");
+    icons
+        .iter()
+        .flat_map(|&icon| {
+            let (left, top) = icon.corner();
+            (0..ICON_SIDE).flat_map(move |down| {
+                (0..ICON_SIDE).map(move |across| {
+                    let pixel = (top + down) * width + left + across;
+                    (pixel, icon.pixel(across, down))
+                })
+            })
+        })
+        .collect()
+}
+
+/// After the `n`-th input the device shows `pictures[n - 1]`, the last one after that.
+fn show_pictures(bench: &Bench, pictures: Vec<Picture>) {
+    film(bench, move |inputs, _| {
+        pictures[(inputs - 1).min(pictures.len() - 1)]
+    });
+}
+
+/// The cards of one dialog, which take each other's place by a change of the whole frame.
+const CARDS: [Colour; 3] = [[16, 64, 232], [16, 128, 232], [16, 192, 232]];
+
+fn card(turn: usize) -> Picture {
+    Picture::Of(CARDS[turn % CARDS.len()])
+}
+
+/// `close-a` on every card at the same place, beside a sentence.
+fn card_texts(colour: Colour, _earlier: usize) -> Option<Vec<Text>> {
+    CARDS.contains(&colour).then(|| {
+        vec![
+            (SENTENCE, rect(0, 0, 3, 1), 0.9),
+            ("close-a", rect(4, 2, 6, 3), 0.9),
+        ]
+    })
+}
+
+/// A bench of the startup package, a step of which waits for 30 s, over [`member_with`] `values` and
+/// the feature package with the icons.
+fn patient_bench(values: &[(&str, Value)]) -> Bench {
+    let mut game = Game::declaring(member_with(values));
+    game.packs = vec![startup().patient()];
+    game.icons = true;
+    bench(&game)
+}
+
+/// [`patient_bench`] of the plain member, on which every card has [`card_texts`].
+fn card_bench() -> Bench {
+    let bench = patient_bench(&[]);
+    *bench.reader.own.lock().expect("own texts") = Some(Box::new(card_texts));
+    bench
+}
+
+/// A bench over [`member_with`] `values` and the feature package with the icons.
+fn icon_bench(values: &[(&str, Value)]) -> Bench {
+    let mut game = Game::declaring(member_with(values));
+    game.icons = true;
+    bench(&game)
+}
+
+// ---- The icons (items 33 to 35).
+
+/// Item 33 and 34: a screen without a word on which the declared icon is found is pressed in the middle
+/// of the icon's box, not at a position; where the icon did nothing, the positions follow; where it is
+/// not found, the first position is pressed. A close word goes before the icon.
+#[test]
+fn us3b_an_icon_is_pressed_before_a_position() {
+    let with = |colour: Colour| Picture::With(colour, FIRST);
+    let home = Picture::Of(HOME);
+    for (pictures, notes, inputs, reads) in [
+        (
+            vec![with(PLAIN), home],
+            vec!["pressed 1/8 icon icon/first", "cleared home after 1"],
+            vec![STEP, FIRST_AT],
+            1,
+        ),
+        (
+            vec![Picture::Of(PLAIN), home],
+            vec!["pressed 1/8 position blank", "cleared home after 1"],
+            vec![STEP, BLANK],
+            1,
+        ),
+        (
+            vec![with(PLAIN), with(PLAIN), home],
+            vec![
+                "pressed 1/8 icon icon/first",
+                "pressed 2/8 position blank unchanged",
+                "cleared home after 2",
+            ],
+            vec![STEP, FIRST_AT, BLANK],
+            2,
+        ),
+        (
+            vec![with(POPUP), with(POPUP), with(POPUP), home],
+            vec![
+                "pressed 1/8 close_word close-a",
+                "pressed 2/8 icon icon/first unchanged",
+                "pressed 3/8 position blank unchanged",
+                "cleared home after 3",
+            ],
+            vec![STEP, CLOSE_A, FIRST_AT, BLANK],
+            3,
+        ),
+    ] {
+        let bench = icon_bench(&[("icon_targets", json!([FIRST_ICON]))]);
+        show_pictures(&bench, pictures.clone());
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{pictures:?}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{pictures:?}");
+        assert_eq!(bench.inputs(), inputs, "{pictures:?}");
+        assert_eq!(bench.reader.reads(), reads, "{pictures:?}");
+        bench.close();
+    }
+}
+
+/// Item 34: an icon a press brought is pressed after two looks that show its screen still and the last
+/// one, as a word is, not after the whole of `settle_ms`.
+#[test]
+fn us3b_an_icon_does_not_wait_for_settle_ms() {
+    let bench = icon_bench(&[
+        ("icon_targets", json!([FIRST_ICON])),
+        ("settle_ms", json!(5_000)),
+    ]);
+    show_pictures(
+        &bench,
+        vec![
+            Picture::Of(POPUP),
+            Picture::With(PLAIN, FIRST),
+            Picture::Of(HOME),
+        ],
+    );
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 close_word close-a",
+            "pressed 2/8 icon icon/first changed",
+            "cleared home after 2"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, CLOSE_A, FIRST_AT]);
+    assert_eq!(frames_between_inputs(&run.events)[2], 3);
+    bench.close();
+}
+
+/// Items 33 and 34: both icons are on the screen. That is no question: each is pressed once, in the
+/// order they are declared in.
+#[test]
+fn us3b_two_icons_are_pressed_in_the_order_they_are_declared() {
+    let bench = icon_bench(&[("icon_targets", json!([SECOND_ICON, FIRST_ICON]))]);
+    let both = Picture::With(PLAIN, BOTH);
+    show_pictures(&bench, vec![both, both, Picture::Of(HOME)]);
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 icon icon/second",
+            "pressed 2/8 icon icon/first unchanged",
+            "cleared home after 2"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, SECOND_AT, FIRST_AT]);
+    bench.close();
+}
+
+/// Item 35: a press leads to a page only the page list holds. Without a word it is pressed by the first
+/// icon found on it, once: where that did nothing the page is left, with neither the other icon nor a
+/// position nor the back key tried. Without an icon the wait has it back, and where it has a word that
+/// is pressed alone.
+#[test]
+fn us3b_a_listed_page_is_pressed_by_its_first_icon_alone() {
+    let icon = "pressed 2/8 icon icon/first changed";
+    let word = "pressed 2/8 close_word close-b changed";
+    let left = "left no_gesture_left after 2";
+    for (page, passes, notes, inputs) in [
+        (
+            Picture::With(SHELF, BOTH),
+            true,
+            vec![icon, "cleared home after 2"],
+            vec![FIRST_AT],
+        ),
+        (
+            Picture::With(SHELF, BOTH),
+            false,
+            vec![icon, left],
+            vec![FIRST_AT],
+        ),
+        (
+            Picture::Of(SHELF),
+            false,
+            vec!["cleared shelf after 1"],
+            Vec::new(),
+        ),
+        (
+            Picture::With(LISTED, BOTH),
+            false,
+            vec![word, left],
+            vec![CLOSE_B],
+        ),
+    ] {
+        let bench = icon_bench(&[
+            ("icon_targets", json!([FIRST_ICON, SECOND_ICON])),
+            ("back_key", json!(true)),
+        ]);
+        let after = if passes { Picture::Of(HOME) } else { page };
+        show_pictures(&bench, vec![Picture::Of(POPUP), page, after]);
+        let run = bench.run(STARTUP);
+        assert_eq!(run.succeeded(), passes, "{page:?}: {:?}", run.receipt);
+        let first = "pressed 1/8 close_word close-a";
+        assert_eq!(run.said(), [vec![first], notes].concat(), "{page:?}");
+        assert_eq!(
+            bench.inputs(),
+            [vec![STEP, CLOSE_A], inputs].concat(),
+            "{page:?}"
+        );
+        bench.close();
+    }
+}
+
+/// The second sample of the design: a greeting without a word does nothing on its blank place and goes
+/// on at its middle; the letter after it shows the icon alone, which leads home.
+#[test]
+fn us3b_a_greeting_and_a_letter_are_passed_by_a_position_and_an_icon() {
+    let bench = icon_bench(&[("icon_targets", json!([FIRST_ICON]))]);
+    show_pictures(
+        &bench,
+        vec![
+            Picture::Of(PLAIN),
+            Picture::Of(PLAIN),
+            Picture::With(PLAIN_TOO, FIRST),
+            Picture::Of(HOME),
+        ],
+    );
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 position blank",
+            "pressed 2/8 position middle unchanged",
+            "pressed 3/8 icon icon/first changed",
+            "cleared home after 3"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, BLANK, MIDDLE, FIRST_AT]);
+    assert_eq!(bench.reader.reads(), 3);
+    bench.close();
+}
+
+// ---- The back key (item 36).
+
+/// What the three positions of [`member`] and the back key after them are recorded as.
+const FOUR_BLIND: [&str; 4] = [
+    "pressed 1/8 position blank",
+    "pressed 2/8 position middle unchanged",
+    "pressed 3/8 position back unchanged",
+    "pressed 4/8 back_key back_key unchanged",
+];
+
+/// Item 36: after every position did nothing the back key is pressed once, where the declaration says so
+/// and the table of the instance's backends says that its input sends it: the emulator's own input.
+/// `minitouch` sends none, and without the declaration's word none is asked for: the screen is left with
+/// nothing recorded of the key.
+#[test]
+fn us3b_the_back_key_comes_after_every_position_where_the_device_sends_it() {
+    let (nemu, minitouch) = registry_tables();
+    for (case, back_key, table, sent) in [
+        ("declared and sent", true, nemu.clone(), true),
+        ("declared and not sent", true, minitouch, false),
+        ("not declared", false, nemu, false),
+    ] {
+        let game = Game::declaring(member_with(&[("back_key", json!(back_key))]));
+        let bench = bench_on(&game, BASE, Device::Declaring(table));
+        let plain = Picture::Of(PLAIN);
+        show_pictures(&bench, vec![plain, plain, plain, plain, Picture::Of(HOME)]);
+        let run = bench.run(STARTUP);
+        assert_eq!(run.succeeded(), sent, "{case}: {:?}", run.receipt);
+        let places = vec![STEP, BLANK, MIDDLE, BACK];
+        let (notes, inputs) = if sent {
+            (
+                [&FOUR_BLIND[..], &["cleared home after 4"]].concat(),
+                [places, vec![StepKey::Back.action()]].concat(),
+            )
+        } else {
+            (
+                [&FOUR_BLIND[..3], &["left no_gesture_left after 3"]].concat(),
+                places,
+            )
+        };
+        assert_eq!(run.said(), notes, "{case}");
+        assert_eq!(bench.inputs(), inputs, "{case}");
+        bench.close();
+    }
+}
+
+/// A game on the wide base, its frames brought to it by their height, whose member has the back key and
+/// one position that lies beyond the right edge of a frame of 240 by 180.
+fn key_alone(package: Package) -> Game {
+    let mut game = Game::declaring(member_with(&[
+        (
+            "positions",
+            json!([{"id": "far", "x": 140, "y": 40, "width": 10, "height": 6,
+                    "display_anchor": "top_left"}]),
+        ),
+        ("back_key", json!(true)),
+    ]));
+    game.packs = vec![Package {
+        base: WIDE_BASE,
+        ..package
+    }];
+    game.by_height = true;
+    game
+}
+
+const NARROW: (u32, u32) = (240, 180);
+
+/// Item 36: the key is blind as a position is. The screen a press brought gives way to the next page
+/// before it stood for `settle_ms`: the key is not pressed. Where it stays, the key is pressed after the
+/// looks of 3000 ms, its text read again, and the last look.
+#[test]
+fn us3b_the_back_key_waits_for_settle_ms() {
+    let word = InputAction::Tap { x: 8, y: 12 };
+    for (stays, notes, inputs) in [
+        (
+            false,
+            vec!["pressed 1/8 close_word close-b", "cleared home after 1"],
+            vec![word.clone()],
+        ),
+        (
+            true,
+            vec![
+                "pressed 1/8 close_word close-b",
+                "pressed 2/8 back_key back_key changed",
+                "cleared home after 2",
+            ],
+            vec![word, StepKey::Back.action()],
+        ),
+    ] {
+        let bench = bench_of(&key_alone(startup()), NARROW);
+        let brought = if stays {
+            vec![PLAIN]
+        } else {
+            vec![PLAIN, PLAIN, PLAIN, HOME]
+        };
+        bench.show(vec![vec![TITLE], vec![SECOND], brought, vec![HOME]]);
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{stays}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{stays}");
+        assert_eq!(bench.inputs()[1..], inputs, "{stays}");
+        if stays {
+            assert_eq!(frames_between_inputs(&run.events)[2], 5);
+        }
+        bench.close();
+    }
+}
+
+/// Item 36, on an iOS handset, whose system has no key: with no position on its display there is nothing
+/// to press, and the screen is left with nothing sent. The same root on an emulator presses the key.
+#[test]
+fn us3b_an_ios_handset_has_no_back_key() {
+    let game = key_alone(two_steps(false));
+    let screens = || vec![vec![PLAIN], vec![PLAIN], vec![TITLE], vec![HOME]];
+    let handset = bench_on(&game, NARROW, Device::Handset);
+    handset.show(screens());
+    let run = handset.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(run.said(), ["left position_unplaced after 0"]);
+    assert!(handset.inputs().is_empty(), "{:?}", handset.inputs());
+    handset.close();
+
+    let emulator = bench_of(&game, NARROW);
+    emulator.show(screens());
+    let run = emulator.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        ["pressed 1/8 back_key back_key", "cleared title after 1"]
+    );
+    assert_eq!(emulator.inputs().first(), Some(&StepKey::Back.action()));
+    emulator.close();
+}
+
+/// Item 36: the back key brings a dialog with two answers. The run ends with nothing of it pressed.
+#[test]
+fn us3b_a_question_the_back_key_brings_ends_the_run() {
+    let bench = bench(&Game::declaring(member_with(&[("back_key", json!(true))])));
+    let plain = Picture::Of(PLAIN);
+    show_pictures(
+        &bench,
+        vec![plain, plain, plain, plain, Picture::Of(POPUP_ASKS)],
+    );
+    let run = bench.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    let failure = run.failure();
+    assert_eq!(failure.code().as_str(), CHOICE_CODE);
+    for (key, shown) in [
+        ("close_words_shown", 1),
+        ("choice_words_shown", 1),
+        ("presses", 4),
+    ] {
+        assert_eq!(failure.value(key), Some(&json!(shown)), "{key}: {failure}");
+    }
+    assert_eq!(run.said(), FOUR_BLIND);
+    assert_eq!(
+        bench.inputs(),
+        [STEP, BLANK, MIDDLE, BACK, StepKey::Back.action()]
+    );
+    bench.close();
+}
+
+// ---- Screens that do not stand still (items 37, 46 and 48).
+
+/// Items 37 and 46, the shape met in production: the cards of a dialog take each other's place by a
+/// change of the whole frame, at every look or at every other one, and its close word stays where it is.
+/// No card stands for `settle_ms`. After as long two looks a second apart are read, and the word both
+/// have at one place is pressed, once.
+///
+/// At every look: the sixteenth frame comes 3000 ms after the first and is read, and so is the one a
+/// second later. At every other one: each two frames alike start a handling, which a later look breaks
+/// 1200, 2600 and 4000 ms after the first frame; the last break is the twelve frames' eleventh.
+#[test]
+fn us3b_cards_that_turn_are_pressed_by_the_word_two_looks_have() {
+    for (each, frames) in [(1, 17), (2, 12)] {
+        let bench = card_bench();
+        film(&bench, move |inputs, frame| match inputs {
+            1 => card(frame / each),
+            _ => Picture::Of(HOME),
+        });
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{each}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            ["pressed 1/8 close_word close-a", "cleared home after 1"],
+            "{each}"
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A], "{each}");
+        assert_eq!(bench.reader.reads(), 2, "{each}");
+        assert_eq!(frames_between_inputs(&run.events)[1], frames, "{each}");
+        bench.close();
+    }
+}
+
+/// Item 37: the screen changes at every look, between two looks of which one has the close word. Nothing
+/// is pressed where the other has none, has it 9 pixels on, has another one, has a second one, has a
+/// choice word beside it or alone, was not read whole, or has the word below the target's floor; nor
+/// does the run end where one shows a choice word alone and the other a close word beside it; nor,
+/// where neither has a word, is a position, the icon both show or the back key pressed. The text is
+/// read twice at most in every `settle_ms` of the step's 30 s.
+#[test]
+fn us3b_a_screen_that_moves_is_pressed_by_nothing_less() {
+    // The word at the same place on both but for 9 pixels.
+    let apart = |colour: Colour, _: usize| -> Option<Vec<Text>> {
+        let x = match CARDS.iter().position(|card| *card == colour)? {
+            0 => 0,
+            _ => 9,
+        };
+        Some(vec![("close-a", rect(x, 2, 6, 3), 0.9)])
+    };
+    for looks in [
+        [POPUP, PLAIN],
+        [CARDS[0], CARDS[1]],
+        [POPUP, SECOND],
+        [POPUP, TWO_BUTTONS],
+        [POPUP, COUNTING_ASKS],
+        [POPUP, CHOICE],
+        [POPUP, DROPPED],
+        [POPUP, UNSURE],
+        [CHOICE, COUNTING_ASKS],
+        [PLAIN, PLAIN_TOO],
+    ] {
+        let bench = patient_bench(&[
+            ("icon_targets", json!([FIRST_ICON])),
+            ("back_key", json!(true)),
+        ]);
+        *bench.reader.own.lock().expect("own texts") = Some(Box::new(apart));
+        film(&bench, move |_, frame| {
+            Picture::With(looks[frame % looks.len()], FIRST)
+        });
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{looks:?}: {:?}", run.receipt);
+        assert!(run.said().is_empty(), "{looks:?}: {:?}", run.said());
+        assert_eq!(bench.inputs(), [STEP], "{looks:?}");
+        let reads = bench.reader.reads();
+        assert!((4..=20).contains(&reads), "{looks:?}: {reads}");
+        bench.close();
+    }
+}
+
+/// Item 37: the time of the reads is `max_ms`'s. Two reads and a press keep 6500 ms: of 10000 four pairs
+/// of reads, a second each, leave no more than 6000, and the run reads no such screen any more.
+#[test]
+fn us3b_the_reads_of_a_screen_that_moves_end_with_max_ms() {
+    let bench = patient_bench(&[("max_ms", json!(10_000))]);
+    let looks = [PLAIN, PLAIN_TOO];
+    film(&bench, move |_, frame| {
+        Picture::Of(looks[frame % looks.len()])
+    });
+    let run = bench.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(run.said(), ["left time_used after 0"]);
+    assert_eq!(bench.inputs(), [STEP]);
+    assert_eq!(bench.reader.reads(), 8);
+    bench.close();
+}
+
+/// Item 48: both looks of the cards show the same buttons. A close word and a choice word, two close
+/// words, or two words read as one box: the screen asks something, and the run ends with nothing of it
+/// pressed, both words counted. A choice word alone, as a download shows beside its progress: nothing
+/// is pressed and the run does not end by it, though three pairs of reads and more say the same; the
+/// step waits out its 30 s, the text read twice at most in every `settle_ms` of them.
+#[test]
+fn us3b_a_screen_that_moves_ends_the_run_by_two_buttons_not_by_a_lone_one() {
+    let (first, second) = (rect(4, 2, 6, 3), rect(2, 5, 4, 2));
+    for (words, counts) in [
+        (vec![("close-a", first), ("choice-a", second)], Some((1, 1))),
+        (vec![("close-a", first), ("close-b", second)], Some((2, 0))),
+        (vec![("close-a choice-a", first)], Some((1, 1))),
+        (vec![("choice-a", first)], None),
+    ] {
+        let bench = patient_bench(&[]);
+        let shown = words.clone();
+        *bench.reader.own.lock().expect("own texts") =
+            Some(Box::new(move |colour: Colour, _: usize| {
+                CARDS.contains(&colour).then(|| {
+                    shown
+                        .iter()
+                        .map(|(text, place)| (*text, *place, 0.9))
+                        .collect()
+                })
+            }));
+        film(&bench, |_, frame| card(frame));
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{words:?}: {:?}", run.receipt);
+        let failure = run.failure();
+        let reads = bench.reader.reads();
+        match counts {
+            Some((close_words, choice_words)) => {
+                assert_eq!(failure.code().as_str(), CHOICE_CODE, "{words:?}");
+                for (key, shown) in [
+                    ("close_words_shown", close_words),
+                    ("choice_words_shown", choice_words),
+                    ("presses", 0),
+                ] {
+                    assert_eq!(failure.value(key), Some(&json!(shown)), "{key}: {failure}");
+                }
+                assert_eq!(reads, 2, "{words:?}");
+            }
+            None => {
+                assert_ne!(failure.code().as_str(), CHOICE_CODE, "{failure}");
+                assert!((6..=20).contains(&reads), "{words:?}: {reads}");
+            }
+        }
+        assert!(run.said().is_empty(), "{words:?}: {:?}", run.said());
+        assert_eq!(bench.inputs(), [STEP], "{words:?}");
+        bench.close();
+    }
+}
+
+/// Item 37: a page comes between the two looks, and nothing is pressed or recorded; another application
+/// is in front, and the screen is left with nothing pressed.
+#[test]
+fn us3b_a_page_or_another_application_keeps_a_screen_that_moves_from_a_press() {
+    for (cards, front, notes, reads) in [
+        (16, "neutral.application", Vec::new(), 1),
+        (
+            17,
+            "neutral.other",
+            vec!["left other_application after 0"],
+            2,
+        ),
+    ] {
+        let bench = card_bench();
+        film(&bench, move |_, frame| {
+            if frame < cards {
+                card(frame)
+            } else {
+                Picture::Of(HOME)
+            }
+        });
+        bench.front_from(1, Some(front));
+        let run = bench.run(STARTUP);
+        assert_eq!(run.said(), notes, "{front}");
+        assert_eq!(bench.inputs(), [STEP], "{front}");
+        assert_eq!(bench.reader.reads(), reads, "{front}");
+        bench.close();
+    }
+}
+
+/// Item 37: the press on a screen that moves brings one that stands, without a word. It is dealt with as
+/// every still screen: its first position once it stood for `settle_ms`. Whether the press before it
+/// changed the screen is not said: that one changed by itself.
+#[test]
+fn us3b_a_screen_that_stands_after_one_that_moved_is_a_still_one() {
+    let bench = card_bench();
+    film(&bench, |inputs, frame| match inputs {
+        1 => card(frame),
+        2 => Picture::Of(PLAIN),
+        _ => Picture::Of(HOME),
+    });
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 close_word close-a",
+            "pressed 2/8 position blank",
+            "cleared home after 2"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, CLOSE_A, BLANK]);
+    assert_eq!(frames_between_inputs(&run.events)[2], 5);
+    assert_eq!(bench.reader.reads(), 4);
+    bench.close();
+}
+
+/// Item 46, within one handling: a press brings the dialog whose cards turn at every other look. Each
+/// card is still for two looks and read, and gone at the last look before the press; the second time so,
+/// 3000 ms after the first card, the handling waits for no other: that look and the next are read, and
+/// the word both have is pressed.
+#[test]
+fn us3b_a_handling_goes_on_with_cards_that_turn_by_their_word() {
+    let bench = card_bench();
+    film(&bench, |inputs, frame| match inputs {
+        1 => Picture::Of(SECOND),
+        2 => card(frame / 2),
+        _ => Picture::Of(HOME),
+    });
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 close_word close-b",
+            "pressed 2/8 close_word close-a changed",
+            "cleared home after 2"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, CLOSE_B, CLOSE_A]);
+    assert_eq!(bench.reader.reads(), 5);
+    assert_eq!(frames_between_inputs(&run.events)[2], 9);
+    bench.close();
+}
+
+/// Items 37, 43 and 46: a screen left as one that moves goes on moving a little at a time while the step
+/// waits for 30 s, on every frame, or on every other one, on which the step's frames start a handling
+/// that never sees it stand. Its close word stays where it is: after `settle_ms` it is pressed by two
+/// more reads. Without a word nothing is pressed, however long it moves.
+#[test]
+fn us3b_a_screen_left_as_moving_is_pressed_by_its_word_as_it_goes_on() {
+    for each in [1, 2] {
+        let bench = patient_bench(&[("max_ms", json!(20_000))]);
+        *bench.reader.own.lock().expect("own texts") = Some(Box::new(moving_texts));
+        film(&bench, move |inputs, frame| {
+            Picture::Of(match (inputs, frame) {
+                // The first handling takes seven frames.
+                (1, 0..7) => drift(frame, CLOSING),
+                (1, _) => drift(7 + (frame - 7) / each, CLOSING),
+                _ => HOME,
+            })
+        });
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{each}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            [
+                "left screen_moving after 0",
+                "pressed 1/8 close_word close-a",
+                "cleared home after 1"
+            ],
+            "{each}"
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A], "{each}");
+        assert_eq!(bench.reader.reads(), 4, "{each}");
+        bench.close();
+    }
+
+    let bench = patient_bench(&[]);
+    *bench.reader.own.lock().expect("own texts") = Some(Box::new(moving_texts));
+    film(&bench, |_, frame| {
+        // To and fro over 28 steps, one on every frame.
+        let step = frame % 56;
+        Picture::Of(drift(step.min(56 - step), ONE_NOTICE))
+    });
+    let run = bench.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(run.said(), ["left screen_moving after 0"]);
+    assert_eq!(bench.inputs(), [STEP]);
+    let reads = bench.reader.reads();
+    assert!((4..=22).contains(&reads), "{reads}");
+    bench.close();
+}
+
+// ---- Frames that show no screen (item 47).
+
+/// Item 47: frames of one colour alone are offered for more than `settle_ms`, and `home` follows.
+/// Nothing is read, no page is looked for on them, nothing pressed and nothing recorded. A screen with a
+/// word after such frames, which differs from them in one pixel alone, is first seen when it shows: it
+/// stands for the whole of `settle_ms` from there, and a `max_ms` with room for one handling has it
+/// still. The three blank frames, the two of the wait that show the screen 1600 ms apart, the two looks
+/// of what is left and the last make eight.
+#[test]
+fn us3b_a_frame_of_one_colour_is_no_screen() {
+    let empty = bench(&counted_pages());
+    film(&empty, |_, frame| {
+        if frame < 8 {
+            Picture::Blank(DARK)
+        } else {
+            Picture::Of(HOME)
+        }
+    });
+    let run = empty.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert!(run.said().is_empty(), "{:?}", run.said());
+    assert_eq!(empty.inputs(), [STEP]);
+    assert_eq!(empty.reader.reads(), 0);
+    assert_eq!(empty.reader.page_reads(), 0);
+    empty.close();
+
+    let followed = patient_bench(&[("max_ms", json!(10_000))]);
+    film(&followed, |inputs, frame| match (inputs, frame) {
+        (1, 0..3) => Picture::Blank(POPUP),
+        (1, _) => Picture::Of(POPUP),
+        _ => Picture::Of(HOME),
+    });
+    let run = followed.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        ["pressed 1/8 close_word close-a", "cleared home after 1"]
+    );
+    assert_eq!(followed.inputs(), [STEP, CLOSE_A]);
+    assert_eq!(followed.reader.reads(), 1);
+    assert_eq!(frames_between_inputs(&run.events)[1], 8);
+    followed.close();
+}
+
+/// Item 47: a screen goes blank while it is waited for, and the handling ends with nothing recorded; it
+/// goes blank after a press, and it is left for that reason. The same dialog after it is a new screen,
+/// not one tried already: it is waited for, read and pressed again.
+#[test]
+fn us3b_a_screen_that_goes_blank_ends_its_handling() {
+    let waited = patient_bench(&[]);
+    film(&waited, |_, frame| match frame {
+        0..4 => Picture::Of(POPUP),
+        4 => Picture::Blank(DARK),
+        _ => Picture::Of(HOME),
+    });
+    let run = waited.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert!(run.said().is_empty(), "{:?}", run.said());
+    assert_eq!(waited.inputs(), [STEP]);
+    assert_eq!(waited.reader.reads(), 0);
+    waited.close();
+
+    let pressed = patient_bench(&[]);
+    film(&pressed, |inputs, frame| match (inputs, frame) {
+        (2, 0..3) => Picture::Blank(DARK),
+        (1 | 2, _) => Picture::Of(POPUP),
+        _ => Picture::Of(HOME),
+    });
+    let run = pressed.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 close_word close-a",
+            "left screen_blank after 1",
+            "pressed 2/8 close_word close-a",
+            "cleared home after 1"
+        ]
+    );
+    assert_eq!(pressed.inputs(), [STEP, CLOSE_A, CLOSE_A]);
+    assert_eq!(pressed.reader.reads(), 2);
+    pressed.close();
+}
+
+/// Items 46 and 47: cards that turn at every frame, one blank frame among them, the eleventh. The time
+/// in which none stands counts from the card after it: the two reads are of the frames 3000 and 4000 ms
+/// after that one, the twenty-seventh and the twenty-eighth.
+#[test]
+fn us3b_a_blank_frame_starts_the_time_of_cards_that_turn_anew() {
+    let bench = card_bench();
+    film(&bench, |inputs, frame| match (inputs, frame) {
+        (1, 10) => Picture::Blank(DARK),
+        (1, _) => card(frame),
+        _ => Picture::Of(HOME),
+    });
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        ["pressed 1/8 close_word close-a", "cleared home after 1"]
+    );
+    assert_eq!(bench.inputs(), [STEP, CLOSE_A]);
+    assert_eq!(bench.reader.reads(), 2);
+    assert_eq!(frames_between_inputs(&run.events)[1], 28);
+    bench.close();
+}

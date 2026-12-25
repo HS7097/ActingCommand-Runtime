@@ -7,15 +7,15 @@
 //!
 //! A synthetic `neutral` game on the manual Runtime clock, which every wait of a run moves on at
 //! once: no clock is read here and nothing sleeps. A screen is one colour, or its first pixel and
-//! one colour ([`rest_of`]); its first pixel tells the page, or the texts the fake OCR provider
-//! reads. After `n` effects (inputs and application commands) the device shows the `n`-th screens a
-//! test names ([`Bench::show`]), or it is a game that shows its title after each start of its
-//! application and a popup after its title is pressed ([`game`]).
+//! one colour ([`rest_of`]), but for its last pixel ([`SPOT`]); its first pixel tells the page, or the
+//! texts the fake OCR provider reads. After `n` effects (inputs and application commands) the device
+//! shows the `n`-th screens a test names ([`Bench::show`]), or it is a game that shows its title after
+//! each start of its application and a popup after its title is pressed ([`game`]).
 //! The words are made up. The page list holds `home`, `listed`, `shelf`, `asking` and `faint`; the
 //! startup package knows `title`, `home` and `other`, and presses `title` once.
 //!
-//! The gates of items 27 to 32, 40 and 42 to 44 are `gate_unknown_screen_s3a`'s, over the same
-//! fixture.
+//! The gates of items 27 to 32, 40 and 42 to 44 are `gate_unknown_screen_s3a`'s, those of items 33 to
+//! 37, 46 and 47 `gate_unknown_screen_s3b`'s, over the same fixture.
 
 use super::gate_398_rd1b::resolved_handset;
 use super::gate_479_f3a::bound_ios;
@@ -27,8 +27,8 @@ use super::instance_workers::{
 use super::*;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ActionId, FrameId, InputIntentProvenance, RecoveryLadderOutcome, RecoveryRung,
-    RecoveryRungOutcome, RuntimeLifecyclePhase, TaskEntryRecoveryRole,
+    ActionId, EmulatorCapabilityProfile, FrameId, InputIntentProvenance, RecoveryLadderOutcome,
+    RecoveryRung, RecoveryRungOutcome, RuntimeLifecyclePhase, TaskEntryRecoveryRole,
 };
 use actingcommand_recognition_pack::{
     OcrProviderBlocks, OcrProviderDetection, OcrProviderTextBlock, PackRect,
@@ -37,6 +37,8 @@ use serde_json::{Value, json};
 
 #[path = "gate_unknown_screen_s3a.rs"]
 mod gate_unknown_screen_s3a;
+#[path = "gate_unknown_screen_s3b.rs"]
+mod gate_unknown_screen_s3b;
 
 const ALIAS: &str = "neutral.instance";
 const GAME: &str = "neutral";
@@ -119,7 +121,11 @@ const MOVING: Colour = [80, 160, 40];
 /// No page and no word, one pixel away from `HOME`: 6 milli.
 const NEARLY_HOME: Colour = [0, 0, 247];
 
-/// The colour of a screen beside its first pixel, which is `colour`.
+/// The last pixel of every screen: one of one colour alone would be no screen (item 47 of the rulings
+/// of 12-26).
+const SPOT: Colour = [0, 0, 0];
+
+/// The colour of a screen beside its first pixel, which is `colour`, and its last.
 fn rest_of(colour: Colour) -> Colour {
     if colour == NEARLY_HOME { HOME } else { colour }
 }
@@ -383,6 +389,8 @@ struct Package {
     timeout_ms: u64,
     /// The pages this package tells by another colour than [`colour`].
     recoloured: Vec<(&'static str, Colour)>,
+    /// The pictures of its templates, each by its path.
+    pictures: Vec<(&'static str, Vec<u8>)>,
 }
 
 impl Package {
@@ -397,6 +405,7 @@ impl Package {
             step_timeout_ms: 1_000,
             timeout_ms: 50_000,
             recoloured: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 
@@ -490,6 +499,11 @@ impl Package {
             fs::create_dir_all(path.parent().expect("package file parent")).expect("package dir");
             write_json(&path, &value);
         }
+        for (path, picture) in &self.pictures {
+            let path = directory.join(path);
+            fs::create_dir_all(path.parent().expect("package file parent")).expect("package dir");
+            fs::write(path, picture).expect("write a template");
+        }
     }
 
     /// The package's files in one ZIP container.
@@ -582,8 +596,8 @@ fn two_steps(linear: bool) -> Package {
 /// The feature package: the pages of `pages.json`, the target that reads the whole screen, and one
 /// that reads it merging boxes of a line farther apart than the tools take, `unknown/wide`. With
 /// `page_text` its page `shelf` is told by a text of its own as well, which every look for the
-/// package's pages reads once.
-fn features(base: (u32, u32), page_text: bool) -> Package {
+/// package's pages reads once. With `icons` it has the templates of `gate_unknown_screen_s3b`'s icons.
+fn features(base: (u32, u32), page_text: bool, icons: bool) -> Package {
     let see = |page: &str| {
         let mut operation = press(page, "home");
         operation["id"] = json!(format!("see_{page}"));
@@ -638,6 +652,9 @@ fn features(base: (u32, u32), page_text: bool) -> Package {
                 "model_ref": "neutral-ocr-model", "model_sha256": MODEL_SHA256
             }));
     }
+    if icons {
+        gate_unknown_screen_s3b::add_icons(&mut package);
+    }
     package
 }
 
@@ -687,6 +704,8 @@ struct Game {
     by_height: bool,
     /// Whether the feature package's page `shelf` has a text of its own ([`features`]).
     page_text: bool,
+    /// Whether the feature package has the templates of the icons ([`features`]).
+    icons: bool,
 }
 
 impl Game {
@@ -700,6 +719,7 @@ impl Game {
             edges: Vec::new(),
             by_height: false,
             page_text: false,
+            icons: false,
         }
     }
 
@@ -713,7 +733,7 @@ impl Game {
         let game = root.join(GAME);
         fs::create_dir_all(&game).expect("game root");
         let size = self.packs.first().map_or(BASE, |pack| pack.base);
-        let packs = std::iter::once(features(size, self.page_text))
+        let packs = std::iter::once(features(size, self.page_text, self.icons))
             .chain(self.packs.iter().cloned())
             .collect::<Vec<_>>();
         for pack in &packs {
@@ -814,19 +834,29 @@ struct Bench {
     host: RuntimeHost,
 }
 
+/// What the device of [`ALIAS`] is.
+enum Device {
+    /// An emulator whose provider declares no capability table.
+    Emulator,
+    /// An emulator whose provider declares this one.
+    Declaring(EmulatorCapabilityProfile),
+    /// A bound iOS handset, with the table of its system.
+    Handset,
+}
+
 /// A host of [`ALIAS`], an emulator, over `game`, its frames `size`.
 fn bench_of(game: &Game, size: (u32, u32)) -> Bench {
-    bench_on(game, size, false)
+    bench_on(game, size, Device::Emulator)
 }
 
 /// A host of [`ALIAS`], a bound iOS handset alone on its device as `gate_switch_alert`'s is, over
 /// `game`. The fake provider has no `acib`: every read of what is in front of it before a press
 /// fails.
 fn handset_bench(game: &Game) -> Bench {
-    bench_on(game, BASE, true)
+    bench_on(game, BASE, Device::Handset)
 }
 
-fn bench_on(game: &Game, size: (u32, u32), handset: bool) -> Bench {
+fn bench_on(game: &Game, size: (u32, u32), device: Device) -> Bench {
     let temp = TempDir::new().expect("tempdir");
     let packages = game.write(temp.path());
     let state = Arc::new(FakeState::default());
@@ -840,16 +870,26 @@ fn bench_on(game: &Game, size: (u32, u32), handset: bool) -> Bench {
     let mut host_config = config(&temp)
         .with_runtime_clock(clock.clone())
         .with_standard_packs_root(Some(packages.clone()));
-    if handset {
-        state.observed_open.store(true, Ordering::Release);
-        provider =
-            provider.with_resolved_for(ALIAS, resolved_handset(ALIAS, instance, bound_ios()));
-        host_config = host_config
-            .with_device_keys(BTreeMap::from([(instance, instance)]))
-            .with_device_group_names(BTreeMap::from([(
-                ALIAS.to_owned(),
-                "device.handset".to_owned(),
-            )]));
+    match device {
+        Device::Emulator => {}
+        Device::Declaring(table) => {
+            let resolved = provider
+                .resolve(ALIAS)
+                .expect("the instance")
+                .with_capabilities(table);
+            provider = provider.with_resolved_for(ALIAS, resolved);
+        }
+        Device::Handset => {
+            state.observed_open.store(true, Ordering::Release);
+            provider =
+                provider.with_resolved_for(ALIAS, resolved_handset(ALIAS, instance, bound_ios()));
+            host_config = host_config
+                .with_device_keys(BTreeMap::from([(instance, instance)]))
+                .with_device_group_names(BTreeMap::from([(
+                    ALIAS.to_owned(),
+                    "device.handset".to_owned(),
+                )]));
+        }
     }
     let host = RuntimeHost::start(host_config, Arc::new(provider)).expect("runtime host");
     Bench {
@@ -867,18 +907,36 @@ fn bench(game: &Game) -> Bench {
 }
 
 /// The frame of `state`'s device by the colour `screen` answers from the inputs so far: its first
-/// pixel, and [`rest_of`] it the others.
+/// pixel, [`SPOT`] its last, and [`rest_of`] it the others.
 fn paint(state: &Arc<FakeState>, screen: impl Fn(usize) -> Colour + Send + Sync + 'static) {
+    draw(state, move |inputs, _| (screen(inputs), Vec::new()));
+}
+
+/// Pixels of a frame by their index, each with its colour.
+type Pixels = Vec<(usize, Colour)>;
+
+/// [`paint`], with the pixels `screen` answers beside the colour drawn over it; it is told how many
+/// pixels the frame has.
+fn draw(
+    state: &Arc<FakeState>,
+    screen: impl Fn(usize, usize) -> (Colour, Pixels) + Send + Sync + 'static,
+) {
     let device = Arc::downgrade(state);
     *state.pixel_script.lock().expect("pixel script") =
         Some(Arc::new(move |_: usize, inputs: usize| {
             let (width, height) = device
                 .upgrade()
                 .map_or(BASE, |state| state.physical_task_extent());
-            let colour = screen(inputs);
+            let pixels = width as usize * height as usize;
+            let (colour, over) = screen(inputs, pixels);
             let rest = rest_of(colour);
-            (0..width as usize * height as usize)
-                .map(|pixel| (pixel, if pixel == 0 { colour } else { rest }))
+            (0..pixels)
+                .map(|pixel| match pixel {
+                    0 => (pixel, colour),
+                    _ if pixel + 1 == pixels => (pixel, SPOT),
+                    _ => (pixel, rest),
+                })
+                .chain(over)
                 .collect()
         }));
 }

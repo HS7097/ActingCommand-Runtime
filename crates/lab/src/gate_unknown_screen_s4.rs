@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The coordinator's rulings of 12-25 on the unknown screen, items 3, 15, 19 and 20, and of 12-26,
-//! items 22 and 23 (contracts/contained-page-observation.md, "The offline trial"): what
+//! items 22, 23, 38 and 47 (contracts/contained-page-observation.md, "The offline trial"): what
 //! `unknown-screen probe` says of one saved frame.
 //!
-//! A synthetic `neutral` game whose feature package knows the pages `home`, `listed` and `shelf`. A
-//! frame is one colour; its first pixel tells the page, or the texts the fake OCR provider reads.
-//! The words are made up. No model is loaded, no clock is read here and nothing sleeps.
+//! A synthetic `neutral` game whose feature package knows the pages `home`, `listed` and `shelf`, and
+//! the templates of two icons, each the other's opposite. A frame is one colour but for its last pixel,
+//! which is black; its first pixel tells the page, or the texts the fake OCR provider reads. The words
+//! are made up. No model is loaded, no clock is read here and nothing sleeps.
 
 use crate::{
     LabOcr, OfflineDisplayRule, ScreenPoint, ScreenVerdict, TextClass, UnknownScreenProbeRequest,
@@ -249,8 +250,60 @@ fn text_target() -> Value {
     })
 }
 
+// ---- The icons.
+
+const ICON_SIDE: usize = 4;
+const FIRST_ICON: &str = "icon/first";
+const SECOND_ICON: &str = "icon/second";
+
+/// The pixel of an icon of four flat quadrants, the first one or the second, its opposite.
+fn icon_pixel(first: bool, across: usize, down: usize) -> Colour {
+    if ((across < ICON_SIDE / 2) == (down < ICON_SIDE / 2)) == first {
+        [30, 30, 30]
+    } else {
+        [230, 230, 230]
+    }
+}
+
+/// The PNG of `width` by `height` pixels, each by its place.
+fn png(width: usize, height: usize, pixel: impl Fn(usize, usize) -> Colour) -> Vec<u8> {
+    let pixels = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .flat_map(|(x, y)| pixel(x, y))
+        .collect();
+    let side = |pixels: usize| u32::try_from(pixels).expect("a frame's side");
+    Frame::from_pixels(
+        side(width),
+        side(height),
+        pixels,
+        PixelFormat::Rgb8,
+        CaptureBackendName::FixtureSimulation,
+    )
+    .expect("a fixture frame")
+    .encode_png_fast()
+    .expect("its PNG")
+}
+
+/// The PNG of a frame of the base's size of one `colour` but for its last pixel, with the first icon
+/// at (9, 2) and the second at (3, 3), each where `icons` has it.
+fn frame_with(colour: Colour, icons: (bool, bool)) -> Vec<u8> {
+    let (width, height) = (16, 9);
+    png(width, height, |x, y| {
+        let within = |left: usize, top: usize| {
+            let (across, down) = (x.checked_sub(left)?, y.checked_sub(top)?);
+            (across < ICON_SIDE && down < ICON_SIDE).then_some((across, down))
+        };
+        match (within(9, 2), within(3, 3)) {
+            (Some((across, down)), _) if icons.0 => icon_pixel(true, across, down),
+            (_, Some((across, down))) if icons.1 => icon_pixel(false, across, down),
+            _ if (x + 1, y + 1) == (width, height) => [0, 0, 0],
+            _ => colour,
+        }
+    })
+}
+
 /// Writes the feature package of the server, its pages told by the first pixel, with the OCR target
-/// `text_target`, as a source package directory.
+/// `text_target` and the two icons, as a source package directory.
 fn write_features(directory: &Path, (width, height): (u32, u32), text_target: &Value) {
     let space = json!({"width": width, "height": height});
     let pages = [("home", HOME), ("listed", LISTED), ("shelf", SHELF)];
@@ -294,7 +347,14 @@ fn write_features(directory: &Path, (width, height): (u32, u32), text_target: &V
             "locale": "en-US",
             "goal": "unknown screen fixture",
             "coordinate_space": space,
-            "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
+            "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0,
+                         "match_metric": "ccoeff_normed"},
+            "verify_templates": [
+                {"id": FIRST_ICON, "template": "assets/first.png",
+                 "region": {"mode": "full_frame"}},
+                {"id": SECOND_ICON, "template": "assets/second.png",
+                 "region": {"mode": "full_frame"}}
+            ],
             "color_probes": pages
                 .iter()
                 .map(|(page, colour)| json!({
@@ -315,6 +375,12 @@ fn write_features(directory: &Path, (width, height): (u32, u32), text_target: &V
             "operations": [see("listed"), see("shelf")]
         }),
     );
+    let assets = directory.join("resources/operations/task/assets");
+    fs::create_dir_all(&assets).expect("fixture directory");
+    for (name, first) in [("first.png", true), ("second.png", false)] {
+        let picture = png(ICON_SIDE, ICON_SIDE, |x, y| icon_pixel(first, x, y));
+        fs::write(assets.join(name), picture).expect("a template");
+    }
 }
 
 /// The game root of the game and the provider its frames are read with.
@@ -402,18 +468,25 @@ impl Bench {
         rule: Option<OfflineDisplayRule>,
         ocr: &LabOcr,
     ) -> Result<UnknownScreenProbeResponse, LabError> {
-        let (width, height) = size;
-        let pixels = colour.repeat(width as usize * height as usize);
-        let png = Frame::from_pixels(
-            width,
-            height,
-            pixels,
-            PixelFormat::Rgb8,
-            CaptureBackendName::FixtureSimulation,
-        )
-        .expect("a fixture frame")
-        .encode_png_fast()
-        .expect("its PNG");
+        let (width, height) = (size.0 as usize, size.1 as usize);
+        let png = png(width, height, |x, y| {
+            if (x + 1, y + 1) == (width, height) {
+                [0, 0, 0]
+            } else {
+                colour
+            }
+        });
+        self.tried_png(png, server, rule, ocr)
+    }
+
+    /// The trial of the saved frame `png`.
+    fn tried_png(
+        &self,
+        png: Vec<u8>,
+        server: &str,
+        rule: Option<OfflineDisplayRule>,
+        ocr: &LabOcr,
+    ) -> Result<UnknownScreenProbeResponse, LabError> {
         let scene = self.temp.path().join("frame.png");
         fs::write(&scene, png).expect("the saved frame");
         probe_unknown_screen(
@@ -480,6 +553,7 @@ const fn point(x: i64, y: i64) -> ScreenPoint {
 /// The verdict `answer` gives, as the pure function gives one.
 fn verdict_of(answer: &UnknownScreenProbeResponse) -> UnknownScreenVerdict {
     match answer.verdict {
+        ScreenVerdict::Blank => panic!("a blank frame has no judgement"),
         ScreenVerdict::Recognised => UnknownScreenVerdict::Recognised,
         ScreenVerdict::Press => {
             let press = answer.press.as_ref().expect("what is pressed");
@@ -656,6 +730,88 @@ fn us4_without_a_word_the_positions_are_given_in_order_where_the_display_places_
         (press.centre, press.device),
         (point(160, 45), Some(point(320, 90)))
     );
+}
+
+/// Item 38 of the rulings of 12-26: the declared icons found on the frame are listed in the
+/// declaration's order, each with its box, the box's middle and the device pixel a run presses there:
+/// with the positions where the screen has no word, and beside the word where it has one. One that is
+/// not on the frame is not listed. The reading tells the order a run tries them in, the back key last
+/// where the declaration has it.
+#[test]
+fn us3b_the_icons_found_on_the_frame_are_listed_with_where_they_are_pressed() {
+    let mut declared = member();
+    declared["icon_targets"] = json!([SECOND_ICON, FIRST_ICON]);
+    declared["back_key"] = json!(true);
+    let bench = Bench::of(Some(Some(declared)), BASE, Reader::default());
+    let second = (SECOND_ICON, (3, 3), point(5, 5));
+    let first = (FIRST_ICON, (9, 2), point(11, 4));
+    for (colour, icons, verdict, found) in [
+        (
+            PLAIN,
+            (true, true),
+            ScreenVerdict::Positions,
+            vec![second, first],
+        ),
+        (PLAIN, (true, false), ScreenVerdict::Positions, vec![first]),
+        (PLAIN, (false, false), ScreenVerdict::Positions, Vec::new()),
+        (POPUP, (false, true), ScreenVerdict::Press, vec![second]),
+    ] {
+        let case = format!("{colour:?} {icons:?}");
+        let answer = bench
+            .tried_png(frame_with(colour, icons), SERVER, None, &bench.ocr())
+            .unwrap_or_else(|error| panic!("{case}: {}: {}", error.code, error.message));
+        assert_eq!(answer.verdict, verdict, "{case}");
+        let listed = answer
+            .icons
+            .iter()
+            .flatten()
+            .map(|icon| {
+                assert_eq!((icon.rect.width, icon.rect.height), (4, 4), "{case}");
+                assert_eq!(icon.device, Some(icon.centre), "{case}");
+                (
+                    icon.target.as_str(),
+                    (icon.rect.x, icon.rect.y),
+                    icon.centre,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(listed, found, "{case}");
+        assert!(answer.icons.is_some(), "{case}");
+        assert!(answer.reading.contains("icons found"), "{case}");
+        assert!(answer.reading.ends_with("sends it"), "{}", answer.reading);
+    }
+
+    // Without the icons and the key in the declaration none is looked for and the key not named; a
+    // screen that asks something has none to press.
+    let bench = Bench::new();
+    let answer = bench
+        .tried_png(frame_with(PLAIN, (true, true)), SERVER, None, &bench.ocr())
+        .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
+    assert_eq!(answer.icons, Some(Vec::new()));
+    assert!(!answer.reading.contains("back key"), "{}", answer.reading);
+    assert_eq!(bench.probe(CHOICE).icons, None);
+}
+
+/// Item 47 of the rulings of 12-26: a frame of one colour alone is no screen. The verdict says so, no
+/// page is looked for on it, though its first pixel is a page's, nothing is read and no place to press is
+/// given; with one pixel of another colour it is a screen as any other.
+#[test]
+fn us3b_a_frame_of_one_colour_alone_is_blank_and_not_read() {
+    let bench = Bench::new();
+    for colour in [[16, 16, 16], PLAIN, HOME] {
+        let answer = bench
+            .tried_png(png(16, 9, |_, _| colour), SERVER, None, &bench.ocr())
+            .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
+        assert_eq!(answer.verdict, ScreenVerdict::Blank, "{colour:?}");
+        assert!(answer.reading.contains("one colour"), "{}", answer.reading);
+        assert!(answer.pages.is_empty(), "{:?}", answer.pages);
+        assert_eq!((&answer.press, &answer.positions), (&None, &None));
+        assert_eq!((&answer.icons, &answer.choice), (&None, &None));
+        assert_eq!((&answer.read, &answer.texts), (&None, &None));
+    }
+    assert_eq!(bench.reads(), 0);
+    assert_eq!(bench.probe(PLAIN).verdict, ScreenVerdict::Positions);
+    assert_eq!(bench.probe(HOME).verdict, ScreenVerdict::Recognised);
 }
 
 /// A frame that shows a page says which, and that a run does nothing there; its text is not read.

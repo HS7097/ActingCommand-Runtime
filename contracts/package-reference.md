@@ -1112,11 +1112,12 @@ data files beside its package directories, one directory per game below the conf
   - **`unknown_screen`** (since 0.12.185; optional, a member of the file beside `interrupts`; the
     owner's direction of 12-25, the coordinator's rulings of 12-25 on the unknown screen): what a
     run on its way to the home page may do by itself on a screen no page is recognised on: it reads
-    the screen whole, presses the one button whose text is a close word, tries the declared places
-    where the screen shows none of the words, and ends without a press where a choice word shows
+    the screen whole, presses the one button whose text is a close word, tries the declared icons it
+    finds, the declared places and the back key where the screen shows none of the words, and ends
+    without a press where a choice word shows
     ([contained-page-observation.md](contained-page-observation.md), "A screen no page is
-    recognised on"). `icon_targets` and `back_key` are held to their rules and **not used yet**.
-    A run acts by the member since 0.12.186; 0.12.185 reads it and no run uses it.
+    recognised on"). A run acts by the member since 0.12.186, by `icon_targets` and `back_key` since
+    0.12.188; 0.12.185 reads it and no run uses it.
     Every member is required (the two lists that may be empty are written empty), and nothing has a
     default:
 
@@ -1124,11 +1125,11 @@ data files beside its package directories, one directory per game below the conf
     |---|---|---|
     | `text_target` | 1–128 bytes | the OCR target of every feature package of `pages.json` that reads the whole screen: its region `full_frame`; `locate` with `blocks: "detect"` and a `line_merge` of `"none"` or a `gap_factor` of at most 2 (checked since 0.12.186), since a larger one reads two buttons side by side as one box, whose text is neither's word; its `timeout_ms` at most 10000 (checked since 0.12.186), since the read holds its recognition model from its first box to its last and every other instance's read by that model waits behind it (the time the request's own first load of the model takes is not counted in it) |
     | `close_words` | 1–32 words of 1–32 characters | the texts of a button that closes the screen or goes back; none of either list is two or more of the words of both in a row, once normalized (checked since 0.12.187): a text that equals it is taken for as many buttons read as one box, and no button of it is ever pressed |
-    | `choice_words` | 0–64 words of 1–32 characters | the texts of a button that answers a question: a screen that shows one is left alone |
-    | `icon_targets` | 0–8 ids of 1–128 bytes | template targets of every feature package: icons that close the screen or go back |
+    | `choice_words` | 0–64 words of 1–32 characters | the texts of a button that answers a question: a screen that shows one is left alone, and ends the run; on a screen that does not stand still one alone does not end it, since a download that moves may show its cancel button |
+    | `icon_targets` | 0–8 ids of 1–128 bytes | template targets of every feature package: icons that close the screen or go back, each pressed where it is found on a screen without any of the words, before the `positions` |
     | `positions` | 1–8 of `{id, x, y, width, height, display_anchor?}` | the places to press, in this order, each a box in base pixels within the base (1280x720, and the base of every feature package); `id` written as a page id, each once; `display_anchor` the anchor the box moves with on a display of another shape |
-    | `back_key` | `true` or `false` | whether the device's back key may be pressed, after everything else |
-    | `settle_ms` | 3000–60000 | how long the screen stays unchanged before anything is done, and a screen a press brought before one of the `positions` is pressed on it |
+    | `back_key` | `true` or `false` | whether the device's back key may be pressed, after everything else; an instance whose input sends none (`minitouch`, an iOS handset) passes it over |
+    | `settle_ms` | 3000–60000 | how long the screen stays unchanged before anything is done, and a screen a press brought before one of the `positions` or the back key is pressed on it; and how long screens that do not stand still are seen before their words alone are gone by, and between two such tries |
     | `after_press_ms` | 500–10000 | the wait after a press before the screen is looked at again |
     | `max_presses` | 1–16 | the most presses of one run, those that changed nothing counted |
     | `max_ms` | 10000–300000 | the most time one run spends so, reading the screen included; at least `settle_ms`, the `timeout_ms` of `text_target`, `after_press_ms` and 23000 together (checked since 0.12.186), or a run on an iOS handset could not press once (another device keeps 3000 in place of the 23000; a game root does not know its device) |

@@ -7222,14 +7222,15 @@ impl RuntimeContainedTask<'_> {
         }
     }
 
-    /// The coordinator's rulings of 12-25 on the unknown screen, items 17 and 18: `tap`, in the
-    /// device's own pixels, sent as the run's input on the frame taken last, and the action its
-    /// `input.committed` names. The frame is pinned as one before an input. The input is no step's:
-    /// its intent names none (a step that sent nothing, an application effect's, leaves its action
-    /// to be taken), and the span a step names as its own last input's stays the step's.
-    pub(super) fn send_screen_tap(
+    /// The coordinator's rulings of 12-25 on the unknown screen, items 17 and 18: `action`, a tap in
+    /// the device's own pixels or (of 12-26 on the unknown screen, item 36) the back key, sent as the
+    /// run's input on the frame taken last, and the action its `input.committed` names. The frame is
+    /// pinned as one before an input. The input is no step's: its intent names none (a step that sent
+    /// nothing, an application effect's, leaves its action to be taken), and the span a step names as
+    /// its own last input's stays the step's.
+    pub(super) fn send_screen_input(
         &mut self,
-        tap: InputAction,
+        action: InputAction,
     ) -> Result<Option<ActionId>, RequestFailure> {
         self.exit_gates()?;
         let frame = match self.last_frame_reference() {
@@ -7240,7 +7241,7 @@ impl RuntimeContainedTask<'_> {
             .pin_last(PinnedFrameReason::PreInput)?;
         self.input_step_action_id = None;
         let step_span = self.step_touch_response_us;
-        let sent = self.send_input_mapped(tap, frame, false);
+        let sent = self.send_input_mapped(action, frame, false);
         self.step_touch_response_us = step_span;
         sent.map(|()| self.post_input_action_id)
     }
@@ -7281,7 +7282,7 @@ impl RuntimeContainedTask<'_> {
     /// where it says it does or where the provider declares no table (a fixture), whose input path
     /// still answers for every key it is sent. The table has one row for every key, so `_key`
     /// decides nothing here.
-    fn key_support(
+    pub(super) fn key_support(
         &mut self,
         _key: actingcommand_execution_kernel::StepKey,
     ) -> Result<actingcommand_execution_kernel::KeyInputSupport, RequestFailure> {

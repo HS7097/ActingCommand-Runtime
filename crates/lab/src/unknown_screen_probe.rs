@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The offline trial of a game root's `unknown_screen` (since 0.12.186; the coordinator's rulings of
-//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21, and of 12-26, items 22 and 23;
+//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21, and of 12-26, items 22, 23, 38 and 47;
 //! `contracts/contained-page-observation.md`, "The offline trial"): `unknown-screen probe` (MCP
 //! `ac_unknown_screen_probe`). Given one saved frame, a game root and one of its servers, it says what
 //! a run on its way to the home page would make of that frame: which boxes of text it reads there,
-//! what each is by the declaration, what it would press and where, and why.
+//! what each is by the declaration, which of the declared icons it finds, what it would press and
+//! where, and why. It is of a screen that stands still: what a run does by two looks at one that does
+//! not is not tried, since one frame does not tell it.
 //!
 //! - **What it reads.** The root's registry, its page list and its `interrupts.json`, the feature
 //!   package of the server, admitted for its part as a run admits it
@@ -16,9 +18,12 @@
 //!   (`matching_pages_on_scene`) and, where none matches, its whole text is read once by
 //!   `text_target` (`read_unknown_screen`); [`unknown_screen_verdict`], the pure function the
 //!   Runtime calls, judges it. A box's [`TextClass`] is that function's verdict on the box alone, so
-//!   no second rule of what a button is stands here. Only the feature package's pages are looked
-//!   for: a run also knows the pages and loading pages of the package it runs, so a frame pressed
-//!   here may be a page to a run. A text target the tools refuse for what it leaves out or merges is
+//!   no second rule of what a button is stands here. A frame of one colour alone is told before
+//!   anything is looked for on it (`blank_screen`), and the icons are looked for by the run's own
+//!   evaluation (`read_unknown_screen_icons`), where a run may come to press them. Only the feature
+//!   package's pages are looked for: a run also knows the pages and loading pages of the package it
+//!   runs, so a frame pressed here may be a page to a run. A text target the tools refuse for what it
+//!   leaves out or merges is
 //!   no refusal of the trial: its read answers that nothing was read, as it does in a run.
 //! - **Where a press lands.** A box seen on the frame goes where it was seen, a declared position is
 //!   placed as an input's box is, with its anchor, both by the display adapter's own functions, as
@@ -42,8 +47,8 @@ use actingcommand_contract::{
 use actingcommand_display_adapter::{Anchor, DisplayMap, Point, Rect};
 use actingcommand_execution_kernel::{
     LabBaseScene, PreparedContainedTask, UnknownScreenReading, UnknownScreenSight,
-    UnknownScreenUnread, UnknownScreenVerdict, canonical_page_anchor, lab_display_map,
-    lab_scene_under, unknown_screen_verdict,
+    UnknownScreenUnread, UnknownScreenVerdict, blank_screen, canonical_page_anchor,
+    lab_display_map, lab_scene_under, unknown_screen_verdict,
 };
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::{
@@ -62,8 +67,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 /// The readings of the verdicts on a frame no page is recognised on.
-const PRESS_READING: &str = "the text of one box is a close word, and no other box is a declared word or several in a row: a run presses the middle of it, and tries the positions only if the screen stays the same";
-const POSITIONS_READING: &str = "the text of no box is a declared word or several in a row: a run tries the positions in this order and passes over one with no device point";
+const PRESS_READING: &str = "the text of one box is a close word, and no other box is a declared word or several in a row: a run presses the middle of it, and tries the icons found on the screen, then the positions, only if the screen stays the same";
+const POSITIONS_READING: &str = "the text of no box is a declared word or several in a row: a run presses the icons found on the screen in this order, then tries the positions in theirs, and passes over one with no device point";
+/// What follows either where the declaration lets the back key be pressed.
+const BACK_KEY_READING: &str =
+    "; last of all it presses the back key, where the instance's input sends it";
 const CHOICE_READING: &str = "a choice word, more than one close word, or one box that is several declared words in a row, as buttons side by side may be read: the screen asks something, and a run presses nothing and ends";
 const UNREAD_READING: &str = "the text does not tell the screen's buttons (unread says why: it was not read, or not whole, or by a text_target that does not read the whole frame block by block, or a box that may be a button was read below its minimum_confidence): a run presses nothing and goes on as without unknown_screen";
 
@@ -81,15 +89,20 @@ pub struct UnknownScreenProbeRequest {
     pub template_variants: Vec<String>,
 }
 
+const BLANK_READING: &str = "the frame is of one colour alone, as a game shows while it starts or between two screens: it is no screen, a run looks for no page on it, reads and presses nothing, and waits on; nothing is looked for or read here";
+
 /// What a run makes of the frame ([`UnknownScreenVerdict`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenVerdict {
+    /// It is of one colour alone and shows no screen: a run does nothing about it (since 0.12.188).
+    Blank,
     /// A page is on it: it is no unknown screen.
     Recognised,
     /// It presses the one close word.
     Press,
-    /// It shows none of the declared words: it tries the declared positions.
+    /// It shows none of the declared words: it presses the icons found and tries the declared
+    /// positions.
     Positions,
     /// It asks something: nothing is pressed and the run ends.
     Choice,
@@ -139,6 +152,17 @@ pub struct ScreenPoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScreenPress {
     pub word: String,
+    pub rect: ProbeRect,
+    pub centre: ScreenPoint,
+    pub device: Option<ScreenPoint>,
+}
+
+/// One declared icon found on the frame, in the declaration's order (since 0.12.188): its target, its
+/// box and the box's middle on the scale frame, and the device pixel pressed (`None`: the display's map
+/// sends nothing there, and a run passes it over).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScreenIcon {
+    pub target: String,
     pub rect: ProbeRect,
     pub centre: ScreenPoint,
     pub device: Option<ScreenPoint>,
@@ -204,9 +228,10 @@ pub struct ScreenText {
 }
 
 /// The answer of `unknown-screen probe`. Of `press`, `positions`, `choice` and `unread` it has the
-/// one its verdict names; `read` and the texts only where no page is recognised, since a run starts
-/// nothing on a page. (After a press of its own a run reads a page only the feature package knows and
-/// presses its one close word alone; the trial does not follow a run past its first look.)
+/// one its verdict names; `icons` with the first two; `read` and the texts only where the frame is a
+/// screen and no page is recognised, since a run starts nothing on a page. (After a press of its own a
+/// run reads a page only the feature package knows and presses its one close word, or without a word
+/// the first icon on it; the trial does not follow a run past its first look.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UnknownScreenProbeResponse {
     pub game: String,
@@ -226,6 +251,9 @@ pub struct UnknownScreenProbeResponse {
     pub reading: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub press: Option<ScreenPress>,
+    /// The declared icons found on the frame, tried after the word and before the positions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icons: Option<Vec<ScreenIcon>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub positions: Option<Vec<ScreenPosition>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -250,8 +278,8 @@ pub struct UnknownScreenProbeResponse {
 /// the feature package is admitted or the frame read; what the root or the package lacks is refused
 /// by `read_unknown_screen_root` and `UnknownScreenRoot::admit`, but a text target that is not fit to
 /// read the screen is answered `unread`; a frame the gate does not take is
-/// `lab_scene_size_unsupported`; pages that could not be judged are refused with the evaluation's
-/// own code.
+/// `lab_scene_size_unsupported`; pages or an icon that could not be judged are refused with the
+/// evaluation's own code.
 pub fn probe_unknown_screen(
     request: &UnknownScreenProbeRequest,
     ocr: &LabOcr,
@@ -275,25 +303,35 @@ pub fn probe_unknown_screen(
     let frame = (saved.width(), saved.height());
     let base = package.resolution();
     let (map, scene) = on_scale_frame(base, saved, request.rule.as_ref())?;
-    let pages = package
-        .matching_pages_on_scene(&scene, &package.page_ids())
-        .map_err(|error| {
-            relayed(
-                &error.outcome(),
-                format!("the pages were not judged: {error}"),
-            )
-        })?
-        .iter()
-        .map(|page| canonical_page_anchor(package.game(), page))
-        .collect::<Vec<_>>();
-    let read = pages
-        .is_empty()
+    let blank = blank_screen(&scene);
+    let pages = if blank {
+        Vec::new()
+    } else {
+        package
+            .matching_pages_on_scene(&scene, &package.page_ids())
+            .map_err(|error| {
+                relayed(
+                    &error.outcome(),
+                    format!("the pages were not judged: {error}"),
+                )
+            })?
+            .iter()
+            .map(|page| canonical_page_anchor(package.game(), page))
+            .collect::<Vec<_>>()
+    };
+    let read = (!blank && pages.is_empty())
         .then(|| watched.whole_text(&package, &scene, &declared.text_target));
     let sight = match (&read, pages.first()) {
         (Some(read), _) => read.reading.sight(),
         (None, page) => UnknownScreenSight::Page(page.cloned().unwrap_or_default()),
     };
     let verdict = unknown_screen_verdict(declared, &sight);
+    let icons = match &verdict {
+        UnknownScreenVerdict::Press(_) | UnknownScreenVerdict::NoWord => {
+            Some(icons_on(&map, &package, &scene, declared)?)
+        }
+        _ => None,
+    };
     let texts = read
         .as_ref()
         .map(|read| texts_of(declared, &read.blocks(), minimum_confidence));
@@ -314,6 +352,7 @@ pub fn probe_unknown_screen(
         ),
         pages,
         press: None,
+        icons,
         positions: None,
         choice: None,
         unread: None,
@@ -324,12 +363,24 @@ pub fn probe_unknown_screen(
         texts_truncated: texts.as_ref().map(|_| false),
         texts,
     };
+    let with_the_key = |reading: &str| {
+        let last = if declared.back_key {
+            BACK_KEY_READING
+        } else {
+            ""
+        };
+        format!("{reading}{last}")
+    };
     match verdict {
+        UnknownScreenVerdict::Recognised if blank => {
+            answer.verdict = ScreenVerdict::Blank;
+            answer.reading = BLANK_READING.to_owned();
+        }
         UnknownScreenVerdict::Recognised => {}
         UnknownScreenVerdict::Press(button) => {
             let seen = adapter_rect(button.rect);
             answer.verdict = ScreenVerdict::Press;
-            answer.reading = PRESS_READING.to_owned();
+            answer.reading = with_the_key(PRESS_READING);
             answer.press = Some(ScreenPress {
                 word: button.word,
                 rect: probe_rect(seen),
@@ -339,7 +390,7 @@ pub fn probe_unknown_screen(
         }
         UnknownScreenVerdict::NoWord => {
             answer.verdict = ScreenVerdict::Positions;
-            answer.reading = POSITIONS_READING.to_owned();
+            answer.reading = with_the_key(POSITIONS_READING);
             answer.positions = Some(
                 declared
                     .positions
@@ -405,6 +456,42 @@ fn on_scale_frame(
         Some(rule) => scene_refused_under(&refusal, given, base, rule),
         None => scene_refused(&refusal, given, base),
     })
+}
+
+/// The declaration's icons found on `scene`, in their order, each with where a run presses it.
+fn icons_on(
+    map: &DisplayMap,
+    package: &PreparedContainedTask,
+    scene: &Scene,
+    declared: &StandardPackUnknownScreen,
+) -> LabResult<Vec<ScreenIcon>> {
+    let mut icons = Vec::new();
+    for icon in package.read_unknown_screen_icons(scene, &declared.icon_targets) {
+        if let Err(error) = &icon.evaluation {
+            let outcome = error
+                .outcome()
+                .cloned()
+                .unwrap_or_else(|| Outcome::new(error.code().code()));
+            return Err(relayed(
+                &outcome,
+                format!(
+                    "the icon '{}' was not judged: {}",
+                    icon.target,
+                    error.message()
+                ),
+            ));
+        }
+        if let Some(rect) = icon.found() {
+            let seen = adapter_rect(rect);
+            icons.push(ScreenIcon {
+                target: icon.target,
+                rect: probe_rect(seen),
+                centre: middle(seen),
+                device: seen_tap(map, seen),
+            });
+        }
+    }
+    Ok(icons)
 }
 
 /// The error of an evaluation that ended with `outcome`, its code this one's.

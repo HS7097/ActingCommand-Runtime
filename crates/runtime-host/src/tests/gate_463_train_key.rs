@@ -65,7 +65,7 @@ fn configuration(touch: &str, capture: &str) -> EffectiveDeviceConfiguration {
 
 /// The capability tables the Runtime's registry declares for one instance: on the emulator's own
 /// input and capture (`nemu_ipc`), then on `minitouch` with adb capture. Nothing is opened.
-fn registry_tables() -> (EmulatorCapabilityProfile, EmulatorCapabilityProfile) {
+pub(super) fn registry_tables() -> (EmulatorCapabilityProfile, EmulatorCapabilityProfile) {
     let adb = AdbConfig {
         adb_path: "neutral-adb".to_owned(),
         ..AdbConfig::default()
