@@ -218,6 +218,8 @@ mod remedies;
 // Workflow #522 C2a, C3 and C4: a game root's marks and the first-frame measurement.
 mod calibration_marks;
 pub use calibration_marks::{CalibrationDecision, CalibrationImage, CalibrationProbe};
+// What the tools read of a feature package's targets that a game root's `unknown_screen` names.
+mod unknown_screen_targets;
 // Workflow #386 SR-1.
 mod sample_retry;
 // #411 A43b: a wait on a still screen it cannot recognise is counted unpaced.

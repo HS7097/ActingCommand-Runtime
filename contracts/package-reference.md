@@ -954,7 +954,7 @@ data files beside its package directories, one directory per game below the conf
   bytes of `[a-z][a-z0-9_]*` and listed once, `kind` `page` or `overlay`. A package's page is
   the listed page whose id equals the package's page id without the game prefix. Unknown
   members are refused.
-- **`interrupts.json`.** `{schema_version, game, interrupts}`: at most 32 entries
+- **`interrupts.json`.** `{schema_version, game, interrupts, unknown_screen?}`: at most 32 entries
   `{page, handlers, then, max_per_run, limit_cause?, result?}`; `page` is a page of `pages.json`, named
   once; `handlers` names 1–8 packages of the registry, at most one per server (Workflow #463 INT-1:
   0–8, none only where `then` is `"end_run"`, "An entry without handlers" below); `then` is
@@ -1109,6 +1109,46 @@ data files beside its package directories, one directory per game below the conf
     Leave the page out of every startup, return-home
     and ladder package, which would otherwise shadow it and "succeed" on it. A file that names the
     word joins `package` revision 44: a Runtime before 0.12.153 refuses the word (`malformed`).
+  - **`unknown_screen`** (since 0.12.185; optional, a member of the file beside `interrupts`; the
+    owner's direction of 12-25, the coordinator's rulings of 12-25 on the unknown screen): what a
+    run on its way to the home page may do by itself on a screen no page is recognised on. **The
+    Runtime of this revision reads the member with the file and uses it nowhere**: no run changes by
+    it. A later slice reads the screen whole, presses the one button whose text is a close word,
+    tries the declared places when it shows none of the words, and ends the run without a press
+    where a choice word shows. Every member is required (the two lists that may be empty are written
+    empty), and nothing has a default:
+
+    | Member | Bound | What it is |
+    |---|---|---|
+    | `text_target` | 1–128 bytes | the OCR target of every feature package of `pages.json` that reads the whole screen: its region `full_frame`, `locate` with `blocks: "detect"` |
+    | `close_words` | 1–32 words of 1–32 characters | the texts of a button that closes the screen or goes back |
+    | `choice_words` | 0–64 words of 1–32 characters | the texts of a button that answers a question: a screen that shows one is left alone |
+    | `icon_targets` | 0–8 ids of 1–128 bytes | template targets of every feature package: icons that close the screen or go back |
+    | `positions` | 1–8 of `{id, x, y, width, height, display_anchor?}` | the places to press, in this order, each a box in base pixels within the base (1280x720, and the base of every feature package); `id` written as a page id, each once; `display_anchor` the anchor the box moves with on a display of another shape |
+    | `back_key` | `true` or `false` | whether the device's back key may be pressed, after everything else |
+    | `settle_ms` | 3000–60000 | how long the screen stays unchanged before anything is done |
+    | `after_press_ms` | 500–10000 | the wait after a press before the screen is looked at again |
+    | `max_presses` | 1–16 | the most presses of one run, those that changed nothing counted |
+    | `max_ms` | 10000–300000 | the most time one run spends so, reading the screen included |
+
+    A text is compared with a word whole, both normalized as OCR names are (full width folded,
+    lower case, white space removed), so two words equal once normalized are one word: written
+    twice in a list, or in both, they are refused. The file's one reader (the Runtime's, `package
+    bundle`'s, `standard-pack check`'s, `resource validate`'s and the installer's `place`) refuses
+    what the member shows by itself: `unknown_screen_out_of_limits`,
+    `unknown_screen_word_duplicate`, `unknown_screen_word_conflict` (at the choice word),
+    `unknown_screen_position_duplicate` and `unknown_screen_position_outside`, each at its pointer
+    below `/unknown_screen`; a member missing, unknown or of another type is `malformed`. `package
+    bundle` and `standard-pack check` (so also `resource verify`, `standard-pack build` and the
+    check after a placement) then hold it to the words once normalized (the same two words, and
+    `unknown_screen_word_blank` for one that normalizes to nothing) and to every feature package:
+    `unknown_screen_target_unknown`, `unknown_screen_text_not_ocr`,
+    `unknown_screen_text_not_full_frame`, `unknown_screen_text_not_detected` and
+    `unknown_screen_icon_not_template`. Either refuses the whole root
+    (`standard_pack_root_invalid`). A target named here need not stand in any page of the feature
+    package: a target no page names is admitted as it is. A file that writes the member joins
+    `package` revision 57: a Runtime before 0.12.185 refuses it (`malformed`); a file without it
+    reads and serializes as before.
 - **`navigation.json`** (Workflow #373 NAV-5, M-373 §3.5). `{schema_version, game, edges,
   recovery_chain}`: at most 1024 edges `{from, to, package_id}`, each "run `package_id` on the
   page `from` to reach the page `to`"; `from` and `to` are different pages of `pages.json`

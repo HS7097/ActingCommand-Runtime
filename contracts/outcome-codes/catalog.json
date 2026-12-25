@@ -9255,6 +9255,39 @@
         },
         "display_calibration_undeclared": {
           "description": "A bundle zip carries display-calibration.json and declares a package interface maximum below 56. Refused by the installer's place at interfaces.json, as goal_undeclared is (Workflow #522 C2a, since 0.12.183)."
+        },
+        "unknown_screen_out_of_limits": {
+          "description": "In interrupts.json's unknown_screen, a list (close_words 1 to 32, choice_words 0 to 64, icon_targets 0 to 8, positions 1 to 8), a word (1 to 32 characters), a target id (1 to 128 bytes), a position's id (1 to 64 bytes) or a number (settle_ms 3000 to 60000, after_press_ms 500 to 10000, max_presses 1 to 16, max_ms 10000 to 300000) is outside its bound, at the pointer of what exceeds (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_word_duplicate": {
+          "description": "A word of unknown_screen's close_words or choice_words is written a second time in its list, as written or, by package bundle and standard-pack check, once normalized (full width folded, lower case, white space removed), at the later (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_word_conflict": {
+          "description": "A word of unknown_screen is in both close_words and choice_words, as written or, by package bundle and standard-pack check, once normalized, at the choice word (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_word_blank": {
+          "description": "A word of unknown_screen normalizes to nothing (white space alone, or a control character), so no text on a screen could equal it, at the word; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_position_duplicate": {
+          "description": "Two of unknown_screen's positions have the same id, at the later's id (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_position_outside": {
+          "description": "The box of one of unknown_screen's positions has no size or does not lie within the base of 1280 by 720 or, by package bundle and standard-pack check, within the base of a feature package of pages.json, at the position (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_target_unknown": {
+          "description": "A feature package of pages.json has no recognition target of the id unknown_screen's text_target or one of its icon_targets names, at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_text_not_ocr": {
+          "description": "A feature package's target unknown_screen's text_target names is no OCR target, at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_text_not_full_frame": {
+          "description": "A feature package's OCR target unknown_screen's text_target names does not read the whole frame (its region is not full_frame), at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_text_not_detected": {
+          "description": "A feature package's OCR target unknown_screen's text_target names does not read block by block (it declares no locate with blocks detect), at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_icon_not_template": {
+          "description": "A feature package's target one of unknown_screen's icon_targets names is no template target, at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
         }
       }
     },

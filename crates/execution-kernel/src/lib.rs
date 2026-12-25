@@ -13,6 +13,8 @@ mod contained_task;
 // Workflow #522 C1: the sweep of a display's factor, the Lab's layout probe's and the Runtime's
 // first-run calibration's.
 mod display_calibration;
+// The console's live view, S6: the streams kept for the live views alone, apart from every session.
+mod display_stream;
 mod drive;
 mod environment;
 mod error;
@@ -45,6 +47,7 @@ pub use display_calibration::{
     calibration_frame_range, calibration_layout, calibration_steps, calibration_window,
     sweep_calibration,
 };
+pub use display_stream::DisplayStreamFailure;
 pub use drive::*;
 pub use environment::*;
 pub use error::*;

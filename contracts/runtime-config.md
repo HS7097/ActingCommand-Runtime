@@ -2294,18 +2294,29 @@ its members, is refused as an unknown member (`config_decode_failed`), by a star
 The bounds of the console's live views ([live-view.md](live-view.md); the coordinator's rulings of
 12-20, items 7 and 9, and on S2, item 7); the code writes none of them. Since 0.12.182,
 `actingd-config` revision 61: nine keys; a file that does not name the section keeps its revision.
+Since 0.12.185 (S6, `actingd-config` revision 63; the coordinator's rulings of 12-20 on S6, items 3
+and 4) five more, `display_stream.*`: the stream the Runtime manages for the views alone
+([live-view.md](live-view.md), "The managed stream"); a file that does not name `display_stream`
+keeps its revision.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
 | `live_view.max_streams` | integer `1..=16`: the views open at once, whatever their connection or device | `2` | yes |
 | `live_view.original_max_edge` | integer `320..=4096`: the longest edge of an original view's picture | `2560` | yes |
 | `live_view.fps_by_level.<level>` | integer `0..=60` for each of `normal`, `dispatch_paused`, `throttled`, `yield_requested`, `qos_reduced`, `suspended`, `shutdown_requested`: the most frames a second at that performance level (`normal`'s is the everyday bound; there is no other), so a cap below the request's rate has the reason `performance_level`; 0 pauses the view `host_busy` | `60`, `30`, `30`, `15`, `10`, `0`, `0` | yes |
+| `live_view.display_stream.instances` | list of 0 to 64 unique application aliases: the applications for whose device the Runtime may open a stream for its views alone; only one on an Android emulator ever gets one (a handset named here gets none), and a name no application has opens nothing | `[]` (no stream is ever opened) | yes |
+| `live_view.display_stream.video_bit_rate` | integer `100000..=100000000`: the bits a second the stream's server encodes | `8000000` | yes |
+| `live_view.display_stream.max_fps` | integer `1..=60`: the most frames a second it encodes | `60` | yes |
+| `live_view.display_stream.retry_ms` | milliseconds `1000..=3600000`: how long after a stream that did not open or stopped by itself the next is tried, never before | `30000` | yes |
+| `live_view.display_stream.linger_ms` | milliseconds `0..=600000`: how long a stream no view uses stays open | `5000` | yes |
 
 - **Read at each `OpenLiveView`**: a view keeps the values it opened with; an instruction applies
-  to the views opened after it. No per-instance form; console tier `hidden`; the rows are reported
-  in `config.parameters.live_view`.
-- **Refusal**: a value of another type, `wrong_type`; one past its range, `out_of_range`; each
-  `config_value_invalid` naming the key.
+  to the views opened after it. A managed stream is opened with the values of the view that had it
+  opened, and shared as it is by the device's other views. No per-instance form; console tier
+  `hidden`; the rows are reported in `config.parameters.live_view`.
+- **Refusal**: a value of another type, `wrong_type`; one past its range, `out_of_range`; of the
+  list, an entry that is no string `wrong_type`, more than 64 entries or one that is no alias
+  `out_of_range`, one listed twice `section_check`; each `config_value_invalid` naming the key.
 
 ## The `agent_wake` section (Workflow #432 AGT-1a)
 

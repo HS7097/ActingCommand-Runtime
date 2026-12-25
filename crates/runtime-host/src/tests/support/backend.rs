@@ -216,6 +216,22 @@ pub(super) struct FakeState {
     // The console's live view, S3: while set, the live stream the instance's capture backend hands
     // (`CaptureBackend::live_stream`); unset, it keeps none, as a snapshot backend.
     live_stream: std::sync::Mutex<Option<actingcommand_device::LiveStream>>,
+    // The console's live view, S6: while set, what answers an open of a stream of the instance's
+    // device for the live views alone; unset, the provider opens none.
+    display_streams: std::sync::Mutex<Option<Arc<dyn FakeDisplayStreams>>>,
+}
+
+/// The console's live view, S6: the streams a fake device opens for the live views alone, as a
+/// test models them (`gate_live_view_s6`).
+pub(super) trait FakeDisplayStreams: Send + Sync {
+    fn open(
+        &self,
+        settings: &actingcommand_device::DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<
+        Option<actingcommand_device::OpenedDisplayStream>,
+        actingcommand_device::DisplayStreamOpenFailure,
+    >;
 }
 
 /// Workflow #437 MAPP-1c: one device's session log, shared by its members' fake states: each
@@ -1920,6 +1936,31 @@ impl ExecutionBackendProvider for FakeProvider {
 
     fn vision_provider(&self) -> Option<Arc<dyn VisionProvider>> {
         self.vision_provider.as_ref().map(Arc::clone)
+    }
+
+    // The console's live view, S6: the instance's scripted streams answer the open; without any
+    // the provider opens none, as the default.
+    fn open_display_stream(
+        &self,
+        instance_alias: &str,
+        settings: &actingcommand_device::DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<
+        Option<actingcommand_device::OpenedDisplayStream>,
+        actingcommand_device::DisplayStreamOpenFailure,
+    > {
+        let streams = self.entries.get(instance_alias).and_then(|entry| {
+            entry
+                .state
+                .display_streams
+                .lock()
+                .expect("fake display streams")
+                .clone()
+        });
+        match streams {
+            Some(streams) => streams.open(settings, stopped),
+            None => Ok(None),
+        }
     }
 
     // #402 HS-3: a paired open fails with the error set for it; otherwise there is none.

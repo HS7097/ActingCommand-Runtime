@@ -4854,7 +4854,9 @@ actingcommand_contract::outcome_codes! {
 actingcommand_contract::outcome_codes! {
     /// The host's refusals of the four requests of the console's live view (S2, since 0.12.182;
     /// the coordinator's rulings of 12-20; one code for one cause, the cause's detail in a value),
-    /// and the two daemon lines of a view's memory. A request past a bound of the contract keeps
+    /// the two daemon lines of a view's memory and (S6, since 0.12.185) the four of a stream the
+    /// Runtime manages for the views, with one cause of its own. A request past a bound of the
+    /// contract keeps
     /// the contract's `invalid_live_view_request`, an unknown application `instance_unknown` and a
     /// Runtime that stops `runtime_stopping`.
     pub(crate) enum LiveViewCode {
@@ -4893,6 +4895,31 @@ actingcommand_contract::outcome_codes! {
         /// views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
         /// line only, numbers and nothing of a frame.
         SurfaceReleased => "live_view_surface_released": info / none,
+        /// Info (since 0.12.185; the coordinator's rulings of 12-20 on S6, item 7). The Runtime
+        /// opened a stream of the device of `alias` for the live views: how long the open took
+        /// (`elapsed_ms`) and the video's size (`frame_width`, `frame_height`). A daemon line
+        /// only, nothing of a frame.
+        StreamOpened => "live_view_stream_opened": info / none,
+        /// Info (since 0.12.185; the same item). The Runtime closed the stream it managed for the
+        /// live views of the device of `alias`, which was still running: no view used it any more,
+        /// its application was removed or the Runtime stops. `elapsed_ms` is how long it was open.
+        /// A daemon line only.
+        StreamClosed => "live_view_stream_closed": info / none,
+        /// Warning (since 0.12.185; items 5 and 7). A stream for the live views of the device of
+        /// `alias` did not open or stopped by itself: why (`failure_code`), at which step
+        /// (`stage`, when known), and after how long the next is tried (`retry_after_ms`). The
+        /// device's views go on, `paused` `capture_failed` until then. A daemon line only.
+        StreamFailed => "live_view_stream_failed": warning / none,
+        /// Error (since 0.12.185; the coordinator's rulings of 12-25 on the S6 review, S2). The
+        /// system did not start the thread that opens and keeps a stream for the live views, its
+        /// keeper. Only a `failure_code` of `live_view_stream_failed`.
+        StreamKeeperSpawnFailed => "live_view_stream_keeper_spawn_failed": error / none,
+        /// Warning (since 0.12.185; item 6). A stream for the live views of the device of `alias`
+        /// was closed, or did not open, and `count` of its resources (its server's process on this
+        /// host, its adb forward, an adb command of its open) are not confirmed closed. The
+        /// application is not fenced; the process and the forward are tried again before the next
+        /// open. A daemon line only.
+        StreamUnconfirmed => "live_view_stream_unconfirmed": warning / none,
     }
 }
 

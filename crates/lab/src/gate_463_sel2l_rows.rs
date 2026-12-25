@@ -1133,10 +1133,10 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // to [3, 49], a box's display anchor, Workflow #463 SELECT-STAY to [3, 50], a step plan's
     // select step that stays on its page, Workflow #522 S4d to [3, 51], an input's own display
     // anchor, [3, 52], a scan's drag whose pause is written as a range, Realtime S1 to [3, 53], a
-    // game root's `realtime.json`, Workflow #522 BOOK-B2 to [3, 54], a task's bookings, and
-    // Workflow #522 C2a to [3, 56], a game root's `display-calibration.json`; [20, 20] stays within
-    // it.
-    assert_eq!(own, [3, 56]);
+    // game root's `realtime.json`, Workflow #522 BOOK-B2 to [3, 54], a task's bookings, Workflow
+    // #522 C2a to [3, 56], a game root's `display-calibration.json`, and [3, 57], `unknown_screen`
+    // of `interrupts.json`; [20, 20] stays within it.
+    assert_eq!(own, [3, 57]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

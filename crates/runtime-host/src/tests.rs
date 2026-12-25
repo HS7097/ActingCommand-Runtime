@@ -615,6 +615,9 @@ mod gate_373_nav6;
 // handler ends the run with nothing pressed, as its `result` says (`environment_reset`: rerun
 // only).
 mod gate_463_int1;
+// The owner's direction of 12-25 (0.12.185): a game root whose `interrupts.json` writes the member
+// `unknown_screen` is read and run as the same root without it.
+mod gate_unknown_screen_s1;
 // Workflow #357 DB-1: the shared tables of a standard-pack game root at startup and in
 // check-config's report.
 mod gate_357_db1;
@@ -931,6 +934,12 @@ mod gate_live_view_s2;
 // and the cap, the still screen, the pauses and the original tier's size.
 #[cfg(windows)]
 mod gate_live_view_s3;
+// The console's live view, S6: the stream the Runtime manages for a device's views, on a fake
+// emulator whose streams the gate scripts, read through the surface's reader (Windows only): one
+// stream for a device's views, its linger, its next try after a failure, a session's stream before
+// it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
+#[cfg(windows)]
+mod gate_live_view_s6;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
