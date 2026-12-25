@@ -4185,7 +4185,7 @@ fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t2_the_named_window_in_focus_takes_the_tap_and_its_intent_names_it"
 ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
 reason = "Its feature is removed: it pinned that a listed named tap is sent and that its intent names the package and the window's Android user. No input names a package any more, and nothing writes that member of the intent."
-covered_by = "None for the named tap: this behaviour is gone. A stored intent that names a package is still read, checked and written out the same: actingcommand-contract::lib::event::tests::gate_named_tap_read::named_tap_gone_l1_an_intent_that_named_a_package_reads_checks_and_writes_back_the_same, in contract.toml. Its ordinary tap stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f1_the_applications_window_in_focus_takes_a_tap_and_a_key, in the host.toml row of Workflow #515 FREE-TOUCH."
+covered_by = "None for the named tap: this behaviour is gone. A stored intent that names a package is still read, checked and written out the same: actingcommand-contract::lib::event::tests::gate_named_tap_read::named_tap_gone_l1_an_intent_that_named_a_package_reads_checks_and_writes_back_the_same, in contract.toml. Its ordinary tap stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f1_the_applications_window_in_focus_takes_a_tap_and_a_key, in the host.toml row of Workflow #515 FREE-TOUCH (since 0.12.185 retired too, see its own entry: actingcommand-runtime-host::lib::tests::gate_fg_gate_removed::fg_gate_gone_s2_an_android_handset_sends_whatever_window_holds_the_focus, in the host.toml row of gate_fg_gate_removed, pins the tap now)."
 
 [[retired]]
 fragment = "host"
@@ -4199,14 +4199,14 @@ fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t4_a_focus_that_is_not_the_named_window_is_denied_naming_what_was_expected"
 ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
 reason = "Its feature is removed: it pinned that a named tap is denied when the default display's focus is not the named package's window. No input names a package any more."
-covered_by = "None for the named tap: this behaviour is gone. The same focus check of every other input stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f2_another_packages_window_in_focus_is_denied_and_nothing_is_sent and free_touch_f3_a_system_window_no_focus_or_a_failed_read_is_denied, in the host.toml row of Workflow #515 FREE-TOUCH."
+covered_by = "None for the named tap: this behaviour is gone. The same focus check of every other input stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f2_another_packages_window_in_focus_is_denied_and_nothing_is_sent and free_touch_f3_a_system_window_no_focus_or_a_failed_read_is_denied, in the host.toml row of Workflow #515 FREE-TOUCH (since 0.12.185 both retired too, see their own entries: the opposite is pinned now by actingcommand-runtime-host::lib::tests::gate_fg_gate_removed::fg_gate_gone_s2_an_android_handset_sends_whatever_window_holds_the_focus, in the host.toml row of gate_fg_gate_removed)."
 
 [[retired]]
 fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t5_a_third_package_resumed_is_denied_before_the_focus_is_read"
 ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
 reason = "Its feature is removed: it pinned that a named tap is denied by the resumed activity of a third package. No input names a package any more."
-covered_by = "None for the named tap: this behaviour is gone. The same denial of an ordinary tap stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f7_a_third_package_resumed_is_denied_before_the_focus_is_read, in the host.toml row of Workflow #515 FREE-TOUCH."
+covered_by = "None for the named tap: this behaviour is gone. The same denial of an ordinary tap stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f7_a_third_package_resumed_is_denied_before_the_focus_is_read, in the host.toml row of Workflow #515 FREE-TOUCH (since 0.12.185 retired too, see its own entry: the opposite is pinned now by actingcommand-runtime-host::lib::tests::gate_fg_gate_removed::fg_gate_gone_s1_an_emulator_sends_every_input_with_another_application_in_front and actingcommand-runtime-host::lib::tests::gate_fg_gate_removed::fg_gate_gone_s2_an_android_handset_sends_whatever_window_holds_the_focus, in the host.toml row of gate_fg_gate_removed)."
 
 [[retired]]
 fragment = "host"
@@ -4227,7 +4227,7 @@ fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t8_an_unconfirmed_focus_read_fences_the_instance_and_sends_nothing"
 ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
 reason = "Its feature is removed: it pinned the fence of a named tap's focus read that leaves its adb child unconfirmed. No input names a package any more."
-covered_by = "None of its own: the same fence of an ordinary input's focus read is unchanged and has no test of its own until the next slice of these rulings removes the gate with it. The fence of the gate's other read, the resumed activity, stays in actingcommand-runtime-host::lib::tests::gate_387_d1cg::d1cg_an_unconfirmed_foreground_gate_adb_query_fences_its_instance_and_the_other_runs, in host.toml."
+covered_by = "None of its own: the same fence of an ordinary input's focus read is unchanged and has no test of its own until the next slice of these rulings removes the gate with it. The fence of the gate's other read, the resumed activity, stays in actingcommand-runtime-host::lib::tests::gate_387_d1cg::d1cg_an_unconfirmed_foreground_gate_adb_query_fences_its_instance_and_the_other_runs, in host.toml (since 0.12.185 the gate and both its reads are gone and that test is retired too, see its own entry: the fence of a read of the application in front is pinned at the switch before a run now by actingcommand-runtime-host::lib::tests::gate_387_d1cg::d1cg_an_unconfirmed_switch_foreground_read_fences_its_instance_and_the_other_runs, in the host.toml row of Workflow #387 D1c-G)."
 
 [[retired]]
 fragment = "host"
@@ -4355,7 +4355,7 @@ fragment = "host"
 test = "actingcommand-runtime-host::lib::tests::gate_387_d1cg::d1cg_an_unconfirmed_foreground_gate_adb_query_fences_its_instance_and_the_other_runs"
 ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
 reason = "Its feature is removed: it pinned the fence of the foreground gate's adb query whose child is left unconfirmed. No input of an emulator or an Android handset starts that query any more."
-covered_by = "actingcommand-runtime-host::lib::tests::gate_fg_gate_removed::fg_gate_gone_s3_an_input_is_sent_with_adb_lost_and_drops_no_fact, in the host.toml row of gate_fg_gate_removed: an input with adb lost is sent and fences nothing. The fences of the other adb checks stay in the same row of host.toml (Workflow #387 D1c-G)."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_387_d1cg::d1cg_an_unconfirmed_switch_foreground_read_fences_its_instance_and_the_other_runs, in the same host.toml row (Workflow #387 D1c-G): the same fence of the same query, made by the switch before a run now. That an input with adb lost is sent and fences nothing is actingcommand-runtime-host::lib::tests::gate_fg_gate_removed::fg_gate_gone_s3_an_input_is_sent_with_adb_lost_and_drops_no_fact, in the host.toml row of gate_fg_gate_removed."
 
 [[retired]]
 fragment = "host"
@@ -4458,7 +4458,7 @@ fragment = "exec"
 test = "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_515_acipb_t1a::t1a_9_another_package_or_another_user_bound_presses_nothing"
 ruling = "Workflow #515 FREE-TOUCH (the coordinator's work order of 12-18, item 1: no bind, so no check of the package or the user bound)"
 reason = "Removed: its whole point was the bind's two guards (another package or another Android user bound presses nothing), which went with the bind; the window in front is the foreground gate's to read."
-covered_by = "actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f2_another_packages_window_in_focus_is_denied_and_nothing_is_sent, in the host.toml row of Workflow #515 FREE-TOUCH: another package's window holding an Android handset's focus is denied before anything is sent, whatever its touch."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f2_another_packages_window_in_focus_is_denied_and_nothing_is_sent, in the host.toml row of Workflow #515 FREE-TOUCH: another package's window holding an Android handset's focus is denied before anything is sent, whatever its touch (since 0.12.185 retired too, see its own entry: the opposite is pinned now by actingcommand-runtime-host::lib::tests::gate_fg_gate_removed::fg_gate_gone_s2_an_android_handset_sends_whatever_window_holds_the_focus, in the host.toml row of gate_fg_gate_removed)."
 
 [[retired]]
 fragment = "exec"

@@ -193,7 +193,8 @@ handset start gate below and `ForegroundView` each read the foreground package t
   once the startup package it ran for another one succeeded, the instance's own again, nothing
   read a second time; and an external step's check, with the package it read. An instance that
   declares no startup package and a person's direct run of an instance alone take no switch, so
-  they write none; an iOS handset has no such fact.
+  they write none. The switch never writes it for an iOS handset; an external step's check writes
+  what it read of one as of any other.
 - ADB failure (the query, or the transport re-check it triggers): the ADB baseline is lost. The
   switch, an idle `close_app` and an external step's check invalidate `device.connected`,
   `application.foreground` and `task.page` with reason `adb_unreachable`

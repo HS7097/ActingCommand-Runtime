@@ -488,7 +488,9 @@ the backend self-check facts (source `device-proxy` or `capture`).
   no startup package, a person's direct run of an instance alone) gets none.
   Invalidated with `device_closed` after emulator `stop`, with
   `adb_unreachable` on an ADB failure, and with `runtime_takeover` like every
-  device-bound family. Never written for a fixture instance or an iOS handset.
+  device-bound family. Never written for a fixture instance. The switch before a
+  run never writes it for an iOS handset; an external step's check writes what it
+  read of one as of any other.
 - `task.game` and `task.server` (Workflow #191, slice g) — instance scope,
   `string`, no lifetime: the admitted contained-task package's `control.json`
   `game` and `server` declarations, copied verbatim (the Runtime names no game

@@ -1912,7 +1912,7 @@ the `proxy` form (item 9):
    at most one frame waits); an input must name the last frame handed and lie within it and is
    sent in the device's pixels, no display map applied (fix round 1: an application's action
    leaves no frame handed until the next capture). A gate that refuses a request ends the step with
-   its own failure; fix round 1: one that does not stop the run (the fence, the foreground) is
+   its own failure; fix round 1: one that does not stop the run (the fence) is
    answered `refused`, the run's own stop (a stop, the deadline, a pause, its key) ending the tree
    without an answer. Once the run's stop or the step's limit came nothing more is read or served
    and the tree is ended, so no input follows it. Fix round 1: an answer the program does not take

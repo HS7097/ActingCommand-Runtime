@@ -10,10 +10,10 @@
 // ends only its run, with `contained_task_geometry_frame_extent_invalid`; the Runtime is not fatal
 // and the other instance runs. A scheduled run whose vision provider fails ends with the class-5
 // `contained_task_vision_provider_failed`, and its lease end starts no ladder. The same fence
-// rule holds for the other ADB checks of one instance's own: the startup package's probe and the
-// emulator control's ADB wait each fence their instance, the
-// instance waits for a person, the Runtime is not fatal and the other instance runs. Every wait
-// returns as soon as what it waits for is recorded; the bound only stops a broken run.
+// rule holds for the other ADB checks of one instance's own: the startup package's probe, the
+// foreground read of the switch before a run and the emulator control's ADB wait each fence their
+// instance, the instance waits for a person, the Runtime is not fatal and the other instance runs.
+// Every wait returns as soon as what it waits for is recorded; the bound only stops a broken run.
 
 use super::gate_403::{assert_fence, fence_records, status_fence};
 use super::instance_workers::{
@@ -68,24 +68,16 @@ fn assert_completes(receipt: &RuntimeReceipt) {
     ));
 }
 
-// Bug 1. The policy instance's scheduled run fails on pages that stay unknown, so its ladder
-// climbs: the return-home rung runs, then the application restart rung's entry probe meets an
-// adb child it cannot confirm gone. That fences the instance (one `instance_resources_fenced`
-// caused by the probe's failure), the rung fails with the fence's code before any stop, and the
-// emulator rung is skipped (no emulator control). The instance waits for a person; the Runtime
-// is not fatal and the other instance's run completes.
-#[test]
-fn d1cg_an_unconfirmed_adb_cleanup_inside_a_ladder_fences_its_instance_and_the_other_runs() {
-    let root = TempDir::new().expect("tempdir");
-    let (host_config, request) = ladder_setup(root.path());
-    let state = Arc::new(FakeState::default());
-    state.physical_task_geometry.store(true, Ordering::Release);
-    *state.adb_probe_error.lock().expect("adb probe error") = Some(unconfirmed_adb_probe());
-    let other_state = Arc::new(FakeState::default());
-    let other_package = super::gate_369s5::direct_run_package(&root, &other_state);
-    let fenced = instance_id();
-    // The policy's configured identities are the registered aliases (both instances); only the
-    // ladder's instance is available to the policy.
+// The policy instance's scheduled run of `request` admitted on a host that holds the other
+// instance too (`two_instances`). The policy's configured identities are the registered aliases
+// (both instances); only the policy instance is available to the policy.
+fn admitted_beside_the_other(
+    host_config: RuntimeHostConfig,
+    request: &ContainedTaskRequest,
+    fenced: InstanceId,
+    state: &Arc<FakeState>,
+    other_state: &Arc<FakeState>,
+) -> (RuntimeHost, Box<PolicyRunContext>) {
     let mut facts = policy_facts();
     let mut other_identity = facts.instances[0].clone();
     other_identity.instance_id = OTHER_ALIAS.to_owned();
@@ -93,14 +85,7 @@ fn d1cg_an_unconfirmed_adb_cleanup_inside_a_ladder_fences_its_instance_and_the_o
     facts.instances.push(other_identity);
     let host = RuntimeHost::start(
         host_config.with_policy_inputs(PolicyInputSnapshot::new(facts.clone(), policy_resources())),
-        Arc::new(FakeProvider::from_entries([
-            (POLICY_INSTANCE_ALIAS.to_owned(), fenced, Arc::clone(&state)),
-            (
-                OTHER_ALIAS.to_owned(),
-                instance_id(),
-                Arc::clone(&other_state),
-            ),
-        ])),
+        two_instances(fenced, state, other_state),
     )
     .expect("runtime host with two instances");
     host.activate_policy_catalog(&policy_sources(1))
@@ -122,7 +107,7 @@ fn d1cg_an_unconfirmed_adb_cleanup_inside_a_ladder_fences_its_instance_and_the_o
         .dispatch_intents
         .iter()
         .find(|intent| intent.instance_id == POLICY_INSTANCE_ALIAS)
-        .expect("the ladder instance's dispatch intent")
+        .expect("the policy instance's dispatch intent")
         .clone();
     let reasons = evaluation
         .reason_chains
@@ -136,12 +121,33 @@ fn d1cg_an_unconfirmed_adb_cleanup_inside_a_ladder_fences_its_instance_and_the_o
             &intent,
             &reasons,
             &policy_context(&host, &intent),
-            &request,
+            request,
         )
         .expect("policy admission")
     else {
         panic!("expected a policy run context")
     };
+    (host, context)
+}
+
+// Bug 1. The policy instance's scheduled run fails on pages that stay unknown, so its ladder
+// climbs: the return-home rung runs, then the application restart rung's entry probe meets an
+// adb child it cannot confirm gone. That fences the instance (one `instance_resources_fenced`
+// caused by the probe's failure), the rung fails with the fence's code before any stop, and the
+// emulator rung is skipped (no emulator control). The instance waits for a person; the Runtime
+// is not fatal and the other instance's run completes.
+#[test]
+fn d1cg_an_unconfirmed_adb_cleanup_inside_a_ladder_fences_its_instance_and_the_other_runs() {
+    let root = TempDir::new().expect("tempdir");
+    let (host_config, request) = ladder_setup(root.path());
+    let state = Arc::new(FakeState::default());
+    state.physical_task_geometry.store(true, Ordering::Release);
+    *state.adb_probe_error.lock().expect("adb probe error") = Some(unconfirmed_adb_probe());
+    let other_state = Arc::new(FakeState::default());
+    let other_package = super::gate_369s5::direct_run_package(&root, &other_state);
+    let fenced = instance_id();
+    let (host, context) =
+        admitted_beside_the_other(host_config, &request, fenced, &state, &other_state);
     state.unknown_capture.store(true, Ordering::Release);
 
     let error = host
@@ -421,6 +427,78 @@ fn d1cg_an_unconfirmed_startup_package_adb_probe_fences_its_instance_and_the_oth
         204,
     );
     assert_eq!(state.capture_count.load(Ordering::Acquire), 0);
+    host.close().expect("close host");
+}
+
+// Follow-up site 2: the foreground read of the switch before a run (since 0.12.185, when the
+// foreground gate, whose query this row had until then, was removed). The scheduled run of an
+// instance that declares a startup package begins with the switch, whose foreground read meets an
+// adb child it cannot confirm gone: the instance is fenced and the run ends there, non-fatally,
+// with `application_switch_failed` at `foreground_read` caused by `instance_resources_fenced`, never
+// requested, no input sent. The instance waits for a person (the fence's ladder prepares it again
+// after its application restart's stop, and the fake's opens report no passed native open), the
+// Runtime is not fatal and the other instance's run completes.
+#[test]
+fn d1cg_an_unconfirmed_switch_foreground_read_fences_its_instance_and_the_other_runs() {
+    let root = TempDir::new().expect("tempdir");
+    let (host_config, request) = ladder_setup(root.path());
+    let state = Arc::new(FakeState::default());
+    state.physical_task_geometry.store(true, Ordering::Release);
+    let other_state = Arc::new(FakeState::default());
+    let other_package = super::gate_369s5::direct_run_package(&root, &other_state);
+    let fenced = instance_id();
+    let (host, context) =
+        admitted_beside_the_other(host_config, &request, fenced, &state, &other_state);
+    *state
+        .foreground_error_once
+        .lock()
+        .expect("one-shot foreground error") = Some(
+        DeviceError::fatal("synthetic foreground query left its child unconfirmed")
+            .with_resource_summary(DeviceResourceQuiescence::Unconfirmed, 1),
+    );
+
+    let failed = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect_err("the switch before the run fails");
+
+    assert!(!failed.is_fatal(), "{failed:?}");
+    assert_eq!(failed.code(), HostCode::ApplicationSwitchFailed.as_str());
+    let outcome = failed.outcome();
+    assert_eq!(
+        outcome.value("application_switch_step"),
+        Some(&serde_json::json!("foreground_read")),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.value("failure_code"),
+        Some(&serde_json::json!(
+            HostCode::InstanceResourcesFenced.as_str()
+        )),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.codes().get(1).map(|code| code.as_str()),
+        Some(HostCode::InstanceResourcesFenced.as_str()),
+        "the fence is the switch's cause: {outcome:?}"
+    );
+    assert!(
+        host.query_persisted_events_for_test(EventQuery {
+            event_type: Some(EventType::TaskRequested),
+            run_id: Some(context.run_id()),
+            ..EventQuery::default()
+        })
+        .expect("ledger events")
+        .is_empty(),
+        "the run never starts"
+    );
+    assert_fenced_and_the_other_runs(
+        &host,
+        fenced,
+        HostCode::ApplicationForegroundUnknown.as_str(),
+        &other_package,
+        205,
+    );
+    assert_eq!(state.input_count.load(Ordering::Acquire), 0);
     host.close().expect("close host");
 }
 

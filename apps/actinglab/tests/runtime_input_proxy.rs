@@ -60,6 +60,10 @@ struct FakeState {
     // sent (`input_acipb_unsupported`; until 0.12.185 the foreground gate's refusal served here).
     // It presses only on a frame the Runtime captured, as `nemu_input`'s.
     refused_input: AtomicBool,
+    // 0.12.185: how often the Runtime asked that idle time, once for each press on a frame it was
+    // asked to send (its ACIPB admission), so a press sent twice is seen though the refusal writes
+    // no record.
+    acipb_idle_reads: AtomicUsize,
     // #463 S1-9: the capture of this number (when not zero) fails in the backend.
     capture_fails_at: AtomicUsize,
     // Workflow #463 KB-1: the keys the fake performed.
@@ -2272,8 +2276,9 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     // The idle time the refused input's last open gave: a second, which the Runtime's margin
-    // takes whole.
+    // takes whole. Each question is counted (`acipb_idle_reads`).
     fn acipb_idle_timeout(&self, _instance_alias: &str) -> Option<Duration> {
+        self.state.acipb_idle_reads.fetch_add(1, Ordering::AcqRel);
         self.state
             .refused_input
             .load(Ordering::Acquire)
@@ -4817,7 +4822,8 @@ fn lw1_fix2_a_press_whose_status_read_fails_on_a_frame_input_is_refused_with_the
 /// on a frame the Runtime captured and whose input the Runtime refuses, sent on the frame it still
 /// holds, for another cause (`input_acipb_unsupported`, nothing sent): that refusal is the answer
 /// at once (`device_error`, the lease released). One capture and no second: the ledger holds the
-/// capture, one lease and its release; no tap.
+/// capture, one lease and its release; no tap. The press reached the Runtime once: this refusal
+/// writes no record, so the fake counts the one question the Runtime asks it for each such press.
 #[test]
 fn lw1_fix2_a_plain_press_refused_for_another_cause_is_neither_captured_nor_sent_again() {
     let root = TempDir::new().expect("tempdir");
@@ -4858,6 +4864,11 @@ fn lw1_fix2_a_plain_press_refused_for_another_cause_is_neither_captured_nor_sent
         "no second capture"
     );
     assert_eq!(wire, ["capture", "lease", "release"], "{wire:?}");
+    assert_eq!(
+        state.acipb_idle_reads.load(Ordering::Acquire),
+        1,
+        "the press is not sent again on the same frame"
+    );
 }
 
 /// Workflow #434 LW-1 fix round 2 (the second review's (f); `send_direct_touch_command`, the
