@@ -98,6 +98,10 @@ const COUNTS: [(&str, &str); 3] = [
     ("12/26 0:09", "ends in 0:09"),
     ("12/26 0:08", "ends in 0:08"),
 ];
+/// On the wide base, `close-a` in a box each read finds 2 pixels farther on.
+const DRIFTING: Colour = [160, 40, 80];
+/// On the wide base, `close-a` in a box each read finds 9 pixels farther on.
+const MOVING: Colour = [80, 160, 40];
 /// No page and no word, one pixel away from `HOME`: 6 milli.
 const NEARLY_HOME: Colour = [0, 0, 247];
 
@@ -156,12 +160,18 @@ fn reading(colour: Colour, width: u32, earlier: usize) -> Reading {
         (number, rect(10, 0, 5, 1), 0.9),
         (ends, rect(0, 8, 8, 1), 0.9),
     ];
+    let moved = |step: i32| {
+        let steps = i32::try_from(earlier).expect("a few reads");
+        ("close-a", rect(20 + step * steps, 40, 20, 10), 0.9)
+    };
     match colour {
         POPUP | POPUP_SHADE => Reading::Texts(vec![sentence, close_a]),
         SECOND | LISTED | POPUP_NEXT => Reading::Texts(vec![close_b]),
         TWO_BUTTONS => Reading::Texts(vec![close_a, close_b]),
         CHOICE | ASKING => Reading::Texts(vec![("choice-a", first, 0.9)]),
         POPUP_ASKS => Reading::Texts(vec![close_a, ("choice-a", second, 0.9)]),
+        DRIFTING => Reading::Texts(vec![moved(2)]),
+        MOVING => Reading::Texts(vec![moved(9)]),
         COUNTING => Reading::Texts(counting.to_vec()),
         COUNTING_ASKS => {
             let buttons = [close_a, ("choice-a", second, 0.9)];
@@ -1891,6 +1901,47 @@ fn us2_a_screen_with_a_countdown_that_comes_to_ask_ends_the_run() {
     assert_eq!(bench.inputs(), [STEP, BLANK]);
     assert_eq!(bench.reader.reads(), 2);
     bench.close();
+}
+
+/// The second supplement: a button's box a detector draws 2 pixels apart is the same button. Its press
+/// did nothing, and the first position is tried. 9 pixels, one more than a box may move by, are
+/// another place: a new screen, whose button is pressed where it stands now.
+#[test]
+fn us2_a_button_a_few_pixels_on_is_the_same_one() {
+    let tap = |x: i32| InputAction::Tap { x, y: 45 };
+    for (screen, notes, inputs) in [
+        (
+            DRIFTING,
+            [
+                "pressed 1/8 close_word close-a",
+                "pressed 2/8 position blank unchanged",
+                "cleared home after 2",
+            ],
+            [STEP, tap(30), BLANK],
+        ),
+        (
+            MOVING,
+            [
+                "pressed 1/8 close_word close-a",
+                "pressed 2/8 close_word close-a changed",
+                "cleared home after 2",
+            ],
+            [STEP, tap(30), tap(39)],
+        ),
+    ] {
+        let mut package = startup();
+        package.base = WIDE_BASE;
+        let mut game = Game::declaring(member());
+        game.packs = vec![package];
+        let bench = bench_of(&game, WIDE_BASE);
+        bench.show(vec![vec![TITLE], vec![screen], vec![screen], vec![HOME]]);
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{:?}", run.receipt);
+        assert_eq!(run.said(), notes);
+        assert_eq!(bench.inputs(), inputs);
+        assert_eq!(bench.reader.reads(), 2);
+        bench.close();
+    }
 }
 
 /// The third that blocks, and gate 8's recheck of an entry. A main package starts on `shelf`, which

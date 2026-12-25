@@ -28,8 +28,9 @@
 //! - **Afterwards** the screen is waited for until it is still again. A page: the wait goes on.
 //!   Every other screen is read again before anything else is pressed on it, whether its frame
 //!   changed or not, since a dialog in the place of another changes a frame too little to tell. An
-//!   unchanged frame that reads the same ([`unknown_screen_reads_same`]: the declared words exactly,
-//!   the other texts but for their numbers): the press did nothing, and the next thing is tried.
+//!   unchanged frame that reads the same ([`unknown_screen_reads_same`]: the very same declared
+//!   words, the other texts but for their numbers, each within a few pixels of its place): the press
+//!   did nothing, and the next thing is tried.
 //!   Anything else: a new screen, from the first. A page only the feature package knows is pressed by
 //!   its one close word alone, never at a position, and handed back without one.
 //! - **The end.** Nothing left to try, or a limit: the screen is left and not tried again in this

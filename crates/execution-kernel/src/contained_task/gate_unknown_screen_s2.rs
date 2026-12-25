@@ -157,8 +157,9 @@ fn us2_a_word_of_both_lists_asks_something() {
 /// Two reads of one screen read the same though its texts came in another order, with another
 /// confidence, up to 8 pixels away, and with other numbers: a countdown, a date in full width or a
 /// block of a number alone, which may stand anywhere or be gone. Another text, one more or less, one
-/// 9 pixels away or a long one that differs only at its end reads otherwise; and so does every change
-/// of a declared word: gone, another, twice, beside a choice word, or one pixel away.
+/// 9 pixels away or a long one that differs only at its end reads otherwise. A declared word keeps to
+/// the same few pixels, and every change of the words themselves reads otherwise: one gone, another,
+/// one twice, one beside a choice word.
 #[test]
 fn us2_two_reads_are_the_same_by_their_texts_and_places() {
     let block = |text: &str, x: i32, confidence: f32| OcrTextEvidence {
@@ -205,7 +206,9 @@ fn us2_two_reads_are_the_same_by_their_texts_and_places() {
         (with(3, vec![block("12/26 a gift", 300, 0.9)]), false),
         (with(1, Vec::new()), false),
         (with(1, vec![block("closeb", 100, 0.9)]), false),
-        (with(1, vec![block("close-a", 101, 0.9)]), false),
+        (with(1, vec![block("close-a", 101, 0.9)]), true),
+        (with(1, vec![block("close-a", 92, 0.9)]), true),
+        (with(1, vec![block("close-a", 109, 0.9)]), false),
         (
             with(1, vec![earlier[1].clone(), block("close-a", 400, 0.9)]),
             false,

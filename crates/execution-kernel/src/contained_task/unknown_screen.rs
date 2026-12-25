@@ -142,15 +142,17 @@ pub fn unknown_screen_verdict(
 }
 
 /// Whether two reads of a screen read the same (the coordinator's rulings of 12-26 on the review of
-/// the unknown screen's loop, item 2 of those that block and its supplement): a press between them
+/// the unknown screen's loop, item 2 of those that block and its supplements): a press between them
 /// then changed nothing. Another dialog in the same frame, which the frame-change measure does not
 /// tell, reads otherwise.
 ///
-/// - The blocks that equal a word of `declared` are the same words in exactly the same boxes: one
-///   more, one less, another or one elsewhere is another screen.
+/// - The blocks that equal a word of `declared` are exactly the same words, and so of the same list,
+///   each as often: one more, one less or another is another screen.
 /// - The other texts are the same, each once in both, without their numbers and the separators of a
 ///   time or a date ([`without_numbers`]), so that a countdown is no new screen; a text of nothing
-///   else is left out. A text's place is its box's middle, up to [`TEXT_JITTER_PX`] apart.
+///   else is left out.
+/// - Each of both kinds stands where it stood: its box's middle at most [`TEXT_JITTER_PX`] away. One
+///   farther away is another screen's.
 pub fn unknown_screen_reads_same(
     declared: &StandardPackUnknownScreen,
     earlier: &[OcrTextEvidence],
@@ -181,8 +183,7 @@ pub fn unknown_screen_reads_same(
     };
     let (buttons, texts) = read(earlier);
     let (later_buttons, later_texts) = read(later);
-    all_met(&buttons, later_buttons, |one, other| one == other)
-        && all_met(&texts, later_texts, near)
+    all_met(&buttons, later_buttons) && all_met(&texts, later_texts)
 }
 
 /// A text of a screen and its box.
@@ -208,18 +209,14 @@ fn without_numbers(text: &str) -> String {
         .collect()
 }
 
-/// Whether each of `earlier` meets one of `later` of its own, the same text `at` its place, and none
-/// of `later` is left.
-fn all_met(
-    earlier: &[PlacedText],
-    mut later: Vec<PlacedText>,
-    at: impl Fn(PackRect, PackRect) -> bool,
-) -> bool {
+/// Whether each of `earlier` meets one of `later` of its own, the same text [`near`] its place, and
+/// none of `later` is left.
+fn all_met(earlier: &[PlacedText], mut later: Vec<PlacedText>) -> bool {
     earlier.len() == later.len()
         && earlier.iter().all(|(text, rect)| {
             let met = later
                 .iter()
-                .position(|(other, place)| other == text && at(*rect, *place));
+                .position(|(other, place)| other == text && near(*rect, *place));
             met.map(|index| later.swap_remove(index)).is_some()
         })
 }
