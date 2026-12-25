@@ -50,12 +50,12 @@
 //!   its one close word alone, never at a position; without one, or while it moves, the wait has it
 //!   back, and where its word did nothing or a limit came it is left as any screen is.
 //! - **The end.** Nothing left to try, a screen that moves, or a limit: the screen is left and not
-//!   tried again in this run, but for a read that only ran out of its time and a screen that moved
-//!   (item 40), which a later frame may bring again while the run has the time for it. The time a
-//!   press keeps is the device's (item 30): an iOS handset's two reads of what is in front take
-//!   longer. A frame the run cannot use after a press ends the run, whatever is in front. Every press
-//!   and every end is a `navigation_warning` of the run; the texts of the screen go to its
-//!   diagnostics alone.
+//!   tried again in this run, but for a read that only ran out of its time, a screen that moved and
+//!   one read as two buttons (items 40 and 42), which a later frame may bring again while the run has
+//!   the time for it. The time a press keeps is the device's (item 30): an iOS handset's two reads of
+//!   what is in front take longer. A frame the run cannot use after a press ends the run, whatever is
+//!   in front. Every press and every end is a `navigation_warning` of the run; the texts of the screen
+//!   go to its diagnostics alone.
 
 use super::contained_task::{
     RuntimeContainedTask, ScreenMoment, ScreenPlace, orientation_refusal, saw_no_picture,
@@ -101,7 +101,8 @@ pub(super) struct RunUnknownScreen {
     /// The frame a page was recognised on last, handed back to the wait with nothing done.
     recognised: Option<Recognised>,
     /// The screens the run left, each tried once in a run (but for a read that only ran out of its
-    /// time and a screen that moved, [`RuntimeContainedTask::leave_for_now`]).
+    /// time, a screen that moved and one read as two buttons,
+    /// [`RuntimeContainedTask::leave_for_now`]).
     tried: Vec<ColorDigest>,
     /// The presses of the run, those that changed nothing counted.
     presses: u32,
@@ -978,7 +979,7 @@ impl RuntimeContainedTask<'_> {
         {
             let stop = UnknownScreenStop::ButtonsDiffer;
             return self
-                .leave_screen(run, handling, Some(&now.digest), stop, None)
+                .leave_for_now(run, handling, &now.digest, stop, None)
                 .map(Step::Done);
         }
         let mut now = match told {
@@ -1404,9 +1405,11 @@ impl RuntimeContainedTask<'_> {
         self.leave_screen(run, handling, Some(digest), stop, cause)
     }
 
-    /// [`Self::leave_screen`] for a cause of the moment, a read that ran out of its time or a screen
-    /// that moved: the wait's later frames may bring the screen here again, to stand for `settle_ms`
-    /// anew, while the run has the time of another handling; without it the screen is not tried again.
+    /// [`Self::leave_screen`] for a cause of the moment, a read that ran out of its time, a screen that
+    /// moved or one whose two looks were read with a button each, as a dialog in the place of another
+    /// is: the wait's later frames may bring the screen here again, to stand for `settle_ms` and be
+    /// read anew, while the run has the time of another handling; without it the screen is not tried
+    /// again.
     fn leave_for_now(
         &mut self,
         run: &mut RunUnknownScreen,

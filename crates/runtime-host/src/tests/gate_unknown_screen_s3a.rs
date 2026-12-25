@@ -67,9 +67,9 @@ fn to_and_fro(bench: &Bench, at: usize, looks: [Colour; 2]) {
 }
 
 /// A bench of the wide base on which `POPUP` shows `close-a` and `POPUP_SHADE` shows `word` in a box
-/// `far` pixels farther on. A step waits for 30 s.
+/// `far` pixels farther on.
 fn two_buttons(word: &'static str, far: i32) -> Bench {
-    let mut package = startup().patient();
+    let mut package = startup();
     package.base = WIDE_BASE;
     let mut game = Game::declaring(member());
     game.packs = vec![package];
@@ -178,8 +178,7 @@ fn us3_a_screen_between_two_looks_is_pressed_by_the_read_of_the_one_it_shows() {
 
 /// Item 42: the same, but the second look shows another button: another word at the same place, or the
 /// same word 9 pixels farther on. The last look shows the first again; the two reads make two buttons,
-/// and nothing is pressed. The step goes on waiting on the same two looks, and they are not tried
-/// again.
+/// and nothing is pressed.
 #[test]
 fn us3_two_looks_with_a_button_each_are_left() {
     for (word, far) in [("close-b", 0), ("close-a", 9)] {
@@ -195,8 +194,8 @@ fn us3_two_looks_with_a_button_each_are_left() {
 }
 
 /// Item 42, whichever look comes last: the second look is there from the first read on, so the last
-/// look shows the frame read last. The two reads make two buttons all the same: nothing is pressed,
-/// and the screen is not tried again.
+/// look shows the frame read last. The two reads make two buttons all the same, and nothing is
+/// pressed.
 #[test]
 fn us3_two_looks_with_a_button_each_are_left_on_the_one_read_last() {
     for (word, far) in [("close-b", 0), ("close-a", 9)] {
@@ -209,6 +208,45 @@ fn us3_two_looks_with_a_button_each_are_left_on_the_one_read_last() {
         assert_eq!(bench.reader.reads(), 2, "{word}");
         bench.close();
     }
+}
+
+/// Items 40 and 42: a dialog comes in the place of another while that one's text is read, and stays,
+/// while the step waits for 30 s. The two reads make two buttons, and the screen is left. The step's
+/// later frames bring it again: it stands for the whole of `settle_ms` anew, three looks after the
+/// two frames that start it, is read once, and its own button is pressed, once. Where `max_ms` has no
+/// room for another handling it is not tried again.
+#[test]
+fn us3_a_dialog_in_the_place_of_another_is_pressed_once_it_stands() {
+    let run_within = |max_ms: u64| {
+        let mut game = Game::declaring(member_with(&[("max_ms", json!(max_ms))]));
+        game.packs = vec![startup().patient()];
+        let bench = bench(&game);
+        bench.show_until_read(POPUP, POPUP_NEXT);
+        let run = bench.run(STARTUP);
+        (bench, run)
+    };
+
+    let (stood, run) = run_within(60_000);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "left buttons_differ after 0",
+            "pressed 1/8 close_word close-b",
+            "cleared home after 1"
+        ]
+    );
+    assert_eq!(stood.inputs(), [STEP, CLOSE_B]);
+    assert_eq!(stood.reader.reads(), 3);
+    assert_eq!(frames_between_inputs(&run.events)[1], 13);
+    stood.close();
+
+    let (short, run) = run_within(10_000);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(run.said(), ["left buttons_differ after 0"]);
+    assert_eq!(short.inputs(), [STEP]);
+    assert_eq!(short.reader.reads(), 2);
+    short.close();
 }
 
 /// Items 27 and 28: a press brings a screen without a word that goes to and fro between two looks. Its
