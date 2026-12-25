@@ -13160,7 +13160,7 @@
       }
     },
     "unknown_screen_stop": {
-      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24, 25, 27, 40 and 42 to 44; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
+      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24, 25, 27, 40, 42 and 43; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -13174,7 +13174,7 @@
           "description": "The run made the declaration's max_presses, those that changed nothing counted; it handles no such screen any more."
         },
         "time_used": {
-          "description": "What is left of the declaration's max_ms is too short for the next step; the run handles no such screen any more. So ends, among others, the wait for a screen's other look, on which a button was read, while the screen shows the look without a word, on which no position is pressed (the coordinator's rulings of 12-26 on the unknown screen, item 44)."
+          "description": "What is left of the declaration's max_ms is too short for the next step; the run handles no such screen any more."
         },
         "run_time_short": {
           "description": "The run's own time (its host deadline, its admitted runtime budget or the task's timeout) is too short for the next step."

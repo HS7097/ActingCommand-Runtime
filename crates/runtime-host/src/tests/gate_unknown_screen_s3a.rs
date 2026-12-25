@@ -575,33 +575,47 @@ fn us3_a_look_with_a_button_is_pressed_when_it_comes_back() {
     bench.close();
 }
 
-/// Item 44: the same two looks, the one without a word there again after both were read, and longer
-/// than `settle_ms`. No position is pressed on it. After six looks the button is back: it is read and
-/// pressed, once. Where it does not come back, the screen is left once `max_ms` is used; and so where
-/// it is back on every other frame, read once a second and gone again at the look after each read.
+/// Item 44: the same two looks, the one without a word there again after both were read. No position is
+/// pressed on it while the button is waited for, 3000 ms at most. The button is not back by then: the
+/// look without a word is a new screen, which stands for the whole of `settle_ms` from there, is read
+/// again and pressed at its first position, once; and so where the button came first and a dialog
+/// without a word took its place. Where the button is back while that new screen is waited for, it is
+/// read and pressed instead. Where it is back on every other frame, read once a second and gone again at
+/// the look after each read, nothing is pressed until `max_ms` is used.
 #[test]
 fn us3_no_position_is_pressed_while_the_other_look_has_a_button() {
-    let every_other = [PLAIN, PLAIN_NEXT].repeat(20);
-    for (after, notes, inputs, reads) in [
+    let after_both = |after: Vec<Colour>| [vec![PLAIN; 5], vec![PLAIN_NEXT], after].concat();
+    let blank = ("pressed 1/8 position blank", BLANK);
+    let word = ("pressed 1/8 close_word close-b", CLOSE_B);
+    for (looks, (note, input), frames) in [
+        (after_both(vec![PLAIN]), blank.clone(), 14),
+        ([vec![PLAIN_NEXT; 5], vec![PLAIN]].concat(), blank, 13),
         (
-            vec![PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN_NEXT],
-            vec!["pressed 1/8 close_word close-b", "cleared home after 1"],
-            vec![STEP, CLOSE_B],
-            3,
+            after_both([vec![PLAIN; 6], vec![PLAIN_NEXT]].concat()),
+            word,
+            14,
         ),
-        (vec![PLAIN], vec!["left time_used after 0"], vec![STEP], 2),
-        (every_other, vec!["left time_used after 0"], vec![STEP], 14),
     ] {
         let bench = waiting_bench();
-        let looks = [vec![PLAIN; 5], vec![PLAIN_NEXT], after].concat();
-        bench.show(vec![vec![TITLE], looks, vec![HOME]]);
+        bench.show(vec![vec![TITLE], looks.clone(), vec![HOME]]);
         let run = bench.run(STARTUP);
-        assert_eq!(run.succeeded(), reads == 3, "{reads}: {:?}", run.receipt);
-        assert_eq!(run.said(), notes, "{reads}");
-        assert_eq!(bench.inputs(), inputs, "{reads}");
-        assert_eq!(bench.reader.reads(), reads, "{reads}");
+        assert!(run.succeeded(), "{looks:?}: {:?}", run.receipt);
+        assert_eq!(run.said(), [note, "cleared home after 1"], "{looks:?}");
+        assert_eq!(bench.inputs(), [STEP, input], "{looks:?}");
+        assert_eq!(bench.reader.reads(), 3, "{looks:?}");
+        assert_eq!(frames_between_inputs(&run.events)[1], frames, "{looks:?}");
         bench.close();
     }
+
+    let bench = waiting_bench();
+    let looks = after_both([PLAIN, PLAIN_NEXT].repeat(20));
+    bench.show(vec![vec![TITLE], looks, vec![HOME]]);
+    let run = bench.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(run.said(), ["left time_used after 0"]);
+    assert_eq!(bench.inputs(), [STEP]);
+    assert_eq!(bench.reader.reads(), 14);
+    bench.close();
 }
 
 /// Item 40: a screen moves while its text is read twice, is left, and stands still from then on, while

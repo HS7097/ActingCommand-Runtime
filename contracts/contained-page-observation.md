@@ -306,17 +306,19 @@ itself; without the member every run is as before.
   looks, and what was read of the one it shows is what is pressed, after one more read of it where it
   was not read right before the last. Where the look it shows has none of the words and the other was
   read with exactly one close word, no position is pressed, however long the screen stood: the other
-  look is waited for, and once it is back its text is read again and its button pressed; where it does
-  not come back, the screen is left when `max_ms` is used up (`time_used`), or the run's own time.
-  Farther than 500 from both, the screen moves: it is left (`screen_moving`), nothing pressed and
-  nothing more read. Where both looks were read with exactly one close word, not the same word or its
-  box's middle more than 8 pixels away, the two reads together show two buttons: the screen is left
-  (`buttons_differ`) with nothing pressed, whichever of the two looks the last frame shows. Where
-  telling whether a page is on the last frame took more than a second, one more frame is taken. Within
-  500 milli of the last frame and of the one that was read, the press is made on it, or the screen is
-  left where the time a press keeps is gone by then; farther from either, the screen is read again. No page is looked for on that one more frame before
-  the press: it is compared with those two frames alone. The input is the run's own, on the frame
-  taken last, and names no step. On an emulator and an Android handset no input asks what is in front
+  look is waited for, and once it is back its text is read again and its button pressed. Where it is
+  not back within `settle_ms` of the look that showed the one without a word, what was read of it is
+  dropped, and the look without a word is a new screen: it stands for the whole of `settle_ms` from
+  there, is read again, and its first position is pressed. Farther than 500 from both, the screen
+  moves: it is left (`screen_moving`), nothing pressed and nothing more read. Where both looks were
+  read with exactly one close word, not the same word or its box's middle more than 8 pixels away, the
+  two reads together show two buttons: the screen is left (`buttons_differ`) with nothing pressed,
+  whichever of the two looks the last frame shows. Where telling whether a page is on the last frame
+  took more than a second, one more frame is taken. Within 500 milli of the last frame and of the one
+  that was read, the press is made on it, or the screen is left where the time a press keeps is gone
+  by then; farther from either, the screen is read again. No page is looked for on that one more frame
+  before the press: it is compared with those two frames alone. The input is the run's own, on the
+  frame taken last, and names no step. On an emulator and an Android handset no input asks what is in front
   ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"), so that one read is
   all that keeps a press out of another application. An iOS handset's coordinate input asks again
   before it is sent ([device-binding.md](device-binding.md), "An iOS handset"): a press it refuses,

@@ -23,8 +23,9 @@
 //!   declared word the declared positions are tried in their order, each only once the screen itself
 //!   stood for the whole of `settle_ms`, the first screen and every later one alike (item 28), its
 //!   text read again after that wait, and none while its other look, read before, has a button: that
-//!   look is waited for, and its button pressed (item 44). The declaration's icons and its back key
-//!   are not used in this revision.
+//!   look is waited for, and its button pressed; where it is not back within `settle_ms`, the look
+//!   without a word is a new screen (item 44). The declaration's icons and its back key are not used
+//!   in this revision.
 //! - **Each press** follows one read of what is in front (another application: the screen is left;
 //!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
 //!   page: a page that came is never pressed on, and a frame that changed a little since the read
@@ -330,6 +331,14 @@ impl Reads<'_> {
     /// position is pressed on the look without it, the button is waited for.
     fn button_elsewhere(&self) -> bool {
         self.last.button().is_none() && self.before.as_ref().and_then(Read::button).is_some()
+    }
+
+    /// The other look did not come back: what was read of it is dropped, and the look read last is a
+    /// new screen, from its first gesture.
+    fn drop_other_look(&mut self) {
+        self.before = None;
+        self.again = false;
+        self.last.tried = 0;
     }
 
     /// The screen shows its other look again: the read of that look and the last one change places.
@@ -1199,8 +1208,9 @@ impl RuntimeContainedTask<'_> {
 
     /// Waits until the screen stood for the whole of `settle_ms`, looked at every [`LOOK_INTERVAL`],
     /// and has it read again; or what a look asks for before. Where its button is on the other look
-    /// ([`Reads::button_elsewhere`]), it waits for that look instead, however long the screen stood,
-    /// and has it read as soon as it is back; the limits alone end that wait.
+    /// ([`Reads::button_elsewhere`]), it waits for that look first, however long the screen stood,
+    /// and has it read as soon as it is back. Where it is not back within `settle_ms` of the look
+    /// `shown`, the one without a word is a new screen, which stands from the last look on.
     fn settle_screen(
         &mut self,
         interrupts: &RunInterrupts,
@@ -1210,17 +1220,25 @@ impl RuntimeContainedTask<'_> {
         reads: &mut Reads<'_>,
     ) -> Answer<Step> {
         let declared = Arc::clone(&run.declared);
-        let elsewhere = reads.button_elsewhere();
+        // Since when the look with the button is waited for, where it is.
+        let mut missed = reads.button_elsewhere().then_some(shown.screen.seen);
         loop {
-            let left = if elsewhere {
-                LOOK_INTERVAL
-            } else {
-                self.settle_left(run, shown.since)
-            };
+            let left = self.settle_left(run, missed.unwrap_or(shown.since));
             if left.is_zero() {
-                return Ok(Step::Read);
+                if missed.take().is_none() {
+                    return Ok(Step::Read);
+                }
+                reads.drop_other_look();
+                shown.since = shown.screen.seen;
+                continue;
             }
-            let need = left.saturating_add(run.read_time(handling));
+            // The look with the button may be back at the next look.
+            let least = if missed.is_some() {
+                left.min(LOOK_INTERVAL)
+            } else {
+                left
+            };
+            let need = least.saturating_add(run.read_time(handling));
             if let Some(stop) = self.limit_reached(run, handling, need) {
                 return self
                     .leave_screen(run, handling, Some(&shown.screen.digest), stop, None)
@@ -1232,7 +1250,7 @@ impl RuntimeContainedTask<'_> {
                 Told::Done(verdict) => return Ok(Step::Done(verdict)),
                 Told::Changed => return Ok(Step::Changed),
                 Told::Little(now) => return Ok(reads.read_again(shown, now)),
-                Told::Before(now) if elsewhere => {
+                Told::Before(now) if missed.is_some() => {
                     shown.screen = now;
                     return Ok(Step::Read);
                 }
