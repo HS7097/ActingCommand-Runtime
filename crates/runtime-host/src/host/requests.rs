@@ -1198,104 +1198,6 @@ impl RequestFailure {
     }
 }
 
-#[cfg(test)]
-mod request_failure_tests {
-    use super::*;
-
-    #[test]
-    fn cleanup_escalation_preserves_the_original_task_failure_classification() {
-        let original = RequestFailure {
-            state: RuntimeReceiptState::Failed,
-            terminal: None,
-            error: Box::new(RuntimeHostError::request(
-                actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
-                crate::codes::HostLocation::RunContainedTaskCapture,
-                RuntimeErrorCode::CaptureFailed,
-            )),
-            poison_runtime: false,
-            task_failure: Some(TaskFailureEvidence {
-                outcome: actingcommand_contract::outcome::Outcome::new(
-                    actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
-                )
-                .operation(crate::codes::HostLocation::RunContainedTaskCapture),
-                severe: false,
-            }),
-        };
-
-        let escalated = original.replace_with_poison(RuntimeHostError::fatal(
-            crate::codes::test_spellings::TestCode::LeaseCleanupFailed,
-            crate::codes::HostLocation::ReleaseFailedPolicyRun,
-            RuntimeErrorCode::RuntimeHalted,
-        ));
-
-        assert_eq!(escalated.error.code(), "lease_cleanup_failed");
-        assert!(escalated.poison_runtime);
-        assert_eq!(
-            escalated.task_failure,
-            Some(TaskFailureEvidence {
-                outcome: actingcommand_contract::outcome::Outcome::new(
-                    actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
-                )
-                .operation(crate::codes::HostLocation::RunContainedTaskCapture),
-                severe: false,
-            })
-        );
-    }
-
-    /// ISO-5a (#419, ISO-M row B22): a lease-end cleanup that the scheduler refused without a
-    /// fatal error (here `connection_mismatch`) keeps the run's own failure, unpoisoned and with
-    /// its classification, and carries the refusal as its `cleanup` link; the boundary then has
-    /// nothing to latch. A fatal cleanup failure still replaces it and poisons, as before.
-    #[test]
-    fn iso5a_b22_a_cleanup_refusal_that_is_not_fatal_fails_only_the_work() {
-        let original = || RequestFailure {
-            state: RuntimeReceiptState::Failed,
-            terminal: None,
-            error: Box::new(RuntimeHostError::request(
-                actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
-                crate::codes::HostLocation::RunContainedTaskCapture,
-                RuntimeErrorCode::CaptureFailed,
-            )),
-            poison_runtime: false,
-            task_failure: Some(TaskFailureEvidence {
-                outcome: actingcommand_contract::outcome::Outcome::new(
-                    actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
-                )
-                .operation(crate::codes::HostLocation::RunContainedTaskCapture),
-                severe: false,
-            }),
-        };
-        let refusal = RuntimeHostError::scheduler(
-            crate::codes::HostLocation::CleanupRuntimeLease,
-            &actingcommand_scheduler::SchedulerError::ConnectionMismatch,
-        );
-        assert!(!refusal.is_fatal());
-
-        let kept = original().with_cleanup_failure(refusal);
-
-        assert!(!kept.poison_runtime);
-        assert!(!kept.error.is_fatal());
-        assert!(!kept.error.halts_runtime());
-        assert_eq!(kept.error.code(), "capture_backend_operation_failed");
-        assert_eq!(kept.task_failure, original().task_failure);
-        assert!(
-            kept.error
-                .native_detail()
-                .is_some_and(|detail| detail.contains("cleanup connection_mismatch")),
-            "the refusal is kept as the failure's cleanup link: {:?}",
-            kept.error.native_detail()
-        );
-
-        let replaced = original().with_cleanup_failure(RuntimeHostError::fatal(
-            crate::codes::test_spellings::TestCode::LeaseCleanupFailed,
-            crate::codes::HostLocation::ReleaseFailedPolicyRun,
-            RuntimeErrorCode::RuntimeHalted,
-        ));
-        assert!(replaced.poison_runtime);
-        assert_eq!(replaced.error.code(), "lease_cleanup_failed");
-    }
-}
-
 impl From<RuntimeHostError> for RequestFailure {
     fn from(error: RuntimeHostError) -> Self {
         Self::poison_without_terminal(error)
@@ -2267,4 +2169,102 @@ pub(super) fn protocol_error(operation: impl Into<Location>) -> RuntimeHostError
         operation,
         RuntimeErrorCode::ProtocolInvalid,
     )
+}
+
+#[cfg(test)]
+mod request_failure_tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_escalation_preserves_the_original_task_failure_classification() {
+        let original = RequestFailure {
+            state: RuntimeReceiptState::Failed,
+            terminal: None,
+            error: Box::new(RuntimeHostError::request(
+                actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
+                crate::codes::HostLocation::RunContainedTaskCapture,
+                RuntimeErrorCode::CaptureFailed,
+            )),
+            poison_runtime: false,
+            task_failure: Some(TaskFailureEvidence {
+                outcome: actingcommand_contract::outcome::Outcome::new(
+                    actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
+                )
+                .operation(crate::codes::HostLocation::RunContainedTaskCapture),
+                severe: false,
+            }),
+        };
+
+        let escalated = original.replace_with_poison(RuntimeHostError::fatal(
+            crate::codes::test_spellings::TestCode::LeaseCleanupFailed,
+            crate::codes::HostLocation::ReleaseFailedPolicyRun,
+            RuntimeErrorCode::RuntimeHalted,
+        ));
+
+        assert_eq!(escalated.error.code(), "lease_cleanup_failed");
+        assert!(escalated.poison_runtime);
+        assert_eq!(
+            escalated.task_failure,
+            Some(TaskFailureEvidence {
+                outcome: actingcommand_contract::outcome::Outcome::new(
+                    actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
+                )
+                .operation(crate::codes::HostLocation::RunContainedTaskCapture),
+                severe: false,
+            })
+        );
+    }
+
+    /// ISO-5a (#419, ISO-M row B22): a lease-end cleanup that the scheduler refused without a
+    /// fatal error (here `connection_mismatch`) keeps the run's own failure, unpoisoned and with
+    /// its classification, and carries the refusal as its `cleanup` link; the boundary then has
+    /// nothing to latch. A fatal cleanup failure still replaces it and poisons, as before.
+    #[test]
+    fn iso5a_b22_a_cleanup_refusal_that_is_not_fatal_fails_only_the_work() {
+        let original = || RequestFailure {
+            state: RuntimeReceiptState::Failed,
+            terminal: None,
+            error: Box::new(RuntimeHostError::request(
+                actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
+                crate::codes::HostLocation::RunContainedTaskCapture,
+                RuntimeErrorCode::CaptureFailed,
+            )),
+            poison_runtime: false,
+            task_failure: Some(TaskFailureEvidence {
+                outcome: actingcommand_contract::outcome::Outcome::new(
+                    actingcommand_contract::codes::SharedCode::CaptureBackendOperationFailed,
+                )
+                .operation(crate::codes::HostLocation::RunContainedTaskCapture),
+                severe: false,
+            }),
+        };
+        let refusal = RuntimeHostError::scheduler(
+            crate::codes::HostLocation::CleanupRuntimeLease,
+            &actingcommand_scheduler::SchedulerError::ConnectionMismatch,
+        );
+        assert!(!refusal.is_fatal());
+
+        let kept = original().with_cleanup_failure(refusal);
+
+        assert!(!kept.poison_runtime);
+        assert!(!kept.error.is_fatal());
+        assert!(!kept.error.halts_runtime());
+        assert_eq!(kept.error.code(), "capture_backend_operation_failed");
+        assert_eq!(kept.task_failure, original().task_failure);
+        assert!(
+            kept.error
+                .native_detail()
+                .is_some_and(|detail| detail.contains("cleanup connection_mismatch")),
+            "the refusal is kept as the failure's cleanup link: {:?}",
+            kept.error.native_detail()
+        );
+
+        let replaced = original().with_cleanup_failure(RuntimeHostError::fatal(
+            crate::codes::test_spellings::TestCode::LeaseCleanupFailed,
+            crate::codes::HostLocation::ReleaseFailedPolicyRun,
+            RuntimeErrorCode::RuntimeHalted,
+        ));
+        assert!(replaced.poison_runtime);
+        assert_eq!(replaced.error.code(), "lease_cleanup_failed");
+    }
 }
