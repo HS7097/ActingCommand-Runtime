@@ -246,6 +246,10 @@ mod gate_probe_reset;
 // #480 PG-2d: the Lab's `resume` row answers the receipt's cause; its parameters are unchanged.
 #[path = "gate_480_pg2d.rs"]
 mod gate_480_pg2d;
+// Since 0.12.186: a pause as the Lab answered it, handed back whole as `resume`'s `expect`, lifts
+// that pause alone; each malformed one is refused by its own word.
+#[path = "gate_resume_expect.rs"]
+mod gate_resume_expect;
 // #463 S1-8: without the variable, an installed actinglab reaches its installation's state root,
 // and `record start` holds its instance there.
 #[path = "gate_463_s18.rs"]

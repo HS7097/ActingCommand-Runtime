@@ -414,7 +414,8 @@ impl RuntimeHostError {
     }
 
     /// This error with the values its code declares on its outcome (ledger revision 3): `values`
-    /// receives the outcome of the error's code and operation and returns it with the values.
+    /// receives the outcome of the error's code and operation and returns it with the values. Values
+    /// attached before are replaced, not kept: [`Self::with_more_outcome_values`] adds to them.
     pub(crate) fn with_outcome_values(mut self, values: impl FnOnce(Outcome) -> Outcome) -> Self {
         let outcome = values(self.code_outcome());
         self.lifecycle.outcome_values = Some(outcome);

@@ -842,6 +842,17 @@ paused at the expected revision means nothing was lifted and is reported as `run
 reconnect or another epoch, is the uncertain `runtime_scheduling_resume_unconfirmed` (or
 `runtime_owner_epoch_changed`). The client never falls back to an unconditional resume.
 
+The Lab's `resume` row takes the expectation as `expect` (`actinglab resume --expect`, `ac_resume`,
+which requires it). Since 0.12.186 it is a pause as an answer of the Lab showed it, handed back
+whole: an instance row's `pause` or the block `global_pause` of `status`, or the answer of `pause`,
+each of which carries the `owner_epoch` beside its `revision` (the Runtime's status and receipt are
+unchanged: the Lab adds the epoch of the Runtime that answered, and leaves it out of the status a
+process the console started prints, as it does a pause's deadline). Only those two members are
+read. Until then `expect` took the two members alone, which no answer held together, and every
+other value was `wrong_type`. Now `argument_problem` tells one cause from another: `wrong_type` no
+JSON object, `required` a missing member, `unusable` a member that is no owner epoch or no
+revision, the last two with `member`; nothing is sent.
+
 ## Revisions and refusals
 
 The global pause and every instance pause hold their own revision, and neither implies the

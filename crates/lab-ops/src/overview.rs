@@ -83,6 +83,7 @@ use crate::codes::{ActingctlCode, ArgumentProblem};
 use crate::front::Connection;
 use crate::initiator::Initiator;
 use crate::instance_selector::{self, SelectorMiss};
+use crate::scheduling::PAUSE_OWNER_EPOCH;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
@@ -441,7 +442,9 @@ pub fn read(
         .scheduling_pause()
         .filter(|_| sections.contains(Section::GlobalPause))
     {
-        result.insert(Section::GlobalPause.name().to_owned(), json!(pause));
+        let mut block = json!(pause);
+        name_owner_epoch(&mut block, &status);
+        result.insert(Section::GlobalPause.name().to_owned(), block);
     }
     // Workflow #432 AGT-1b: from the one Status read above; no other read gives it.
     if let Some(agent_wake) = status
@@ -837,7 +840,8 @@ pub fn set_watchdog_block(block: WatchdogBlock) -> bool {
 /// PAUSE-EXPIRY fix round 2 (the review's G3; `contracts/scheduling-pause.md`, "Status"): set
 /// once by a Lab process the console started (`--via ui`), whose printed status a console of
 /// `runtime-client` 27 or lower may read: its instance rows then leave a pause's deadline
-/// (`expires_at_unix_ms`) out, though the Runtime answers it to the process's connections.
+/// (`expires_at_unix_ms`) out, though the Runtime answers it to the process's connections; since
+/// 0.12.186 its pauses leave their `owner_epoch` out too ([`name_owner_epoch`]).
 static FOR_THE_CONSOLE: OnceLock<()> = OnceLock::new();
 
 /// Says, once, that this process prints its status for the console (`FOR_THE_CONSOLE`).
@@ -1007,6 +1011,9 @@ fn instance_rows(
                 .find(|monitor| monitor.instance_alias() == instance.instance_alias())
         });
         let mut row = instance_row(instance, monitor);
+        if let Some(pause) = row.get_mut("pause") {
+            name_owner_epoch(pause, status);
+        }
         // Workflow #389 MCP-5b (MCP-0 command table v1.1 §4.6, D10, ruling Q7).
         if let Some(foreground) = facts.and_then(|facts| foreground(facts, instance.instance_id()))
         {
@@ -1036,6 +1043,20 @@ fn instance_rows(
         rows.push(row);
     }
     Value::Array(rows)
+}
+
+/// Since 0.12.186 (`contracts/scheduling-pause.md`, "Conditional resume"; the coordinator's ruling
+/// of 12-25): the pause block `pause` (`global_pause`, or an instance row's `pause`) names the
+/// `owner_epoch` its `revision` counts in, which the answer gave in `daemon` alone, so that the
+/// block as it stands is what `resume`'s `expect` takes (`scheduling::pause_expectation`). Left out
+/// of what a process the console started prints, as a pause's deadline is (`FOR_THE_CONSOLE`): its
+/// reader may refuse a member it does not know.
+fn name_owner_epoch(pause: &mut Value, status: &RuntimeControlPlaneStatus) {
+    if FOR_THE_CONSOLE.get().is_none()
+        && let Some(members) = pause.as_object_mut()
+    {
+        members.insert(PAUSE_OWNER_EPOCH.to_owned(), json!(status.owner_epoch()));
+    }
 }
 
 /// The run window of one overview (#411 A42): from 24 h before the read (`since_unix_ms`, the

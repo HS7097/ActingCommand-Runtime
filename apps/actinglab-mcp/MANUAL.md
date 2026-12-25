@@ -1085,6 +1085,19 @@ naming this file.
   and is lifted. Since HOLD-WAIT it asks no running task to stop: a task still running at the end of
   its time fails it (`scheduling_pause_drain_incomplete`, `count` the runs) and goes on, and the
   row changed nothing; run it again once the task has ended, or pause the instance first.
+- **Lift the pause you read** (0.12.186; `contracts/scheduling-pause.md`, "Conditional resume").
+  `ac_resume` requires `expect`, the one pause it lifts: hand back, whole, the pause an answer
+  showed you. For an instance (`instance` given) that is the `pause` of its row in `ac_status`'s
+  `instances`; for the whole Runtime (no `instance`) the block `global_pause`; after your own
+  `ac_pause`, its answer. Each holds `owner_epoch` and `revision`, such as
+  `{"owner_epoch": "epoch_...", "revision": 3}`, which alone does as well; the other members are
+  not read. Give the object; the JSON text of it is taken too. When another pause stands there by
+  then, or the Runtime has started again, nothing is lifted:
+  `scheduling_pause_revision_mismatch` or `scheduling_pause_owner_epoch_mismatch`; read
+  `ac_status` again. A value that names no pause is `actingctl_usage_invalid` with `argument`
+  `--expect`, before anything is sent: `argument_problem` `wrong_type` for no JSON object,
+  `required` for one without a member and `unusable` for a member that is no owner epoch or no
+  revision, `member` naming it.
 
 ## 9 Deploy and rollback
 
