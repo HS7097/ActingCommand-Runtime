@@ -123,7 +123,7 @@
 use super::lab_operation::{LabEvaluatedFrame, LabObservationTransaction, lab_selection_input};
 use super::online_observation::observation_integrity_failure;
 use super::policy_dispatch::SchedulingPauseTable;
-use super::standard_pack::GameRealtime;
+use super::standard_pack::{GameRealtime, LabByFrame};
 use super::*;
 use crate::codes::{HostCode, RealtimeCode};
 use actingcommand_contract::codes::{ContractLocation, SanitizationCode, SharedCode};
@@ -253,8 +253,8 @@ pub(super) struct RealtimeObserver {
     observer: PreparedPageObservation,
     /// The id the loaded package declares, which the terminal record names (S3 item 6).
     package_id: String,
-    /// Workflow #522 S5: each frame takes the insets its own capture gives it.
-    by_frame: bool,
+    /// Workflow #522 S5: what each frame settles by its own capture, as a Lab operation's does.
+    by_frame: LabByFrame,
     clicks: Vec<RealtimeClick>,
     /// S3 item 2: the click of the application's last press under its hold and when that press's
     /// input returned, on the Runtime's clock, whichever request sent it; in memory only, going
@@ -817,7 +817,12 @@ impl HostShared {
         // Workflow #392 DA-2b-C1: the display layout rule a run of the instance maps its frames
         // under, settled now as a Lab operation settles it.
         let display = self
-            .lab_display_layout(alias, observer.game())
+            .lab_display_layout(
+                alias,
+                (observer.game(), observer.server()),
+                observer.base(),
+                deadline,
+            )
             .map_err(denied)?;
         Ok(RealtimeObserver {
             row: row.clone(),
@@ -1813,7 +1818,7 @@ impl Judging<'_> {
         } = self.host.evaluate_lab_frame_with_clicks(
             self.context.original,
             self.context.request,
-            (&mut self.declared.observer, self.declared.by_frame),
+            (&mut self.declared.observer, &self.declared.by_frame),
             (samples.as_slice(), &frame),
             self.instance_id,
             &self.declared.clicks,

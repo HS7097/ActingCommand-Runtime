@@ -1348,7 +1348,7 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
   9.3), read without a device: under a rule on the safe area an emulator that declares no device
   model takes 0 (the map is as on the screen), and a handset that declares none takes none, which
   the gate refuses `safe_area_unavailable`; a rule that measures nothing on the safe area takes
-  none. None of these reads `rotation`: their answer is the same with it, without it and whatever
+  none. None of these reads `rotation`: their insets are the same with it, without it and whatever
   it says. **An instance that declares a device model** (the coordinator's rulings of 12-05, item
   19) takes, under a rule on the safe area, the insets its declaration file gives the display at
   its rotation, which only a device's frame records: `rotation` is that rotation as the frame's
@@ -1380,6 +1380,14 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
   takes the insets of the frame the Runtime captures for it, by the display and the rotation that
   frame's capture recorded, as a run's frame does ([display-adapter.md](display-adapter.md) section
   11). The answer carries no insets.
+- **An instance's rule by `calibrated`** (Workflow #522, since 0.12.185;
+  [display-adapter.md](display-adapter.md) section 15, "The entries that only read"): the factor is
+  the one stored for a frame of that size, the stated `rotation` and the insets above, and the
+  answer is the one a rule that gives that factor gets. Without a stored factor it is `unresolved`
+  `display_map_unresolved` with `calibration_missing` at `display_map_build` with the frame's size.
+  Here `rotation` counts on every instance: not stated, it matches only a factor measured on a
+  source that records no rotation. The read opens the game root's calibration and the feature
+  package of the instance's server; it measures nothing and records nothing.
 - **Refusals.** An alias no instance has is Denied `instance_unknown`; a game root's
   `display-layout.json` that cannot be read or is not one refuses the read with the root's code
   (`standard_pack_root_unreadable`, `standard_pack_root_invalid`); a game that

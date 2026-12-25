@@ -574,18 +574,36 @@ impl PreparedPageObservation {
         self.safe_insets
     }
 
-    /// Workflow #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): the insets the
-    /// frames of the next evaluation take, in place of those [`Self::with_display_layout`] gave:
-    /// an instance that declares a device model under a rule on the safe area takes, for each
-    /// frame the Runtime captured for a request, the insets its declaration gives that frame's
-    /// display and rotation, as a run's frame takes them, known only once it is captured.
-    pub fn set_safe_insets(&mut self, safe_insets: Option<CaptureInsets>) {
+    /// Workflow #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): the rule and the
+    /// insets the frames of the next evaluation take, in place of those
+    /// [`Self::with_display_layout`] gave, for what only a captured frame settles: an instance that
+    /// declares a device model under a rule on the safe area takes, for each frame the Runtime
+    /// captured for a request, the insets its declaration gives that frame's display and rotation,
+    /// as a run's frame takes them; and one whose rule is `calibrated` takes the factor stored for
+    /// that frame's shape (section 15).
+    pub fn set_display_layout(
+        &mut self,
+        layout: Option<StandardPackDisplayLayout>,
+        safe_insets: Option<CaptureInsets>,
+    ) {
+        self.display_layout = layout;
         self.safe_insets = safe_insets;
     }
 
     /// Workflow #392 DA-2b-C1: the game the package's control names.
     pub fn game(&self) -> &str {
         &self.game
+    }
+
+    /// Workflow #522 (`contracts/display-adapter.md` section 15): the server the package's control
+    /// names, whose feature package an instance's stored calibration was measured with; `None` when
+    /// the control names none.
+    pub fn server(&self) -> Option<&str> {
+        self.bundle
+            .loaded_bundle()
+            .control()
+            .and_then(|control| control.get("server"))
+            .and_then(Value::as_str)
     }
 
     /// Workflow #522 S4c (`contracts/display-adapter.md` section 11): the anchor the package's

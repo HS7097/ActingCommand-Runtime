@@ -813,6 +813,9 @@ mod gate_392_da5ab;
 mod gate_392_da2b_b;
 // Workflow #522 C3: calibrated runs and the instance record.
 mod gate_522_c3;
+// Workflow #522: a Lab request, a ladder's comparison and `DisplayRuleView` on a calibrated
+// instance map by the row stored for their frame's shape, and store none.
+mod gate_522_stored;
 // Workflow #392 DA-2b-R: a reading off the base keeps its OCR observation bound to its frame.
 mod gate_392_da2b_r;
 // Workflow #392 DA-2b-C1: the Lab's observation and presses under the rule a run of the instance
