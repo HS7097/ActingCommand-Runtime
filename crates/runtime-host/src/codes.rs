@@ -4020,8 +4020,9 @@ actingcommand_contract::outcome_codes! {
         /// (`operation` `check_idle_instances`). Keys `alias`, `idle_action`, `idle_hold`,
         /// `at_unix_ms` (when the stretch began), `idle_hold_alias` (the member of a device of
         /// several it names), `task_id` (the task due, with `task_due`), `next_occurrence_unix_ms`
-        /// (the plan's next work). A `device_state_observed` record under the instance and the same
-        /// report line.
+        /// (the plan's next work) and, since 0.12.188, `gate_code` (the code the task or the reading
+        /// due waits with, with `task_due` and `reading_due`). A `device_state_observed` record under
+        /// the instance and the same report line.
         RestWithheld => "instance_idle_rest_withheld": warning / none,
     }
 }
@@ -4656,9 +4657,10 @@ actingcommand_contract::outcome_vocabulary! {
         RunUncounted => "run_uncounted",
         /// The plan was evaluated before the last check that found the instance in use.
         PlanOutdated => "plan_outdated",
-        /// A task is due (`task_id`; of the member `idle_hold_alias`).
+        /// A task is due (`task_id`; of the member `idle_hold_alias`): selected, or its trigger
+        /// true with no later time of its own named (`gate_code`, why it was not dispatched).
         TaskDue => "task_due",
-        /// A fact-refresh reading is due.
+        /// A fact-refresh reading is due (`gate_code`, why it was not dispatched).
         ReadingDue => "reading_due",
         /// The next task or reading (`next_occurrence_unix_ms`) is closer than
         /// `idle.return_home_min_gap_ms`.

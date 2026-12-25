@@ -382,8 +382,13 @@ with this reason too (`InstanceHolds`, the store update tasks let through); an i
 keeps 4a's hold. The evaluation reads the blocks under
 the policy outcome gate a settlement blocks under, so no evaluation sees the run's settlement
 without its block; admission does not judge it again. The idle plan counts such a decision due
-(eligible, no wake): an idle action never closes a blocked instance, whose recovery is coming,
-and its look ahead does not read the block (it reads the pairs' waits below: #486 ASLEEP-1 fix
+(eligible, no wake): an idle action never closes a blocked instance, whose recovery is coming. For
+the rest of another member of its device (`return_home`) it counts no more since 0.12.188 (the
+coordinator's ruling of 12-26): while the block holds the whole instance (nothing selected on it, no
+store update task due), the member in front rests without the blocked member's plan being read
+([runtime-config.md](runtime-config.md), "The `idle` section"), and the block's recovery waits for
+the device as behind any claim of it; a member in front that is blocked itself does not rest. The
+look ahead does not read the block (it reads the pairs' waits below: #486 ASLEEP-1 fix
 round 2, "The idle plan behind a hold"). The not-running row of the schedule explanation
 names it, since the first evaluation that deferred the instance so. Then (fix round 4, rulings 2
 and 3; [policy-suspension.md](policy-suspension.md), "A pair that keeps failing at its entry"), on

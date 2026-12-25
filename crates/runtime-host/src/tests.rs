@@ -903,6 +903,12 @@ mod gate_526_rest;
 // and not rested, is told once per idle stretch and word with what held it; one record per device
 // of several; every rest decided as before.
 mod gate_526_rest_withheld;
+// Workflow #526 rest undispatchable (0.12.188): the rest of a device group of several does not read
+// the plan of another member on which the latest evaluation could dispatch nothing whatever the task
+// (unavailable, blocked at its entry); a member that can run something, and the member in front held
+// itself, keep the device from resting; the record of a withheld rest names the code the work waits
+// with.
+mod gate_526_rest_undispatchable;
 // Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): on an instance that can sleep
 // or rest, a decision its cooldown defers wakes the plan at the cooldown's end; elsewhere as before.
 mod gate_idle_cool_plan;

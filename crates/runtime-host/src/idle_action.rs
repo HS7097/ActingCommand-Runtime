@@ -144,7 +144,9 @@
 //! any member's work due, closer than the threshold or not counted yet keeps the device from
 //! resting, and the rest's next due time is the device's earliest. Fix round 1: the plan of another
 //! member a scheduling pause holds is not among them (`HostShared::plan_aliases`): its work waits
-//! for its pause, not for the device. Every other member, and every member while none is known in
+//! for its pause, not for the device; nor (rest undispatchable, 0.12.188) is that of another member
+//! whose instance the latest evaluation could dispatch nothing on
+//! (`schedule_explanation::IdleNotRun::undispatchable`). Every other member, and every member while none is known in
 //! front or a member of the device is fenced or held by a player, takes no step and keeps its
 //! stretch as it is; work on any member ends every member's stretch, since the device's lease,
 //! queue and admission guard are one ([`IdleView::in_use`]).

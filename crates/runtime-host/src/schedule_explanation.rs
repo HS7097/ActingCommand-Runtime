@@ -11,9 +11,10 @@
 //! count as one `why` code for a row's `since_unix_ms` (`same_clock`).
 
 use crate::application_update::IdleUpdateHold;
+use crate::codes::HostCode;
 use crate::idle_action::IdlePlan;
 use actingcommand_contract::codes::ScheduleExplanationRowCode;
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
     MAX_SCHEDULE_EXPLANATION_CANDIDATES, MAX_SCHEDULE_EXPLANATION_REASONS,
     RuntimeScheduleExplanation, ScheduleCandidateEligibility, ScheduleCandidateState,
@@ -180,6 +181,96 @@ struct InstanceRows {
     /// #484 IDLE-W2: the task the plan counts due, which a wake for it names: the selected one,
     /// else the first due one in the evaluation's order; none when no task is due.
     idle_due_task: Option<String>,
+    /// Workflow #526 rest undispatchable: why its work was not dispatched, as the rest reads it.
+    idle_not_run: IdleNotRun,
+}
+
+/// Workflow #526 rest undispatchable (0.12.188; the coordinator's ruling of 12-26;
+/// `contracts/runtime-config.md`, "The `idle` section"): beside an instance's idle plan, what the
+/// same evaluation answers of why its work was not dispatched. The rest of a device group of
+/// several reads the first of another member, the record of a withheld rest the other two; nothing
+/// else does, and the rows stay the evaluation's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct IdleNotRun {
+    /// No task of the instance could be dispatched, whatever the task: none was selected (its
+    /// fact-refresh reading included), and a reason that holds the whole instance held one of its
+    /// decisions: `instance_unavailable`, `activity_profile_missing` (no activity profile matches
+    /// the instance) or its entry block, `instance_entry_blocked`, with no store update task due,
+    /// which passes that block. A reason of one task (`capability_missing`,
+    /// `instance_override_disabled`, a host too small for its load) is none of them.
+    pub(crate) undispatchable: bool,
+    /// The code the due task of the plan (`idle_due_task`) waits with, the last of its decision's
+    /// reasons, as the not-run explanation's `why`; none when no task is due or it was selected.
+    pub(crate) task_gate: Option<Code>,
+    /// The code the instance's fact-refresh reading waits with, likewise; none when there is none
+    /// or it was selected.
+    pub(crate) reading_gate: Option<Code>,
+}
+
+/// Workflow #526 rest undispatchable: what [`IdleNotRun`] is gathered from over one instance's
+/// decisions, each read as the evaluation gave it.
+#[derive(Debug, Default)]
+struct NotRunDraft {
+    /// A decision was selected.
+    selected: bool,
+    /// A decision names a reason that holds every task of the instance.
+    held_whole: bool,
+    /// A decision names the instance's entry block, which holds every task but a store update's.
+    entry_blocked: bool,
+    /// A store update task is due (eligible, no later time of its own) and not held by that block.
+    store_update_due: bool,
+    reading_gate: Option<Code>,
+}
+
+impl NotRunDraft {
+    /// `store_tasks`: the store update tasks positions 4a and 4b let through
+    /// ([`IdleUpdateHold::store_tasks`]).
+    fn add(
+        &mut self,
+        decision: &TaskDecision,
+        evaluated_at_unix_ms: u64,
+        store_tasks: &BTreeSet<String>,
+    ) {
+        let names = |code: Code| {
+            decision
+                .reasons
+                .iter()
+                .any(|reason| reason.outcome.is(code))
+        };
+        self.selected |= decision.state == SchedulingDecisionState::Selected;
+        self.held_whole |= names(PolicyCode::InstanceUnavailable.code())
+            || names(PolicyCode::ActivityProfileMissing.code());
+        let blocked = names(HostCode::InstanceEntryBlocked.code());
+        self.entry_blocked |= blocked;
+        self.store_update_due |= !blocked
+            && decision.eligibility == EligibilityState::True
+            && decision
+                .next_wake_unix_ms
+                .is_none_or(|wake| wake <= evaluated_at_unix_ms)
+            && store_tasks.contains(&decision.task_id);
+        if decision.task_id == FACT_REFRESH_TASK_ID {
+            self.reading_gate = not_run_code(decision);
+        }
+    }
+
+    /// `task_gate`: the plan's due task's ([`IdleDraft::due_task`]).
+    const fn read(&self, task_gate: Option<Code>) -> IdleNotRun {
+        IdleNotRun {
+            undispatchable: !self.selected
+                && (self.held_whole || (self.entry_blocked && !self.store_update_due)),
+            task_gate,
+            reading_gate: self.reading_gate,
+        }
+    }
+}
+
+/// Workflow #526 rest undispatchable: the code `decision` was not dispatched for, the last of its
+/// reasons, as the not-run explanation's `why`; none for a selected one.
+fn not_run_code(decision: &TaskDecision) -> Option<Code> {
+    if decision.state == SchedulingDecisionState::Selected {
+        return None;
+    }
+    decision.reasons.last()?.outcome.code().registered()
 }
 
 /// IDLE-1P (#405): one instance's plan as the idle check reads it, gathered over its decisions.
@@ -241,8 +332,9 @@ struct IdleDraft {
     task_wake: Option<u64>,
     reading_due: Option<u64>,
     /// #484 IDLE-W2: the task a wake names when one is due, and whether it was selected: the
-    /// selected one, else the first due one in the evaluation's order.
-    due_task: Option<(String, bool)>,
+    /// selected one, else the first due one in the evaluation's order. Workflow #526 rest
+    /// undispatchable: with the code it waits with ([`not_run_code`]).
+    due_task: Option<(String, bool, Option<Code>)>,
 }
 
 impl IdleDraft {
@@ -433,9 +525,10 @@ impl IdleDraft {
                 if self
                     .due_task
                     .as_ref()
-                    .is_none_or(|(_, named_selected)| selected && !named_selected)
+                    .is_none_or(|(_, named_selected, _)| selected && !named_selected)
                 {
-                    self.due_task = Some((decision.task_id.clone(), selected));
+                    self.due_task =
+                        Some((decision.task_id.clone(), selected, not_run_code(decision)));
                 }
             }
         }
@@ -555,6 +648,8 @@ impl ScheduleExplanationTable {
         let mut selected = BTreeMap::<&str, (String, String)>::new();
         let mut drafts = BTreeMap::<&str, Vec<Draft<'_>>>::new();
         let mut idle = BTreeMap::<&str, IdleDraft>::new();
+        // Workflow #526 rest undispatchable: beside the plan, why each instance's work waits.
+        let mut not_run = BTreeMap::<&str, NotRunDraft>::new();
         for decision in &evaluation.decisions {
             let Some(alias) = decision.instance_id.as_deref() else {
                 continue;
@@ -589,6 +684,11 @@ impl ScheduleExplanationTable {
                     .instances
                     .contains(alias)
                     .then_some(sleepers.pool_steps),
+            );
+            not_run.entry(alias).or_default().add(
+                decision,
+                evaluated_at_unix_ms,
+                gates.update_hold.store_tasks,
             );
             let rows = drafts.entry(alias).or_default();
             if decision.state == SchedulingDecisionState::Selected {
@@ -637,6 +737,11 @@ impl ScheduleExplanationTable {
                 evaluated_at_unix_ms,
             );
             let draft = idle.remove(alias).unwrap_or_default();
+            let plan = draft.plan(evaluated_at_unix_ms);
+            let (idle_due_task, task_gate) = match draft.due_task {
+                Some((task_id, _, gate)) => (Some(task_id), gate),
+                None => (None, None),
+            };
             instances.insert(
                 alias.to_owned(),
                 InstanceRows {
@@ -644,8 +749,9 @@ impl ScheduleExplanationTable {
                     selected: selected.remove(alias),
                     candidates,
                     not_running,
-                    idle: draft.plan(evaluated_at_unix_ms),
-                    idle_due_task: draft.due_task.map(|(task_id, _)| task_id),
+                    idle: plan,
+                    idle_due_task,
+                    idle_not_run: not_run.remove(alias).unwrap_or_default().read(task_gate),
                 },
             );
         }
@@ -692,6 +798,18 @@ impl ScheduleExplanationTable {
             .get(alias)?
             .idle_due_task
             .as_deref()
+    }
+
+    /// Workflow #526 rest undispatchable: why the latest evaluation dispatched no work of `alias`,
+    /// as its device's rest and the record of a withheld rest read it ([`IdleNotRun`]); nothing
+    /// held (the default) before the first evaluated cycle after a start and for an instance the
+    /// evaluation decided nothing for.
+    pub(crate) fn idle_not_run(&self, alias: &str) -> IdleNotRun {
+        self.latest
+            .as_ref()
+            .and_then(|latest| latest.instances.get(alias))
+            .map(|rows| rows.idle_not_run)
+            .unwrap_or_default()
     }
 
     /// The answer of `ScheduleExplanation`: the entry of `instance` (none when the latest
