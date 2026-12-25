@@ -342,9 +342,13 @@ itself; without the member every run is as before.
   screen is left and not tried again in the run, but where only a read's time ran out, its wait for a
   model another instance holds included, the screen moved, or its two looks showed two buttons: a
   later frame may bring it again, to stand for the whole of `settle_ms` and be read anew, while the
-  run has the time for that, within `max_ms`. So a dialog that took the place of another is dealt
-  with once it stands, by what is read of it then alone. The run goes on as without the member, and
-  the time the handling took counts in the wait it interrupted, which may end with it.
+  run has the time for that, within `max_ms`. One that showed two buttons stands from then on only
+  while each look at it, the wait's frames included, differs by at most 500 milli from the one before
+  it, not by the 1500 of a change: a farther one starts the time anew, with nothing read and nothing
+  pressed. So a dialog that took the place of another is dealt with once it stands, by what is read
+  of it then alone, and a screen that goes on between its two looks is not pressed. The run goes on
+  as without the member, and the time the handling took counts in the wait it interrupted, which may
+  end with it.
 - **A frame the run cannot use** (of the other orientation than its package's, or of a display not
   calibrated yet): before any press nothing is done, and the wait goes on by its own rules. After
   one, whatever is in front, the screen is left and the run ends with `contained_task_page_unknown`,

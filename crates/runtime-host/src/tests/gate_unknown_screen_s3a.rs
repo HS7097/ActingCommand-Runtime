@@ -18,6 +18,9 @@ const SPECKLED: Colour = [40, 80, 160];
 /// `PLAIN` in another shade, one step of 8 from it: the same sentence.
 const PLAIN_SHADE: Colour = [120, 40, 208];
 
+/// Two looks of one screen: `close-a` at its box on the one, `close-b` at its own on the other.
+const BY_TURNS: [Colour; 2] = [POPUP, POPUP_NEXT];
+
 // The first pixels of three frames alike in every other pixel, of 16 by 9 in all: 48 steps of 8 from
 // the first to the second, 45 more to the third, so 333 milli, 312, and 645 from the first to the
 // third.
@@ -247,6 +250,74 @@ fn us3_a_dialog_in_the_place_of_another_is_pressed_once_it_stands() {
     assert_eq!(short.inputs(), [STEP]);
     assert_eq!(short.reader.reads(), 2);
     short.close();
+}
+
+/// Item 42: a screen left as two buttons goes on between its two looks, while the step waits for 30 s:
+/// a frame each, on which it never stands for a second frame of the step's; or two frames each, on
+/// which the step's frames start a handling, whose looks a second apart start the time anew every
+/// other time until `max_ms` is used. Its text is not read again and nothing is pressed.
+#[test]
+fn us3_two_buttons_that_go_on_by_turns_are_never_pressed() {
+    for (each, notes) in [
+        (1, vec!["left buttons_differ after 0"]),
+        (
+            2,
+            vec!["left buttons_differ after 0", "left time_used after 0"],
+        ),
+    ] {
+        let mut game = Game::declaring(member_with(&[("max_ms", json!(20_000))]));
+        game.packs = vec![startup().patient()];
+        let bench = bench(&game);
+        let frames = AtomicUsize::new(0);
+        paint(&bench.state, move |inputs| match inputs {
+            0 => TITLE,
+            // The first handling takes seven frames.
+            1 => match frames.fetch_add(1, Ordering::AcqRel) {
+                frame @ 0..7 => BY_TURNS[frame % 2],
+                frame => BY_TURNS[(7 + (frame - 7) / each) % 2],
+            },
+            _ => HOME,
+        });
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{each}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{each}");
+        assert_eq!(bench.inputs(), [STEP], "{each}");
+        assert_eq!(bench.reader.reads(), 2, "{each}");
+        bench.close();
+    }
+}
+
+/// Item 42, after a press: a screen left as two buttons gives way to another one, whose button is
+/// pressed, and comes back, three frames a look. The handling that pressed waits for it to stand by
+/// the same bound, which it never does: it is not read again and nothing of it is pressed.
+#[test]
+fn us3_two_buttons_a_press_brings_back_are_not_pressed() {
+    let mut game = Game::declaring(member_with(&[("max_ms", json!(20_000))]));
+    game.packs = vec![startup().patient()];
+    let bench = bench(&game);
+    let (before, after) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    paint(&bench.state, move |inputs| match inputs {
+        0 => TITLE,
+        1 => match before.fetch_add(1, Ordering::AcqRel) {
+            frame @ 0..7 => BY_TURNS[frame % 2],
+            _ => SECOND,
+        },
+        2 => BY_TURNS[after.fetch_add(1, Ordering::AcqRel) / 3 % 2],
+        _ => HOME,
+    });
+    let run = bench.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "left buttons_differ after 0",
+            "pressed 1/8 close_word close-b",
+            "left time_used after 1"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, CLOSE_B]);
+    assert_eq!(bench.reader.reads(), 3);
+    bench.close();
 }
 
 /// Items 27 and 28: a press brings a screen without a word that goes to and fro between two looks. Its
