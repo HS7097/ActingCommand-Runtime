@@ -385,6 +385,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   Workflow #522 C2a (0.12.183) raises it to 56 (55 is another slice's): a game root's
 ///   `display-calibration.json`, which every installer before it refuses as a member no layout
 ///   knows; a root without it keeps its revision, so [3, 56].
+///   The owner's direction of 12-25 (0.12.185) raises it to 57: the member `unknown_screen` of a
+///   game root's `interrupts.json`, which every Runtime before it refuses as `malformed`; a root
+///   without it keeps its revision, so [3, 57].
 /// - `runtime-client` [2, 2]: request v4, receipt v2; requests v1 to v3 are refused. Workflow
 ///   #429 R-0 (0.12.30, register §1.213) raises `max` to 3: the workbench's request kinds and
 ///   members; every revision-2 request is still answered as before, so [2, 3]. Workflow #429
@@ -511,7 +514,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
     ("ledger", [3, 18]),
-    ("package", [3, 56]),
+    ("package", [3, 57]),
     ("runtime-client", [18, 37]),
     ("runtime-outcomes", [1, 1]),
 ];

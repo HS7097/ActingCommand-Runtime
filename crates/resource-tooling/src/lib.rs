@@ -252,6 +252,11 @@ mod gate_522_c2a;
 #[cfg(test)]
 mod gate_522_anchor_crosscheck;
 
+// package bundle and standard-pack check hold the member `unknown_screen` of a game root's
+// `interrupts.json` to its words once normalized and to every feature package's targets.
+#[cfg(test)]
+mod gate_unknown_screen_s1;
+
 // D1 (the coordinator's ruling of 12-08 on the Lab's gaps): standard-pack check refuses a root
 // whose packages' variables break the root check.
 #[cfg(test)]
@@ -291,6 +296,9 @@ mod standard_pack_ready;
 mod standard_pack_trial;
 // Workflow #463 S3-14: `standard-pack status`, where each pack of a game root stands.
 mod standard_pack_status;
+// The member `unknown_screen` of `interrupts.json` in `package bundle` and `standard-pack check`:
+// its words once normalized and the targets it names in every feature package.
+mod standard_pack_unknown_screen;
 
 pub use adopt::{
     AdoptClass, AdoptCoverage, AdoptDecision, AdoptSource, AdoptWorktree, DerivedDrift,

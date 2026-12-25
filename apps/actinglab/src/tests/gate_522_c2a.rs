@@ -5,7 +5,7 @@
 // "The `package` revision"; contracts/resource-declarations.md, the row
 // `display-calibration.json`): a game root's `display-calibration.json` takes the `package`
 // revision 56, which `standard-pack build`'s revision table counts by the file's presence at the
-// zip's root, whatever it holds, and this build declares [3, 56]; `resource validate` reads a
+// zip's root, whatever it holds, and this build declares [3, 57]; `resource validate` reads a
 // repository root's `display-calibration.json` by its one reader, for the game of the root's
 // `pages.json`: well formed it is valid in its family `standard_pack_display_calibration`, refused
 // it is `resource_declaration_invalid` with the first issue's `standard_pack_problem` and
@@ -100,7 +100,7 @@ fn validate(repo: &Path, paths: &[&str]) -> CliResult {
 
 // The revision table counts `display-calibration.json` at the zip's root as 56, whatever it holds,
 // and a zip without it stays at 3; the same name inside a pack counts nothing. This build's range,
-// [3, 56] (revision 55 is another slice's), holds 56, and one that ends at 55, every earlier
+// [3, 57] (revision 55 is another slice's), holds 56, and one that ends at 55, every earlier
 // build's, does not. The contract's margin is the Lab recording's default search margin.
 #[test]
 fn c2a_the_file_needs_package_56_and_this_build_declares_it() {
@@ -128,7 +128,7 @@ fn c2a_the_file_needs_package_56_and_this_build_declares_it() {
     );
 
     let own = own_package_range();
-    assert_eq!(own, [3, 56]);
+    assert_eq!(own, [3, 57]);
     assert!(package_edge_holds(own, [56, 56]));
     assert!(!package_edge_holds([3, 55], [56, 56]));
 
