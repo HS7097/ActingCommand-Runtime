@@ -1601,10 +1601,21 @@ pause or blackout holds it as on any instance, another member's pause does not, 
 wait of any member holds every member as before. The plan of another member a scheduling pause
 holds is left out of the device's, with its lack of one and a run it does not count: its tasks stay
 due behind the pause, and they wait for the pause, not for the device (a blackout is no such
-pause; its plan wakes at the blackout's end). The member in front of a handset device may rest
-as a handset alone may (above). On the rest's key all of it is read again, the plans of the same
-members by the same reading included; while the rest holds the device's key every other member's
-work waits in the
+pause; its plan wakes at the blackout's end). Nor, since 0.12.188 (the coordinator's ruling of
+12-26), is the plan of another member read on which the latest evaluation could dispatch nothing:
+none of its tasks nor its fact-refresh reading was selected, and one of them was held by a reason
+that holds the whole instance, `instance_unavailable`, its entry block `instance_entry_blocked`
+(with no store update task due, which passes that block) or `activity_profile_missing`. Those name
+no time that ends them, so the member's tasks triggered by a condition alone and its reading stayed
+due and kept the device from resting for as long as they lasted. A reason of one task
+(`capability_missing`, `instance_override_disabled`), or one that another run's end lifts within
+minutes (`device_group_waiting`, `policy_concurrent_runs_deferred`), leaves the plan read as before,
+and so does an evaluation that does not count the member's last run. The member in front's own plan
+is read whatever holds it: unavailable or blocked itself with a task due, it does not rest. The
+member in front of a handset device may rest as a handset alone may (above). On the rest's key all
+of it is read again, the plans of the same members by the same reading included (the rest is given
+up there when such a member is held no more and work of it is due); while the rest holds the
+device's key every other member's work waits in the
 device's queue (`device_group_waiting` `held`), as behind any claim of the device, and goes after
 it.
 
@@ -1619,8 +1630,10 @@ action decided (a rest given up on its key opens it again). Once the instance ha
 record under the instance and the same report line) names what held it, `idle_hold`; another comes
 in the same stretch only when the word changes. It carries `idle_action`, `at_unix_ms` (when the
 stretch began), `next_occurrence_unix_ms` (the plan's next task or reading), `idle_hold_alias` (the
-member of a device of several the word is about) and, for `task_due`, `task_id`; nothing of an
-account. A device of several is recorded once: under its member in front when that member names
+member of a device of several the word is about), for `task_due` `task_id`, and since 0.12.188, for
+`task_due` and `reading_due`, `gate_code` (the code that task or reading waits with, the last reason
+of its decision in the latest evaluation; none when it was selected); nothing of an account. A
+device of several is recorded once: under its member in front when that member names
 `return_home`, otherwise under its first member in id order that does. The words, one for each way
 the check decides no rest, in the order it reads them: `paused` (a scheduling pause of the instance,
 the global pause, or its resume's reconnect still waiting), `player_held` (a player holds the
@@ -1980,8 +1993,9 @@ the gate stood (packs the resource side holds closed would have kept every insta
 such a gate opens, the evaluation lets the candidate through: on an awake instance it is selected,
 on an asleep one it is the task the instance is woken for (`instance_asleep_wake_due`). The
 decision, its reason and wake, and the not-run explanation are the evaluation's as before; an
-instance's entry block (position 4b) still counts its candidates due, as ASLEEP-1 settled; an
-instance whose idle action is `none`, or one it cannot take, plans as before. Since 0.12.181 (the
+instance's entry block (position 4b) still counts its candidates due, as ASLEEP-1 settled (since
+0.12.188 the rest of another member of its device no longer reads them, the `idle` section above);
+an instance whose idle action is `none`, or one it cannot take, plans as before. Since 0.12.181 (the
 coordinator's ruling of 12-20) this and ASLEEP-4 below hold in the plan a rest is decided by too
 (the `idle` section above), for the idle plan alone: such a candidate keeps no rest from coming.
 

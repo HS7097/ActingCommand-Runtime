@@ -233,7 +233,18 @@
 //!   a word is about (`idle_hold_alias`: the member in front, a member held or fenced, the member
 //!   whose plan holds the device, `idle_action::plan_holder`) and the task due (`task_id`). A device
 //!   of several records once, under the member `rest_told_by_other` leaves it to. Nothing it reads
-//!   decides a step.
+//!   decides a step. Since 0.12.188 it names why the task or the reading due was not dispatched
+//!   (`gate_code`).
+//! - **Another member that can run nothing** (Workflow #526 rest undispatchable, 0.12.188; the
+//!   coordinator's ruling of 12-26). The plan of another member whose every task the latest
+//!   evaluation held for its instance's sake (`schedule_explanation::IdleNotRun::undispatchable`:
+//!   unavailable, blocked at its entry, no activity profile) is left out of the device's as a paused
+//!   member's is, at the check and on the rest's key alike. Before, its condition-triggered tasks
+//!   and its reading counted due with no time to let them through, and kept the device from resting
+//!   for as long as that lasted. The member in front's own plan is always read, and so is another's
+//!   before the first evaluation or while the latest does not count its last run. Once the latest
+//!   evaluation read on the key no longer holds the member so and counts work of it due, the rest is
+//!   given up there.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -252,8 +263,9 @@ use crate::idle_action::{
     IdleView, KeptIdle, KeptState, MemberRest, REST_DECLARATION_MEMBER, REST_IDLE_ACTION,
     RestWithheld, WakeWork, WithheldStop,
 };
+use crate::schedule_explanation::IdleNotRun;
 use actingcommand_contract::codes::SanitizationCode;
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{EmulatorRunningState, OwnerEpoch};
 use actingcommand_device::DeviceResourceQuiescence;
 use actingcommand_runtime_config::IdleAction;
@@ -528,13 +540,15 @@ fn withheld_stop_outcome(
 /// which the check did not rest though it had been free long enough: what held it
 /// (`withheld.hold`, `idle_hold`), when its idle stretch began (`at_unix_ms`), the plan's next work
 /// (`next_occurrence_unix_ms`), the member of its device of several the word names
-/// (`idle_hold_alias`) and the task due (`task_id`), when there are.
+/// (`idle_hold_alias`), the task due (`task_id`) and (0.12.188) the code the task or the reading due
+/// waits with (`gate_code`), when there are.
 fn rest_withheld_outcome(
     alias: &str,
     action: IdleAction,
     withheld: &RestWithheld,
     member: Option<&str>,
     task_id: Option<&str>,
+    gate: Option<Code>,
 ) -> Outcome {
     let outcome = Outcome::new(IdleCode::RestWithheld)
         .operation(IdleLocation::Check)
@@ -548,6 +562,10 @@ fn rest_withheld_outcome(
     };
     let outcome = match task_id {
         Some(task_id) => outcome.task_id(task_id),
+        None => outcome,
+    };
+    let outcome = match gate {
+        Some(gate) => outcome.gate_code(gate),
         None => outcome,
     };
     match withheld.next_occurrence_unix_ms {
@@ -791,9 +809,9 @@ impl HostShared {
             .collect::<BTreeSet<_>>();
         // The scheduler's latest plan of each configured instance (IDLE-1P: its tasks and its
         // fact-refresh reading apart), (IDLE-3, #447) whether it fails to count the end of a run
-        // the policy dispatched on the instance, (#484 IDLE-W2) the task it counts due and (#486
-        // ASLEEP-1, ruling 6) the latest admission of a scheduled run on it, all read under one
-        // policy guard.
+        // the policy dispatched on the instance, (#484 IDLE-W2) the task it counts due, (#486
+        // ASLEEP-1, ruling 6) the latest admission of a scheduled run on it and (Workflow #526 rest
+        // undispatchable) why its work was not dispatched, all read under one policy guard.
         let latest = {
             let read = |policy: &crate::policy_host::PolicyHost| {
                 plan_aliases
@@ -806,6 +824,7 @@ impl HostShared {
                                 !policy.idle_runs_counted(alias),
                                 policy.idle_due_task(alias),
                                 policy.idle_latest_admission(alias),
+                                policy.idle_not_run(alias),
                             ),
                         )
                     })
@@ -842,8 +861,19 @@ impl HostShared {
             } else {
                 latest
                     .get(member_alias)
-                    .and_then(|(_, _, due_task, _)| due_task.clone())
+                    .and_then(|(_, _, due_task, _, _)| due_task.clone())
             }
+        };
+        // Workflow #526 rest undispatchable (the coordinator's ruling of 12-26): why the latest
+        // evaluation dispatched no work of `member_alias`; plans given (tests) say nothing of it.
+        let not_run_of = |member_alias: &str| -> IdleNotRun {
+            if plans.is_some() {
+                return IdleNotRun::default();
+            }
+            latest
+                .get(member_alias)
+                .map(|(_, _, _, _, not_run)| *not_run)
+                .unwrap_or_default()
         };
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
         let mut planner = lock(&self.idle, IdleLocation::Check)?;
@@ -853,10 +883,10 @@ impl HostShared {
             }
             // PAUSE-AUTO (0.12.34): whether an automatic start may start the emulator now.
             let hold = self.automatic_start_hold(&alias, IdleLocation::Check)?;
-            let (latest_plan, run_uncounted, latest_due_task, latest_admission) = latest
+            let (latest_plan, run_uncounted, latest_due_task, latest_admission, _) = latest
                 .get(&alias)
                 .cloned()
-                .unwrap_or((None, false, None, None));
+                .unwrap_or((None, false, None, None, IdleNotRun::default()));
             let plan = plans.map_or(latest_plan, |given| given.get(&alias).copied());
             // Workflow #526 A3a: the member in front of a device of several rests on the plans of
             // the members of its device `plan_aliases` names, read as one; every other instance on
@@ -864,15 +894,22 @@ impl HostShared {
             let member = groups.get(&alias);
             let in_front = member.is_some_and(|check| check.rest == MemberRest::InFront);
             // Workflow #526 rest withheld: each plan so read, by its member's alias, which names
-            // the member whose plan holds the device's rest.
+            // the member whose plan holds the device's rest. Workflow #526 rest undispatchable:
+            // another member none of whose tasks could be dispatched, whatever the task, is not
+            // read, as a paused one is not (`plan_aliases`); this one's own plan always is.
             let members_read = match member {
                 Some(check) if in_front => check
                     .aliases
                     .iter()
+                    .filter(|member_alias| {
+                        **member_alias == alias || !not_run_of(member_alias).undispatchable
+                    })
                     .map(|member_alias| {
                         let (latest_plan, uncounted) = latest
                             .get(member_alias)
-                            .map_or((None, false), |(plan, uncounted, _, _)| (*plan, *uncounted));
+                            .map_or((None, false), |(plan, uncounted, _, _, _)| {
+                                (*plan, *uncounted)
+                            });
                         (
                             member_alias.as_str(),
                             plans.map_or(latest_plan, |given| given.get(member_alias).copied()),
@@ -967,7 +1004,9 @@ impl HostShared {
             // rest the instance's idle action would take, once it has been free long enough and the
             // check decided none, again only when what held it changed; with the member of its
             // device of several the word names (whose plan held it, or what the host read) and,
-            // for a task due, the task. A record that fails is this instance's failure (#419).
+            // for a task due, the task; for a task or a reading due (Workflow #526 rest
+            // undispatchable) the code it waits with. A record that fails is this instance's
+            // failure (#419).
             if let Some(withheld) = planner.take_rest_withheld(&alias) {
                 let holder = crate::idle_action::plan_holder(&members_read, withheld.hold);
                 let task_id = if withheld.hold == IdleHold::TaskDue {
@@ -978,6 +1017,12 @@ impl HostShared {
                 } else {
                     None
                 };
+                let not_run = not_run_of(holder.unwrap_or(alias.as_str()));
+                let gate = match withheld.hold {
+                    IdleHold::TaskDue => not_run.task_gate,
+                    IdleHold::ReadingDue => not_run.reading_gate,
+                    _ => None,
+                };
                 let named = holder.map(str::to_owned).or(held_member);
                 if let Err(error) = self.record_idle(
                     self.idle_links(instance_id)?,
@@ -987,6 +1032,7 @@ impl HostShared {
                         &withheld,
                         named.as_deref(),
                         task_id.as_deref(),
+                        gate,
                     ),
                 ) {
                     self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)?;
@@ -1946,7 +1992,10 @@ impl HostShared {
     /// (`idle_view`: the routine gate without a person's wait, its routine entries held); such a
     /// member's plan, its lack of one and a run it does not count are not read, since its work
     /// waits for its pause, not for the device, and a pause leaves its tasks due. A blackout is no
-    /// such hold: its plan already names the blackout's end as its wake.
+    /// such hold: its plan already names the blackout's end as its wake. Workflow #526 rest
+    /// undispatchable: of the aliases named here the check and the key then leave out another
+    /// member's the latest evaluation could dispatch nothing on, read with the plans under their
+    /// policy guard ([`IdleNotRun::undispatchable`]).
     fn plan_aliases(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<Vec<String>> {
         let members = self.device_members(instance_id);
         if members.len() < 2 {
@@ -2526,13 +2575,18 @@ impl HostShared {
     /// that came meanwhile: the planner's `abandoned`, nothing sent, no record of an action.
     /// Workflow #526 A3a: for a member of a device group of several, the plans of the members of
     /// its device that `plan_aliases` names now (fix round 1: none a scheduling pause holds but its
-    /// own), read together as the check read them (`idle_action::device_plan`).
+    /// own; rest undispatchable: nor another whose tasks the latest evaluation held whole,
+    /// `PolicyHost::idle_not_run`, as the check leaves it out), read together as the check read them
+    /// (`idle_action::device_plan`).
     fn idle_step_stands(&self, pending: &PendingIdleAction) -> RuntimeHostResult<bool> {
         let aliases = self.plan_aliases(pending.instance_id, &pending.instance_alias)?;
         let members = {
             let policy = lock(self.policy()?, IdleLocation::Action)?;
             aliases
                 .iter()
+                .filter(|alias| {
+                    **alias == pending.instance_alias || !policy.idle_not_run(alias).undispatchable
+                })
                 .map(|alias| (policy.idle_plan(alias), !policy.idle_runs_counted(alias)))
                 .collect::<Vec<_>>()
         };
@@ -3307,6 +3361,40 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<()> {
         self.shared_ref(IdleLocation::Check)?
             .check_idle(false, Some(plans), Some(identities), None)
+    }
+
+    /// Workflow #526 rest undispatchable, tests: one idle check now, as at a policy cycle, on the
+    /// scheduler's latest plans as the policy host holds them (an evaluation's, or a schedule
+    /// explanation a test put in their place, [`Self::replace_schedule_explanation_for_test`]);
+    /// `identities`, when given, as [`Self::check_idle_instances_with_identities_for_test`] has it.
+    pub(crate) fn check_idle_instances_on_latest_plans_for_test(
+        &self,
+        identities: Option<&BTreeMap<String, (String, String)>>,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(IdleLocation::Check)?
+            .check_idle(false, None, identities, None)
+    }
+
+    /// Workflow #526 rest undispatchable, tests: on the worker, when the next rest holds its key and
+    /// before it is checked there again, the scheduler's latest plans become `table`'s, as an
+    /// evaluation that ran meanwhile replaces them.
+    pub(crate) fn replace_schedule_explanation_on_idle_rest_key_for_test(
+        &self,
+        table: crate::schedule_explanation::ScheduleExplanationTable,
+    ) -> RuntimeHostResult<()> {
+        let shared = std::sync::Arc::clone(self.shared.as_ref().ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeHostClosed,
+                IdleLocation::Action,
+                RuntimeErrorCode::RuntimeUnavailable,
+            )
+        })?);
+        self.run_on_idle_rest_key_for_test(Box::new(move || {
+            let policy = shared.policy().expect("the policy host");
+            lock(policy, IdleLocation::Action)
+                .expect("the policy guard")
+                .replace_explanation_for_test(table);
+        }))
     }
 
     /// IDLE-3 (#447), tests: the scheduler's latest plan of `alias` and whether it counts the end

@@ -393,7 +393,7 @@ impl Device {
     }
 
     /// Whether `alias` rested in its current idle stretch.
-    fn rested(&self, alias: &str) -> bool {
+    pub(super) fn rested(&self, alias: &str) -> bool {
         self.host
             .idle_rested_for_test(alias)
             .expect("the idle planner")
@@ -408,7 +408,7 @@ impl Device {
     }
 
     /// Nothing was taken on `alias` after `before`: no claim, no idle record, its stretch kept.
-    fn assert_took_nothing(&self, alias: &str, before: u64) {
+    pub(super) fn assert_took_nothing(&self, alias: &str, before: u64) {
         assert!(
             claims_after(&self.host, self.ids[alias], before).is_empty(),
             "{alias}: no claim"
@@ -422,7 +422,7 @@ impl Device {
 
     /// Nothing was taken on the device after `before`: on neither member, and nothing sent to the
     /// device (no wake key, no keyguard dismissed).
-    fn assert_nothing_taken(&self, before: u64) {
+    pub(super) fn assert_nothing_taken(&self, before: u64) {
         for alias in [A, B] {
             self.assert_took_nothing(alias, before);
         }
@@ -432,7 +432,7 @@ impl Device {
     /// The first rest since the start ended: after `before` A's one claim, the return-home package
     /// its game declares run on it and one `instance_idle_action` (`run_idle_action`,
     /// `return_home`), A rested; nothing on B, nothing sent to the device.
-    fn assert_a_rested_once(&self, before: u64) {
+    pub(super) fn assert_a_rested_once(&self, before: u64) {
         assert_eq!(
             self.host.await_idle_action_ends_for_test(1, GATE_WAIT),
             Some(1),
@@ -458,7 +458,7 @@ impl Device {
 
     /// The `next_occurrence_unix_ms` of each of `alias`'s `instance_idle_action` records after
     /// `after`, in order.
-    fn next_due(&self, alias: &str, after: u64) -> Vec<Option<u64>> {
+    pub(super) fn next_due(&self, alias: &str, after: u64) -> Vec<Option<u64>> {
         let events = all_events(&self.host);
         phases(&events)
             .into_iter()
@@ -490,7 +490,7 @@ impl Device {
 }
 
 /// The group with both members under `return_home`, the device sampled, A noted in front.
-fn both_resting_a_in_front(paused: &[&'static str]) -> Device {
+pub(super) fn both_resting_a_in_front(paused: &[&'static str]) -> Device {
     let device = start("return_home", "return_home", paused);
     device.sample();
     device.front(A);
