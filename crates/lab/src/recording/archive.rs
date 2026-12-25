@@ -984,7 +984,7 @@ pub(crate) fn latest_manifest(dir: &Path) -> LabResult<Option<(u32, String)>> {
     };
     let mut latest: Option<(u32, String)> = None;
     for entry in entries {
-        let entry = entry.map_err(&listing_failed)?;
+        let entry = entry.map_err(listing_failed)?;
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
