@@ -37,8 +37,6 @@
 //!   [`install::settings`]); `host` (RB-2, Alice's ruling of 2026-10-29: the memory and I/O
 //!   priority actingd gives its own process at start); `store_foreground` (STORE-FG-2: the store
 //!   applications a store update package may tap in, only from the configuration file);
-//!   `named_tap` (Workflow #515 NAMED-TAP: the packages a client's plain tap may name as the one
-//!   whose window it is for, only from the configuration file);
 //!   `live_view` (the console's live view, S2: how many views may be open, the frames a second
 //!   each performance level allows them and the original tier's largest picture);
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
@@ -116,9 +114,6 @@ mod standard_packs;
 pub mod startup_discovery;
 // STORE-FG-2: `store_foreground.*`, the store applications a store update package may tap in.
 pub mod store_foreground;
-// Workflow #515 NAMED-TAP: `named_tap.*`, the packages a client's plain tap may name as the one
-// whose window it is for.
-pub mod named_tap;
 mod table;
 pub mod touch;
 // Workflow #429 R-4: the console's three tiers of the keys.
@@ -176,7 +171,6 @@ pub use instance::{
 };
 pub use ledger_observer::{CaptureTiers, LedgerObserverConfig, LedgerObserverFile};
 pub use live_view::{LiveViewConfig, LiveViewFile, LiveViewLevelFps};
-pub use named_tap::{NamedTapConfig, NamedTapFile};
 pub use performance::PerformanceFile;
 pub use recovery_ladder::{
     AlreadyRunning, BurstWindow, BusyConfig, BusyOutcomeConfig, BusyScreenConfig, CodePattern,
@@ -340,10 +334,6 @@ mod gate_diag_evict;
 // STORE-FG-2 (T10): the `store_foreground` section's key.
 #[cfg(test)]
 mod gate_store_fg2;
-
-// Workflow #515 NAMED-TAP: the `named_tap` section's key.
-#[cfg(test)]
-mod gate_515_named_tap;
 
 // Workflow #526 A1: the value `return_home` of `idle.action`.
 #[cfg(test)]

@@ -662,7 +662,6 @@ fn fact_snapshot_catches_up_with_critical_ledger_events() {
             frame: None,
             token: token.clone(),
             action: InputAction::Tap { x: 10, y: 20 },
-            named_application_id: None,
         });
         assert_eq!(
             input_client.send(&input).state(),
@@ -698,7 +697,6 @@ fn fact_snapshot_catches_up_with_critical_ledger_events() {
         frame: None,
         token: token.clone(),
         action: InputAction::Tap { x: 10, y: 20 },
-        named_application_id: None,
     });
     assert_eq!(peer.send(&input).state(), RuntimeReceiptState::Completed);
     let release = peer.request(RuntimeOperation::ReleaseLease { token });

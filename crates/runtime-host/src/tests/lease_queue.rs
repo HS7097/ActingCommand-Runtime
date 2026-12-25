@@ -173,7 +173,6 @@ fn high_priority_preemption_waits_for_the_durable_input_outcome() {
             frame: None,
             token: input_token,
             action: InputAction::Reset,
-            named_application_id: None,
         });
         let receipt = first.send(&input);
         (first, receipt)

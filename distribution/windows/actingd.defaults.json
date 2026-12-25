@@ -654,9 +654,6 @@
   "store_foreground": {
     "allowed_application_ids": []
   },
-  "named_tap": {
-    "allowed_application_ids": []
-  },
   "live_view": {
     "max_streams": 2,
     "original_max_edge": 2560,

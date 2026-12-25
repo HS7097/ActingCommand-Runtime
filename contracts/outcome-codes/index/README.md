@@ -21,8 +21,8 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4098 |
-| retired | 164 |
+| active | 4094 |
+| retired | 168 |
 | all | 4262 |
 
 ## Active codes by category
@@ -32,19 +32,19 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | success | 127 |
 | info | 271 |
 | warning | 248 |
-| error | 3437 |
+| error | 3433 |
 | fatal | 15 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2208 |
+| `common_causes` and `handling` both written | 2204 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 1886 |
-| `settled` | 1511 |
-| `pending` | 2587 |
-| all active codes | 4098 |
+| `settled` | 1509 |
+| `pending` | 2585 |
+| all active codes | 4094 |
 
 ## By owner
 
@@ -56,7 +56,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
 | [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
-| [contract](contract.md) | 961 | 923 | 923 | 912 |
+| [contract](contract.md) | 961 | 921 | 921 | 910 |
 | [device](device.md) | 40 | 40 | 34 | 23 |
 | [display-adapter](display-adapter.md) | 4 | 4 | 3 | 0 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
@@ -74,9 +74,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1296 | 1212 | 387 | 12 |
+| [runtime-host](runtime-host.md) | 1296 | 1210 | 385 | 12 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4262 | 4098 | 2208 | 1511 |
+| all | 4262 | 4094 | 2204 | 1509 |

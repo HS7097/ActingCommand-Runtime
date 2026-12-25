@@ -6662,11 +6662,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.175",
-      "description": "An input request names a target application for an action other than a plain tap.",
-      "common_causes": "The foreground package constraint is only supported on a plain tap.",
-      "handling": "Check the requested action and intended foreground protection. Do not silently drop that protection to make another action pass."
+      "retired_in": "0.12.185",
+      "description": "Retired (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate): the request member Input.named_application_id is removed (runtime-client 37), and its check with it, so nothing emits this code; a record that carries it stays readable. Was: An input request names a target application for an action other than a plain tap.",
+      "common_causes": "None in 0.12.185 and later: an Input that carries the member does not decode. Before, a request named a package on a long tap, a swipe, a drag, a key, a text or a reset.",
+      "handling": "Interpret this only in historical records. Send the input without naming a package."
     },
     "invalid_input_named_application": {
       "category": "error",
@@ -6682,11 +6683,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.175",
-      "description": "The named application on an input request is not a valid Android package ID.",
-      "common_causes": "The supplied value violates the segment syntax or length limit for named_application_id.",
-      "handling": "Use the intended window's Android package ID rather than a display title and verify the selected application."
+      "retired_in": "0.12.185",
+      "description": "Retired (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate): the request member Input.named_application_id is removed (runtime-client 37), and its check with it, so nothing emits this code; a record that carries it stays readable. Was: The named application on an input request is not a valid Android package ID.",
+      "common_causes": "None in 0.12.185 and later: an Input that carries the member does not decode. Before, the supplied value violated the segment syntax or length limit for named_application_id.",
+      "handling": "Interpret this only in historical records. Send the input without naming a package."
     },
     "invalid_sha256": {
       "category": "error",

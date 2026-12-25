@@ -244,46 +244,24 @@ ends that request alone (`application_foreground_unknown`, operation `read_foreg
 an adb child or pipe it leaves unconfirmed fences the instance as the gate's query does
 (`instance_resources_fenced`); an iOS handset is refused as every operation it has no backend for.
 
-**A named tap** (Workflow #515 NAMED-TAP, `runtime-client` 31): a client `Input`'s plain `tap` may
-name the Android package of the window it is for (`named_application_id`; the Lab's `tap
---named-application-id`), such as a system dialog over the game; any other action that names one
-is refused by the request's validation (`invalid_input_named_action`). Such a tap passes, in order,
-each step stopping it with nothing sent (`command.rejected` and `runtime.failed` as every refused
-input, receipt `denied`, the lease kept):
+**No input names a package of its own** (since 0.12.185, `runtime-client` 37; the coordinator's
+rulings of 12-25 on the foreground gate): an `Input` that carries the former member
+`named_application_id` does not decode, and an earlier intent that recorded one
+(`named_application`, `ledger` 18) stays readable.
 
-- (a) the instance is an Android handset, else `application_named_tap_not_android_handset` at the
-  input's admission, before anything of the device is read (an emulator, an iOS handset);
-- (b) `named_tap.allowed_application_ids` lists the package ([runtime-config.md](runtime-config.md),
-  "The `named_tap` section"; default `[]`), else `application_named_tap_not_allowed` before the
-  foreground is read;
-- (c) the resumed activity, read and recorded (`application.foreground`) as for every input, is the
-  instance's own application (its package and user, as above) or the named package (an activity's
-  dialog; its package alone), else `application_not_foreground`;
-- (d) the window holding the focus of the handset's default display (display 0), read as
-  `ForegroundView` reads it, is an application's window of the named package, else
-  `application_not_foreground` (another package, a system window, no focus, or no block of that
-  display); a focus read that fails is `application_foreground_unknown`, as a failed read of the
-  gate's own query is (nothing invalidated; an adb child left unconfirmed fences the instance as
-  above). Every refusal of (c) and (d) names `expected=` the named package in its detail. For now
-  the window's Android user is recorded, not compared: the input's intent names the package and that
-  user (`named_application`, `ledger` 18), until samples of a clone's dialog settle which user it runs
-  under.
-
-No touch binds the named package (Workflow #515 FREE-TOUCH: an ACIPB handset's touch binds
-nothing, [device-binding.md](device-binding.md), "The ACIPB backends"): the gate above is the whole
-check, whatever the touch.
-
-**The window focus of an Android handset** (Workflow #515 FREE-TOUCH, 0.12.175): every other input
-the gate checks on an Android handset, whatever its touch (a tap that names no package, a long tap,
-a swipe, a drag, a key; a store step's tap too), has, once its resumed activity passed, the window
-holding the focus of the default display read as (d) reads it, and it must be an application's
+**The window focus of an Android handset** (Workflow #515 FREE-TOUCH, 0.12.175): every input the
+gate checks on an Android handset, whatever its touch (a tap, a long tap, a swipe, a drag, a key; a
+store step's tap too), has, once its resumed activity passed, the window holding the focus of the
+default display (display 0) read as `ForegroundView` reads it, and it must be an application's
 window of the package the input expects (the instance's application, or a store step's store),
-compared by its package alone. Another package's window, a system window, no focus (read once: the
-gate's read of the resumed activity has no read again to follow) and no block of that display are
-`application_not_foreground`, a focus read that fails `application_foreground_unknown`, as for (d);
-the detail names the display, the focus read and `expected=` the package; nothing is sent and the
-lease is kept. An emulator, an iOS handset and a fixture read no focus: their inputs pass the gate
-byte for byte as before.
+compared by its package alone. No touch checks it itself (an ACIPB handset's touch binds nothing,
+[device-binding.md](device-binding.md), "The ACIPB backends"). Another package's window, a system
+window, no focus (read once: the gate's read of the resumed activity has no read again to follow)
+and no block of that display are `application_not_foreground`; a focus read that fails is
+`application_foreground_unknown`, as a failed read of the gate's own query is (nothing invalidated;
+an adb child left unconfirmed fences the instance as above); the detail names the display, the
+focus read and `expected=` the package; nothing is sent and the lease is kept. An emulator, an iOS
+handset and a fixture read no focus: their inputs pass the gate byte for byte as before.
 
 ## The handset start gate (Workflow #398 RD-5b)
 

@@ -668,7 +668,6 @@ impl HostShared {
                 token,
                 action,
                 frame,
-                named_application_id,
             } => self
                 .input(
                     validated,
@@ -678,12 +677,6 @@ impl HostShared {
                     ExecutionBackendProvenance::PhysicalDevice,
                     RuntimeInputContext {
                         input_frame: *frame,
-                        // Workflow #515 NAMED-TAP: a client's plain tap may name the package of
-                        // the window it is for; every other client input expects the assigned
-                        // application, as before.
-                        foreground: named_application_id
-                            .clone()
-                            .map_or(InputForeground::Assigned, InputForeground::Named),
                         ..RuntimeInputContext::default()
                     },
                 )

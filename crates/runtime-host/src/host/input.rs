@@ -233,18 +233,6 @@ impl HostShared {
                 None,
             ));
         }
-        // Workflow #515 NAMED-TAP (a) (`contracts/application-lifecycle.md`, "The foreground
-        // gate"): a tap that names a package is taken on an Android handset alone; on any other
-        // instance it is refused here, before its frame, its touch's admission or anything of the
-        // device is looked at.
-        self.refuse_named_tap_off_android_handset(
-            request,
-            token,
-            &resolved,
-            action,
-            run_links,
-            &foreground,
-        )?;
         // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
         // iOS handset's touch presses only on the frame the input was decided on, whose size and
         // orientation it sends: a coordinate input that names none is denied here, before its
@@ -355,11 +343,10 @@ impl HostShared {
         }
         // Slice #316-B3: the foreground gate sits after the frame resolution and before the
         // input is prepared, so both touch backends pass the same check. STORE-FG-2: it compares
-        // the foreground with the application this input expects. Workflow #515 NAMED-TAP: a tap
-        // that names a package passes the gate's (b) to (d), which answers what it read of it.
-        // Workflow #515 FREE-TOUCH: on an Android handset every other input it checks has the
-        // window focus of the default display read as well.
-        let named_window = self.require_foreground_application(
+        // the foreground with the application this input expects. Workflow #515 FREE-TOUCH: on an
+        // Android handset every input it checks has the window focus of the default display read as
+        // well.
+        self.require_foreground_application(
             request,
             token,
             &resolved,
@@ -425,14 +412,6 @@ impl HostShared {
             before_frame_id,
             execution_audit(execution_provenance, resolved.audit_endpoint()),
         );
-        // Workflow #515 NAMED-TAP (ledger 18): the intent of a named tap names the package and the
-        // Android user of the window the gate read holding the focus; every other intent is as
-        // before.
-        let intent_payload = match &named_window {
-            Some(named) => intent_payload
-                .with_named_application(named.application_id.clone(), named.focus_user),
-            None => intent_payload,
-        };
         let intent = self
             .events
             .draft(
@@ -1789,13 +1768,6 @@ pub(super) enum InputForeground {
     /// gate checks it against `store_foreground.allowed_application_ids` again and expects it
     /// only for a plain `Tap`; any other action still expects the assigned application.
     Store(String),
-    /// Workflow #515 NAMED-TAP (`contracts/application-lifecycle.md`, "The foreground gate"): a
-    /// client `Input`'s plain tap that names the package of the window it is for
-    /// (`named_application_id`), on an Android handset alone. The gate checks it against
-    /// `named_tap.allowed_application_ids`, takes the resumed activity of the assigned application
-    /// or of that package, and expects that package's window to hold the focus of the handset's
-    /// default display.
-    Named(String),
 }
 
 fn input_execution_plan_record(

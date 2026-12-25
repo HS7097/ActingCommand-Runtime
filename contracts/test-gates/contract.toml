@@ -1235,6 +1235,15 @@ tests = [
 ]
 incident = ["#501 L-1"]
 
+# The named tap removed (0.12.185; the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate; contracts/component-interfaces.md, the runtime-client row of revision 37 and the ledger row of revision 18), the contract: an Input that carries named_application_id, a package, an empty text or null, does not decode (unknown field), alone or in its envelope, while an Input without it keeps its bytes (its token and its action) and decodes (gone_n1); the stored input intent of a named tap (ledger 18), spelled in full, with its focus user and without it, decodes, validates and encodes to the same bytes, its package and user read, one whose package is no Android package name is refused invalid_input_provenance at named_application, and the intent written of the same tap now is that record without the member (gone_l1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_gone_n1_an_input_that_names_a_package_does_not_decode",
+    "actingcommand-contract::lib::event::tests::gate_named_tap_read::named_tap_gone_l1_an_intent_that_named_a_package_reads_checks_and_writes_back_the_same",
+]
+incident = ["FG-GATE S1"]
+
 # Workflow #501 L-1, the independent review's addition (ledger revision 14, no further revision; contracts/component-interfaces.md, the ledger row of revision 14): a step whose program did not exit on its own has no effect, so the run's failed or cancelled terminal, its failure record, carries the same optional external_result, its exit_code and handshake each only when there was one; shapes only, no writer. A failed and a cancelled terminal without it hold exactly their revision-13 members and read back to the same bytes; with a result of a program stopped after its handshake (output and probe), of one that exited before its handshake (exit code, no handshake) and of one that never started (neither), each round-trips as the row spells it, to the same bytes (t7); on a successful terminal the writer refuses it invalid_task_terminal at external_result and the reader refuses the record; an effect's result without an exit code or without a handshake passes the terminal's form and is refused by the effect's, invalid_task_semantic_payload at external_result, by the writer and the reader; on a step's finish or a terminal's intent it does not decode (t8); a failed or cancelled terminal's public projection with a result and its probe is byte for byte the one without (t9). The run status over the scripted ledger: the full read carries, after an earlier external step's probe summary, the one the failed terminal recorded for the external step the run ended in, which has no effect, and the brief read none; a run that ended in a native step gives the terminal's summary to no step.
 [[gate]]
 coverage = "Y"
@@ -1380,12 +1389,3 @@ tests = [
     "actingcommand-contract::lib::runtime::task_pause_lift::tests::task_lift_c1_the_request_and_its_answer_take_the_closed_words_only",
 ]
 incident = ["TASK-LIFT"]
-
-# Workflow #515 NAMED-TAP (the coordinator's work order of 12-17, items 2 and 9; runtime-client 31, which FOCUS-READ opened; contracts/application-lifecycle.md, "The foreground gate", "A named tap"; contracts/component-interfaces.md, the runtime-client row of revision 31), the contract: an Input without named_application_id encodes byte for byte as under revision 30 (its token and its action) and revision 30's bytes decode into it; one with it round-trips it, alone and in its envelope, naming it once (n1); a long tap, a swipe, a key, a text and a reset that name a package are invalid_input_named_action, the same inputs naming none validate, and a named package that is no Android package name (empty, one segment, an empty segment, a leading digit, a hyphen, past 256 bytes) is invalid_input_named_application (n2)
-[[gate]]
-coverage = "Y"
-tests = [
-    "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n1_an_input_without_the_member_is_revision_30s_and_one_with_it_round_trips",
-    "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n2_only_a_plain_tap_names_a_package_and_only_an_android_package",
-]
-incident = ["#515 NAMED-TAP"]

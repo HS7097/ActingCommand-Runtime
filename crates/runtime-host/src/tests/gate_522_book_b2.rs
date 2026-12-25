@@ -2031,7 +2031,6 @@ fn book_b2_e4_a_takeover_and_an_input_stop_the_book() {
         frame: None,
         token: token.clone(),
         action: InputAction::Tap { x: 10, y: 20 },
-        named_application_id: None,
     });
     let by = event_text_of(&input.request_id());
     assert_eq!(

@@ -3461,7 +3461,6 @@ fn receipt_timeout_selector_preserves_existing_operation_budgets() {
                     frame: None,
                     token: token.clone(),
                     action,
-                    named_application_id: None,
                 },
                 io_timeout,
                 backend_open_timeout,
@@ -3474,7 +3473,6 @@ fn receipt_timeout_selector_preserves_existing_operation_budgets() {
             frame: None,
             token: token.clone(),
             action: InputAction::Reset,
-            named_application_id: None,
         },
         RuntimeOperation::ReleaseLease {
             token: token.clone(),
@@ -3496,7 +3494,6 @@ fn receipt_timeout_selector_preserves_existing_operation_budgets() {
                 frame: None,
                 token,
                 action: overflow,
-                named_application_id: None,
             },
             io_timeout,
             backend_open_timeout,

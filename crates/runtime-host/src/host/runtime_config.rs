@@ -1763,24 +1763,6 @@ impl HostShared {
             })
     }
 
-    /// Workflow #515 NAMED-TAP (`contracts/runtime-config.md`, "The `named_tap` section"): whether
-    /// `named_tap.allowed_application_ids` in effect lists `application_id`, read at each plain tap
-    /// that names a package, before its foreground is read. The key is not settable, so the list
-    /// is the configuration file's as the Runtime started with it.
-    pub(super) fn named_tap_allowed(&self, application_id: &str) -> RuntimeHostResult<bool> {
-        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
-            .named_tap()
-            .map(|allowlist| allowlist.allows(application_id))
-            .map_err(|failure| {
-                RuntimeHostError::fatal(
-                    failure.failure_code(),
-                    ConfigHostLocation::ReadRuntimeConfig,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-                .with_outcome_values(|outcome| failure.with_values(outcome))
-            })
-    }
-
     /// Workflow #386 SR-1: `scheduling.recognition.sample_timeout_retries` in effect, read at
     /// each step of a contained run (the kernel's `step_pacing()`).
     pub(super) fn sample_timeout_retries(&self) -> RuntimeHostResult<u32> {

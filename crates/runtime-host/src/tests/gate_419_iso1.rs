@@ -472,7 +472,6 @@ fn iso1_f_a_receipt_says_host_halted_only_when_the_runtime_latched() {
         frame: None,
         token,
         action: InputAction::Reset,
-        named_application_id: None,
     });
     let failed = client.send(&input);
 
