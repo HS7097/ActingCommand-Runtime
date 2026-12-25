@@ -2677,7 +2677,7 @@ tests = [
 ]
 incident = ["unknown screen S1"]
 
-# The coordinator's rulings of 12-26 on the unknown screen, item 22 (0.12.185; contracts/package-reference.md, "Standard package root", unknown_screen), the tools: over the feature packages of two servers, package bundle and standard-pack check take a text_target whose locate merges no boxes of a line (line_merge "none") and one that merges those within a gap_factor of 2, with nothing said of the root's file; one of a gap_factor of 3 is refused by both (unknown_screen_text_merge_wide at the target) in the gate of the row above, us1_each_feature_package_has_the_targets_named_or_the_root_is_refused
+# The coordinator's rulings of 12-26 on the unknown screen, item 22 (0.12.186; contracts/package-reference.md, "Standard package root", unknown_screen), the tools: over the feature packages of two servers, package bundle and standard-pack check take a text_target whose locate merges no boxes of a line (line_merge "none") and one that merges those within a gap_factor of 2, with nothing said of the root's file; one of a gap_factor of 3 is refused by both (unknown_screen_text_merge_wide at the target) in the gate of the row above, us1_each_feature_package_has_the_targets_named_or_the_root_is_refused
 [[gate]]
 coverage = "Y"
 tests = [

@@ -275,7 +275,7 @@ pub struct RecognitionPackError {
     /// error. Never serialized: the error's bytes are those it had before.
     #[serde(skip)]
     sample_time: Option<SampleTimeRefusal>,
-    /// Since 0.12.185: whether the vision provider ran out of the request's own time
+    /// Since 0.12.186: whether the vision provider ran out of the request's own time
     /// ([`Self::provider_timed_out`]). Never serialized, as `sample_time`.
     #[serde(skip)]
     provider_timed_out: bool,
@@ -316,7 +316,7 @@ impl RecognitionPackError {
         self.sample_time
     }
 
-    /// Since 0.12.185 (the coordinator's rulings of 12-26 on the review of the unknown screen's
+    /// Since 0.12.186 (the coordinator's rulings of 12-26 on the review of the unknown screen's
     /// loop, item 4 of those that do not block): whether the vision provider ran out of the
     /// request's own time, its wait for a model another request held included
     /// ([`VisionProviderErrorCode::Timeout`]). Such a failure is of its moment and says nothing of

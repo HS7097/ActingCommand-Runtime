@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The owner's direction of 12-25 and the coordinator's rulings of 12-25 and 12-26 on the unknown
-//! screen (since 0.12.185; `contracts/contained-page-observation.md`, "A screen no page is recognised
+//! screen (since 0.12.186; `contracts/contained-page-observation.md`, "A screen no page is recognised
 //! on"): what a run on its way to the home page does by itself on such a screen, by its game root's
 //! `unknown_screen` ([`StandardPackUnknownScreen`]). A root without the member hands nothing here,
 //! and its runs are what they were.

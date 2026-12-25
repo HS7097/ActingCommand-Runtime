@@ -18,7 +18,7 @@
 //! once normalized are the tools' to refuse: the normalization is the recognition pack's.
 //!
 //! What a run does by it is `contracts/contained-page-observation.md`'s, "A screen no page is
-//! recognised on" (since 0.12.185; `icon_targets` and `back_key` are read and not used yet).
+//! recognised on" (since 0.12.186; `icon_targets` and `back_key` are read and not used yet).
 
 use crate::standard_pack::{
     MAX_STANDARD_PACK_PAGE_ID_BYTES, STANDARD_PACK_INTERRUPTS_FILE, StandardPackProblem,

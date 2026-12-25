@@ -2402,7 +2402,7 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// first locate takes the check's last frame (`entry_scene`) instead of a new one.
     pub(super) retain_entry_scene: bool,
     pub(super) entry_scene: Option<Scene>,
-    /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.185): whether
+    /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.186): whether
     /// the layer or the recheck running now leads to the home page by its place in the run: a
     /// request's own home recovery package, a recovery chain step, the recheck of an entry a gate
     /// or a navigation makes after a return home. Set on entering it, put back on leaving.
@@ -2469,7 +2469,7 @@ pub(super) struct RuntimeContainedTask<'a> {
     external_terminal_result: Option<Box<actingcommand_contract::ExternalStepResult>>,
 }
 
-/// Since 0.12.185: where a run's captures and effects stood when it took a frame, so that two
+/// Since 0.12.186: where a run's captures and effects stood when it took a frame, so that two
 /// frames offered one after the other are told from two with something in between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ScreenMoment {
@@ -2486,7 +2486,7 @@ impl ScreenMoment {
     }
 }
 
-/// Since 0.12.185: where a tap no package declares goes.
+/// Since 0.12.186: where a tap no package declares goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScreenPlace {
     /// A box seen on the frame as it was read (the scale frame).
@@ -3003,7 +3003,7 @@ fn geometry_read_failure(error: RuntimeHostError, instance_id: InstanceId) -> Ru
 
 /// Workflow #479 IOS-ENTRY (0.12.119): whether `error` is the frame gate's refusal of a frame of
 /// the other orientation than its package's: `display_map_unresolved` with `display_problem`
-/// `orientation_mismatch` at stage `display_map_build`. Since 0.12.185 the handling of a screen no
+/// `orientation_mismatch` at stage `display_map_build`. Since 0.12.186 the handling of a screen no
 /// page is recognised on asks it of its own looks.
 pub(super) fn orientation_refusal(
     error: &actingcommand_execution_kernel::ContainedTaskError,
@@ -3344,7 +3344,7 @@ impl RuntimeContainedTask<'_> {
 
     /// The gates a request the kernel did not make meets before it is asked of the run's exit
     /// (which reads the run's stop and its key again): an external step's proxy request, and since
-    /// 0.12.185 a look at or a press on a screen no page is recognised on. Once the run's stop, its
+    /// 0.12.186 a look at or a press on a screen no page is recognised on. Once the run's stop, its
     /// deadline, a pause or a key no longer its own came, or its instance is fenced, nothing more is
     /// asked: no capture, no input.
     pub(super) fn exit_gates(&self) -> Result<(), RequestFailure> {

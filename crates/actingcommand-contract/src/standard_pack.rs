@@ -839,7 +839,7 @@ pub struct StandardPackEntry {
 
 /// The registry of one game root (§4.3): package id → package directory, from `bundle.json`,
 /// and (Workflow #373 NAV-3a) server → its return-home package, the `maintenance[]` entry whose
-/// `uses` holds `return_home` (at most one per server, the bundle index rule). Since 0.12.185 also
+/// `uses` holds `return_home` (at most one per server, the bundle index rule). Since 0.12.186 also
 /// server → its startup package, the entry whose `uses` holds `startup`, which a run reads to tell
 /// whether it is on its way to the home page (`unknown_screen` of `interrupts.json`). Held in
 /// memory only.
@@ -939,7 +939,7 @@ impl StandardPackRegistry {
         &self.return_home
     }
 
-    /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.185): the
+    /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.186): the
     /// packages of `server` whose runs lead to the home page by the bundle's own declaration, its
     /// startup package and its return-home package, each a package of the registry.
     pub fn way_home_packages(&self, server: &str) -> BTreeSet<String> {

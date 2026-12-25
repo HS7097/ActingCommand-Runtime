@@ -1077,7 +1077,7 @@ tests = [
 ]
 incident = ["unknown screen S1"]
 
-# The coordinator's rulings of 12-26 on the review of the unknown screen's loop (0.12.185; contracts/package-reference.md, "Standard package root", unknown_screen), items 5 and 8 of those that do not block: the references of the member hold the text target's timeout_ms to 10000 ms (unknown_screen_text_timeout_long, at the target) and max_ms to the settle_ms, that timeout, the after_press_ms and the 23000 ms of one press (unknown_screen_max_ms_short, at max_ms, one less than that by the slowest feature package, told once); a target that is no OCR target says that alone
+# The coordinator's rulings of 12-26 on the review of the unknown screen's loop (0.12.186; contracts/package-reference.md, "Standard package root", unknown_screen), items 5 and 8 of those that do not block: the references of the member hold the text target's timeout_ms to 10000 ms (unknown_screen_text_timeout_long, at the target) and max_ms to the settle_ms, that timeout, the after_press_ms and the 23000 ms of one press (unknown_screen_max_ms_short, at max_ms, one less than that by the slowest feature package, told once); a target that is no OCR target says that alone
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1085,7 +1085,7 @@ tests = [
 ]
 incident = ["unknown screen S2 review"]
 
-# The coordinator's rulings of 12-26 on the unknown screen, item 22 (0.12.185; contracts/package-reference.md, "Standard package root", unknown_screen): the references of the member take a text target that merges no boxes of a line, or those within a gap_factor of 0 or 2, and refuse one of 3 and of 16 (unknown_screen_text_merge_wide, at the target, told once over several feature packages), beside the target's other problems
+# The coordinator's rulings of 12-26 on the unknown screen, item 22 (0.12.186; contracts/package-reference.md, "Standard package root", unknown_screen): the references of the member take a text target that merges no boxes of a line, or those within a gap_factor of 0 or 2, and refuse one of 3 and of 16 (unknown_screen_text_merge_wide, at the target, told once over several feature packages), beside the target's other problems
 [[gate]]
 coverage = "Y"
 tests = [

@@ -191,7 +191,7 @@ struct NavigationGate {
     hops: u32,
     /// The index of the recovery chain's next step.
     chain_next: usize,
-    /// Since 0.12.185: whether a layer that leads to the home page ran before the navigation.
+    /// Since 0.12.186: whether a layer that leads to the home page ran before the navigation.
     returned_home: bool,
     /// The outcome of the last verdict that sent the run to its recovery chain.
     last: Option<Outcome>,
@@ -238,7 +238,7 @@ fn check_steps(
     Ok(())
 }
 
-/// A capture or cancellation failure of the navigation's own waits (since 0.12.185: and of the
+/// A capture or cancellation failure of the navigation's own waits (since 0.12.186: and of the
 /// handling of a screen no page is recognised on), classified as the kernel classifies the
 /// runtime's errors.
 pub(super) fn operation_failure(failure: RequestFailure) -> ContainedTaskRunError<RequestFailure> {

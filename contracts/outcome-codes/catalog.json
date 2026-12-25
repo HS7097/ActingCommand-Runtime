@@ -3311,7 +3311,7 @@
     },
     "presses": {
       "type": "integer",
-      "description": "How many times a realtime judgement pressed its set's click, at most the set's max_presses, on realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182). How many times one handling of a screen no page is recognised on pressed, on contained_task_unknown_screen_cleared, _left and _choice (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "How many times a realtime judgement pressed its set's click, at most the set's max_presses, on realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182). How many times one handling of a screen no page is recognised on pressed, on contained_task_unknown_screen_cleared, _left and _choice (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "captures": {
       "type": "integer",
@@ -3327,23 +3327,23 @@
     },
     "unknown_screen_gesture": {
       "type": "vocab:unknown_screen_gesture",
-      "description": "What a press on a screen no page is recognised on went by, on contained_task_unknown_screen_pressed; label beside it is the declaration's own name of it (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "What a press on a screen no page is recognised on went by, on contained_task_unknown_screen_pressed; label beside it is the declaration's own name of it (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "unknown_screen_stop": {
       "type": "vocab:unknown_screen_stop",
-      "description": "Why a run left a screen no page is recognised on, on contained_task_unknown_screen_left (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "Why a run left a screen no page is recognised on, on contained_task_unknown_screen_left (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "last_press_changed": {
       "type": "boolean",
-      "description": "Whether the press before this one, in the same handling of a screen no page is recognised on, changed the screen (its frame, the page on it, or its texts where the frame hardly changed), on contained_task_unknown_screen_pressed; absent for the handling's first press (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "Whether the press before this one, in the same handling of a screen no page is recognised on, changed the screen (its frame, the page on it, or its texts where the frame hardly changed), on contained_task_unknown_screen_pressed; absent for the handling's first press (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "close_words_shown": {
       "type": "integer",
-      "description": "How many texts of a screen equal one of the declaration's close words, the same word in two places counted twice and a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "How many texts of a screen equal one of the declaration's close words, the same word in two places counted twice and a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "choice_words_shown": {
       "type": "integer",
-      "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     }
   },
   "vocabularies": {
@@ -9307,16 +9307,16 @@
           "description": "A feature package's OCR target unknown_screen's text_target names does not read block by block (it declares no locate with blocks detect), at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
         },
         "unknown_screen_text_merge_wide": {
-          "description": "The line_merge of a feature package's OCR target unknown_screen's text_target names is a gap_factor above 2: two buttons side by side on one line would be read as one box, whose text is neither one's word, at the id; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the unknown screen, item 22, since 0.12.185)."
+          "description": "The line_merge of a feature package's OCR target unknown_screen's text_target names is a gap_factor above 2: two buttons side by side on one line would be read as one box, whose text is neither one's word, at the id; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the unknown screen, item 22, since 0.12.186)."
         },
         "unknown_screen_text_timeout_long": {
-          "description": "The timeout_ms of a feature package's OCR target unknown_screen's text_target names is above 10000: a read of the whole screen holds its recognition model until it ends, and every other instance's read by that model waits behind it, at the id; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.185)."
+          "description": "The timeout_ms of a feature package's OCR target unknown_screen's text_target names is above 10000: a read of the whole screen holds its recognition model until it ends, and every other instance's read by that model waits behind it, at the id; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.186)."
         },
         "unknown_screen_icon_not_template": {
           "description": "A feature package's target one of unknown_screen's icon_targets names is no template target, at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
         },
         "unknown_screen_max_ms_short": {
-          "description": "unknown_screen's max_ms is less than one press takes from the start: its settle_ms, the timeout_ms of a feature package's OCR target text_target names, its after_press_ms and the 23000 ms a press keeps for its three looks at the screen and its reads of what is in front (two on an iOS handset), so no run would ever press, at max_ms; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.185)."
+          "description": "unknown_screen's max_ms is less than one press takes from the start: its settle_ms, the timeout_ms of a feature package's OCR target text_target names, its after_press_ms and the 23000 ms a press keeps for its three looks at the screen and its reads of what is in front (two on an iOS handset), so no run would ever press, at max_ms; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.186)."
         }
       }
     },
@@ -13141,7 +13141,7 @@
       }
     },
     "unknown_screen_gesture": {
-      "description": "What a press on a screen no page is recognised on went by, the value unknown_screen_gesture of contained_task_unknown_screen_pressed (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, item 14; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185).",
+      "description": "What a press on a screen no page is recognised on went by, the value unknown_screen_gesture of contained_task_unknown_screen_pressed (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, item 14; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -13157,7 +13157,7 @@
       }
     },
     "unknown_screen_stop": {
-      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24 and 25; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185).",
+      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24 and 25; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",

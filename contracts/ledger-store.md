@@ -320,7 +320,7 @@ durable as well, as are ledger revision 4's `task.effect_refused` and
 `task.operation_capped` (Workflow #411 B train, `v012-register.md` §1.153).
 
 A `task.entry_preflight` of kind `navigation_warning` is a warning of the entry gate's
-navigation or, since 0.12.185, what a run did about a screen no page is recognised on
+navigation or, since 0.12.186, what a run did about a screen no page is recognised on
 ([contained-page-observation.md](contained-page-observation.md)): its `outcome` says
 which, and the record's shape and the ledger's revision are unchanged.
 

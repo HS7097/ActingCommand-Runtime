@@ -220,7 +220,7 @@ mod calibration_marks;
 pub use calibration_marks::{CalibrationDecision, CalibrationImage, CalibrationProbe};
 // What the tools read of a feature package's targets that a game root's `unknown_screen` names.
 mod unknown_screen_targets;
-// The owner's direction of 12-25 (0.12.185): what one frame no page is recognised on shows, judged
+// The owner's direction of 12-25 (0.12.186): what one frame no page is recognised on shows, judged
 // by the game root's `unknown_screen`; pure, for the Runtime's own handling and an offline trial.
 mod unknown_screen;
 pub use unknown_screen::{
@@ -670,7 +670,7 @@ pub struct ContainedTaskError {
     /// recorded, whichever code the run ends with; the runtime names the frame of the run's
     /// `Failure` pin by this verdict, not by the code.
     closing_unrecorded: bool,
-    /// Since 0.12.185: a page evaluation whose every failed page ran out of the vision provider's
+    /// Since 0.12.186: a page evaluation whose every failed page ran out of the vision provider's
     /// time ([`Self::provider_timed_out`]).
     provider_timed_out: bool,
 }
@@ -726,7 +726,7 @@ impl ContainedTaskError {
         self.closing_unrecorded
     }
 
-    /// Since 0.12.185 (the coordinator's rulings of 12-26 on the review of the unknown screen's
+    /// Since 0.12.186 (the coordinator's rulings of 12-26 on the review of the unknown screen's
     /// loop, item 4 of those that do not block): whether a page evaluation failed for the vision
     /// provider's time alone, its wait for a model another request held included
     /// (`RecognitionPackError::provider_timed_out`): another moment may judge the same pages.
@@ -2734,7 +2734,7 @@ pub enum ContainedTaskGuardEvaluation {
     /// ACT-4 (Workflow #407, register §1.254): a target of an operation's `expect_after`
     /// (`target_present`, `target_gone`) was evaluated on a frame of its step.
     ExpectAfter,
-    /// The owner's direction of 12-25 (0.12.185): the whole-screen OCR target a game root's
+    /// The owner's direction of 12-25 (0.12.186): the whole-screen OCR target a game root's
     /// `unknown_screen` names was evaluated by the host on a screen no page is recognised on. The
     /// kernel records none.
     UnknownScreen,
@@ -2902,11 +2902,11 @@ pub struct SharedInterruptFrame<'a> {
     pub scene: &'a Scene,
     pub game: &'a str,
     pub own_pages: &'a [&'a str],
-    /// Since 0.12.185 (the coordinator's rulings of 12-25 on the unknown screen): the package
+    /// Since 0.12.186 (the coordinator's rulings of 12-25 on the unknown screen): the package
     /// itself, a run's or a layer's, whose every page a runtime may look for on the frame: a wait
     /// awaits a page or two, and the screen may show another page of the same package.
     pub package: &'a PreparedContainedTask,
-    /// Since 0.12.185: the frame is a transition frame of the wait (its loading pages held under
+    /// Since 0.12.186: the frame is a transition frame of the wait (its loading pages held under
     /// `execution.loading.mode` `on`), offered before the wait goes on over it.
     pub transition: bool,
 }
@@ -14586,7 +14586,7 @@ fn pages_failed_by_provider(results: &PageBatchResult) -> bool {
         .any(|outcome| outcome.result.as_ref().is_err_and(page_failed_by_provider))
 }
 
-/// Since 0.12.185: whether a batch evaluation failed and every page of it that failed ran out of the
+/// Since 0.12.186: whether a batch evaluation failed and every page of it that failed ran out of the
 /// vision provider's time ([`ContainedTaskError::provider_timed_out`]); a page that failed for any
 /// other cause fails so at any moment.
 fn page_batch_timed_out(results: &PageBatchResult) -> bool {

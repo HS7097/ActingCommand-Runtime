@@ -35,7 +35,7 @@
 //!   once, nothing pressed and no layer run, as its `result` says (`environment_reset`:
 //!   `contained_task_environment_reset`, rerun only); fix round 1: a linear step's closing
 //!   decision, which only recognises the pages, gets that end as its answer and carries it out.
-//!   Since 0.12.185 (the owner's direction of 12-25): an offered frame on which none of them
+//!   Since 0.12.186 (the owner's direction of 12-25): an offered frame on which none of them
 //!   matches goes on to the file's `unknown_screen`, where it is written
 //!   (`host/unknown_screen.rs`).
 //! - **Navigation data** (Workflow #373 NAV-5, §3.5, §5, §7). A game root that holds
@@ -197,7 +197,7 @@ pub(crate) fn read_registries(root: Option<&Path>) -> Vec<(String, PathBuf, Stan
 }
 
 /// One game root as read: where it is, its registry and, when present, its page list, its
-/// shared interrupt pages (since 0.12.185 with the file's `unknown_screen`), (Workflow #373 NAV-5)
+/// shared interrupt pages (since 0.12.186 with the file's `unknown_screen`), (Workflow #373 NAV-5)
 /// its navigation data and (Workflow #392 DA-2a) its display declaration.
 pub(super) struct GameRoot {
     pub(super) directory: PathBuf,
@@ -757,7 +757,7 @@ pub(super) struct RunInterrupts {
     pub(super) configured: BTreeSet<String>,
     /// Workflow #373 NAV-5: the run's navigation data, taken out when its entry gate navigates.
     pub(super) navigation: Option<RunNavigation>,
-    /// Since 0.12.185: the game root's `unknown_screen` and what the run did by it; none without
+    /// Since 0.12.186: the game root's `unknown_screen` and what the run did by it; none without
     /// the member.
     pub(super) unknown_screen: Option<RunUnknownScreen>,
 }
@@ -940,7 +940,7 @@ impl HostShared {
     /// `navigation.json`; Workflow #392 DA-4: and no `display-layout.json`); also when the root
     /// names no feature package for the run's server, or neither a handler for it (Workflow #463
     /// INT-1: nor an entry without handlers, which applies to every server) nor navigation data
-    /// the run's package can use (since 0.12.185: nor an `unknown_screen`). A broken root refuses
+    /// the run's package can use (since 0.12.186: nor an `unknown_screen`). A broken root refuses
     /// the run. Workflow #392 DA-4 (model
     /// 392 v1.2 §4.1): a root that holds `display-layout.json` is read so, once, and a broken
     /// declaration refuses the run before any lease; a declaration replaced in place is read by
@@ -1902,7 +1902,7 @@ impl RunInterrupts {
             .collect()
     }
 
-    /// Since 0.12.185: whether `page` (an id of `pages.json`) is one of the interrupt pages the
+    /// Since 0.12.186: whether `page` (an id of `pages.json`) is one of the interrupt pages the
     /// running package, whose own pages are `own`, does not declare itself: the next offer of a
     /// frame that shows it hands it to its handling.
     pub(super) fn takes_page(&self, page: &str, own: &BTreeSet<String>) -> bool {
@@ -1989,7 +1989,7 @@ impl RuntimeContainedTask<'_> {
     ) -> Result<SharedInterruptVerdict, ContainedTaskRunError<RequestFailure>> {
         let matched = self.matched_shared_interrupts(interrupts, frame)?;
         match matched.as_slice() {
-            // The owner's direction of 12-25 (since 0.12.185): a screen that may be no page at all.
+            // The owner's direction of 12-25 (since 0.12.186): a screen that may be no page at all.
             [] => self.offered_unknown_screen(interrupts, frame),
             [index] => self.handle_shared_interrupt(interrupts, *index),
             _ => {

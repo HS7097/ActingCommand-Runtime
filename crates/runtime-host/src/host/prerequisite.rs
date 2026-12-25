@@ -410,7 +410,7 @@ impl HostShared {
 
 /// The prerequisite packages of one gated run: those opened and not yet closed, outermost
 /// first, by `package_id` (Workflow #336 PKG-S2) with their role (Workflow #373 NAV-3a), the
-/// steps the completed ones executed, and (since 0.12.185) whether one of them was the return-home
+/// steps the completed ones executed, and (since 0.12.186) whether one of them was the return-home
 /// package.
 struct Gate {
     open: Vec<(String, TaskEntryRecoveryRole)>,

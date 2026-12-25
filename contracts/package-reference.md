@@ -1116,12 +1116,13 @@ data files beside its package directories, one directory per game below the conf
     where the screen shows none of the words, and ends without a press where a choice word shows
     ([contained-page-observation.md](contained-page-observation.md), "A screen no page is
     recognised on"). `icon_targets` and `back_key` are held to their rules and **not used yet**.
+    A run acts by the member since 0.12.186; 0.12.185 reads it and no run uses it.
     Every member is required (the two lists that may be empty are written empty), and nothing has a
     default:
 
     | Member | Bound | What it is |
     |---|---|---|
-    | `text_target` | 1–128 bytes | the OCR target of every feature package of `pages.json` that reads the whole screen: its region `full_frame`; `locate` with `blocks: "detect"` and a `line_merge` of `"none"` or a `gap_factor` of at most 2, since a larger one reads two buttons side by side as one box, whose text is neither's word; its `timeout_ms` at most 10000, since the read holds its recognition model from its first box to its last and every other instance's read by that model waits behind it (the time the request's own first load of the model takes is not counted in it) |
+    | `text_target` | 1–128 bytes | the OCR target of every feature package of `pages.json` that reads the whole screen: its region `full_frame`; `locate` with `blocks: "detect"` and a `line_merge` of `"none"` or a `gap_factor` of at most 2 (checked since 0.12.186), since a larger one reads two buttons side by side as one box, whose text is neither's word; its `timeout_ms` at most 10000 (checked since 0.12.186), since the read holds its recognition model from its first box to its last and every other instance's read by that model waits behind it (the time the request's own first load of the model takes is not counted in it) |
     | `close_words` | 1–32 words of 1–32 characters | the texts of a button that closes the screen or goes back |
     | `choice_words` | 0–64 words of 1–32 characters | the texts of a button that answers a question: a screen that shows one is left alone |
     | `icon_targets` | 0–8 ids of 1–128 bytes | template targets of every feature package: icons that close the screen or go back |
@@ -1130,7 +1131,7 @@ data files beside its package directories, one directory per game below the conf
     | `settle_ms` | 3000–60000 | how long the screen stays unchanged before anything is done |
     | `after_press_ms` | 500–10000 | the wait after a press before the screen is looked at again |
     | `max_presses` | 1–16 | the most presses of one run, those that changed nothing counted |
-    | `max_ms` | 10000–300000 | the most time one run spends so, reading the screen included; at least `settle_ms`, the `timeout_ms` of `text_target`, `after_press_ms` and 23000 together, or no run could press once |
+    | `max_ms` | 10000–300000 | the most time one run spends so, reading the screen included; at least `settle_ms`, the `timeout_ms` of `text_target`, `after_press_ms` and 23000 together (checked since 0.12.186), or no run could press once |
 
     A text is compared with a word whole, both normalized as OCR names are (full width folded,
     lower case, white space removed), so two words equal once normalized are one word: written

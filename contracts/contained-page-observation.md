@@ -254,7 +254,7 @@ text was read there.
 
 ## A screen no page is recognised on
 
-Since 0.12.185 (the owner's direction of 12-25; the coordinator's rulings of 12-25 and 12-26 on the
+Since 0.12.186 (the owner's direction of 12-25; the coordinator's rulings of 12-25 and 12-26 on the
 unknown screen). A run on its way to the home page may meet a screen no package knows: a notice, a
 gift, a greeting. Where the game root's `interrupts.json` writes `unknown_screen`
 ([package-reference.md](package-reference.md), "Standard package root"), the run deals with it by

@@ -348,7 +348,7 @@ fn users_detail(observation: &crate::ForegroundApplicationObservation) -> String
     }
 }
 
-/// Since 0.12.185 (the coordinator's rulings of 12-26 on the review of the unknown screen's loop,
+/// Since 0.12.186 (the coordinator's rulings of 12-26 on the review of the unknown screen's loop,
 /// item 2 of those that do not block): whether `failure` is the refusal of an iOS handset's
 /// coordinate input by its read of what is in front (`HostShared::require_ios_front`, the only gate
 /// that refuses an input for it): the application is not in front, the read could not tell, or an

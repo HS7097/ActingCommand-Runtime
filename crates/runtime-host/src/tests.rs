@@ -618,7 +618,7 @@ mod gate_463_int1;
 // The owner's direction of 12-25 (0.12.185): a game root whose `interrupts.json` writes the member
 // `unknown_screen` is read as the same root without it, and a run on no way home runs as over it.
 mod gate_unknown_screen_s1;
-// The owner's direction of 12-25 (0.12.185): what a run on its way to the home page does by itself
+// The owner's direction of 12-25 (0.12.186): what a run on its way to the home page does by itself
 // on a screen no page is recognised on.
 mod gate_unknown_screen_s2;
 // Workflow #357 DB-1: the shared tables of a standard-pack game root at startup and in

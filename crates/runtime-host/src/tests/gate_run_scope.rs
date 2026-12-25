@@ -2471,7 +2471,7 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     // - Workflow #501 P2: the fence table's lock, read before a proxy program's request is served
     //   (`resource_fenced` fails only when that lock, which every instance shares, is poisoned;
     //   a fenced instance is an answer, which ends the run alone with the fence's failure), as
-    //   the lent form's `HostLend` reads it. Since 0.12.185 in the gates the run shares with its
+    //   the lent form's `HostLend` reads it. Since 0.12.186 in the gates the run shares with its
     //   looks at and presses on a screen no page is recognised on.
     ("exit_gates", "resource_fenced", &[Kept::SharedState]),
     // - The monotonic clock read for the run's time left, as at its end phase.
