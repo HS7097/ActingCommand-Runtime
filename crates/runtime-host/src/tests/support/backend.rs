@@ -91,11 +91,12 @@ pub(super) struct FakeState {
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
+    // 0.12.185: how many foreground queries of the instance were asked, whatever each answered.
+    foreground_reads: AtomicUsize,
     // Workflow #515 FOCUS-READ: what every window focus query of the instance answers while it is
     // set (each display's focus, or the query's error). Workflow #515 FREE-TOUCH: unset, the
     // window of the application the foreground query reports resumed holds the focus of the
-    // default display (no focus there when none is resumed), so every handset's gate passes as
-    // before the gate read the focus.
+    // default display (no focus there when none is resumed).
     window_focus:
         std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
     // Workflow #515 NAMED-TAP: how many window focus queries of the instance were asked.
@@ -215,6 +216,22 @@ pub(super) struct FakeState {
     // The console's live view, S3: while set, the live stream the instance's capture backend hands
     // (`CaptureBackend::live_stream`); unset, it keeps none, as a snapshot backend.
     live_stream: std::sync::Mutex<Option<actingcommand_device::LiveStream>>,
+    // The console's live view, S6: while set, what answers an open of a stream of the instance's
+    // device for the live views alone; unset, the provider opens none.
+    display_streams: std::sync::Mutex<Option<Arc<dyn FakeDisplayStreams>>>,
+}
+
+/// The console's live view, S6: the streams a fake device opens for the live views alone, as a
+/// test models them (`gate_live_view_s6`).
+pub(super) trait FakeDisplayStreams: Send + Sync {
+    fn open(
+        &self,
+        settings: &actingcommand_device::DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<
+        Option<actingcommand_device::OpenedDisplayStream>,
+        actingcommand_device::DisplayStreamOpenFailure,
+    >;
 }
 
 /// Workflow #437 MAPP-1c: one device's session log, shared by its members' fake states: each
@@ -1921,6 +1938,31 @@ impl ExecutionBackendProvider for FakeProvider {
         self.vision_provider.as_ref().map(Arc::clone)
     }
 
+    // The console's live view, S6: the instance's scripted streams answer the open; without any
+    // the provider opens none, as the default.
+    fn open_display_stream(
+        &self,
+        instance_alias: &str,
+        settings: &actingcommand_device::DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<
+        Option<actingcommand_device::OpenedDisplayStream>,
+        actingcommand_device::DisplayStreamOpenFailure,
+    > {
+        let streams = self.entries.get(instance_alias).and_then(|entry| {
+            entry
+                .state
+                .display_streams
+                .lock()
+                .expect("fake display streams")
+                .clone()
+        });
+        match streams {
+            Some(streams) => streams.open(settings, stopped),
+            None => Ok(None),
+        }
+    }
+
     // #402 HS-3: a paired open fails with the error set for it; otherwise there is none.
     // #402 HS-5: a paired device answers the open; the fake's own backends serve a session it
     // opened.
@@ -2199,8 +2241,8 @@ impl ExecutionBackendProvider for FakeProvider {
         error.map_or(Ok(()), Err)
     }
 
-    // Slice #316-B3: the fake device always reports its assigned application in the
-    // foreground, so the foreground gate passes exactly as before the gate existed.
+    // Slice #316-B3: the fake device reports its assigned application in the foreground unless a
+    // test scripts another. Each query is counted first (`foreground_reads`).
     // Workflow #369 review C-2: an emulator-controlled fake held "not booted" after its Start
     // reports no foreground activity. Workflow #387 D1c-G: a set `foreground_error_once` is the
     // next query's answer. FG-LOST: a lost guest's error is every query's answer until the
@@ -2209,6 +2251,9 @@ impl ExecutionBackendProvider for FakeProvider {
         &self,
         instance_alias: &str,
     ) -> DeviceResult<crate::ForegroundApplicationObservation> {
+        if let Some(entry) = self.entries.get(instance_alias) {
+            entry.state.foreground_reads.fetch_add(1, Ordering::AcqRel);
+        }
         if let Some(error) = self.entries.get(instance_alias).and_then(|entry| {
             entry
                 .state

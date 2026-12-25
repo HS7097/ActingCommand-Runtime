@@ -211,7 +211,9 @@ pub(crate) use idle::{DeclaredApplicationMiss, declared_application_id};
 // ISO-M (#419): the failure scope core, the closed Global list and `contain_failure`.
 pub(crate) mod failure_scope;
 mod failure_settlement;
-mod foreground_gate;
+// What the host does with the application in front, beside the reads of `switch.rs`, `idle.rs` and
+// `foreground_view.rs` (until 0.12.185 the foreground gate of every input).
+mod foreground;
 mod frame_retention;
 mod governance;
 mod host_claims;
@@ -251,6 +253,11 @@ mod lab_operation;
 mod ladder_busy_hold;
 mod lease;
 mod lifecycle;
+// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): when a stream of a
+// device is opened for its live views alone, closed and tried again.
+mod display_stream;
+#[cfg(test)]
+pub(crate) use display_stream::DisplayStreamForTest;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
@@ -400,7 +407,7 @@ mod task_pause;
 #[cfg(test)]
 pub(crate) use task_pause::SETTLE_UNTOLD_FOR_TEST;
 mod task_timing;
-// The owner's direction of 12-25 (0.12.185): what a run on its way to the home page does on a
+// The owner's direction of 12-25 (0.12.186): what a run on its way to the home page does on a
 // screen no page is recognised on, by its game root's `unknown_screen`.
 mod unknown_screen;
 // Workflow #434 LAB-6S3: the UI list on the `ui` channel, the gate's decision there.
@@ -422,7 +429,7 @@ use contained_task::{
 };
 #[cfg(test)]
 use contained_task::{ContainedTaskCheckpointTestHook, ContainedTaskTerminalDraft};
-use input::{InputForeground, RuntimeInputContext};
+use input::RuntimeInputContext;
 #[cfg(test)]
 use lease::{LeaseExpiryTestCheckpoint, lease_token_identity_match_count};
 use lease::{
@@ -7562,7 +7569,8 @@ impl RuntimeHost {
             );
         }
         // The console's live view, S2: before the connections end, so every open view ends
-        // `runtime_stopping` (not `connection_closed`); its writers are joined. It records nothing
+        // `runtime_stopping` (not `connection_closed`); its writers are joined, and (S6) the
+        // streams managed for the views begin to close, beside every end below. It records nothing
         // and cannot fail.
         shared.stop_live_views();
         shared.record_lifecycle_result(
@@ -7659,6 +7667,10 @@ impl RuntimeHost {
             &mut failure,
             shared.join_instance_change_admissions(),
         );
+        // The console's live view, S6: the streams managed for the views, which began to close
+        // above, are closed, and what is left of them is tried a last time. It records nothing and
+        // cannot fail.
+        shared.finish_display_stop();
         if let Err(error) = fs::remove_file(&self.info_path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -8756,8 +8768,9 @@ struct HostShared {
     pause_carry_ons: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
     /// #480 PG-2c: this host's own handle, given to those threads (weak, set once at the start).
     own_handle: OnceLock<std::sync::Weak<HostShared>>,
-    /// The console's live view, S2 (`live_view.rs`): the views, open and ended, and their writer
-    /// threads (memory only; the module says which lock is taken under which).
+    /// The console's live view, S2 (`live_view.rs`): the views, open and ended, their writer
+    /// threads and (S6, `display_stream.rs`) the streams managed for them (memory only; the
+    /// modules say which lock is taken under which).
     live_views: live_view::LiveViews,
 }
 

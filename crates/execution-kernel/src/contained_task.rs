@@ -220,12 +220,13 @@ mod calibration_marks;
 pub use calibration_marks::{CalibrationDecision, CalibrationImage, CalibrationProbe};
 // What the tools read of a feature package's targets that a game root's `unknown_screen` names.
 mod unknown_screen_targets;
-// The owner's direction of 12-25 (0.12.185): what one frame no page is recognised on shows, judged
+// The owner's direction of 12-25 (0.12.186): what one frame no page is recognised on shows, judged
 // by the game root's `unknown_screen`; pure, for the Runtime's own handling and an offline trial.
 mod unknown_screen;
 pub use unknown_screen::{
     UnknownScreenButton, UnknownScreenReading, UnknownScreenSight, UnknownScreenUnread,
-    UnknownScreenVerdict, unknown_screen_verdict, whole_screen_digest, whole_screen_moved,
+    UnknownScreenVerdict, judged_screen_moved, unknown_screen_reads_same, unknown_screen_verdict,
+    whole_screen_digest, whole_screen_moved,
 };
 // The coordinator's rulings of 12-25 on the unknown screen, items 3, 12, 14 and 15: the judgement.
 #[cfg(test)]
@@ -669,6 +670,9 @@ pub struct ContainedTaskError {
     /// recorded, whichever code the run ends with; the runtime names the frame of the run's
     /// `Failure` pin by this verdict, not by the code.
     closing_unrecorded: bool,
+    /// Since 0.12.186: a page evaluation whose every failed page ran out of the vision provider's
+    /// time ([`Self::provider_timed_out`]).
+    provider_timed_out: bool,
 }
 
 impl ContainedTaskError {
@@ -688,6 +692,7 @@ impl ContainedTaskError {
             values: None,
             recognition_abandoned: false,
             closing_unrecorded: false,
+            provider_timed_out: false,
         }
     }
 
@@ -703,6 +708,7 @@ impl ContainedTaskError {
             values: None,
             recognition_abandoned: false,
             closing_unrecorded: false,
+            provider_timed_out: false,
         }
     }
 
@@ -718,6 +724,14 @@ impl ContainedTaskError {
     /// ([`UnrecordedScreenEnd`]): the frame of the run's `Failure` pin is that decision's last.
     pub fn closing_found_unrecorded(&self) -> bool {
         self.closing_unrecorded
+    }
+
+    /// Since 0.12.186 (the coordinator's rulings of 12-26 on the review of the unknown screen's
+    /// loop, item 4 of those that do not block): whether a page evaluation failed for the vision
+    /// provider's time alone, its wait for a model another request held included
+    /// (`RecognitionPackError::provider_timed_out`): another moment may judge the same pages.
+    pub fn provider_timed_out(&self) -> bool {
+        self.provider_timed_out
     }
 
     /// Workflow #386 SR-1: a failure of `code` whose outcome carries the values `values` adds to
@@ -2720,7 +2734,7 @@ pub enum ContainedTaskGuardEvaluation {
     /// ACT-4 (Workflow #407, register §1.254): a target of an operation's `expect_after`
     /// (`target_present`, `target_gone`) was evaluated on a frame of its step.
     ExpectAfter,
-    /// The owner's direction of 12-25 (0.12.185): the whole-screen OCR target a game root's
+    /// The owner's direction of 12-25 (0.12.186): the whole-screen OCR target a game root's
     /// `unknown_screen` names was evaluated by the host on a screen no page is recognised on. The
     /// kernel records none.
     UnknownScreen,
@@ -2888,11 +2902,11 @@ pub struct SharedInterruptFrame<'a> {
     pub scene: &'a Scene,
     pub game: &'a str,
     pub own_pages: &'a [&'a str],
-    /// Since 0.12.185 (the coordinator's rulings of 12-25 on the unknown screen): the package
+    /// Since 0.12.186 (the coordinator's rulings of 12-25 on the unknown screen): the package
     /// itself, a run's or a layer's, whose every page a runtime may look for on the frame: a wait
     /// awaits a page or two, and the screen may show another page of the same package.
     pub package: &'a PreparedContainedTask,
-    /// Since 0.12.185: the frame is a transition frame of the wait (its loading pages held under
+    /// Since 0.12.186: the frame is a transition frame of the wait (its loading pages held under
     /// `execution.loading.mode` `on`), offered before the wait goes on over it.
     pub transition: bool,
 }
@@ -3165,24 +3179,12 @@ pub trait ContainedTaskRuntime {
 
     /// STORE-FG-1 (design-store-fg §2.7): asked once, before any capture or input, at the start
     /// of the own run of a package that declares `store_update` (never for a layer, a recovery
-    /// entry or a declared operation's run): whether this run may tap while the store application
-    /// `store_application_id` is in front. A refusal ends the run with the runtime's error. A
-    /// runtime without a foreground gate (offline simulation, fixtures) admits every store.
+    /// entry or a declared operation's run): whether this run may tap in the store application
+    /// `store_application_id`. A refusal ends the run with the runtime's error. A runtime without
+    /// a list of allowed stores (offline simulation, fixtures) admits every store. Since 0.12.185
+    /// a declared store step's tap is an input as any other ([`Self::input`]).
     fn admit_store_foreground(&mut self, _store_application_id: &str) -> Result<(), Self::Error> {
         Ok(())
-    }
-
-    /// STORE-FG-1 (design-store-fg §2.7): the tap of a declared store operation of such a run, in
-    /// place of [`Self::input`]: it may land only while `store_application_id` is in front. Every
-    /// other input of every run stays [`Self::input`]. A runtime without a foreground gate makes
-    /// it as any input.
-    fn store_input(
-        &mut self,
-        action: InputAction,
-        frame: Option<InputFrameContext>,
-        _store_application_id: &str,
-    ) -> Result<(), Self::Error> {
-        self.input(action, frame)
     }
 
     /// Slice #316-B3: launches, restarts or stops the application the instance is assigned,
@@ -3225,10 +3227,10 @@ pub trait ContainedTaskRuntime {
     /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): runs an external step's
     /// one process on this runtime's instance, lent to it for that time, and answers how it ended,
     /// as [`Self::control_application`] performs an application step: the runtime fills the
-    /// request's placeholders, passes the foreground gate as for a tap, starts the process and
-    /// ends it, and every process it started, at the request's `max` or at the run's own stop (an
-    /// error of the runtime then, by the run's stop path). The kernel only orders the step. A
-    /// runtime without that surface answers `Unsupported`.
+    /// request's placeholders, checks that the assigned application is in front, starts the
+    /// process and ends it, and every process it started, at the request's `max` or at the run's
+    /// own stop (an error of the runtime then, by the run's stop path). The kernel only orders the
+    /// step. A runtime without that surface answers `Unsupported`.
     fn run_external(
         &mut self,
         _request: &ExternalStepRequest,
@@ -4279,25 +4281,6 @@ impl PreparedContainedTask {
         } else {
             None
         }
-    }
-
-    /// STORE-FG-1 (design §2.3, §2.7): the store a tap goes to: the package's
-    /// `store_application_id` when the run routes store steps (`routing`: the package's own run),
-    /// `operation_label` is one of its declared store operations and the input is a plain `Tap`;
-    /// `None` for every other input, which keeps the assigned application's guard.
-    fn store_input_target(
-        &self,
-        routing: bool,
-        operation_label: &str,
-        action: &InputAction,
-    ) -> Option<&str> {
-        if !routing || !matches!(action, InputAction::Tap { .. }) {
-            return None;
-        }
-        self.control
-            .store_update
-            .as_ref()?
-            .store_for(operation_label)
     }
 
     /// A host-scheduled startup package publishes no instance resource facts. STORE-FG-1
@@ -5548,6 +5531,7 @@ impl PreparedContainedTask {
         };
         let failure_code = page_batch_failure_code(&results);
         let unresolved = page_batch_unresolved(&results);
+        let timed_out = page_batch_timed_out(&results);
         let evaluations = results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -5555,8 +5539,11 @@ impl PreparedContainedTask {
             })
             .and_then(require_all_page_evaluations)
             .map_err(|error| {
-                page_recognition_failure(unresolved, failure_code, error.to_string())
-                    .with_ppocr_diagnostics(error.ppocr_diagnostics())
+                let mut failure =
+                    page_recognition_failure(unresolved, failure_code, error.to_string())
+                        .with_ppocr_diagnostics(error.ppocr_diagnostics());
+                failure.provider_timed_out = timed_out;
+                failure
             })?;
         Ok(evaluations
             .into_iter()
@@ -6082,12 +6069,13 @@ impl PreparedContainedTask {
             )
             .into());
         }
-        // STORE-FG-1 (design §2.3, §2.7): only the package's own run routes its declared store
-        // steps to the store, never a layer or a recovery entry (entry `BoundRecovery`) and never
-        // a declared operation's run (a Lab operation); it asks the runtime once, here, before any
-        // capture or input.
-        let store_routing = entry == ContainedTaskEntry::Ordinary && declared.is_none();
-        if store_routing && let Some(store_update) = &self.control.store_update {
+        // STORE-FG-1 (design §2.3, §2.7): only the package's own run asks for its store, never a
+        // layer or a recovery entry (entry `BoundRecovery`) and never a declared operation's run (a
+        // Lab operation); it asks the runtime once, here, before any capture or input.
+        if entry == ContainedTaskEntry::Ordinary
+            && declared.is_none()
+            && let Some(store_update) = &self.control.store_update
+        {
             runtime
                 .admit_store_foreground(&store_update.store_application_id)
                 .map_err(ContainedTaskRunError::operation::<R>)?;
@@ -6127,7 +6115,6 @@ impl PreparedContainedTask {
                     capture_interval,
                     timing: observation_timing,
                     pacing,
-                    store_routing,
                     // Workflow #463 U1: a task's own run, not a layer's, a recovery entry's or a
                     // run the host starts itself (a startup package, a ladder rung). Fix round 2
                     // (rule 5): a run the host starts itself also enters here as an ordinary run
@@ -7023,17 +7010,9 @@ impl PreparedContainedTask {
                                     )
                                     .into());
                             }
-                            // STORE-FG-1 (design §2.7): a declared store step's tap goes to the
-                            // store; every other input as before.
-                            let sent = match self.store_input_target(
-                                store_routing,
-                                &operation_id,
-                                &action,
-                            ) {
-                                Some(store) => runtime.store_input(action, input_context, store),
-                                None => runtime.input(action, input_context),
-                            };
-                            sent.map_err(ContainedTaskRunError::operation::<R>)?;
+                            runtime
+                                .input(action, input_context)
+                                .map_err(ContainedTaskRunError::operation::<R>)?;
                         }
                         let boundary =
                             actingcommand_contract::TaskTimingBoundary::EffectCompletedRecord;
@@ -14605,6 +14584,28 @@ fn pages_failed_by_provider(results: &PageBatchResult) -> bool {
     outcomes
         .iter()
         .any(|outcome| outcome.result.as_ref().is_err_and(page_failed_by_provider))
+}
+
+/// Since 0.12.186: whether a batch evaluation failed and every page of it that failed ran out of the
+/// vision provider's time ([`ContainedTaskError::provider_timed_out`]); a page that failed for any
+/// other cause fails so at any moment.
+fn page_batch_timed_out(results: &PageBatchResult) -> bool {
+    let timed_out = |error: &actingcommand_page_detector::PageDetectorError| {
+        error
+            .failed_target
+            .as_ref()
+            .is_some_and(|failed| failed.cause.provider_timed_out())
+    };
+    match results {
+        Ok(outcomes) => {
+            let mut failures = outcomes
+                .iter()
+                .filter_map(|outcome| outcome.result.as_ref().err())
+                .peekable();
+            failures.peek().is_some() && failures.all(timed_out)
+        }
+        Err(error) => timed_out(&error.cause),
+    }
 }
 
 /// Workflow #387 D1c-G (Alice 10-14: a code's class follows its real cause): a run's page

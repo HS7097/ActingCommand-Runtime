@@ -438,8 +438,7 @@ impl ExecutionBackendProvider for FakeInstance {
         ))
     }
 
-    // The assigned application is always in the foreground, so the Runtime's foreground gate
-    // passes before an input.
+    // The assigned application is always in the foreground.
     fn observe_foreground_application(
         &self,
         _instance_alias: &str,

@@ -451,8 +451,8 @@ naming this file.
   `maatouch` sends text), the refusal's `details.hint` says what to press instead (the screen's
   own control: `ac_tap`, or `ac_do` with `capture` on a package's element); where its input sends
   the back key alone, the hint of another key says that it sends only `back`, and the same.
-  A `key back` is held by the foreground gate as a tap is: it cannot leave another application
-  (`application_not_foreground`).
+  A `key back`, as a tap, goes to whatever is in front on an emulator or an Android handset
+  (`ac_foreground` reads what that is).
   `ac_tap_target` and
   `ac_navigate` only plan on a saved frame (`scene` with `dry_run`) and press nothing anywhere,
   as their command line does: `ac_do` with `capture` and the package's element, or `tap` with a

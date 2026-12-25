@@ -3311,7 +3311,7 @@
     },
     "presses": {
       "type": "integer",
-      "description": "How many times a realtime judgement pressed its set's click, at most the set's max_presses, on realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182). How many times one handling of a screen no page is recognised on pressed, on contained_task_unknown_screen_cleared, _left and _choice (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "How many times a realtime judgement pressed its set's click, at most the set's max_presses, on realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182). How many times one handling of a screen no page is recognised on pressed, on contained_task_unknown_screen_cleared, _left and _choice (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "captures": {
       "type": "integer",
@@ -3327,23 +3327,23 @@
     },
     "unknown_screen_gesture": {
       "type": "vocab:unknown_screen_gesture",
-      "description": "What a press on a screen no page is recognised on went by, on contained_task_unknown_screen_pressed; label beside it is the declaration's own name of it (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "What a press on a screen no page is recognised on went by, on contained_task_unknown_screen_pressed; label beside it is the declaration's own name of it (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "unknown_screen_stop": {
       "type": "vocab:unknown_screen_stop",
-      "description": "Why a run left a screen no page is recognised on, on contained_task_unknown_screen_left (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "Why a run left a screen no page is recognised on, on contained_task_unknown_screen_left (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "last_press_changed": {
       "type": "boolean",
-      "description": "Whether the press before this one, in the same handling of a screen no page is recognised on, changed the screen, on contained_task_unknown_screen_pressed; absent for the handling's first press (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "Whether the press before this one, in the same handling of a screen no page is recognised on, changed the screen (its frame, the page on it, or its texts where the frame hardly changed), on contained_task_unknown_screen_pressed; absent for the handling's first press (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "close_words_shown": {
       "type": "integer",
-      "description": "How many texts of a screen equal one of the declaration's close words, the same word in two places counted twice, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "How many texts of a screen equal one of the declaration's close words, the same word in two places counted twice and a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     },
     "choice_words_shown": {
       "type": "integer",
-      "description": "How many texts of a screen equal one of the declaration's choice words, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "How many texts of a screen equal one of the declaration's choice words, a text that is two or more declared words in a row counted once for each of them, on contained_task_unknown_screen_choice; a count, never the texts (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186)."
     }
   },
   "vocabularies": {
@@ -8594,7 +8594,7 @@
       }
     },
     "acipb_problem": {
-      "description": "Why an Android handset's touch open, input or frame through ACIPB failed or was refused, the one cause beside the code it lands on (Workflow #515 ACIPB-WIRE, contracts/device-binding.md, The ACIPB backends): writer_busy on device_in_use (never a code that climbs the ladder), input_unavailable on device_asleep, not_in_front, bound_other_package and bound_other_user on application_not_foreground, frame_stale and layout_changed on capture_frame_stale, frame_missing on input_acipb_frame_required and point_outside, plan_unusable, key_unsupported and text_unsupported on input_acipb_unsupported (fix round 1: both of no ladder class, refused before anything is sent), every other on the operation's own code (input_backend_open_failed, input_backend_operation_failed, a capture's own, capture_frame_invalid for a frame). Each is a word of the Runtime's own; no text the phone answered is kept. Since Workflow #515 FREE-TOUCH (0.12.175) the touch binds nothing: not_in_front, bind_refused, bound_other_package and bound_other_user are no longer given, and the foreground gate reads the window focus of an Android handset instead.",
+      "description": "Why an Android handset's touch open, input or frame through ACIPB failed or was refused, the one cause beside the code it lands on (Workflow #515 ACIPB-WIRE, contracts/device-binding.md, The ACIPB backends): writer_busy on device_in_use (never a code that climbs the ladder), input_unavailable on device_asleep, not_in_front, bound_other_package and bound_other_user on application_not_foreground, frame_stale and layout_changed on capture_frame_stale, frame_missing on input_acipb_frame_required and point_outside, plan_unusable, key_unsupported and text_unsupported on input_acipb_unsupported (fix round 1: both of no ladder class, refused before anything is sent), every other on the operation's own code (input_backend_open_failed, input_backend_operation_failed, a capture's own, capture_frame_invalid for a frame). Each is a word of the Runtime's own; no text the phone answered is kept. Since Workflow #515 FREE-TOUCH (0.12.175) the touch binds nothing: not_in_front, bind_refused, bound_other_package and bound_other_user are no longer given.",
       "tokens": {
         "policy_quarantined": {
           "description": "The open's self-check read the policy quarantined (FAILED_QUARANTINED)."
@@ -8636,7 +8636,7 @@
           "description": "The open's capabilities gave no screen the Runtime reads. Since Workflow #515 FREE-TOUCH (0.12.175) also a gesture's session's capabilities, refused before anything was pressed."
         },
         "not_in_front": {
-          "description": "The instance's application does not own the focused window, or lost it, before anything was pressed. No longer given since Workflow #515 FREE-TOUCH (0.12.175): the touch binds nothing, and the foreground gate reads the window focus."
+          "description": "The instance's application does not own the focused window, or lost it, before anything was pressed. No longer given since Workflow #515 FREE-TOUCH (0.12.175): the touch binds nothing."
         },
         "bind_refused": {
           "description": "The bind was refused with another word than the focus's; nothing was pressed. No longer given since Workflow #515 FREE-TOUCH (0.12.175): the touch binds nothing."
@@ -9306,8 +9306,17 @@
         "unknown_screen_text_not_detected": {
           "description": "A feature package's OCR target unknown_screen's text_target names does not read block by block (it declares no locate with blocks detect), at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
         },
+        "unknown_screen_text_merge_wide": {
+          "description": "The line_merge of a feature package's OCR target unknown_screen's text_target names is a gap_factor above 2: two buttons side by side on one line would be read as one box, whose text is neither one's word, at the id; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the unknown screen, item 22, since 0.12.186)."
+        },
+        "unknown_screen_text_timeout_long": {
+          "description": "The timeout_ms of a feature package's OCR target unknown_screen's text_target names is above 10000: a read of the whole screen holds its recognition model until it ends, and every other instance's read by that model waits behind it, at the id; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.186)."
+        },
         "unknown_screen_icon_not_template": {
           "description": "A feature package's target one of unknown_screen's icon_targets names is no template target, at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_max_ms_short": {
+          "description": "unknown_screen's max_ms is less than one press takes from the start: its settle_ms, the timeout_ms of a feature package's OCR target text_target names, its after_press_ms and the 23000 ms a press keeps for its three looks at the screen and its reads of what is in front (two on an iOS handset), so no run would ever press, at max_ms; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.186)."
         }
       }
     },
@@ -13132,7 +13141,7 @@
       }
     },
     "unknown_screen_gesture": {
-      "description": "What a press on a screen no page is recognised on went by, the value unknown_screen_gesture of contained_task_unknown_screen_pressed (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, item 14; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185).",
+      "description": "What a press on a screen no page is recognised on went by, the value unknown_screen_gesture of contained_task_unknown_screen_pressed (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, item 14; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -13148,7 +13157,7 @@
       }
     },
     "unknown_screen_stop": {
-      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185).",
+      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24 and 25; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -13156,7 +13165,7 @@
       },
       "tokens": {
         "no_gesture_left": {
-          "description": "The button with a close word, if one showed, and every declared position were tried on the screen and it did not change. The run does not try the same screen again."
+          "description": "The button with a close word, if one showed, and every declared position were tried on the screen and it did not change; on a page only the game root's feature package knows, reached by a press, its button alone. The run does not try the same screen again."
         },
         "presses_used": {
           "description": "The run made the declaration's max_presses, those that changed nothing counted; it handles no such screen any more."
@@ -13168,10 +13177,10 @@
           "description": "The run's own time (its host deadline, its admitted runtime budget or the task's timeout) is too short for the next step."
         },
         "text_unread": {
-          "description": "The screen's text could not be read whole (the read's time ran out, its model was not available, its provider failed, or its detector found more boxes than are read), so it cannot be told that it shows no second button; the read's outcome is the cause."
+          "description": "The screen's text could not be read whole (the read's time ran out, its model was not available, its provider failed, its detector found more boxes than are read, or its target does not read the whole frame block by block or reads boxes too far apart as one), so it cannot be told that it shows no second button; the read's outcome is the cause. A read that only ran out of its time is made again on a later frame, while the run has the time."
         },
         "word_uncertain": {
-          "description": "A text read below the target's minimum_confidence equals a declared word, so it may be a button."
+          "description": "A text read below the target's minimum_confidence equals a declared word, or is two or more of them in a row, so it may be a button."
         },
         "other_application": {
           "description": "Android or iOS says that another application than the instance's is in front, so the screen is not the game's."
@@ -13180,7 +13189,16 @@
           "description": "None of the places to press lies on this display: the display's map refused each, or the display has no map."
         },
         "pages_unjudged": {
-          "description": "Whether a page of the running package or of the feature package is on the screen could not be judged; the evaluation's outcome is the cause."
+          "description": "Whether a page of the running package or of the feature package is on the screen could not be judged; the evaluation's outcome is the cause. One that only ran out of its provider's time is made again on a later frame, while the run has the time."
+        },
+        "press_refused": {
+          "description": "An iOS handset's read of what is in front before its coordinate input refused the press (the application is not in front, the read could not tell, or an earlier press is not known to have ended): nothing was sent; the refusal is the cause. No other device's input is refused so."
+        },
+        "frame_unusable": {
+          "description": "After a press the device gave a frame the run cannot use (of the other orientation than its package's, or of a display not calibrated yet), with the instance's own application in front or with no answer to what is (that read's outcome is then a related link of the cause); the frame's refusal is the cause. The run ends with contained_task_page_unknown right after (the coordinator's rulings of 12-26 on the unknown screen, item 24). With another application in front the word is other_application, and the run ends the same way."
+        },
+        "choice_shown": {
+          "description": "After a press the screen shows a page only the game root's feature package knows, and the page asks something (a choice word, or more than one close word): nothing of it is pressed, and it is no choice of a screen no page is recognised on, which would end the run."
         }
       }
     }

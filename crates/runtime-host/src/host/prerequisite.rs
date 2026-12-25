@@ -409,11 +409,13 @@ impl HostShared {
 }
 
 /// The prerequisite packages of one gated run: those opened and not yet closed, outermost
-/// first, by `package_id` (Workflow #336 PKG-S2) with their role (Workflow #373 NAV-3a), and the
-/// steps the completed ones executed.
+/// first, by `package_id` (Workflow #336 PKG-S2) with their role (Workflow #373 NAV-3a), the
+/// steps the completed ones executed, and (since 0.12.186) whether one of them was the return-home
+/// package.
 struct Gate {
     open: Vec<(String, TaskEntryRecoveryRole)>,
     executed: u32,
+    returned_home: bool,
 }
 
 /// The entry gate of a package whose prerequisite chain is not empty (§5.3; Workflow #373
@@ -428,6 +430,7 @@ pub(super) fn run_gated(
     let mut gate = Gate {
         open: Vec::new(),
         executed: 0,
+        returned_home: false,
     };
     gate_layer(runtime, &mut gate, 0, prepared, prerequisites)?;
     // Workflow #373 NAV-3a: the gate recorded the entry decision; a page-graph package's own
@@ -562,6 +565,7 @@ fn gate_layer(
         })
         .map_err(ContainedTaskRunError::Boundary)?;
     gate.open.pop();
+    gate.returned_home |= role == TaskEntryRecoveryRole::ReturnHome;
     gate.executed = match gate.executed.checked_add(outcome.executed_steps) {
         Some(executed) => executed,
         None => {
@@ -607,7 +611,8 @@ fn gate_layer(
         // Workflow #373 NAV-5 (M-373 §4.4 ① then ②): the declared chain ran and the run's
         // own entry still does not pass; with navigation data the run navigates.
         if layer == 0 && runtime.navigates() {
-            gate.executed = runtime.navigate_to_entry(package, gate.executed)?;
+            gate.executed =
+                runtime.navigate_to_entry(package, gate.executed, gate.returned_home)?;
             return Ok(());
         }
         // The failure's timing belongs to the wait's own budget.

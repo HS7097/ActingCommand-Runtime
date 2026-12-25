@@ -19,13 +19,14 @@ use actingcommand_scheduler::ClaimKind;
 
 const WAIT: Duration = Duration::from_secs(120);
 const STARTUP_ALIAS: &str = "startup.instance";
-/// The crash point of the coordinator's ruling of 12-09, row 4: the foreground gate refused the
-/// run's first tap, the run committed its terminal and its lease was released; the process ends
-/// before `policy.execution_recorded`.
-const GATE_REFUSED_POINT: &str = "gate_refused_before_policy_execution";
-/// The foreground gate's code, which the row's run ends with and its child's task-stage trigger
-/// item names.
-const GATE_REFUSED_CODE: &str = "application_not_foreground";
+/// The crash point of the coordinator's ruling of 12-09, row 4: a handset's start gate could not
+/// read its screen (until 0.12.185 the foreground gate refused the run's first tap), the run
+/// committed its terminal and its lease was released; the process ends before
+/// `policy.execution_recorded`.
+const START_GATE_ENDED_POINT: &str = "start_gate_ended_before_policy_execution";
+/// The start gate's code, which the row's run ends with and its child's task-stage trigger item
+/// names.
+const START_GATE_ENDED_CODE: &str = super::gate_sched_terminal::UNREADABLE;
 
 pub(super) fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;
@@ -2075,14 +2076,14 @@ fn ladder_hand_off_crash_child_process() {
             .expect("instance identifier");
     let (host_config, request) = ladder_setup(&root);
     let point = std::env::var("ACTINGCOMMAND_POLICY_CRASH_POINT").unwrap_or_default();
-    // The coordinator's ruling of 12-09, row 4 (`GATE_REFUSED_POINT`): a task-stage trigger item
+    // The coordinator's ruling of 12-09, row 4 (`START_GATE_ENDED_POINT`): a task-stage trigger item
     // names the gate's code, so the run's lease end would hand its key to a ladder were its
     // terminal a ladder trigger.
-    let host_config = if point == GATE_REFUSED_POINT {
-        host_config.with_config_manifest(super::gate_387_d1c::ladder_manifest(
-            serde_json::json!({"triggers": [
-                {"id": "gate_code_at_task", "stages": ["task"], "codes": [GATE_REFUSED_CODE]}
-            ]}),
+    let host_config = if point == START_GATE_ENDED_POINT {
+        host_config.with_config_manifest(super::gate_sched_terminal::quiet_device_state_manifest(
+            Some(serde_json::json!({"triggers": [
+                {"id": "gate_code_at_task", "stages": ["task"], "codes": [START_GATE_ENDED_CODE]}
+            ]})),
         ))
     } else {
         host_config
@@ -2118,19 +2119,42 @@ fn ladder_hand_off_crash_child_process() {
     };
     let state = Arc::new(FakeState::default());
     state.physical_task_geometry.store(true, Ordering::Release);
-    let host = RuntimeHost::start(
-        host_config,
-        Arc::new(FakeProvider::one(
-            POLICY_INSTANCE_ALIAS,
-            registered,
-            Arc::clone(&state),
-        )),
-    )
-    .expect("child runtime host");
+    // Row 4 (`START_GATE_ENDED_POINT`): the instance is a bound handset, whose start gate ends the
+    // run below.
+    let handset = (point == START_GATE_ENDED_POINT).then(|| Arc::new(FakeHandset::default()));
+    let provider = match &handset {
+        Some(handset) => {
+            state.observed_open.store(true, Ordering::Release);
+            super::gate_sched_terminal::handset_provider(registered, &state, handset)
+        }
+        None => FakeProvider::one(POLICY_INSTANCE_ALIAS, registered, Arc::clone(&state)),
+    };
+    let host = RuntimeHost::start(host_config, Arc::new(provider)).expect("child runtime host");
     // A later crash on the same root admits at its own evaluation time; the catalog is
     // already active there.
     let context = match std::env::var("ACTINGCOMMAND_LADDER_CRASH_EVAL_MS") {
         Ok(at) => admit_ladder_run_at(&host, &request, at.parse().expect("evaluation time")),
+        // Row 4: once the start's preparation of the handset let go of it, past the records it
+        // left of its availability.
+        Err(_) if point == START_GATE_ENDED_POINT => {
+            wait_until("the start to let go of the instance", || {
+                let (holder, queued) = host
+                    .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
+                    .expect("instance claims");
+                holder.is_none() && queued.is_empty()
+            });
+            expiry_clock
+                .as_ref()
+                .expect("the manual clock")
+                .advance(super::gate_sched_terminal::START_SETTLE_MS);
+            host.activate_policy_catalog(&policy_sources(1))
+                .expect("activate policy catalog");
+            admit_ladder_run_at(
+                &host,
+                &request,
+                POLICY_NOW_UNIX_MS + super::gate_sched_terminal::START_SETTLE_MS,
+            )
+        }
         // Test (k): the task's runtime budget is 30 s, so a run inside its 60 s lease can
         // exceed it.
         Err(_) if point == "run_over_budget" => {
@@ -2146,18 +2170,14 @@ fn ladder_hand_off_crash_child_process() {
             .expect("run identity bytes"),
     )
     .expect("run identity file");
-    // The coordinator's ruling of 12-09, row 4 (`GATE_REFUSED_POINT`): the device reports another
-    // application in front at every read, so the foreground gate refuses the run's first tap and
-    // the run commits its terminal with the gate's code; the switch before the run is off, so its
-    // own read meets nothing first. The checkpoint below ends the process before the run's
-    // settlement is recorded.
-    if point == GATE_REFUSED_POINT {
+    // The coordinator's ruling of 12-09, row 4 (`START_GATE_ENDED_POINT`): the handset's screen
+    // cannot be read from now on, so its start gate ends the run and the run commits its terminal
+    // with the gate's code; the switch before the run is off, so nothing meets the device first. The
+    // checkpoint below ends the process before the run's settlement is recorded.
+    if let Some(handset) = &handset {
         host.switch_off_for_test(true)
             .expect("the test-only switch");
-        *state.foreground_script.lock().expect("foreground script") =
-            Some(Arc::new(|_: usize, _: usize| {
-                Some("neutral.other_application".to_owned())
-            }));
+        super::gate_sched_terminal::make_the_screen_unreadable(handset);
     }
     // The #670 test (e): the dispatch's lease expires (the sweep writes `lease.expired`), then
     // the process ends. The final review's M-2 test: an operator's emulator-control claim
@@ -2231,7 +2251,7 @@ fn ladder_hand_off_crash_child_process() {
         "after_lease_release_before_policy_execution"
             | "lease_lapsed_mid_run"
             | "lease_lapsed_before_package"
-            | GATE_REFUSED_POINT
+            | START_GATE_ENDED_POINT
     ) {
         let marker = std::env::var_os("ACTINGCOMMAND_POLICY_CRASH_MARKER").expect("marker path");
         host.exit_at_scheduled_policy_checkpoint_for_test(&context, PathBuf::from(marker))
@@ -3404,9 +3424,9 @@ fn a_run_with_no_terminal_is_settled_as_interrupted_from_its_run_linked_release(
 }
 
 /// The coordinator's ruling of 12-09, row 4 (`contracts/policy-suspension.md`, "A failure without
-/// task evidence"): a scheduled run whose first tap the foreground gate refused commits its
-/// terminal (`task.failed`, `application_not_foreground`) and its lease is released; the daemon ends
-/// before `policy.execution_recorded`. The child's configuration names the gate's code in a
+/// task evidence"): a scheduled run its handset's start gate ended (it could not read the screen)
+/// commits its terminal (`task.failed`, `device_state_unreadable`) and its lease is released; the
+/// daemon ends before `policy.execution_recorded`. The child's configuration names the gate's code in a
 /// task-stage trigger item, and the run's lease end hands its key to no ladder. The restart writes
 /// no further release and settles the run once from its terminal: a failure of the gate's code,
 /// not an interrupted settlement, of the class `recoverable` (original and effective), with the
@@ -3414,18 +3434,10 @@ fn a_run_with_no_terminal_is_settled_as_interrupted_from_its_run_linked_release(
 /// start records no failure identity, as every such settlement); no ladder starts or is
 /// suppressed, before the restart or after it.
 #[test]
-fn a_gate_refused_run_is_settled_from_its_terminal_after_a_restart_and_starts_no_ladder() {
-    const GATE_CODE: &str = GATE_REFUSED_CODE;
+fn a_run_its_start_gate_ended_is_settled_from_its_terminal_after_a_restart_and_starts_no_ladder() {
+    const GATE_CODE: &str = START_GATE_ENDED_CODE;
     let (root, registered) = crash_root();
-    let (mut child, marker) = spawn_ladder_crash_child_with(
-        root.path(),
-        GATE_REFUSED_POINT,
-        &[
-            (LADDER_CRASH_CLOCK_ENV, POLICY_NOW_UNIX_MS.to_string()),
-            // The run's first frame is the package's home, so its first step is the tap.
-            ("ACTINGCOMMAND_LADDER_CRASH_SUCCEED", "1".to_owned()),
-        ],
-    );
+    let (mut child, marker) = spawn_fixed_clock_crash_child(root.path(), START_GATE_ENDED_POINT);
     let deadline = Instant::now() + WAIT;
     let status = loop {
         if let Some(status) = child.try_wait().expect("poll the crash child") {

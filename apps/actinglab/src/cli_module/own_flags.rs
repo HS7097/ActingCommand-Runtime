@@ -301,10 +301,9 @@ fn from_lists(
 pub(crate) fn accepted(row: &str) -> Option<Accepted> {
     let none = Positionals::exactly(0);
     Some(match row {
-        // #463 S1-1: `--record` a switch, `--after-ms` an option. Workflow #515 NAMED-TAP:
-        // `--named-application-id` an option of `tap` alone.
+        // #463 S1-1: `--record` a switch, `--after-ms` an option.
         "tap" => from_lists(
-            device_commands::TAP_FLAGS,
+            device_commands::DIRECT_TOUCH_FLAGS,
             &device_commands::DIRECT_TOUCH_SWITCHES,
             Positionals::exactly(2),
         ),

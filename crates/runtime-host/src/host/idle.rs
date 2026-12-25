@@ -2908,8 +2908,8 @@ impl HostShared {
                 }),
             ),
             Err(error) => {
-                // As the foreground gate: the ADB baseline is gone, and an adb child or pipe left
-                // unconfirmed fences the instance.
+                // The ADB baseline is gone, and an adb child or pipe left unconfirmed fences the
+                // instance.
                 self.invalidate_adb_baseline(pending.instance_id)?;
                 let detail = format!("instance_alias={alias}; adb_failed={error}");
                 if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) {

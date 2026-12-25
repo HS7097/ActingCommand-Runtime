@@ -561,6 +561,24 @@ impl Adb {
         run_text_with_timeout(&self.config.adb_path, args, self.config.command_timeout)
     }
 
+    /// The console's live view, S6: [`Self::run`] that is refused before it starts, and whose
+    /// child is stopped while it runs, once `stopped` answers true or `deadline` passes (the
+    /// boundary [`Self::ensure_device_until`] runs its commands in).
+    pub(crate) fn run_unless(
+        &self,
+        args: &[&str],
+        deadline: Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<CommandOutput> {
+        run_text_command_until(
+            &self.config.adb_path,
+            args,
+            self.config.command_timeout,
+            None,
+            Some((deadline, stopped)),
+        )
+    }
+
     /// A device-effect command, admitted by the scheduler-issued step witness. The
     /// witness is the type-level proof that a step was begun; the scheduler validates it.
     pub fn run_write(&self, _witness: &FencedWrite, args: &[&str]) -> DeviceResult<CommandOutput> {
@@ -1048,9 +1066,8 @@ const DISPLAY_HEADER: &str = "Display: mDisplayId=";
 /// Workflow #515 FOCUS-READ: the marker of a display's focus.
 const FOCUS_MARKER: &str = "mCurrentFocus=";
 /// Workflow #515 NAMED-TAP: Android's default display (`Display.DEFAULT_DISPLAY`), the one a
-/// handset's own screen is and the one its InputBridge module streams (`DISPLAY_ZERO_READY`): the
-/// display whose window focus the foreground gate reads for a tap that names a package. A platform
-/// constant, not a setting.
+/// handset's own screen is and the one its InputBridge module streams (`DISPLAY_ZERO_READY`). A
+/// platform constant, not a setting.
 pub const ANDROID_DEFAULT_DISPLAY: u32 = 0;
 /// Workflow #515 FOCUS-READ: how a window record opens, and the focus of a display that has none.
 const WINDOW_RECORD: &str = "Window{";

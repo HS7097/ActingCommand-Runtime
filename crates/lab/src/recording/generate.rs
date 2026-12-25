@@ -1307,8 +1307,8 @@ pub(crate) fn survey(recording: &LabRecording, settings: &StopSettings) -> LabRe
                     "record_step_after_stop_invalid",
                     format!(
                         "step {} stops the application, so the effect of step {} can only be a \
-                         launch or a restart: the foreground gate refuses every pointer input \
-                         while the assigned application is not in the foreground",
+                         launch or a restart: once it is stopped, an input would land in \
+                         whatever is in front instead of it",
                         pair[0].index, pair[1].index
                     ),
                     json!({"step": pair[0].index, "next_step": pair[1].index}),

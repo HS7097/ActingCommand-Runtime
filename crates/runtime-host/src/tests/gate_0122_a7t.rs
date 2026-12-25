@@ -26,7 +26,8 @@ use crate::codes::HostCode;
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::{
     EmulatorInstanceAction, RecoveryRung, RecoveryRungOutcome, RecoveryTriggerStage, RequestId,
-    RuntimeFactInvalidationReason, RuntimeLifecyclePhase, RuntimePayload,
+    RuntimeFactInvalidationReason, RuntimeFactRecord, RuntimeFactScope, RuntimeLifecyclePhase,
+    RuntimePayload,
 };
 use actingcommand_device::DeviceResourceQuiescence;
 use actingcommand_execution_kernel::ExecutionKernelCode;
@@ -284,7 +285,8 @@ fn a7t_a_scheduled_run_whose_capture_open_fails_starts_the_task_capture_backend_
 }
 
 // Requirement 2: the instance's ADB facts are present (an emulator start wrote
-// `device.connected`, a completed run `application.foreground` and `task.page`). Then the
+// `device.connected`, a completed run `task.page`, and the test records `application.foreground`,
+// which since 0.12.185 only the switch before a scheduled run and an external step write). Then the
 // emulator goes away: the next run's first capture fails on the kept session and the run's one
 // ADB baseline probe fails too, its adb child gone. The three facts are invalidated with
 // `adb_unreachable`; the run fails nonfatal and the host is not fatal.
@@ -319,6 +321,15 @@ fn a7t_a_first_capture_failure_with_adb_lost_invalidates_the_adb_facts() {
         "{started:?}"
     );
     assert_completes(&send(&host, &direct_run(INSTANCE_A, &package), 1226));
+    host.record_runtime_fact_for_test(RuntimeFactRecord {
+        scope: RuntimeFactScope::Instance { instance_id: a },
+        key: "application.foreground".to_owned(),
+        value: ContractFactValue::String("neutral.application".to_owned()),
+        observed_at_unix_ms: unix_ms_now().expect("wall clock"),
+        source: OriginModule::Runtime,
+        ttl_ms: None,
+    })
+    .expect("record application.foreground");
     let present = instance_facts(&host, a);
     for key in ADB_FACTS {
         assert!(

@@ -319,8 +319,7 @@ The result is one `InputAction::SingleTouchPathDragV1` holding the box, every po
 durations and the corner hold. It carries no sampling evidence (an earlier 0.12 build's reader
 refuses sampling on a path drag), and the input intent records no execution plan, as the drag
 with a pause and a brake records none: the action, which the effect intent and the input
-intent's provenance hold, is the record (event action `input.swipe`). It is a pointer input, so
-the foreground gate checks it as a tap's.
+intent's provenance hold, is the record (event action `input.swipe`).
 
 A run performs it as one segmented plan: the press at the first point, each segment along the MAA
 2.0 curve over its duration (moves of 16 ms, at most 60 per segment), a hold of `corner_hold_ms`
@@ -1713,14 +1712,12 @@ package and no ladder rung.
 
 **Run.** Only the package's own run (a direct or scheduled run; not a layer, a recovery entry or a
 declared operation's run) asks the runtime once, before any capture or input, whether it may tap
-in the declared store (`ContainedTaskRuntime::admit_store_foreground`), and hands the tap of each
-declared store operation to the runtime with that store (`ContainedTaskRuntime::store_input`).
-Every other input of every run is an ordinary input, under the assigned application's foreground
-gate. A runtime without a foreground gate (offline simulation, fixtures) admits every store and
-makes a store tap as any input. The host's allowance and its gate are STORE-FG-2's
+in the declared store (`ContainedTaskRuntime::admit_store_foreground`). The tap of a declared store
+operation is then an ordinary input, as every other input of every run (since 0.12.185). A runtime
+without an allowance (offline simulation, fixtures) admits every store. The host's allowance is
+STORE-FG-2's
 ([application-lifecycle.md](application-lifecycle.md), "Store foreground allowance"): the run
-starts only when `store_foreground.allowed_application_ids` names the store, and a store tap is
-sent only while exactly that store is in front.
+starts only when `store_foreground.allowed_application_ids` names the store.
 
 **Waiting while the store updates** (design §8.3). After the store tap, the package waits without
 input with a wait step on the store's updating page ([Wait steps and wait pages](#wait-steps-and-wait-pages);
@@ -1942,8 +1939,8 @@ another identifier on another device system: an Android package name, an iOS bun
   configured `application_id` (`invalid_application_identity` otherwise, naming the declared one;
   [runtime-config.md](runtime-config.md), the idle action), and the Lab's `instance add`, which
   writes the one on Android for the emulator it adds ([install-cli.md](install-cli.md)). Every
-  other place where the Runtime needs an instance's application (its application commands, the
-  foreground gate, a handset's start gate, a device group's switch) takes the instance's own
+  other place where the Runtime needs an instance's application (its application commands, an
+  external step's check, a handset's start gate, a device group's switch) takes the instance's own
   configured `application_id`, as before: that identifier is already its own device's.
 - **Who checks it.** One check, the contract crate's `check_system_application_ids`, in each tool,
   each refusal the tool's existing one with its place: `resource validate`

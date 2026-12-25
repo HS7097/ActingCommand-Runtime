@@ -825,8 +825,9 @@ fn mapp2a_a_startup_run_on_a_borrowed_key_hands_the_same_key_back_and_the_queued
     switching.close();
 }
 
-/// The entry with B's package in front: nothing more is done and nothing is recorded (the
-/// contract's step 1: no stop and no startup run). With A's package in front only A is stopped;
+/// The entry with B's package in front: nothing more is done (the
+/// contract's step 1: no stop and no startup run) and nothing is recorded but, since 0.12.185, B's
+/// `application.foreground`, its own package. With A's package in front only A is stopped;
 /// with no resumed activity, and with a package no member is assigned, every other member (A and
 /// D) is stopped. After a stop B's startup package runs on the key: its restart reaches B's
 /// device, its scheduling record is written under B's run's request links with the causation id
@@ -854,11 +855,22 @@ fn mapp2a_the_entry_stops_the_member_in_front_or_every_other_member_and_then_run
     let events = switching.events_after(mark);
     for alias in [A, B, D] {
         assert!(switching.actions(alias).is_empty(), "{alias}");
+    }
+    for alias in [A, D] {
         assert!(
             records_of(&events, switching.id(alias)).is_empty(),
             "no record under {alias}"
         );
     }
+    assert_eq!(
+        records_of(&events, switching.id(B))
+            .into_iter()
+            .map(|event| event.event_type())
+            .collect::<Vec<_>>(),
+        [EventType::RuntimeFactRecorded],
+        "B's application.foreground alone"
+    );
+    assert!(switching.has_fact(B, APPLICATION_FOREGROUND_FACT_KEY));
     switching.close();
 
     let switching = Switching::start();
@@ -942,8 +954,9 @@ fn mapp2a_the_entry_stops_the_member_in_front_or_every_other_member_and_then_run
 
 /// A failure at each step is `application_switch_failed` with its step, the step's own code and
 /// the package it concerned. `foreground_read`: the read's ADB failure drops B's `task.page`, as
-/// the foreground gate's does, and nothing is stopped. `stop`: A's stop fails at its device
-/// (`application_backend_operation_failed`), A's page stays and no startup run follows.
+/// every failed read of an instance's front does, and nothing is stopped. `stop`: A's stop fails
+/// at its device (`application_backend_operation_failed`), A's page stays and no startup run
+/// follows.
 /// `startup_package`: a key whose time does not cover the startup run and the run after it is
 /// refused before any stop (`contained_task_deadline_unavailable`); a startup run that reaches
 /// no home fails the step with its own code after A's stop, and the key goes back to B's run.

@@ -67,7 +67,13 @@
 //! to it first ([`HostShared::switch_application`], step 4), for every instance that switches; a
 //! person's direct run of an instance alone takes no switch, as until 0.12.145
 //! ([`HostShared::direct_run_switch_applies`]); and the package read in front before a startup run
-//! is recorded as the foreground gate records it (`application.foreground`).
+//! is recorded as `application.foreground`.
+//!
+//! Since 0.12.185 (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the
+//! foreground gate, item 4) no input reads what is in front any more, so the switch before a run
+//! is what keeps `application.foreground`: the package it read, the instance's own included, and
+//! the instance's own again once its startup run succeeded, each written when it changed; never
+//! of an iOS handset, which has no such fact.
 //!
 //! SWITCH-ALERT (0.12.147; the coordinator's ruling of 12-09; `contracts/device-group.md`, "A
 //! switch that keeps failing"): a failed switch starts no ladder and writes no terminal, so a
@@ -90,7 +96,7 @@
 //! FG-LOST (the coordinator's ruling of 12-11; `contracts/device-group.md`, "Never a ladder from a
 //! failed switch"): a foreground read that fails and fences nothing is recorded as itself too
 //! (`application_foreground_unknown` under the member, with adb's own text,
-//! `HostShared::switch_read_failed`), as the foreground gate records its refusal, so direction ①
+//! `HostShared::switch_read_failed`), so direction ①
 //! counts it; the shipped trigger item `foreground_lost` starts a ladder at its third such failure
 //! within its window. The switch's own `application_switch_failed`, its settlement and the
 //! cooldown are as before, and the run's end still starts no ladder. Fix round 1 (the review's
@@ -393,17 +399,18 @@ impl HostShared {
     ///    #479 IOS-ENTRY: but an iOS handset, which has no other member to stop, and (SWITCH-LONE)
     ///    an instance alone that declares a startup package ([`Self::switches_before_run`]).
     /// 2. The key must still validate as the device's, and the member's application must be
-    ///    known; then one foreground read through the member's registration. Its ADB failure is
-    ///    handled as the foreground gate's (the member's ADB facts dropped, an unconfirmed
-    ///    cleanup fences the member). The member's own package in front: nothing more is done
-    ///    and nothing is recorded (the contract's step 1). Workflow #479 G3: of an iOS handset the
+    ///    known; then one foreground read through the member's registration. Its ADB failure
+    ///    drops the member's ADB facts, and an unconfirmed cleanup fences the member. The member's
+    ///    own package in front: nothing more is done (the contract's step 1), and since 0.12.185
+    ///    the package is recorded as `application.foreground` when it changed (never an iOS
+    ///    handset's). Workflow #479 G3: of an iOS handset the
     ///    read is `acib front` of the member's own bundle (the registry's
     ///    `observe_foreground_application`): `in_front` is its own package in front, any other
     ///    answer no package in front, so every other member is stopped.
     /// 3. Otherwise, before any stop, the key's remaining time must cover the startup
     ///    run and `need` (`HostShared::borrowed_key_admits`). SWITCH-LONE fix round 1 (the
-    ///    review's S2): the package read in front, when one was, is then recorded as the
-    ///    foreground gate records it (`application.foreground`, written when it changed). The
+    ///    review's S2): the package read in front, when one was, is then recorded as
+    ///    `application.foreground`, written when it changed (never of an iOS handset). The
     ///    member in front, when the package in front is another member's, is stopped; with no
     ///    member's package in front, or none, every other member is stopped, in id order, one stop
     ///    each. All share one fresh causation id, and each stopped member's page is forgotten.
@@ -412,6 +419,9 @@ impl HostShared {
     ///    `RunNeed::Renews`, a key with less than the startup run's lease time left is first
     ///    renewed to it under `request` ([`Self::renew_for_startup_run`]), and the startup run
     ///    takes the renewed token; a renewal the scheduler refuses fails the step `lease_renewal`.
+    ///    A startup run that succeeded has the member's own package recorded as
+    ///    `application.foreground` again (since 0.12.185): its success is the observation, and
+    ///    nothing is read a second time.
     ///
     /// A failed step is `application_switch_failed` with its step, the step's code and the
     /// package it concerned (`Ok(Err)`); the steps before it stay done. A member or a member to
@@ -1035,9 +1045,17 @@ impl HostShared {
                 )));
             }
         };
+        // The coordinator's rulings of 12-25 on the foreground gate, item 4: the switch before a
+        // run writes `application.foreground`; a start outside a run writes none, and an iOS
+        // handset has no such fact.
+        let records_front = startup.is_some()
+            && resolved.handset_system() != Some(actingcommand_contract::DeviceSystem::Ios);
         // Workflow #515 T3: on an Android handset a member is its package under its Android user,
         // so a clone of the same package under another user is another member (or none).
         if observation.shows(&own, observation.assigned_user) {
+            if records_front {
+                self.record_foreground_application(member, &own)?;
+            }
             return Ok(Ok(ApplicationSwitch {
                 front: observation.foreground,
                 stopped: Vec::new(),
@@ -1078,13 +1096,9 @@ impl HostShared {
             )));
         }
         // SWITCH-LONE fix round 1 (the review's S2): a run's switch about to run the startup
-        // package records the package it read in front, as the foreground gate records what it
-        // reads, so the ledger keeps why the startup run ran. Nothing is written with the
-        // member's own package in front (above), with no resumed activity reported, or before a
-        // start outside a run.
-        if startup.is_some()
-            && let Some(read) = front.as_deref()
-        {
+        // package records the package it read in front, so the ledger keeps why the startup run
+        // ran. Nothing is written with no resumed activity reported.
+        if records_front && let Some(read) = front.as_deref() {
             self.record_foreground_application(member, read)?;
         }
         let causation_id = self
@@ -1129,11 +1143,18 @@ impl HostShared {
             causation_id,
             need,
         )? {
-            Ok(_) => Ok(Ok(ApplicationSwitch {
-                front,
-                stopped,
-                started: true,
-            })),
+            Ok(_) => {
+                // The startup run that succeeded brought the member's application to the front:
+                // the fact names it again, with no second read.
+                if records_front {
+                    self.record_foreground_application(member, &own)?;
+                }
+                Ok(Ok(ApplicationSwitch {
+                    front,
+                    stopped,
+                    started: true,
+                }))
+            }
             Err(cause) => Ok(Err(switch_failed(
                 alias,
                 ApplicationSwitchStep::StartupPackage,
@@ -1143,15 +1164,15 @@ impl HostShared {
         }
     }
 
-    /// The switch's foreground read through `member`'s registration failed: as the foreground
-    /// gate's ADB failure, the member's `device.connected`, `application.foreground` and
+    /// The switch's foreground read through `member`'s registration failed: the member's
+    /// `device.connected`, `application.foreground` and
     /// `task.page` are dropped with `adb_unreachable`, and an adb child or pipe left unconfirmed
     /// fences the member, under `links` (the caller's, with the member and the key's lease). The
     /// cause is `instance_resources_fenced` then, else `application_foreground_unknown`.
     ///
     /// FG-LOST (the coordinator's ruling of 12-11; `contracts/device-group.md`, "Never a ladder
-    /// from a failed switch"): a read that fenced nothing is recorded as itself too, as the
-    /// foreground gate's refusal records it (its lifecycle failure, `runtime.failed`, the read's
+    /// from a failed switch"): a read that fenced nothing is recorded as itself too (its lifecycle
+    /// failure, `runtime.failed`, the read's
     /// native text on it as a foreign `caused_by`), under `links`, so direction ① counts it under
     /// the member; no `command.rejected` is written, since no input was asked for. A fenced read
     /// is the fence's, as before.

@@ -64,7 +64,7 @@
 //!   time on the run's own worker thread, with no endpoint, no token and no thread of its own: no
 //!   session is closed and nothing is lent (`contracts/external-proxy.md` has no `begin` for this
 //!   form). Every request goes through [`ProxyService`], whose host is the run's own capture and
-//!   input exit (its stop, deadline and pause, the fence, the foreground gate, the run's key, the
+//!   input exit (its stop, deadline and pause, the fence, the run's key, the
 //!   intents and outcomes), never the device layer. A capture's answer is the device's own frame
 //!   under an id made for the step, from 1; a capture sooner than the runner's
 //!   `capture_interval_ms` after the last one is answered once it has passed, the run's stop and
@@ -80,7 +80,7 @@
 //!   vocabulary, or an input the instance's backend cannot send, is answered `unsupported` and the
 //!   step goes on. A gate that refuses a request is answered `refused` and ends the step with that
 //!   gate's own failure; fix round 1 (the sixth finding): only a gate that does not stop the run
-//!   (the fence, the foreground) has its `refused` written, the run's own stop ending the tree
+//!   (the fence) has its `refused` written, the run's own stop ending the tree
 //!   without an answer, and (the third finding) a `refused` the program does not take changes
 //!   nothing. Any other answer it does not take ends the serving: its exit within
 //!   [`FINAL_READ_BOUND`] ends the step as its exit does, else the write's failure does. While the
@@ -956,9 +956,9 @@ pub(crate) enum ProxyDenied<F> {
     /// and the step goes on.
     Unsupported,
     /// A gate of the run refused it (the run's stop, its deadline, a pause, a fence of its
-    /// instance, the foreground, a key no longer the run's): the step ends with `F`, that gate's
+    /// instance, a key no longer the run's): the step ends with `F`, that gate's
     /// own failure. Fix round 1 (the review's sixth finding): the program is answered `refused`
-    /// only when the gate does not stop the run (the fence, the foreground); the run's own stop
+    /// only when the gate does not stop the run (the fence); the run's own stop
     /// (a stop of it, its deadline, a pause, its key) has its tree ended without an answer.
     Refused(F),
 }

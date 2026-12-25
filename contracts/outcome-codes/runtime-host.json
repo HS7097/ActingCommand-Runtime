@@ -2092,7 +2092,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one. Workflow #515 FOCUS-READ: also the end of a ForegroundView read (operation read_foreground_view) whose adb query failed or named no display's focus, that request alone, nothing recorded or invalidated (but for an adb child left unconfirmed, which fences the instance as the gate's query does, instance_resources_fenced); of an iOS handset, refused before anything is asked, caused by device_system_backend_missing. Workflow #515 NAMED-TAP: also the gate's refusal of a client's plain tap that names a package when the read of the window focus of the handset's default display fails (native detail focus_failed= and expected= the named package), nothing invalidated and nothing sent; an adb child left unconfirmed fences the instance first (instance_resources_fenced).",
+      "description": "The Runtime host reports application foreground unknown. A read of what is in front of an instance's device failed: the switch before a run (contracts/device-group.md), an idle close_app's check, or an external step's check before its program starts, whose run ends with it, nothing started, when the read names no application too (Workflow #501 S4). Since 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate) no input of an emulator or an Android handset reads what is in front, so none is refused with it. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run whose terminal carries it (an external step's check) pauses its task on the application at the first failure; a scheduled run that ends with an iOS handset's refused input carries no task failure evidence, commits no terminal for this code and settles as a recoverable failure. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one. Workflow #515 FOCUS-READ: also the end of a ForegroundView read (operation read_foreground_view) whose adb query failed or named no display's focus, that request alone, nothing recorded or invalidated (but for an adb child left unconfirmed, which fences the instance as every adb query's does, instance_resources_fenced); of an iOS handset, refused before anything is asked, caused by device_system_backend_missing.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2214,7 +2214,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch. Workflow #515 ACIPB-WIRE: of a handset whose touch is ACIPB, the bind found the instance's application (its package under its Android user) not owning the focused window, or the focus lost before the press, or another package or user bound (acipb_problem not_in_front, bound_other_package, bound_other_user): nothing was pressed; no longer given since Workflow #515 FREE-TOUCH (0.12.175), the touch binding nothing. Workflow #515 NAMED-TAP: of a client's plain tap that names a package, the resumed activity is neither the instance's application nor that package, or the window holding the focus of the handset's default display is not that package's (another package, a system window, none, or no such display); the native detail names expected= the named package and nothing was sent. Workflow #515 FREE-TOUCH (0.12.175): of any other input the gate checks on an Android handset, whatever its touch, the window holding the focus of its default display is not an application's window of the package the input expects (the instance's application, or a store step's store), as for a named tap; the native detail names display=, the focus read and expected= that package, and nothing was sent.",
+      "description": "The Runtime host reports application not foreground. An external step's check before its program starts found another application than the instance's in front (on an Android handset its package under another Android user too): the run ends with it, nothing started (Workflow #501 S4). Since 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate) no input of an emulator or an Android handset is refused with it. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch. Workflow #515 ACIPB-WIRE: of a handset whose touch is ACIPB, the bind found the instance's application (its package under its Android user) not owning the focused window, or the focus lost before the press, or another package or user bound (acipb_problem not_in_front, bound_other_package, bound_other_user): nothing was pressed; no longer given since Workflow #515 FREE-TOUCH (0.12.175), the touch binding nothing.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2236,7 +2236,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.29",
-      "description": "STORE-FG-2 (design-store-fg §2.2, §3; contracts/application-lifecycle.md, Store foreground allowance): a store update package (control.json store_update) names the store application application_id, which store_foreground.allowed_application_ids does not list. Its own run on the instance alias is refused before any capture or input (operation admit_store_foreground), and the run's terminal records it; a store tap that meets the same is refused before it is sent (operation require_foreground_application, command.rejected and runtime.failed). Nothing reaches the device.",
+      "description": "STORE-FG-2 (design-store-fg §2.2, §3; contracts/application-lifecycle.md, Store foreground allowance): a store update package (control.json store_update) names the store application application_id, which store_foreground.allowed_application_ids does not list. Its own run on the instance alias is refused before any capture or input (operation admit_store_foreground), and the run's terminal records it. Nothing reaches the device. Until 0.12.185 a store tap that met the same was refused too.",
       "common_causes": "The allowlist is empty (its default) or names another store; or the package names the store by another package id than the operator listed.",
       "handling": "When the store is the official one the operator approved, add its package id to store_foreground.allowed_application_ids in the configuration file and restart the Runtime (the key is not settable while it runs); otherwise correct the package's store_application_id."
     },
@@ -2256,11 +2256,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.175",
-      "description": "Workflow #515 NAMED-TAP (contracts/application-lifecycle.md, The foreground gate): a client Input's plain tap names the package application_id as the one whose window it is for, on the instance alias, which is no Android handset (any other instance: an emulator, an iOS handset, a fixture instance): only an Android handset takes a named tap. The tap is refused at its admission (operation require_foreground_application, command.rejected and runtime.failed, receipt denied) before anything of the device is read; nothing reaches the device and the lease is kept.",
-      "common_causes": "A named tap sent to an instance that is not an Android handset: an emulator instance, an iOS handset or a fixture instance.",
-      "handling": "Send the tap without named_application_id on such an instance, or send the named tap to the Android handset whose dialog it is for."
+      "retired_in": "0.12.185",
+      "description": "Retired (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate): a client's tap names no package any more (runtime-client 37), so nothing emits this code; a record that carries it stays readable. Was: Workflow #515 NAMED-TAP: a client Input's plain tap named the package application_id as the one whose window it was for, on the instance alias, which is no Android handset; it was refused at its admission (operation require_foreground_application) before anything of the device was read, nothing sent and the lease kept.",
+      "common_causes": "None in 0.12.185 and later. Before, a named tap was sent to an emulator instance, an iOS handset or a fixture instance.",
+      "handling": "Interpret this only in historical records. Send the tap without naming a package."
     },
     "application_named_tap_not_allowed": {
       "category": "error",
@@ -2278,11 +2279,12 @@
         "request_id": "optional"
       },
       "review": "pending",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.175",
-      "description": "Workflow #515 NAMED-TAP (contracts/application-lifecycle.md, The foreground gate; contracts/runtime-config.md, The named_tap section): a client Input's plain tap on the Android handset alias names the package application_id as the one whose window it is for, and named_tap.allowed_application_ids does not list it. The tap is refused before the foreground is read (operation require_foreground_application, command.rejected and runtime.failed, receipt denied); nothing reaches the device and the lease is kept.",
-      "common_causes": "The list is empty (its default) or names other packages; or the tap names the package by another id than the operator listed.",
-      "handling": "When the operator approves taps into that package's windows, add its package id to named_tap.allowed_application_ids in the configuration file and restart the Runtime (the key is not settable while it runs); otherwise name the package the list holds, or send the tap without naming one."
+      "retired_in": "0.12.185",
+      "description": "Retired (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate): a client's tap names no package any more (runtime-client 37) and the section named_tap is removed (actingd-config 64), so nothing emits this code; a record that carries it stays readable. Was: Workflow #515 NAMED-TAP: a client Input's plain tap on the Android handset alias named the package application_id as the one whose window it was for, and named_tap.allowed_application_ids did not list it; it was refused before the foreground was read (operation require_foreground_application), nothing sent and the lease kept.",
+      "common_causes": "None in 0.12.185 and later. Before, the list was empty (its default) or named other packages.",
+      "handling": "Interpret this only in historical records. Send the tap without naming a package, and take the section named_tap out of the configuration file."
     },
     "approval_projection_capacity_exceeded": {
       "category": "error",
@@ -26033,7 +26035,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.171",
-      "description": "A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch is ACIPB names no frame the Runtime committed (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"): its touch presses only on the screen such a frame shows. Denied at the input's admission, before its foreground gate and its intent; nothing is sent, and no input record is written. The session's own check, when the input got past the admission, refuses it the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Its value acipb_problem is frame_missing. Of no ladder class: no trigger item counts it and no ladder starts for it.",
+      "description": "A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch is ACIPB names no frame the Runtime committed (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"): its touch presses only on the screen such a frame shows. Denied at the input's admission, before its intent; nothing is sent, and no input record is written. The session's own check, when the input got past the admission, refuses it the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Its value acipb_problem is frame_missing. Of no ladder class: no trigger item counts it and no ladder starts for it.",
       "common_causes": "A client sent a press without the frame it was decided on (actinglab and a run send one).",
       "handling": "Capture a frame of the handset and send the press with that frame's reference."
     },
@@ -26944,6 +26946,92 @@
       "common_causes": "A view was closed, lapsed, lost its connection or its application, failed, or the Runtime stopped.",
       "handling": "Nothing to do; read the views' memory from these lines."
     },
+    "live_view_stream_opened": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "elapsed_ms": "required",
+        "frame_width": "optional",
+        "frame_height": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.185",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, item 7): the Runtime opened a stream of the device of the application alias for the device's live views alone; elapsed_ms is how long the open took, frame_width and frame_height the video's size. The work goes on with its own capture and never reads this stream. A daemon line only, never a record or an answer, and nothing of a frame.",
+      "common_causes": "A view of a device was opened whose application live_view.display_stream.instances names, or its next try after a failure succeeded.",
+      "handling": "Nothing to do; the device's views are live from now on."
+    },
+    "live_view_stream_closed": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "elapsed_ms": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.185",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, item 7): the Runtime closed the stream it managed for the live views of the device of the application alias while it was still running; elapsed_ms is how long it was open. A daemon line only, never a record or an answer, and nothing of a frame.",
+      "common_causes": "No view had wanted the stream for live_view.display_stream.linger_ms (the views were closed, a session of the device hands a stream of its own, or the device's level allows no frame), the application was removed, or the Runtime stops.",
+      "handling": "Nothing to do; the next view that wants one has it opened again."
+    },
+    "live_view_stream_failed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "failure_code": "required",
+        "retry_after_ms": "required",
+        "stage": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.185",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, items 5 and 7): a stream for the live views of the device of the application alias did not open, or stopped by itself: failure_code says why and stage, when known, at which step. It is tried again retry_after_ms later and never before; until then the device's views are paused capture_failed with that time, none of them ends, and the frames the work takes are still shown. Nothing of the work is touched and no application is fenced. An open that was given none because the emulator had no endpoint just then is no failure and has no line. A daemon line only, never a record or an answer, and nothing of a frame or the device's address.",
+      "common_causes": "The emulator is not up yet or was stopped, adb does not reach it, the stream's server did not start or ended, something of the last stream is still not confirmed closed (execution_resource_close_incomplete), or the system started no thread for it (live_view_stream_keeper_spawn_failed).",
+      "handling": "Read failure_code and stage; a single line around an emulator's start or stop needs nothing. When it repeats every retry_after_ms, check that adb reaches the emulator, or take the application out of live_view.display_stream.instances."
+    },
+    "live_view_stream_keeper_spawn_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.185",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-25 on the S6 review, S2): the system did not start the thread that opens and keeps a stream for a device's live views, so no stream was opened. Only the failure_code of a live_view_stream_failed line, which says the application and when the next is tried; never a line, a record or an answer of its own.",
+      "common_causes": "The host has no memory or no thread left for another thread of the Runtime.",
+      "handling": "Nothing for one line: the next try starts a thread again. When it repeats, look at the host's memory and at how many threads the Runtime has."
+    },
+    "live_view_stream_unconfirmed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "count": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.185",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, item 6): a stream for the live views of the device of the application alias was closed, or did not open, and count of its resources are not confirmed closed: the process on this host that runs its server through adb, its adb forward, or an adb command of its open that was not seen to end. The application is not fenced and its work goes on. The process and the forward are tried again before the next stream of the application is opened, which is not opened while either remains, once when the application is removed, and a last time at the shutdown; a command of an open is counted once and cannot be tried again. A daemon line only, never a record or an answer; it names no device.",
+      "common_causes": "adb did not answer while the stream was opened or closed, or the process did not end within its bound.",
+      "handling": "Nothing to do for one line: what was left is tried again. When it repeats, check that adb on this host answers; a left forward holds one local port and nothing else."
+    },
     "realtime_not_pressed": {
       "category": "error",
       "ladder_class": "none",
@@ -27018,7 +27106,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.185",
+      "since": "0.12.186",
       "description": "A run on its way to the home page pressed once on a screen no page is recognised on, by its game root's unknown_screen (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 6, 11, 14 and 17; contracts/contained-page-observation.md \"A screen no page is recognised on\"): count is the press's number in the run and limit_count the declaration's max_presses, unknown_screen_gesture what it went by and label the declaration's own name of it, the close word or the position's id. Carried by a navigation_warning record written after the input was committed, whose action is the input's; the input's intent names no step. Where what is in front of the device could not be read before the press, that read's outcome is a related link. The text read on the screen is in the run's diagnostics (phase unknown_screen), never here.",
       "common_causes": "A dialog, a notice or a greeting the standard pack does not declare covers the way to the home page.",
       "handling": "Nothing to repair at once: the run goes on by itself. Many of them for one screen say the pack should declare it as a shared interrupt page; the frames before the press are kept."
@@ -27040,7 +27128,7 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.185",
+      "since": "0.12.186",
       "description": "After a press on a screen no page was recognised on, a page is recognised (page_id: a page of the running package, or of the game root's feature package) and the run goes on with it; presses is how many the handling took (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 12 and 14; contracts/contained-page-observation.md \"A screen no page is recognised on\"). Carried by a navigation_warning record.",
       "common_causes": "The declared close word or position closed what covered the page.",
       "handling": "None."
@@ -27062,9 +27150,9 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.185",
-      "description": "A run on its way to the home page left a screen no page is recognised on as it is (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15; contracts/contained-page-observation.md \"A screen no page is recognised on\"): unknown_screen_stop says why and presses how many times the handling pressed before, none included; the failure behind it, where there is one, is its cause. The run goes on as without the declaration: its wait runs out, and what follows a failed run follows. Carried by a navigation_warning record.",
-      "common_causes": "The screen has no button with a declared word and no declared position moves it; a limit of the declaration or of the run is spent; its text could not be read; another application is in front.",
+      "since": "0.12.186",
+      "description": "A run on its way to the home page left a screen no page is recognised on as it is (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15; contracts/contained-page-observation.md \"A screen no page is recognised on\"): unknown_screen_stop says why and presses how many times the handling pressed before, none included; the failure behind it, where there is one, is its cause. The run goes on as without the declaration: its wait, whose own time the handling took, runs out, and what follows a failed run follows. Only where a press brought a frame the run cannot use (of the other orientation than its package's, or not calibrated; other_application or frame_unusable) does the run end after this record, contained_task_page_unknown with the frame's refusal as its cause (the coordinator's rulings of 12-26 on the unknown screen, item 24). A page only the game root's feature package knows, reached by a press, is left so too where its button did nothing, it asks something, it could not be read or a limit came (item 25). Carried by a navigation_warning record.",
+      "common_causes": "The screen has no button with a declared word and no declared position moves it; a limit of the declaration or of the run is spent; its text could not be read; another application is in front, or an iOS handset's read before its input refused the press; a press opened a page or an application of the other orientation.",
       "handling": "Look at the run's frames and its diagnostics (phase unknown_screen). Give the game root's unknown_screen the word or the position the screen needs, or declare the screen as a shared interrupt page."
     },
     "contained_task_unknown_screen_choice": {
@@ -27085,8 +27173,8 @@
       },
       "review": "pending",
       "status": "active",
-      "since": "0.12.185",
-      "description": "A screen no page is recognised on, on a run's way to the home page, asks something: it shows a choice word of the game root's unknown_screen, or more than one close word, the same one in two places included (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 2, 3 and 14; contracts/contained-page-observation.md \"A screen no page is recognised on\"). None of it is pressed and the run ends; the counts say how many of each it showed and presses how many times the handling pressed on screens before it. A single choice word counts, since the read may have missed the other button. The ladder configuration decides what follows, by the code's class as for a page the package does not know; the code stands outside the prefixes whose failures accumulate toward a pause.",
+      "since": "0.12.186",
+      "description": "A screen no page is recognised on, on a run's way to the home page, asks something: it shows a choice word of the game root's unknown_screen, or more than one close word, the same one in two places included, or one box whose whole text is two or more of the declared words in a row, as two buttons side by side are read (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 2, 3 and 14, and of 12-26, item 23; contracts/contained-page-observation.md \"A screen no page is recognised on\"). None of it is pressed and the run ends; the counts say how many of each it showed and presses how many times the handling pressed on screens before it. A single choice word counts, since the read may have missed the other button. The ladder configuration decides what follows, by the code's class as for a page the package does not know; the code stands outside the prefixes whose failures accumulate toward a pause.",
       "common_causes": "A dialog with two answers covers the way to the home page: an agreement, a purchase, a question of the game.",
       "handling": "Answer it by hand, or declare the page as a shared interrupt page with the handler that gives the wanted answer (or with result person_required)."
     }
@@ -30616,7 +30704,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.175",
-      "description": "A Runtime host operation or stage: read foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and the window focus of each display that names one; a failed adb query of it is application_foreground_unknown of that request alone, but for an adb child left unconfirmed, which fences the instance as the foreground gate's query does (instance_resources_fenced)."
+      "description": "A Runtime host operation or stage: read foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and the window focus of each display that names one; a failed adb query of it is application_foreground_unknown of that request alone, but for an adb child left unconfirmed, which fences the instance as every adb query's does (instance_resources_fenced)."
     },
     "read_gated_policy_instance": {
       "owner": "runtime-host",
@@ -32227,7 +32315,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: require foreground application."
+      "description": "A Runtime host operation or stage: require foreground application (since 0.12.185 an external step's check before its program starts, and an iOS handset's input)."
     },
     "require_physical_execution_backend": {
       "owner": "runtime-host",
@@ -32564,7 +32652,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "A Runtime host operation (Workflow #501 S4): a run's external step: its runner's recheck, its foreground gate, the run of its program and the end of its process tree, and its attachments."
+      "description": "A Runtime host operation (Workflow #501 S4): a run's external step: its runner's recheck, its check of the application in front, the run of its program and the end of its process tree, and its attachments."
     },
     "external_device_lend": {
       "owner": "runtime-host",

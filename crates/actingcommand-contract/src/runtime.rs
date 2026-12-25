@@ -218,7 +218,11 @@ pub use task_pause_lift::*;
 // of 33 or 34 sends (no Lab operation sends it); `min` stays 18, declared [18, 35]. Revision 36
 // (since 0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand): the request kind
 // `LiftTaskPause` with its result `TaskPauseLifted` (`task_pause_lift.rs`), which no client of 35
-// sends; every earlier request is answered as before; `min` stays 18, declared [18, 36].
+// sends; every earlier request is answered as before; `min` stays 18, declared [18, 36]. Revision 37
+// (since 0.12.185; the owner's decision of 12-24 and the coordinator's rulings of 12-25 on the
+// foreground gate): revision 31's request member `Input.named_application_id` is removed; an `Input`
+// without it is byte for byte as before, one that carries it does not decode, and every other
+// request is answered as before; `min` stays 18, declared [18, 37].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4613,13 +4617,6 @@ pub enum RuntimeOperation {
         action: InputAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<InputFrameReference>,
-        /// Workflow #515 NAMED-TAP (`runtime-client` 31; `contracts/application-lifecycle.md`, "The
-        /// foreground gate"): the Android package of the window this plain tap is for, which the
-        /// foreground gate checks against `named_tap.allowed_application_ids` and the window focus
-        /// of the handset's default display. Only a `Tap` may name one; absent, the request is byte
-        /// for byte as before.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        named_application_id: Option<String>,
     },
     PublishFact {
         record: FactRecord,
@@ -4912,9 +4909,9 @@ pub enum RuntimeOperation {
     // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): what is in front of
     // one instance's device now, a read no client of revision 30 sends.
     /// Reads what is in front of the device of `instance_alias` now (`ForegroundView`): the
-    /// activity Android reports as resumed, as the foreground gate reads it, and the window that
-    /// holds the focus of each display. A general read through the instance's ADB endpoint that
-    /// records nothing, writes and invalidates no fact and changes no gate.
+    /// activity Android reports as resumed, as the switch before a run reads it, and the window
+    /// that holds the focus of each display. A general read through the instance's ADB endpoint
+    /// that records nothing and writes and invalidates no fact.
     ForegroundView {
         instance_alias: String,
     },
@@ -5385,28 +5382,12 @@ impl RuntimeOperation {
                 token,
                 action,
                 frame,
-                named_application_id,
             } => {
                 if let Some(frame) = frame {
                     frame.validate()?;
                 }
                 token.validate()?;
-                action.validate()?;
-                // Workflow #515 NAMED-TAP: only a plain tap names a package, and that an Android
-                // package name; the host checks it against its list.
-                if let Some(named) = named_application_id {
-                    if !matches!(action, InputAction::Tap { .. }) {
-                        return Err(RuntimeContractError::new(
-                            RuntimeContractCode::InvalidInputNamedAction,
-                        ));
-                    }
-                    if !crate::android_package_id_valid(named) {
-                        return Err(RuntimeContractError::new(
-                            RuntimeContractCode::InvalidInputNamedApplication,
-                        ));
-                    }
-                }
-                Ok(())
+                action.validate()
             }
             Self::RunContainedTask {
                 instance_alias,
@@ -8002,8 +7983,8 @@ mod gate_pause_expiry;
 #[cfg(test)]
 mod gate_515_focus_read;
 
-// Workflow #515 NAMED-TAP: the request member `Input.named_application_id`, a plain tap's alone, and
-// an `Input` without it byte for byte as under revision 30 (`runtime-client` 31).
+// The request member `Input.named_application_id` of Workflow #515 NAMED-TAP, removed
+// (`runtime-client` 37): an `Input` that carries it does not decode.
 #[cfg(test)]
 mod gate_515_named_tap;
 

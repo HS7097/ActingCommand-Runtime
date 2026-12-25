@@ -38,8 +38,8 @@
 //! run's records those of a host with the switch off), behind (C's startup package first, the
 //! renewal, the run completed), and a startup run that fails (`application_switch_failed`, the
 //! cooldown, no ladder). The owner used the emulator by hand and left the application in the
-//! background; every run then met the foreground gate, ended with no terminal and nothing
-//! recovered it.
+//! background; every run then met the foreground gate (removed in 0.12.185), ended with no terminal
+//! and nothing recovered it.
 //!
 //! SWITCH-LONE fix round 1 (the review's M1, M2, S2 and S4): `switch_lone_5` pins the key renewed
 //! for a startup run that starts the application cold within a run of a fact refresh's deadline,
@@ -47,6 +47,10 @@
 //! `switch_lone_7` that a launch and a restart of C never reach the switch; `switch_lone_2` and
 //! `switch_lone_3` also pin the package the switch read, recorded as C's `application.foreground`.
 //! The `mapp2d_*` tests whose switch reads slowly pin the renewal for a member's startup run.
+//!
+//! 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate, item 4): no input reads what
+//! is in front any more, so the switch before a run keeps `application.foreground`:
+//! `fg_gate_gone_s6` pins what it records of C (an iOS handset's is `gate_fg_gate_removed`'s).
 
 use super::instance_workers::phases;
 use super::*;
@@ -604,6 +608,16 @@ impl Bench {
             .lock()
             .expect("foreground script") = Some(Arc::new(move |_: usize, commands: usize| {
             Some(if commands == 0 { before } else { own }.to_owned())
+        }));
+    }
+
+    /// `alias`'s first application command takes `start_ms` on the manual Runtime clock
+    /// ([`SlowStart`]), so what is recorded after it is observed later than what was before it.
+    fn slow_start(&self, alias: &str, start_ms: u64) {
+        *self.state(alias).paired.lock().expect("fake paired device") = Some(Arc::new(SlowStart {
+            clock: Arc::clone(&self.parts.clock),
+            start_ms,
+            started: AtomicBool::new(false),
         }));
     }
 
@@ -3208,6 +3222,8 @@ fn mapp2d_the_member_that_could_not_fit_is_dispatched_and_runs() {
 
 /// What Android has in front while an application is not: a launcher, no member's package.
 pub(super) const LAUNCHER: &str = "neutral.launcher";
+/// How long an application takes to start where a test needs its start to take time.
+const START_MS: u64 = 1_000;
 
 /// SWITCH-LONE: what the comparison of C's run reads of it on one host, and what the host held of
 /// it on the way.
@@ -3263,7 +3279,9 @@ fn lone_run(bench: &Bench) -> LoneRun {
 /// startup package and its own application is in front. Its policy run's switch reads the front
 /// once and does nothing more: no command reaches any device, no startup package is scheduled,
 /// nothing is renewed (C's lease `D_run + R` as granted), no switch cooldown and no member in
-/// front, the switch's entry reached once with a switch time of 0 on the manual clock. What the
+/// front, the switch's entry reached once with a switch time of 0 on the manual clock. C's
+/// `application.foreground` names its application already on both hosts (since 0.12.185 the switch
+/// would record it otherwise, `fg_gate_gone_s6`), so what the
 /// ledger gains is nothing: the run's records, its receipt state, its own time, its sample and
 /// its `last_duration_ms` are those of the same run on a second host, started alike, with the
 /// switch off (no read at all), record by record (type, severity, whole payload) with ids and
@@ -3286,9 +3304,14 @@ fn switch_lone_1_in_front_one_read_and_the_records_of_a_run_without_the_switch()
             .switch_off_for_test(off)
             .expect("the test-only switch");
         let reads = bench.count_front_reads(C, APP_C);
+        bench.record_fact(C, APPLICATION_FOREGROUND_FACT_KEY, APP_C);
         let mark = bench.head();
         let run = lone_run(&bench);
         let events = bench.events_after(mark);
+        assert!(
+            foreground_records(&events, bench.id(C)).is_empty(),
+            "off {off}: an unchanged value is not recorded again"
+        );
         assert_eq!(
             reads.load(Ordering::Acquire),
             usize::from(!off),
@@ -3389,12 +3412,13 @@ fn switch_lone_1_in_front_one_read_and_the_records_of_a_run_without_the_switch()
 /// records; the run then finds C's home on its first frame and settles a success. The startup
 /// package's scheduling record is C's, under C's run's request; no other device sees a command,
 /// no switch cooldown, no member in front, no ladder. Fix round 1 (the review's S2): the launcher
-/// the switch read is C's `application.foreground`, recorded once, before the startup package is
-/// scheduled.
+/// the switch read is recorded as C's `application.foreground`, once, before the startup package is
+/// scheduled; since 0.12.185 C's own application is once the startup run succeeded, before C's run.
 #[test]
 fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
     let bench = Bench::lone_startup();
     bench.front_until_started(C, LAUNCHER, APP_C);
+    bench.slow_start(C, START_MS);
     let mark = bench.head();
     let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
     let context = bench.grant(&evaluation, TASK_C);
@@ -3407,14 +3431,14 @@ fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
             .iter()
             .map(|(_, package)| package.as_str())
             .collect::<Vec<_>>(),
-        [LAUNCHER],
-        "the package the switch read, recorded once"
+        [LAUNCHER, APP_C],
+        "the package the switch read, then C's own once its startup run succeeded, each once"
     );
     assert_eq!(
         bench
             .fact(C, APPLICATION_FOREGROUND_FACT_KEY)
             .map(|record| record.value),
-        Some(ContractFactValue::String(LAUNCHER.to_owned())),
+        Some(ContractFactValue::String(APP_C.to_owned())),
         "C's application.foreground"
     );
 
@@ -3447,6 +3471,12 @@ fn switch_lone_2_behind_the_startup_package_runs_first_and_the_run_completes() {
             .first()
             .is_some_and(|(sequence, _)| *sequence < scheduled.sequence()),
         "the read recorded before the startup package is scheduled: {foreground:?}"
+    );
+    assert!(
+        foreground.last().is_some_and(|(sequence, _)| {
+            scheduled.sequence() < *sequence && *sequence < requested.sequence()
+        }),
+        "C's own recorded after its startup run, before its run: {foreground:?}"
     );
     let renewed = first_sequence(&events, |event| {
         event.event_type() == EventType::LeaseRenewed
@@ -3568,6 +3598,81 @@ fn switch_lone_3_a_failed_startup_run_fails_the_switch_cools_down_and_starts_no_
     );
     assert!(bench.host.fatal_error().expect("health").is_none());
     bench.close();
+}
+
+/// One case of `fg_gate_gone_s6`: what C's `application.foreground` names before the run, what is
+/// in front, whether the startup run fails, and what the run's switch records.
+type FrontCase = (
+    Option<&'static str>,
+    &'static str,
+    bool,
+    &'static [&'static str],
+);
+
+/// 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate, item 4): the switch before
+/// a scheduled run of C writes C's `application.foreground`, each value
+/// when it changed. Its own application in front: recorded with the fact absent or naming another
+/// package, and not again with the fact naming it already. A launcher in front: the launcher, then
+/// C's own once the startup run succeeded, with no second read. A startup run that fails leaves
+/// the launcher.
+#[test]
+fn fg_gate_gone_s6_the_switch_keeps_application_foreground_and_writes_it_when_it_changes() {
+    let cases: [FrontCase; 5] = [
+        (None, APP_C, false, &[APP_C]),
+        (Some(LAUNCHER), APP_C, false, &[APP_C]),
+        (Some(APP_C), APP_C, false, &[]),
+        (None, LAUNCHER, false, &[LAUNCHER, APP_C]),
+        (Some(APP_C), LAUNCHER, true, &[LAUNCHER]),
+    ];
+    for (named, front, fails, recorded) in cases {
+        let case = format!("{named:?} named, {front} in front, the startup run fails: {fails}");
+        let bench = Bench::lone_startup();
+        if let Some(package) = named {
+            bench.record_fact(C, APPLICATION_FOREGROUND_FACT_KEY, package);
+        }
+        let reads = bench.count_front_reads(C, front);
+        bench.slow_start(C, START_MS);
+        let evaluation = bench.evaluate(POLICY_NOW_UNIX_MS);
+        let context = bench.grant(&evaluation, TASK_C);
+        if fails {
+            bench
+                .state(C)
+                .unknown_capture
+                .store(true, Ordering::Release);
+        }
+        // The run starts later than what the test recorded.
+        bench.clock().advance(START_MS);
+        let mark = bench.head();
+
+        let ran = bench.run(&context);
+
+        assert_eq!(ran.is_err(), fails, "{case}: {ran:?}");
+        if let Ok(receipt) = &ran {
+            let _settled = bench
+                .host
+                .complete_scheduled_policy_run(&context, receipt)
+                .expect("C's run settles");
+        }
+        assert_eq!(
+            foreground_records(&bench.events_after(mark), bench.id(C))
+                .into_iter()
+                .map(|(_, package)| package)
+                .collect::<Vec<_>>(),
+            recorded,
+            "{case}"
+        );
+        assert_eq!(reads.load(Ordering::Acquire), 1, "{case}: one read");
+        let last = recorded.last().copied().or(named);
+        assert_eq!(
+            bench
+                .fact(C, APPLICATION_FOREGROUND_FACT_KEY)
+                .map(|record| record.value),
+            last.map(|package| ContractFactValue::String(package.to_owned())),
+            "{case}: the fact"
+        );
+        assert!(bench.host.fatal_error().expect("health").is_none());
+        bench.close();
+    }
 }
 
 // ---- SWITCH-LONE fix round 1 (the review's M1, M2 and S4; the coordinator's rulings of 12-08).

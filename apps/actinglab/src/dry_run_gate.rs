@@ -53,8 +53,9 @@ pub(crate) fn refuse(
 }
 
 /// The preview of a direct input command (tap, swipe, long-tap, key, text): nothing is sent and
-/// no Runtime connection is opened, so the instance, the lease and the foreground application are
-/// not checked.
+/// no Runtime connection is opened, so the instance and the lease are not checked. Since 0.12.185
+/// the sent input asks no emulator and no Android handset which application is in front, so the
+/// preview names no such check either.
 pub(crate) fn input_preview(instance: &str, action: Value) -> Value {
     json!({
         "status": "planned",
@@ -66,7 +67,7 @@ pub(crate) fn input_preview(instance: &str, action: Value) -> Value {
         "instance": instance,
         "action": action,
         "checked": ["arguments", "instance_selection"],
-        "not_checked": ["runtime_instance", "lease", "foreground_application"],
+        "not_checked": ["runtime_instance", "lease"],
         "input_outcome": {"input_stage": "not_submitted", "input_receipt": Value::Null}
     })
 }

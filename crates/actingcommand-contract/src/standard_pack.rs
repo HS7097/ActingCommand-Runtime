@@ -530,9 +530,22 @@ crate::outcome_vocabulary! {
         /// A feature package's OCR target `unknown_screen`'s `text_target` names does not read
         /// block by block (it declares no `locate` with `blocks: "detect"`), at the id (the tools).
         UnknownScreenTextNotDetected => "unknown_screen_text_not_detected",
+        /// The `line_merge` of a feature package's OCR target `unknown_screen`'s `text_target` names
+        /// is a `gap_factor` above 2: two buttons side by side would be read as one box, at the id
+        /// (the tools).
+        UnknownScreenTextMergeWide => "unknown_screen_text_merge_wide",
+        /// The `timeout_ms` of a feature package's OCR target `unknown_screen`'s `text_target` names
+        /// is above 10000: a read of the whole screen holds its recognition model until it ends, and
+        /// every other read by that model waits, at the id (the tools).
+        UnknownScreenTextTimeoutLong => "unknown_screen_text_timeout_long",
         /// A feature package's target one of `unknown_screen`'s `icon_targets` names is no template
         /// target, at the id (the tools).
         UnknownScreenIconNotTemplate => "unknown_screen_icon_not_template",
+        /// `unknown_screen`'s `max_ms` is less than one press takes from the start (its `settle_ms`,
+        /// the `timeout_ms` of a feature package's target `text_target` names, its `after_press_ms`
+        /// and the time a press keeps for its looks and for reading what is in front), so no run
+        /// would ever press, at `max_ms` (the tools).
+        UnknownScreenMaxMsShort => "unknown_screen_max_ms_short",
     }
 }
 
@@ -826,7 +839,7 @@ pub struct StandardPackEntry {
 
 /// The registry of one game root (§4.3): package id → package directory, from `bundle.json`,
 /// and (Workflow #373 NAV-3a) server → its return-home package, the `maintenance[]` entry whose
-/// `uses` holds `return_home` (at most one per server, the bundle index rule). Since 0.12.185 also
+/// `uses` holds `return_home` (at most one per server, the bundle index rule). Since 0.12.186 also
 /// server → its startup package, the entry whose `uses` holds `startup`, which a run reads to tell
 /// whether it is on its way to the home page (`unknown_screen` of `interrupts.json`). Held in
 /// memory only.
@@ -926,7 +939,7 @@ impl StandardPackRegistry {
         &self.return_home
     }
 
-    /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.185): the
+    /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.186): the
     /// packages of `server` whose runs lead to the home page by the bundle's own declaration, its
     /// startup package and its return-home package, each a package of the registry.
     pub fn way_home_packages(&self, server: &str) -> BTreeSet<String> {

@@ -1726,8 +1726,8 @@ impl HostShared {
     }
 
     /// STORE-FG-2 (design-store-fg §2.2): whether `store_foreground.allowed_application_ids` in
-    /// effect lists `store_application_id`, read at a store update package's run start and at
-    /// each of its store taps. The key is not settable, so the list is the configuration file's
+    /// effect lists `store_application_id`, read at a store update package's run start. The key is
+    /// not settable, so the list is the configuration file's
     /// as the Runtime started with it.
     pub(super) fn store_foreground_allowed(
         &self,
@@ -1753,24 +1753,6 @@ impl HostShared {
     ) -> RuntimeHostResult<actingcommand_runtime_config::LiveViewConfig> {
         lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
             .live_view()
-            .map_err(|failure| {
-                RuntimeHostError::fatal(
-                    failure.failure_code(),
-                    ConfigHostLocation::ReadRuntimeConfig,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-                .with_outcome_values(|outcome| failure.with_values(outcome))
-            })
-    }
-
-    /// Workflow #515 NAMED-TAP (`contracts/runtime-config.md`, "The `named_tap` section"): whether
-    /// `named_tap.allowed_application_ids` in effect lists `application_id`, read at each plain tap
-    /// that names a package, before its foreground is read. The key is not settable, so the list
-    /// is the configuration file's as the Runtime started with it.
-    pub(super) fn named_tap_allowed(&self, application_id: &str) -> RuntimeHostResult<bool> {
-        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
-            .named_tap()
-            .map(|allowlist| allowlist.allows(application_id))
             .map_err(|failure| {
                 RuntimeHostError::fatal(
                     failure.failure_code(),
