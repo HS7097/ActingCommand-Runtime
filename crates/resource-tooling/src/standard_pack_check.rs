@@ -118,7 +118,10 @@
 //! `unknown_screen` of `interrupts.json` is held to its words once normalized and to the targets it
 //! names in every feature package (`standard_pack_unknown_screen`); a problem refuses the root
 //! (`standard_pack_root_invalid`, the first as the refusal's outcome, every one in the message), as
-//! the rest of that file's problems do. A root without the member answers as before.
+//! the rest of that file's problems do. The coordinator's rulings of 12-26 on the unknown screen,
+//! item 30 (since 0.12.187): then one `standard_pack_unknown_screen_time_short` warning per startup,
+//! return-home or recovery chain package whose `timeout_ms` is shorter than one press may take on an
+//! iOS handset; `package bundle` does not give it. A root without the member answers as before.
 //!
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): before the goal
 //! declaration, the root check of the variables the packages' control declarations declare: each
@@ -167,7 +170,7 @@ use crate::standard_pack_goals::{
 };
 use crate::standard_pack_realtime::{read_realtime_file, realtime_findings};
 use crate::standard_pack_schedule::{report_schedule, switched_catalog};
-use crate::standard_pack_unknown_screen::unknown_screen_issues;
+use crate::standard_pack_unknown_screen::{time_short_warnings, unknown_screen_findings};
 use crate::{
     DEFAULT_MAX_BUFFERED_PAYLOAD_BYTES, StandardPackCatalogReport, StandardPackCheckRequest,
     StandardPackCheckResponse, StandardPackModel, StandardPackRootFiles,
@@ -572,12 +575,21 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     )?;
     // The member `unknown_screen` of `interrupts.json`: its words once normalized and the targets
     // it names in every feature package. A problem refuses the root.
-    let unknown_screen = unknown_screen_issues(&checked, &|directory: &str| root.join(directory))?;
+    let unknown_screen =
+        unknown_screen_findings(&checked, &|directory: &str| root.join(directory))?;
     refuse_goals(
         &game,
         &root.join(STANDARD_PACK_INTERRUPTS_FILE),
-        &unknown_screen,
+        &unknown_screen.issues,
     )?;
+    // The coordinator's rulings of 12-26 on the unknown screen, item 30: and one warning per package
+    // that leads to the home page and is too short for one press on an iOS handset.
+    warnings.extend(time_short_warnings(
+        &game,
+        &checked,
+        &unknown_screen,
+        &admitted,
+    )?);
     // Workflow #453 S8: the models the root's packs need, read from the packages the cross-check
     // admitted; nothing is admitted again.
     let models = required_models(&checked, &admitted)?;
@@ -914,7 +926,7 @@ pub(crate) fn cross_check(
 }
 
 /// Workflow #453 S8: the packages a cross-check admitted, by package id.
-type Admitted = BTreeMap<String, NavigationPackageDescriptor>;
+pub(crate) type Admitted = BTreeMap<String, NavigationPackageDescriptor>;
 
 /// Workflow #453 S8: [`cross_check`], and the packages it admitted by package id (every package
 /// of the registry, each once, with those the caller gave), which [`required_models`] reads.

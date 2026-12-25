@@ -157,17 +157,20 @@ pub struct StandardPackCheckResponse {
     /// package, OCR target and shared read whose chains differ; then (Workflow #522) one
     /// `package_bundle_anchor_divergent` per package, target or layout and member whose display
     /// anchor differs from the first package's on a common page; then (Workflow #411 B15) one
-    /// `package_bundle_remedy_invalid` per remedy finding. With `schedule.json`, the
-    /// composition's warnings follow, then (SS-2b) one `standard_pack_benefit_undeclared` per
-    /// judged rule that declares no value, then (SS-2c) one `standard_pack_priority_tier_mismatch`
-    /// per rule whose maintenance declaration disagrees with its tier. Workflow #463 V1: then one
-    /// `standard_pack_root_invalid` per problem of the root check of the packages' variables,
-    /// naming the package's `control.json`. Workflow #455 G-R1: then, with `goals.json`, one
-    /// `standard_pack_root_invalid` per problem of a refused file, in file order; the root is
-    /// checked as without the file. Realtime S1: then, with `realtime.json`, one
-    /// `standard_pack_root_invalid` per problem of a refused file, in file order, or for an
-    /// accepted one a `package_bundle_realtime_consensus` and a `package_bundle_realtime_model` per
-    /// entry whose package recognises slowly. Workflow #522 C2a: then, with
+    /// `package_bundle_remedy_invalid` per remedy finding; then (since 0.12.187), with the member
+    /// `unknown_screen` of `interrupts.json`, one `standard_pack_unknown_screen_time_short` per
+    /// package that leads to the home page and is too short for one press on an iOS handset. With
+    /// `schedule.json`, the composition's warnings follow, then (SS-2b) one
+    /// `standard_pack_benefit_undeclared` per judged rule that declares no value, then (SS-2c) one
+    /// `standard_pack_priority_tier_mismatch` per rule whose maintenance declaration disagrees with
+    /// its tier. Workflow #463 V1: then one `standard_pack_root_invalid` per problem of the root
+    /// check of the packages' variables, naming the package's `control.json`. Workflow #455 G-R1:
+    /// then, with `goals.json`, one `standard_pack_root_invalid` per problem of a refused file, in
+    /// file order; the root is checked as without the file. Realtime S1: then, with
+    /// `realtime.json`, one `standard_pack_root_invalid` per problem of a refused file, in file
+    /// order, or for an accepted one a `package_bundle_realtime_consensus` and a
+    /// `package_bundle_realtime_model` per entry whose package recognises slowly. Workflow #522
+    /// C2a: then, with
     /// `display-calibration.json`, one `standard_pack_root_invalid` per problem of a refused file,
     /// in file order. Workflow #477 PC-1: last, with `pack-catalog.json`, one
     /// `standard_pack_catalog_display_invalid` per display defect and one

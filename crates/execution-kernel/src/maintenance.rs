@@ -95,6 +95,9 @@ pub struct NavigationPackageDescriptor {
     recognition_targets: BTreeMap<String, actingcommand_contract::RealtimeTargetBox>,
     /// Realtime S1: [`PreparedContainedTask::target_sample_frames`].
     target_sample_frames: usize,
+    /// Since 0.12.187 (the coordinator's rulings of 12-26 on the unknown screen, item 30):
+    /// [`PreparedContainedTask::task_timeout_ms`].
+    task_timeout_ms: u64,
 }
 
 impl PreparedContainedTask {
@@ -121,6 +124,7 @@ impl PreparedContainedTask {
             recognition_models: self.recognition_models(),
             recognition_targets: self.recognition_target_boxes(),
             target_sample_frames: self.target_sample_frames(),
+            task_timeout_ms: self.task_timeout_ms(),
         }
     }
 }
@@ -186,6 +190,11 @@ impl NavigationPackageDescriptor {
     /// count; 1 without a target consensus.
     pub fn target_sample_frames(&self) -> usize {
         self.target_sample_frames
+    }
+    /// The coordinator's rulings of 12-26 on the unknown screen, item 30: the time one run of it may
+    /// take, in milliseconds, its control's `timeout_ms` or the default without one.
+    pub fn task_timeout_ms(&self) -> u64 {
+        self.task_timeout_ms
     }
 }
 

@@ -2697,6 +2697,15 @@ tests = [
 ]
 incident = ["unknown screen S2 second review"]
 
+# The coordinator's rulings of 12-26 on the unknown screen, items 30 and 39 (0.12.187; contracts/package-reference.md, "Standard package root", unknown_screen), the tools, over the same feature packages. A word that is, once normalized, two or more of the declared words of either list in a row is refused by package bundle and standard-pack check (unknown_screen_word_joined, at the word), before the words it is made of as after them, across both lists, in full-width capitals and one word twice; words that only hold others with a text between or after them are taken (39). standard-pack check of a root with a startup package of 33999 ms, a return-home one of 34000, a recovery chain one of 20000 and one of 1000 that leads nowhere warns standard_pack_unknown_screen_time_short of the first and the third with the package's time and the 34000 one press may take on an iOS handset, and of none without the member, the root checked either way (30)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_unknown_screen_s1::us3_a_word_of_others_in_a_row_is_refused",
+    "actingcommand-resource-tooling::lib::gate_unknown_screen_s1::us3_a_way_home_too_short_for_one_press_is_warned_of",
+]
+incident = ["unknown screen S3a"]
+
 # #455 SL1 (0.12.97; register §1.540; brief rd-1123/brief-455-sl1.md, ruling 6 and tests 1 and 6; contracts/standard-pack-schedule.md, "`requires`"; contracts/actingd-check-config.md, the row pool_spend_line): this build's assembled configuration manifest names pool_spend_line, enabled, beside standard_pack_schedule, and the composer given those subsystems composes a schedule.json whose pool writes spend_line (33333, 6000, 71429) and lists the subsystem in requires, the composed catalog's pool holding the three numbers; on the fake host of fixture.rs, a rollback to a build whose check-config names pool_lines and pool_target_defaults but not pool_spend_line, while the game root in use requires pool_lines and pool_spend_line, is refused interface_edge, its one failed row requires next_names_required and requires_missing naming the game, its schedule.json and pool_spend_line
 [[gate]]
 coverage = "Y"

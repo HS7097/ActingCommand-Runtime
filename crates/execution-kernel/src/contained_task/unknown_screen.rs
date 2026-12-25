@@ -2,8 +2,8 @@
 
 //! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen,
 //! items 3, 12, 14, 15 and 20, of 12-26 on the review of its loop, and of 12-26 on the unknown
-//! screen, items 22 and 23 (`contracts/contained-page-observation.md`, "A screen no page is
-//! recognised on"): what one frame shows, as a game root's `unknown_screen` reads it. The
+//! screen, items 22, 23, 32, 39 and 42 (`contracts/contained-page-observation.md`, "A screen no page
+//! is recognised on"): what one frame shows, as a game root's `unknown_screen` reads it. The
 //! judgement ([`unknown_screen_verdict`]) is a pure function of what was read of the frame and of
 //! the declaration: it touches no device, reads no clock and records nothing, so the Runtime's
 //! handling and an offline trial of a stored frame judge alike.
@@ -133,10 +133,7 @@ pub fn unknown_screen_verdict(
         if row.is_none() && closes.is_none() && !asks {
             continue;
         }
-        if block
-            .confidence
-            .is_none_or(|confidence| confidence < minimum_confidence)
-        {
+        if unsure(block, minimum_confidence) {
             return UnknownScreenVerdict::Unread(UnknownScreenUnread::Uncertain);
         }
         match (row, closes) {
@@ -202,20 +199,49 @@ fn words_in_a_row(text: &str, words: &[(&str, bool)]) -> Option<WordRow> {
     parts.pop().flatten()
 }
 
+/// Whether `word`, one of the words of `declared`, is once normalized two or more of its words of
+/// either list in a row and nothing else (the coordinator's rulings of 12-26 on the unknown screen,
+/// item 39), by the rule [`unknown_screen_verdict`] judges a block by: a text that equals it always
+/// asks something, and a button of it is never pressed. The tools refuse such a word; a run judges
+/// a root placed without them as before.
+pub fn unknown_screen_word_is_joined(declared: &StandardPackUnknownScreen, word: &str) -> bool {
+    let confusions = BTreeMap::new();
+    let words = declared
+        .close_words
+        .iter()
+        .chain(&declared.choice_words)
+        .filter_map(|word| normalize_name(word, &confusions))
+        .collect::<BTreeSet<_>>();
+    let words = words
+        .iter()
+        .map(|word| (word.as_str(), false))
+        .collect::<Vec<_>>();
+    normalize_name(word, &confusions).is_some_and(|text| words_in_a_row(&text, &words).is_some())
+}
+
+/// Whether `block` was read below the target's `minimum_confidence`, or with no confidence.
+fn unsure(block: &OcrTextEvidence, minimum_confidence: f32) -> bool {
+    block
+        .confidence
+        .is_none_or(|confidence| confidence < minimum_confidence)
+}
+
 /// Whether two reads of a screen read the same (the coordinator's rulings of 12-26 on the review of
-/// the unknown screen's loop, item 2 of those that block and its supplements): a press between them
-/// then changed nothing. Another dialog in the same frame, which the frame-change measure does not
-/// tell, reads otherwise.
+/// the unknown screen's loop, item 2 of those that block and its supplements, and of 12-26 on the
+/// unknown screen, item 32): a press between them then changed nothing. Another dialog in the same
+/// frame, which the frame-change measure does not tell, reads otherwise.
 ///
 /// - The blocks that equal a word of `declared` are exactly the same words, and so of the same list,
 ///   each as often: one more, one less or another is another screen.
 /// - The other texts are the same, each once in both, without their numbers and the separators of a
 ///   time or a date ([`without_numbers`]), so that a countdown is no new screen; a text of nothing
-///   else is left out.
+///   else is left out, and so is one read below `minimum_confidence`, the target's own: a speck read
+///   as a text in one frame and not in the next is no new screen.
 /// - Each of both kinds stands where it stood: its box's middle at most [`TEXT_JITTER_PX`] away. One
 ///   farther away is another screen's.
 pub fn unknown_screen_reads_same(
     declared: &StandardPackUnknownScreen,
+    minimum_confidence: f32,
     earlier: &[OcrTextEvidence],
     later: &[OcrTextEvidence],
 ) -> bool {
@@ -234,6 +260,9 @@ pub fn unknown_screen_reads_same(
                 buttons.push((word.clone(), block.rect));
                 continue;
             }
+            if unsure(block, minimum_confidence) {
+                continue;
+            }
             // A text too long for a name is compared as it was read.
             let text = without_numbers(name.as_deref().unwrap_or(&block.text));
             if !text.is_empty() {
@@ -245,6 +274,13 @@ pub fn unknown_screen_reads_same(
     let (buttons, texts) = read(earlier);
     let (later_buttons, later_texts) = read(later);
     all_met(&buttons, later_buttons) && all_met(&texts, later_texts)
+}
+
+/// Whether the one button of a read and the one of another are the same: the same declared word, its
+/// box's middle at most [`TEXT_JITTER_PX`] away (the coordinator's rulings of 12-26 on the unknown
+/// screen, item 42).
+pub fn unknown_screen_same_button(one: &UnknownScreenButton, other: &UnknownScreenButton) -> bool {
+    one.word == other.word && near(one.rect, other.rect)
 }
 
 /// A text of a screen and its box.
@@ -451,6 +487,9 @@ pub fn whole_screen_moved(
 /// `previous`, whose text was read, by the same measure at a tighter bound (the coordinator's
 /// rulings of 12-26 on the review of the unknown screen's loop, item 1 of those that block): a
 /// change it finds and [`whole_screen_moved`] does not asks for one more read, never for a press.
+/// By the same bound a frame is told from the frames read before it, from the last one a press was
+/// decided on, and from the one a page was recognised on (of 12-26 on the unknown screen, items 27,
+/// 29 and 31).
 pub fn judged_screen_moved(
     previous: &ColorDigest,
     current: &ColorDigest,

@@ -17,7 +17,9 @@
 // - The coordinator's rulings of 12-26 on the review of the unknown screen's loop: so are a text
 //   target whose read may take longer than 10000 ms and, at `max_ms`, a time no press fits in; and by
 //   those of 12-26 on the unknown screen, item 22, one that merges boxes of a line farther apart than
-//   a gap factor of 2.
+//   a gap factor of 2, and item 39, a word that is others of either list in a row.
+// - Item 30 of the same: `standard-pack check` warns of a package that leads to the home page and
+//   whose own time is shorter than one press may take on an iOS handset.
 //
 // A refusal is `standard_pack_root_invalid` by both tools, `package bundle` writing no `--out`.
 //
@@ -31,6 +33,7 @@ use crate::{
     PackageBundleRequest, PackageBundleResponse, StandardPackCheckRequest,
     StandardPackCheckResponse, StandardPackRootFiles, check_standard_pack_root, package_bundle,
 };
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{LabError, LabResult};
 use actingcommand_execution_kernel::PreparedContainedTask;
@@ -159,6 +162,74 @@ fn write_features(directory: &Path, server: &str, icon: bool) {
     }
 }
 
+/// A package of the server `test` beside its feature package, by its place in the game root.
+struct Route {
+    id: &'static str,
+    /// The use `bundle.json` registers it for; none for one it registers for nothing.
+    registered: Option<&'static str>,
+    /// Whether it is a step of the recovery chain of `navigation.json`.
+    chained: bool,
+    timeout_ms: u64,
+}
+
+impl Route {
+    /// Writes it as a source package directory: a page graph that presses `menu` once to reach
+    /// `home`.
+    fn write(&self, directory: &Path) {
+        let control = json!({
+            "schema_version": "Lab-1y.control.v2",
+            "package_id": self.id,
+            "execution_mode": "navigable_route",
+            "game": GAME,
+            "server": SERVERS[0],
+            "resolution": {"width": 1280, "height": 720},
+            "entry_task_id": "task",
+            "capture_interval_ms": 10,
+            "step_timeout_ms": 600,
+            "timeout_ms": self.timeout_ms,
+            "max_steps": 2
+        });
+        let task = json!({
+            "schema_version": "0.9",
+            "task_id": "task",
+            "game": GAME,
+            "server_scope": [SERVERS[0]],
+            "locale": "en-US",
+            "goal": "unknown screen fixture",
+            "coordinate_space": {"width": 1280, "height": 720},
+            "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0,
+                         "match_metric": "ccoeff_normed"},
+            "color_probes": [probe("home", [0, 0, 255]), probe("menu", [255, 0, 0])],
+            "page_rules": {
+                "home": {"required": ["home_colour"]},
+                "menu": {"required": ["menu_colour"]}
+            },
+            "entry_page": "menu",
+            "target_page": "home",
+            "operations": [{
+                "id": "leave_menu",
+                "from": "menu",
+                "to": "home",
+                "click": {"kind": "point", "x": 1, "y": 0},
+                "unguarded_trusted_coordinate": true,
+                "retryable": false
+            }]
+        });
+        for (path, value) in [
+            ("control.json", control),
+            (
+                "resources/operations/resources.json",
+                json!({"schema_version": "1.0", "resources": [], "resource_count": 0}),
+            ),
+            ("resources/operations/task/task.json", task),
+        ] {
+            let path = directory.join(path);
+            fs::create_dir_all(path.parent().expect("pack file parent")).expect("pack directory");
+            fs::write(path, pretty(&value)).expect("pack file");
+        }
+    }
+}
+
 /// The bytes of `value` as a source writes it: pretty, with a last line feed.
 fn pretty(value: &Value) -> Vec<u8> {
     let mut bytes = serde_json::to_vec_pretty(value).expect("fixture JSON");
@@ -261,31 +332,77 @@ fn bundle(declared: &Value, icons: bool) -> (TempDir, PathBuf, LabResult<Package
 /// index of both feature packages, the second without its icon unless `icons`, their directories,
 /// the page list and `declared` in its `interrupts.json`.
 fn check(declared: &Value, icons: bool) -> LabResult<StandardPackCheckResponse> {
+    check_with(&interrupts(declared), icons, &[])
+}
+
+/// [`check`] of the root whose `interrupts.json` is `interrupts` and which holds `routes` beside its
+/// feature packages.
+fn check_with(
+    interrupts: &Value,
+    icons: bool,
+    routes: &[Route],
+) -> LabResult<StandardPackCheckResponse> {
     let temp = TempDir::new().expect("temporary directory");
     let root = temp.path().join("packages").join(GAME);
     fs::create_dir_all(&root).expect("game root");
     for (index, server) in SERVERS.into_iter().enumerate() {
         write_features(&root.join(features_of(server)), server, icons || index == 0);
     }
-    for (name, value) in [
-        (
-            "bundle.json",
-            json!({
-                "schema_version": "actingcommand.bundle.v4",
-                "game": GAME,
-                "packs": SERVERS.map(|server| json!({
-                    "package_id": features_of(server),
-                    "server": server,
-                    "entry_task_id": "task",
-                    "path": format!("packs/{}", features_of(server)),
-                    "file_count": 4,
-                    "byte_count": 64
-                }))
-            }),
-        ),
+    for route in routes {
+        route.write(&root.join(route.id));
+    }
+    let pack = |id: &str, server: &str| {
+        json!({
+            "package_id": id,
+            "server": server,
+            "entry_task_id": "task",
+            "path": format!("packs/{id}"),
+            "file_count": 4,
+            "byte_count": 64
+        })
+    };
+    let packs = SERVERS
+        .into_iter()
+        .map(|server| pack(&features_of(server), server))
+        .chain(routes.iter().map(|route| pack(route.id, SERVERS[0])))
+        .collect::<Vec<_>>();
+    let mut bundle = json!({
+        "schema_version": "actingcommand.bundle.v4",
+        "game": GAME,
+        "packs": packs
+    });
+    let mut files = vec![
         ("pages.json", page_list()),
-        (INTERRUPTS, interrupts(declared)),
-    ] {
+        (INTERRUPTS, interrupts.clone()),
+    ];
+    if !routes.is_empty() {
+        let maintenance = routes
+            .iter()
+            .filter_map(|route| {
+                let registered = route.registered?;
+                Some(json!({
+                    "package_id": route.id, "server": SERVERS[0], "uses": [registered]
+                }))
+            })
+            .collect::<Vec<_>>();
+        bundle["maintenance"] = Value::Array(maintenance);
+        let chain = routes
+            .iter()
+            .filter(|route| route.chained)
+            .map(|route| route.id)
+            .collect::<Vec<_>>();
+        files.push((
+            "navigation.json",
+            json!({
+                "schema_version": "actingcommand.navigation.v1",
+                "game": GAME,
+                "edges": [],
+                "recovery_chain": chain
+            }),
+        ));
+    }
+    files.push(("bundle.json", bundle));
+    for (name, value) in files {
         fs::write(root.join(name), pretty(&value)).expect("root file");
     }
     check_standard_pack_root(StandardPackCheckRequest { root })
@@ -427,6 +544,138 @@ fn us1_words_equal_once_normalized_are_one_word() {
     ] {
         assert_refused(case, &declared, true, expected);
     }
+}
+
+// Item 39 of the rulings of 12-26 on the unknown screen: a word that is, once normalized, two or more
+// declared words of either list in a row and nothing else is one a run always takes for as many
+// buttons in one box. Both tools refuse it at the word, before the words it is made of as after them,
+// a word twice in a row and one in other characters too. A word that only holds others, with a text
+// between them or after them, is taken.
+#[test]
+fn us3_a_word_of_others_in_a_row_is_refused() {
+    const JOINED: &str = "unknown_screen_word_joined";
+    for (case, declared, pointer) in [
+        (
+            "two close words",
+            with(
+                "close_words",
+                json!(["close-a", "close-b", "close-a close-b"]),
+            ),
+            "/unknown_screen/close_words/2",
+        ),
+        (
+            "before the words it is made of",
+            with(
+                "close_words",
+                json!(["close-aclose-b", "close-a", "close-b"]),
+            ),
+            "/unknown_screen/close_words/0",
+        ),
+        (
+            "a choice word of both lists, in full-width capitals",
+            with(
+                "choice_words",
+                json!([
+                    "choice-a",
+                    format!("{}\u{3000}choice-a", full_width("CLOSE-B"))
+                ]),
+            ),
+            "/unknown_screen/choice_words/1",
+        ),
+        (
+            "one word twice",
+            with(
+                "choice_words",
+                json!(["choice-a", "choice-b", "choice-b choice-b"]),
+            ),
+            "/unknown_screen/choice_words/2",
+        ),
+    ] {
+        assert_refused(case, &declared, true, (JOINED, pointer));
+    }
+
+    let apart = with(
+        "close_words",
+        json!([
+            "close-a",
+            "close-b",
+            "close-a or close-b",
+            "close-a close-b."
+        ]),
+    );
+    let (_temp, _out, result) = bundle(&apart, true);
+    let written =
+        result.unwrap_or_else(|error| panic!("package bundle: {}: {}", error.code, error.message));
+    assert_eq!(written.status, "written");
+    let checked = check(&apart, true)
+        .unwrap_or_else(|error| panic!("standard-pack check: {}: {}", error.code, error.message));
+    assert_eq!(checked.status, "checked");
+}
+
+// Item 30 of the rulings of 12-26 on the unknown screen: one press takes up to 34000 ms from the start
+// on an iOS handset by the member that keeps every rule (8000 to settle, 1000 to read, 2000 after the
+// press and the 23000 a press keeps). `standard-pack check` warns of the startup package of 33999 ms
+// and of the recovery chain's of 20000, each with both times, in the registry's order; not of the
+// return-home package of 34000, nor of a package that does not lead to the home page. Without the
+// member it warns of none, and the root is checked either way.
+#[test]
+fn us3_a_way_home_too_short_for_one_press_is_warned_of() {
+    let route = |id, registered, chained, timeout_ms| Route {
+        id,
+        registered,
+        chained,
+        timeout_ms,
+    };
+    let routes = [
+        route("neutral.test.startup", Some("startup"), false, 33_999),
+        route(
+            "neutral.test.return_home",
+            Some("return_home"),
+            false,
+            34_000,
+        ),
+        route("neutral.test.wake", None, true, 20_000),
+        route("neutral.test.daily", None, false, 1_000),
+    ];
+    let warned = |interrupts: &Value| {
+        let checked = check_with(interrupts, true, &routes).unwrap_or_else(|error| {
+            panic!("the root is checked: {}: {}", error.code, error.message)
+        });
+        assert_eq!(checked.status, "checked");
+        checked
+            .warnings
+            .iter()
+            .filter(|warning| {
+                warning.code().as_str() == SharedCode::StandardPackUnknownScreenTimeShort.as_str()
+            })
+            .map(|warning| {
+                ["game", "package_id", "server", "timeout_ms", "required_ms"]
+                    .map(|key| warning.value(key).cloned().unwrap_or_default())
+            })
+            .collect::<Vec<_>>()
+    };
+    let short = |id: &str, timeout_ms: u64| {
+        [
+            json!(GAME),
+            json!(id),
+            json!(SERVERS[0]),
+            json!(timeout_ms),
+            json!(34_000),
+        ]
+    };
+    assert_eq!(
+        warned(&interrupts(&unknown_screen())),
+        [
+            short("neutral.test.startup", 33_999),
+            short("neutral.test.wake", 20_000)
+        ]
+    );
+    let mut without = interrupts(&unknown_screen());
+    without
+        .as_object_mut()
+        .expect("interrupts.json")
+        .remove("unknown_screen");
+    assert!(warned(&without).is_empty());
 }
 
 // Every feature package has each target the member names, of the kind it needs: one the second

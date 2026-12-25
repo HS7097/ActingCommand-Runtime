@@ -18738,6 +18738,31 @@
       "common_causes": "A schedule.json written without activity, or with profiles each for another server, often after a server's packages were added to the bundle; a profile's server misspelt.",
       "handling": "Add to the file's activity a profile for every server (no server member) or one that names this server, its window the game's day, from the reset's minute to the minute before it (contracts/scheduling-blackout.md, \"Activity profiles become bookkeeping days\"); a limit to some hours of the day is the user's blackout or pack schedule. Then check and place the bundle again."
     },
+    "standard_pack_unknown_screen_time_short": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "package_id": "required",
+        "server": "required",
+        "timeout_ms": "required",
+        "required_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.187",
+      "description": "The package package_id of server in a standard-pack game root leads to the home page (its server's startup or return_home package in bundle.json, or a step of the recovery chain of navigation.json), the root's interrupts.json writes unknown_screen, and the package's own time, its control's timeout_ms or the default without one, is shorter than one press on a screen no page is recognised on may take from the start on an iOS handset, required_ms: unknown_screen's settle_ms, the timeout_ms of the OCR target text_target names in the server's feature package, after_press_ms and 23000 ms (the coordinator's rulings of 12-26 on the unknown screen, item 30; contracts/contained-page-observation.md \"A screen no page is recognised on\"). What is missing is their difference. A run of the package on such a handset leaves every such screen as it is (contained_task_unknown_screen_left, run_time_short); on another device a press keeps 3000 ms in place of the 23000, and a shorter package may still press. actinglab standard-pack check lists one entry in warnings per such package, in the registry's order. Nothing is refused, and package bundle does not give it.",
+      "common_causes": "A return-home or recovery chain package with a short timeout_ms, made before the root declared unknown_screen; a long settle_ms or a slow text target.",
+      "handling": "Give the package a timeout_ms of at least required_ms beside what its own steps need, or shorten settle_ms, after_press_ms or the text target's timeout_ms. A root whose instances are no iOS handset may leave it."
+    },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",
       "ladder_class": "declaration_error",
