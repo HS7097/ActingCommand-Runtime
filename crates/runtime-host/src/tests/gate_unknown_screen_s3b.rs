@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-26 on the unknown screen, items 33 to 37 and 46 to 48
-//! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the icons of the
-//! declaration, the back key, a screen that does not stand still, and a frame that shows no screen. The
-//! fixture, its screens, words and packages are `gate_unknown_screen_s2`'s, on the manual Runtime
-//! clock, which moves on by the waits of a run alone.
+//! The coordinator's rulings of 12-26 on the unknown screen, items 33 to 37 and 46 to 52, and of their
+//! review (contracts/contained-page-observation.md, "A screen no page is recognised on"): the icons of
+//! the declaration, the back key, a screen that does not stand still, a frame that shows no screen, one
+//! choice word alone, and what comes between a press and the screen after it. The fixture, its screens,
+//! words and packages are `gate_unknown_screen_s2`'s, on the manual Runtime clock, which moves on by the
+//! waits of a run alone.
 //!
 //! The package's press is followed by the frames of its own wait, 200 ms apart while each differs from
 //! the one before it by a change. The icons are two pictures of four flat quadrants, 4 by 4 pixels, each
@@ -550,19 +551,161 @@ fn us3b_a_question_the_back_key_brings_ends_the_run() {
     bench.close();
 }
 
-// ---- Screens that do not stand still (items 37, 46 and 48).
+/// The review of the items above: the table of the instance's backends says that its input sends a key,
+/// and the input answers the back key as one it does not perform, nothing sent, as an emulator's library
+/// without the calls does. The key is passed over as where the table says so: nothing is recorded of it,
+/// the screen is left with nothing more to try, and the run goes on. No later screen of the run is
+/// pressed by it. Each screen has one position.
+#[test]
+fn us3b_a_back_key_the_input_does_not_perform_is_passed_over() {
+    let (nemu, _) = registry_tables();
+    let mut game = Game::declaring(member_with(&[
+        (
+            "positions",
+            json!([{"id": "blank", "x": 0, "y": 6, "width": 2, "height": 2}]),
+        ),
+        ("back_key", json!(true)),
+    ]));
+    game.packs = vec![startup().patient()];
+    let bench = bench_on(&game, BASE, Device::Declaring(nemu));
+    // The input after the second read is the key's.
+    let device = Arc::clone(&bench.state);
+    *bench.reader.own.lock().expect("own texts") =
+        Some(Box::new(move |_: Colour, earlier: usize| {
+            if earlier == 1 {
+                *device.input_error_once.lock().expect("input error") = Some(
+                    DeviceError::fatal("a library without the key calls").with_input_unsupported(),
+                );
+            }
+            None
+        }));
+    let device = Arc::downgrade(&bench.state);
+    film(&bench, move |inputs, frame| {
+        let refused = device
+            .upgrade()
+            .is_some_and(|state| inputs_of(&state).contains(&StepKey::Back.action()));
+        Picture::Of(match inputs {
+            1 => PLAIN,
+            2 if !refused => PLAIN,
+            2 => PLAIN_TOO,
+            _ if frame < 4 => PLAIN_TOO,
+            _ => HOME,
+        })
+    });
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    let left = "left no_gesture_left after 1";
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 position blank",
+            left,
+            "pressed 2/8 position blank",
+            left
+        ]
+    );
+    // The fake input notes the key it refuses.
+    assert_eq!(bench.inputs(), [STEP, BLANK, StepKey::Back.action(), BLANK]);
+    bench.close();
+}
 
-/// Items 37 and 46, the shape met in production: the cards of a dialog take each other's place by a
+// ---- What comes between a press and the screen after it.
+
+/// Item 28, as the review of the items above asks for it: a press on a dialog does nothing, but another
+/// screen shows before the same one stands again: for one look; for four, no two alike, the last of
+/// which is read as one that moves, with the look after it; or a page only the page list holds. What was
+/// tried on the dialog stays tried, and its first position comes next; the dialog stands since it is
+/// back, 1000, 4000 and 1000 ms after the first of the looks, not since before the press: the position is
+/// pressed 3000 ms after that. With nothing in between it is pressed at the third look.
+#[test]
+fn us3b_a_screen_that_is_back_stands_anew_before_a_position_is_pressed() {
+    for (between, frames, reads) in [
+        (vec![], 3, 2),
+        (vec![PLAIN_TOO], 6, 3),
+        (vec![CARDS[0], CARDS[1], CARDS[2], CARDS[0]], 10, 5),
+        (vec![SHELF], 6, 3),
+    ] {
+        let bench = bench(&Game::declaring(member()));
+        let after = [between.clone(), vec![POPUP]].concat();
+        bench.show(vec![vec![TITLE], vec![POPUP], after, vec![HOME]]);
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{between:?}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            [
+                "pressed 1/8 close_word close-a",
+                "pressed 2/8 position blank unchanged",
+                "cleared home after 2"
+            ],
+            "{between:?}"
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A, BLANK], "{between:?}");
+        assert_eq!(frames_between_inputs(&run.events)[2], frames, "{between:?}");
+        assert_eq!(bench.reader.reads(), reads, "{between:?}");
+        bench.close();
+    }
+}
+
+// ---- One choice word alone (item 49).
+
+/// The last channel of a screen of [`drift`] with one choice word.
+const BREAKING_OFF: u8 = 96;
+
+/// Item 49: a still screen shows one choice word and no other declared word, as a download shows beside
+/// its progress. Nothing of it is pressed, no position either, and the run does not end by it: the
+/// screen is left, once, and not read again. On the first screen of a handling the step's wait runs out,
+/// and the run fails as over a root without the member. After a press the screen goes on so slowly that
+/// each look differs from the one before it by less than a change; `home` follows, and the run succeeds.
+#[test]
+fn us3b_one_choice_word_alone_leaves_a_still_screen() {
+    let screens = [vec![TITLE], vec![CHOICE]];
+    let first = bench(&Game::declaring(member()));
+    first.show(screens.to_vec());
+    let run = first.run(STARTUP);
+    assert_eq!(run.said(), ["left lone_choice after 0"]);
+    assert_eq!(first.inputs(), [STEP]);
+    assert_eq!(first.reader.reads(), 1);
+    assert_eq!(
+        run.failure().code().as_str(),
+        failure_without_the_member(&screens)
+    );
+    first.close();
+
+    let slow = patient_bench(&[]);
+    *slow.reader.own.lock().expect("own texts") = Some(Box::new(|colour: Colour, _: usize| {
+        matches!(colour, [16, _, BREAKING_OFF]).then(|| vec![("choice-a", rect(4, 2, 6, 3), 0.9)])
+    }));
+    film(&slow, |inputs, frame| {
+        Picture::Of(match inputs {
+            1 => POPUP,
+            _ if frame < 8 => drift(frame % 2, BREAKING_OFF),
+            _ => HOME,
+        })
+    });
+    let run = slow.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        ["pressed 1/8 close_word close-a", "left lone_choice after 1"]
+    );
+    assert_eq!(slow.inputs(), [STEP, CLOSE_A]);
+    assert_eq!(slow.reader.reads(), 2);
+    slow.close();
+}
+
+// ---- Screens that do not stand still (items 37, 46, 48, 50 and 52).
+
+/// Items 37, 46 and 50, the shape met in production: the cards of a dialog take each other's place by a
 /// change of the whole frame, at every look or at every other one, and its close word stays where it is.
 /// No card stands for `settle_ms`. After as long two looks a second apart are read, and the word both
-/// have at one place is pressed, once.
+/// have at one place is pressed, once, after one more look.
 ///
 /// At every look: the sixteenth frame comes 3000 ms after the first and is read, and so is the one a
 /// second later. At every other one: each two frames alike start a handling, which a later look breaks
-/// 1200, 2600 and 4000 ms after the first frame; the last break is the twelve frames' eleventh.
+/// 1200, 2600 and 4000 ms after the first frame; the last break is the thirteen frames' eleventh.
 #[test]
 fn us3b_cards_that_turn_are_pressed_by_the_word_two_looks_have() {
-    for (each, frames) in [(1, 17), (2, 12)] {
+    for (each, frames) in [(1, 18), (2, 13)] {
         let bench = card_bench();
         film(&bench, move |inputs, frame| match inputs {
             1 => card(frame / each),
@@ -587,7 +730,8 @@ fn us3b_cards_that_turn_are_pressed_by_the_word_two_looks_have() {
 /// choice word beside it or alone, was not read whole, or has the word below the target's floor; nor
 /// does the run end where one shows a choice word alone and the other a close word beside it; nor,
 /// where neither has a word, is a position, the icon both show or the back key pressed. The text is
-/// read twice at most in every `settle_ms` of the step's 30 s.
+/// read twice at most in every `settle_ms` of the step's 30 s; where neither look has a word, after 3,
+/// 6 and 12 s of them, and the next time would be after 24 more (item 52).
 #[test]
 fn us3b_a_screen_that_moves_is_pressed_by_nothing_less() {
     // The word at the same place on both but for 9 pixels.
@@ -623,25 +767,73 @@ fn us3b_a_screen_that_moves_is_pressed_by_nothing_less() {
         assert!(run.said().is_empty(), "{looks:?}: {:?}", run.said());
         assert_eq!(bench.inputs(), [STEP], "{looks:?}");
         let reads = bench.reader.reads();
-        assert!((4..=20).contains(&reads), "{looks:?}: {reads}");
+        let most = if looks == [PLAIN, PLAIN_TOO] { 6 } else { 20 };
+        assert!((4..=most).contains(&reads), "{looks:?}: {reads}");
         bench.close();
     }
 }
 
-/// Item 37: the time of the reads is `max_ms`'s. Two reads and a press keep 6500 ms: of 10000 four pairs
-/// of reads, a second each, leave no more than 6000, and the run reads no such screen any more.
+/// Item 52: an animation without a word goes on for 52 s, another picture at every look, and a still
+/// dialog with a word follows. The reads of it leave the run the time for the dialog: nothing is
+/// recorded of the animation, `max_ms` is not used up by it, and the dialog is pressed by its word. The
+/// time to the next two reads doubles from `settle_ms` on: they come 3, 10, 23 and 48 s after its first
+/// picture. Two reads, a second apart, are made only where they leave the time a still screen takes, in
+/// all 10500 ms: of a `max_ms` of 12500 three pairs, a second each, leave 9500, and the fourth is passed
+/// over. Each read of the dialog is the last one.
 #[test]
-fn us3b_the_reads_of_a_screen_that_moves_end_with_max_ms() {
-    let bench = patient_bench(&[("max_ms", json!(10_000))]);
-    let looks = [PLAIN, PLAIN_TOO];
-    film(&bench, move |_, frame| {
-        Picture::Of(looks[frame % looks.len()])
-    });
+fn us3b_a_long_animation_leaves_the_time_for_the_dialog_after_it() {
+    for (max_ms, reads) in [(60_000, 9), (12_500, 7)] {
+        let mut game = Game::declaring(member_with(&[("max_ms", json!(max_ms))]));
+        game.packs = vec![Package {
+            step_timeout_ms: 60_000,
+            timeout_ms: 100_000,
+            ..startup()
+        }];
+        let bench = bench(&game);
+        let clock = Arc::clone(&bench.clock);
+        let origin = std::sync::OnceLock::<u64>::new();
+        film(&bench, move |inputs, frame| {
+            let now = clock.monotonic_ms();
+            let shown_ms = now - *origin.get_or_init(|| now);
+            Picture::Of(match inputs {
+                1 if shown_ms < 52_000 => [PLAIN, PLAIN_TOO][frame % 2],
+                1 => POPUP,
+                _ => HOME,
+            })
+        });
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{max_ms}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            ["pressed 1/8 close_word close-a", "cleared home after 1"],
+            "{max_ms}"
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A], "{max_ms}");
+        assert_eq!(bench.reader.reads(), reads, "{max_ms}");
+        bench.close();
+    }
+}
+
+/// Item 52: the package has 6 s in all, too little for the next step on either of two still screens that
+/// follow each other while its step waits. The run says so once.
+#[test]
+fn us3b_a_run_too_short_for_the_next_step_says_so_once() {
+    let mut game = Game::declaring(member());
+    game.packs = vec![Package {
+        timeout_ms: 6_000,
+        ..startup().patient()
+    }];
+    let bench = bench(&game);
+    bench.show(vec![
+        vec![TITLE],
+        [vec![PLAIN; 4], vec![PLAIN_TOO]].concat(),
+    ]);
     let run = bench.run(STARTUP);
     assert!(!run.succeeded(), "{:?}", run.receipt);
-    assert_eq!(run.said(), ["left time_used after 0"]);
+    assert_eq!(run.said(), ["left run_time_short after 0"]);
     assert_eq!(bench.inputs(), [STEP]);
-    assert_eq!(bench.reader.reads(), 8);
+    assert_eq!(bench.reader.reads(), 0);
+    assert!(frames_between_inputs(&run.events)[1] > 6);
     bench.close();
 }
 
@@ -728,6 +920,90 @@ fn us3b_a_page_or_another_application_keeps_a_screen_that_moves_from_a_press() {
     }
 }
 
+/// Item 50: while the second look's text is read the application goes on: to `home`, to a page only the
+/// page list holds, or by a blank frame to `home`. Both reads have the word at one place, and the look
+/// right before the press shows that the screen is gone: nothing is pressed or recorded.
+#[test]
+fn us3b_a_page_that_comes_during_the_second_read_is_not_pressed_on() {
+    for (case, came) in [
+        ("home", Picture::Of(HOME)),
+        ("a listed page", Picture::Of(LISTED)),
+        ("blank", Picture::Blank(DARK)),
+    ] {
+        let bench = card_bench();
+        let (reader, after) = (Arc::clone(&bench.reader), AtomicUsize::new(0));
+        film(&bench, move |_, frame| {
+            if reader.reads() < 2 {
+                card(frame)
+            } else if after.fetch_add(1, Ordering::AcqRel) == 0 {
+                came
+            } else {
+                Picture::Of(HOME)
+            }
+        });
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{case}: {:?}", run.receipt);
+        assert!(run.said().is_empty(), "{case}: {:?}", run.said());
+        assert_eq!(bench.inputs(), [STEP], "{case}");
+        assert_eq!(bench.reader.reads(), 2, "{case}");
+        bench.close();
+    }
+}
+
+/// Items 37 and 42, as their review asks for them: a screen left as two buttons comes back among cards
+/// that have the same word at the place of one of them. Whether it shows at the second look, which is
+/// then not read, or at the one right before the press, nothing is pressed while the step waits for 30 s.
+#[test]
+fn us3b_two_buttons_on_any_look_of_a_screen_that_moves_are_not_pressed() {
+    for every in [2, 3] {
+        let bench = card_bench();
+        film(&bench, move |_, frame| match frame {
+            // The first handling takes seven frames and reads both.
+            0..7 => Picture::Of([POPUP, POPUP_NEXT][frame % 2]),
+            _ if (frame - 7) % every == every - 1 => Picture::Of(POPUP),
+            _ => card(frame),
+        });
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{every}: {:?}", run.receipt);
+        assert_eq!(run.said(), ["left buttons_differ after 0"], "{every}");
+        assert_eq!(bench.inputs(), [STEP], "{every}");
+        let reads = bench.reader.reads();
+        assert!((3..=22).contains(&reads), "{every}: {reads}");
+        bench.close();
+    }
+}
+
+/// Item 46, as its review asks for it: a screen the run left stays for longer than `settle_ms`, and
+/// another one takes its place. One of them stood, so the time in which none does starts with the other:
+/// its first frame is not read as one that moves, it stands for `settle_ms` and is read once. The first
+/// handling takes five frames, the wait of the step four more, the last of them 5600 ms after the first;
+/// then come two frames of the wait, three looks and the last.
+#[test]
+fn us3b_a_left_screen_that_stood_does_not_make_the_next_one_move() {
+    let bench = patient_bench(&[]);
+    film(&bench, |inputs, frame| {
+        Picture::Of(match inputs {
+            1 if frame < 9 => CHOICE,
+            1 => POPUP,
+            _ => HOME,
+        })
+    });
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "left lone_choice after 0",
+            "pressed 1/8 close_word close-a",
+            "cleared home after 1"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, CLOSE_A]);
+    assert_eq!(bench.reader.reads(), 2);
+    assert_eq!(frames_between_inputs(&run.events)[1], 15);
+    bench.close();
+}
+
 /// Item 37: the press on a screen that moves brings one that stands, without a word. It is dealt with as
 /// every still screen: its first position once it stood for `settle_ms`. Whether the press before it
 /// changed the screen is not said: that one changed by itself.
@@ -758,7 +1034,7 @@ fn us3b_a_screen_that_stands_after_one_that_moved_is_a_still_one() {
 /// Item 46, within one handling: a press brings the dialog whose cards turn at every other look. Each
 /// card is still for two looks and read, and gone at the last look before the press; the second time so,
 /// 3000 ms after the first card, the handling waits for no other: that look and the next are read, and
-/// the word both have is pressed.
+/// the word both have is pressed after one more.
 #[test]
 fn us3b_a_handling_goes_on_with_cards_that_turn_by_their_word() {
     let bench = card_bench();
@@ -779,14 +1055,17 @@ fn us3b_a_handling_goes_on_with_cards_that_turn_by_their_word() {
     );
     assert_eq!(bench.inputs(), [STEP, CLOSE_B, CLOSE_A]);
     assert_eq!(bench.reader.reads(), 5);
-    assert_eq!(frames_between_inputs(&run.events)[2], 9);
+    assert_eq!(frames_between_inputs(&run.events)[2], 10);
     bench.close();
 }
 
 /// Items 37, 43 and 46: a screen left as one that moves goes on moving a little at a time while the step
 /// waits for 30 s, on every frame, or on every other one, on which the step's frames start a handling
 /// that never sees it stand. Its close word stays where it is: after `settle_ms` it is pressed by two
-/// more reads. Without a word nothing is pressed, however long it moves.
+/// more reads. Without a word nothing is pressed, however long it moves, no position either, and it is
+/// left as one that moves once: two reads of it, and the frames after them, are of the same screen still.
+/// On every frame three pairs of reads follow the first handling's two (item 52); on every other one the
+/// handlings that wait for it to stand use `max_ms` up.
 #[test]
 fn us3b_a_screen_left_as_moving_is_pressed_by_its_word_as_it_goes_on() {
     for each in [1, 2] {
@@ -816,23 +1095,30 @@ fn us3b_a_screen_left_as_moving_is_pressed_by_its_word_as_it_goes_on() {
         bench.close();
     }
 
-    let bench = patient_bench(&[]);
-    *bench.reader.own.lock().expect("own texts") = Some(Box::new(moving_texts));
-    film(&bench, |_, frame| {
-        // To and fro over 28 steps, one on every frame.
-        let step = frame % 56;
-        Picture::Of(drift(step.min(56 - step), ONE_NOTICE))
-    });
-    let run = bench.run(STARTUP);
-    assert!(!run.succeeded(), "{:?}", run.receipt);
-    assert_eq!(run.said(), ["left screen_moving after 0"]);
-    assert_eq!(bench.inputs(), [STEP]);
-    let reads = bench.reader.reads();
-    assert!((4..=22).contains(&reads), "{reads}");
-    bench.close();
+    let left = "left screen_moving after 0";
+    for (each, notes) in [(1, vec![left]), (2, vec![left, "left time_used after 0"])] {
+        let bench = patient_bench(&[("max_ms", json!(20_000))]);
+        *bench.reader.own.lock().expect("own texts") = Some(Box::new(moving_texts));
+        film(&bench, move |_, frame| {
+            // To and fro over 28 steps, one on every frame of the first handling.
+            let step = if frame < 7 {
+                frame
+            } else {
+                (7 + (frame - 7) / each) % 56
+            };
+            Picture::Of(drift(step.min(56 - step), ONE_NOTICE))
+        });
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{each}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{each}");
+        assert_eq!(bench.inputs(), [STEP], "{each}");
+        let reads = bench.reader.reads();
+        assert!((4..=8).contains(&reads), "{each}: {reads}");
+        bench.close();
+    }
 }
 
-// ---- Frames that show no screen (item 47).
+// ---- Frames that show no screen (items 47 and 51).
 
 /// Item 47: frames of one colour alone are offered for more than `settle_ms`, and `home` follows.
 /// Nothing is read, no page is looked for on them, nothing pressed and nothing recorded. A screen with a
@@ -876,11 +1162,85 @@ fn us3b_a_frame_of_one_colour_is_no_screen() {
     followed.close();
 }
 
-/// Item 47: a screen goes blank while it is waited for, and the handling ends with nothing recorded; it
-/// goes blank after a press, and it is left for that reason. The same dialog after it is a new screen,
-/// not one tried already: it is waited for, read and pressed again.
+/// Item 47, on an iOS handset, whose capture refuses an all-black picture as no frame, which the step's
+/// wait never offers: a dialog shows for one frame, twenty such captures follow, 4000 ms of them, and
+/// the dialog is back, or another one is there. It is first seen when it shows after them: it is read
+/// 3000 ms later, once, not at once as a screen that stood all the while or as one that moves. The
+/// handset's own gate then refuses the press.
 #[test]
-fn us3b_a_screen_that_goes_blank_ends_its_handling() {
+fn us3b_captures_without_a_picture_break_the_time_a_screen_stands() {
+    for after in [POPUP, SECOND] {
+        let mut game = Game::declaring(member());
+        game.packs = vec![two_steps(false).patient()];
+        let bench = handset_bench(&game);
+        let (device, clock) = (Arc::downgrade(&bench.state), Arc::clone(&bench.clock));
+        let back = Arc::new(std::sync::OnceLock::<u64>::new());
+        let (shown, frames) = (Arc::clone(&back), AtomicUsize::new(0));
+        paint(&bench.state, move |_| {
+            let Some(state) = device.upgrade() else {
+                return PLAIN;
+            };
+            if state.application_count.load(Ordering::Acquire) == 0 {
+                return PLAIN;
+            }
+            if frames.fetch_add(1, Ordering::AcqRel) == 0 {
+                state.black_next.store(20, Ordering::Release);
+                return POPUP;
+            }
+            shown.get_or_init(|| clock.monotonic_ms());
+            after
+        });
+        let read = Arc::new(std::sync::OnceLock::<u64>::new());
+        let (at, clock) = (Arc::clone(&read), Arc::clone(&bench.clock));
+        bench.on_read(move |_| {
+            at.get_or_init(|| clock.monotonic_ms());
+        });
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{after:?}: {:?}", run.receipt);
+        assert_eq!(run.said(), ["left press_refused after 0"], "{after:?}");
+        let (back, read) = (back.get().expect("back"), read.get().expect("read"));
+        assert_eq!(read - back, 3_000, "{after:?}");
+        assert_eq!(bench.reader.reads(), 1, "{after:?}");
+        bench.close();
+    }
+}
+
+/// Item 51: a press is followed by two blank frames, as a game shows between two of its screens. They
+/// are waited out, and the handling goes on as after its press: with a page only the page list holds,
+/// which no handling starts on, by its close word (item 35); or with the same dialog, which is a new
+/// screen, not the one the press did nothing on, and is pressed by its word again.
+#[test]
+fn us3b_a_blank_flash_after_a_press_is_waited_out() {
+    for (after, word, input) in [(LISTED, "close-b", CLOSE_B), (POPUP, "close-a", CLOSE_A)] {
+        let bench = bench(&Game::declaring(member()));
+        film(&bench, move |inputs, frame| match (inputs, frame) {
+            (1, _) => Picture::Of(POPUP),
+            (2, 0..2) => Picture::Blank(DARK),
+            (2, _) => Picture::Of(after),
+            _ => Picture::Of(HOME),
+        });
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{word}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            [
+                "pressed 1/8 close_word close-a".to_owned(),
+                format!("pressed 2/8 close_word {word} changed"),
+                "cleared home after 2".to_owned()
+            ]
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A, input], "{word}");
+        assert_eq!(bench.reader.reads(), 2, "{word}");
+        bench.close();
+    }
+}
+
+/// Items 47 and 51: a screen goes blank while it is waited for, and the page after it is the wait's, with
+/// nothing recorded; it goes blank after a press and stays so for `settle_ms`, four looks, and it is left
+/// for that reason. The same dialog after two blank frames more is a new screen, not one tried already:
+/// it is waited for, read and pressed again. Where it stays blank for ever nothing else is recorded.
+#[test]
+fn us3b_a_screen_that_stays_blank_ends_its_handling() {
     let waited = patient_bench(&[]);
     film(&waited, |_, frame| match frame {
         0..4 => Picture::Of(POPUP),
@@ -896,7 +1256,7 @@ fn us3b_a_screen_that_goes_blank_ends_its_handling() {
 
     let pressed = patient_bench(&[]);
     film(&pressed, |inputs, frame| match (inputs, frame) {
-        (2, 0..3) => Picture::Blank(DARK),
+        (2, 0..6) => Picture::Blank(DARK),
         (1 | 2, _) => Picture::Of(POPUP),
         _ => Picture::Of(HOME),
     });
@@ -914,11 +1274,29 @@ fn us3b_a_screen_that_goes_blank_ends_its_handling() {
     assert_eq!(pressed.inputs(), [STEP, CLOSE_A, CLOSE_A]);
     assert_eq!(pressed.reader.reads(), 2);
     pressed.close();
+
+    let gone = bench(&Game::declaring(member()));
+    film(&gone, |inputs, _| match inputs {
+        1 => Picture::Of(POPUP),
+        _ => Picture::Blank(DARK),
+    });
+    let run = gone.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 close_word close-a",
+            "left screen_blank after 1"
+        ]
+    );
+    assert_eq!(gone.inputs(), [STEP, CLOSE_A]);
+    assert_eq!(gone.reader.reads(), 1);
+    gone.close();
 }
 
 /// Items 46 and 47: cards that turn at every frame, one blank frame among them, the eleventh. The time
 /// in which none stands counts from the card after it: the two reads are of the frames 3000 and 4000 ms
-/// after that one, the twenty-seventh and the twenty-eighth.
+/// after that one, the twenty-seventh and the twenty-eighth, and one more look comes before the press.
 #[test]
 fn us3b_a_blank_frame_starts_the_time_of_cards_that_turn_anew() {
     let bench = card_bench();
@@ -935,6 +1313,6 @@ fn us3b_a_blank_frame_starts_the_time_of_cards_that_turn_anew() {
     );
     assert_eq!(bench.inputs(), [STEP, CLOSE_A]);
     assert_eq!(bench.reader.reads(), 2);
-    assert_eq!(frames_between_inputs(&run.events)[1], 28);
+    assert_eq!(frames_between_inputs(&run.events)[1], 29);
     bench.close();
 }

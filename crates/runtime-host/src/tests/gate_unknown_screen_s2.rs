@@ -15,7 +15,7 @@
 //! startup package knows `title`, `home` and `other`, and presses `title` once.
 //!
 //! The gates of items 27 to 32, 40 and 42 to 44 are `gate_unknown_screen_s3a`'s, those of items 33 to
-//! 37, 46 and 47 `gate_unknown_screen_s3b`'s, over the same fixture.
+//! 37 and 46 to 52 `gate_unknown_screen_s3b`'s, over the same fixture.
 
 use super::gate_398_rd1b::resolved_handset;
 use super::gate_479_f3a::bound_ios;
@@ -1362,12 +1362,13 @@ fn us2_screens_without_a_word_are_tried_at_the_positions_in_their_order() {
     bench.close();
 }
 
-/// Gate 4: two close words, a choice word alone, and one close word in two places each ask
+/// Gate 4: two close words, a close word beside a choice word, and one close word in two places each ask
 /// something: nothing of the screen is pressed, no position either, and the run ends with its own
-/// code, which counts what was shown.
+/// code, which counts what was shown. (A choice word alone, which did so too, leaves the screen since
+/// item 49 of the rulings of 12-26: `gate_unknown_screen_s3b`'s.)
 #[test]
 fn us2_a_screen_that_asks_something_ends_the_run_with_nothing_pressed() {
-    assert_asking(&[(TWO_BUTTONS, 2, 0), (CHOICE, 0, 1), (SAME_TWICE, 2, 0)]);
+    assert_asking(&[(TWO_BUTTONS, 2, 0), (POPUP_ASKS, 1, 1), (SAME_TWICE, 2, 0)]);
 }
 
 /// Item 23 of the rulings of 12-26: two buttons side by side that a read gives as one box, whose text
@@ -1429,8 +1430,10 @@ fn us2_a_screen_nothing_moves_is_left_and_the_run_fails_as_without_the_member() 
     bench.close();
 }
 
-/// Gate 6: a screen that changes on every frame, and one that gives way to `home` before it stayed
-/// unchanged for `settle_ms`, are neither read nor pressed, and nothing is recorded of them.
+/// Gate 6: a screen that changes on every frame while the step waits, for less than `settle_ms` (its own
+/// limit is 1000 ms), and one that gives way to `home` before it stayed unchanged for `settle_ms`, are
+/// neither read nor pressed, and nothing is recorded of them. (One that goes on changing for `settle_ms`
+/// is read since item 37 of the rulings of 12-26: `gate_unknown_screen_s3b`'s.)
 #[test]
 fn us2_a_screen_that_moves_or_passes_is_neither_read_nor_pressed() {
     let bench = bench(&Game::declaring(member()));
@@ -2368,7 +2371,7 @@ fn us2_a_press_the_gate_refuses_leaves_the_screen() {
 /// The screen is left, and the run does not end with the code of one that asks.
 #[test]
 fn us2_a_question_of_another_application_is_left() {
-    let screens = [vec![TITLE], vec![CHOICE]];
+    let screens = [vec![TITLE], vec![TWO_BUTTONS]];
     let bench = bench(&Game::declaring(member()));
     bench.show(screens.to_vec());
     bench.front_from(1, Some("neutral.other"));
@@ -2698,7 +2701,7 @@ fn us2_a_screen_that_asks_something_starts_the_ladder_by_its_class() {
     let run = scheduled(
         &root,
         (&package, &route(RETURN_HOME, "sleep", "home"), &package),
-        (PLAIN, CHOICE),
+        (PLAIN, TWO_BUTTONS),
     );
     let climb = run.climb();
     assert_eq!(climb.failed, CHOICE_CODE);

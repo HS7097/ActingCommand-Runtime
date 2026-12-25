@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The offline trial of a game root's `unknown_screen` (since 0.12.186; the coordinator's rulings of
-//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21, and of 12-26, items 22, 23, 38, 45 and 47;
+//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21, and of 12-26, items 22, 23, 38, 45, 47 and
+//! 49;
 //! `contracts/contained-page-observation.md`, "The offline trial"): `unknown-screen probe` (MCP
 //! `ac_unknown_screen_probe`). Given one saved frame, a game root and one of its servers, it says what
 //! a run on its way to the home page would make of that frame: which boxes of text it reads there,
@@ -78,7 +79,8 @@ const POSITIONS_READING: &str = "the text of no box is a declared word or severa
 /// What follows either where the declaration lets the back key be pressed.
 const BACK_KEY_READING: &str =
     "; last of all it presses the back key, where the instance's input sends it";
-const CHOICE_READING: &str = "a choice word, more than one close word, or one box that is several declared words in a row, as buttons side by side may be read: the screen asks something, and a run presses nothing and ends";
+const CHOICE_READING: &str = "more than one box with a declared word, or one box that is several declared words in a row, as buttons side by side may be read: the screen asks something, and a run presses nothing and ends";
+const LONE_CHOICE_READING: &str = "one choice word and no other declared word, as a download shows beside its progress: a run presses nothing, leaves the screen (lone_choice) and waits on as without unknown_screen";
 const UNREAD_READING: &str = "the text does not tell the screen's buttons (unread says why: it was not read, or not whole, or by a text_target that does not read the whole frame block by block, or a box that may be a button was read below its minimum_confidence): a run presses nothing and goes on as without unknown_screen";
 
 /// What `unknown-screen probe` is given: the saved frame, a PNG; the game root, a directory named as
@@ -124,7 +126,8 @@ pub enum ScreenVerdict {
     /// It shows none of the declared words: it presses the icons found and tries the declared
     /// positions.
     Positions,
-    /// It asks something: nothing is pressed and the run ends.
+    /// It asks something: nothing is pressed and the run ends, but where it shows one choice word alone,
+    /// on which the run goes on (since 0.12.188).
     Choice,
     /// Its text says nothing of its buttons: nothing is pressed.
     Unread,
@@ -446,7 +449,12 @@ pub fn probe_unknown_screen(
             choice_words,
         } => {
             answer.verdict = ScreenVerdict::Choice;
-            answer.reading = CHOICE_READING.to_owned();
+            answer.reading = if close_words.saturating_add(choice_words) > 1 {
+                CHOICE_READING
+            } else {
+                LONE_CHOICE_READING
+            }
+            .to_owned();
             answer.choice = Some(ScreenChoice {
                 close_words,
                 choice_words,

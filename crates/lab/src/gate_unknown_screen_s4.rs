@@ -643,7 +643,8 @@ fn us4_one_close_word_is_pressed_in_the_middle_of_its_box_and_every_text_is_list
 }
 
 /// Two close words, a lone choice word and one close word in two places each ask something: the
-/// counts and the words, and no place to press.
+/// counts and the words, and no place to press. The reading says that a run ends on the first and the
+/// last, and leaves the one in between and waits on (item 49 of the rulings of 12-26).
 #[test]
 fn us4_a_screen_that_asks_something_gives_no_place_to_press() {
     let bench = Bench::new();
@@ -658,6 +659,11 @@ fn us4_a_screen_that_asks_something_gives_no_place_to_press() {
         assert_eq!((choice.close_words, choice.choice_words), counts);
         assert_eq!(choice.words, words);
         assert_eq!((&answer.press, &answer.positions), (&None, &None));
+        let (ends, goes_on) = (
+            answer.reading.ends_with("and ends"),
+            answer.reading.contains("lone_choice"),
+        );
+        assert_eq!((ends, goes_on), (colour != CHOICE, colour == CHOICE));
     }
 }
 

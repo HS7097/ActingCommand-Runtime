@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15, of 12-26 on the
-//! review of its loop, and of 12-26 on the unknown screen, items 23, 32, 37, 39, 42, 47 and 48
+//! review of its loop, and of 12-26 on the unknown screen, items 23, 32, 37, 39, 42, 47, 48 and 52
 //! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the judgement of
 //! one frame by a declaration of neutral words, and of two frames of a screen that moves, whether two
 //! reads of a screen read the same, and which frame is no screen. No clock is read here.
@@ -396,7 +396,8 @@ fn us3_a_declared_word_of_others_in_a_row_is_told() {
 /// it is pressed where the later read has it. They are a question where both show the same two or more
 /// declared words at the same places, one box of two counted as two. A choice word alone on both, a word
 /// more or another on one of them, a word farther on, or a read that says nothing of its buttons: they
-/// say nothing, whichever of the two comes first.
+/// say nothing, whichever of the two comes first, but whether either shows a declared word, one below the
+/// floor too (item 52): a read that failed or left boxes out shows none.
 #[test]
 fn us3b_two_reads_of_a_screen_that_moves_say_what_both_show() {
     let sure = 0.9;
@@ -422,7 +423,6 @@ fn us3b_two_reads_of_a_screen_that_moves_say_what_both_show() {
         close_words,
         choice_words,
     };
-    let nothing = UnknownScreenMovingVerdict::Nothing;
     let one = [("close-a", 20, sure), ("12 of 90", 60, sure)];
     let two = [("close-a", 20, sure), ("choice-a", 60, sure)];
     for (earlier, later, forth, back) in [
@@ -459,10 +459,19 @@ fn us3b_two_reads_of_a_screen_that_moves_say_what_both_show() {
             );
         }
     }
-    for (one, other) in [
-        // No word on one of them, or on both.
-        (shown(&one), shown(&[("a card", 0, sure)])),
-        (shown(&[("a card", 0, sure)]), shown(&[("a card", 0, sure)])),
+    let bare = || shown(&[("a card", 0, sure)]);
+    let unread = UnknownScreenSight::Unread;
+    // No word on either of them.
+    let wordless = [
+        (bare(), bare()),
+        (bare(), unread(UnknownScreenUnread::Incomplete)),
+        (bare(), unread(UnknownScreenUnread::Failed)),
+        (bare(), UnknownScreenSight::Page("home".to_owned())),
+    ];
+    let worded = [
+        // No word on one of them; one below the floor there.
+        (shown(&one), bare()),
+        (bare(), shown(&[("close-a", 20, 0.7)])),
         // The word 9 pixels on, another one, a second one, a choice word beside it or alone.
         (shown(&one), shown(&[("close-a", 29, sure)])),
         (shown(&one), shown(&[("Close B", 20, sure)])),
@@ -489,22 +498,19 @@ fn us3b_two_reads_of_a_screen_that_moves_say_what_both_show() {
         ),
         // A read that says nothing of the buttons.
         (shown(&one), shown(&[("close-a", 20, 0.7)])),
-        (
-            shown(&one),
-            UnknownScreenSight::Unread(UnknownScreenUnread::Incomplete),
-        ),
-        (
-            shown(&two),
-            UnknownScreenSight::Unread(UnknownScreenUnread::Failed),
-        ),
+        (shown(&one), unread(UnknownScreenUnread::Incomplete)),
+        (shown(&two), unread(UnknownScreenUnread::Failed)),
         (shown(&one), UnknownScreenSight::Page("home".to_owned())),
-    ] {
-        for (first, second) in [(&one, &other), (&other, &one)] {
-            assert_eq!(
-                unknown_screen_moving_verdict(&declared(), first, second),
-                nothing,
-                "{first:?} {second:?}"
-            );
+    ];
+    for (pairs, words) in [(&wordless[..], false), (&worded[..], true)] {
+        for (one, other) in pairs {
+            for (first, second) in [(one, other), (other, one)] {
+                assert_eq!(
+                    unknown_screen_moving_verdict(&declared(), first, second),
+                    UnknownScreenMovingVerdict::Nothing { words },
+                    "{first:?} {second:?}"
+                );
+            }
         }
     }
 }

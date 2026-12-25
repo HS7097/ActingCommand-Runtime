@@ -2,12 +2,12 @@
 
 //! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen,
 //! items 3, 12, 14, 15 and 20, of 12-26 on the review of its loop, and of 12-26 on the unknown
-//! screen, items 22, 23, 32, 34, 37, 39, 42, 47 and 48 (`contracts/contained-page-observation.md`, "A
-//! screen no page is recognised on"): what one frame shows, as a game root's `unknown_screen` reads
-//! it. The judgement ([`unknown_screen_verdict`], and [`unknown_screen_moving_verdict`] of the two
-//! frames of a screen that moves) is a pure function of what was read of the frame and of the
-//! declaration: it touches no device, reads no clock and records nothing, so the Runtime's handling
-//! and an offline trial of a stored frame judge alike. So is an icon's evaluation
+//! screen, items 22, 23, 32, 34, 37, 39, 42, 47 to 49 and 52
+//! (`contracts/contained-page-observation.md`, "A screen no page is recognised on"): what one frame
+//! shows, as a game root's `unknown_screen` reads it. The judgement ([`unknown_screen_verdict`],
+//! and [`unknown_screen_moving_verdict`] of the two frames of a screen that moves) is a pure function
+//! of what was read of the frame and of the declaration: it touches no device, reads no clock and
+//! records nothing, so the Runtime's handling and an offline trial of a stored frame judge alike. So is an icon's evaluation
 //! ([`PreparedContainedTask::read_unknown_screen_icons`]), of the frame and of the feature package's
 //! own template target.
 //!
@@ -49,7 +49,8 @@ const BLANK_SCREEN_MAX_SPREAD: u8 = 4;
 /// pressed on it.
 pub fn blank_screen(scene: &Scene) -> bool {
     let (mut least, mut greatest) = ([u8::MAX; 3], [u8::MIN; 3]);
-    scene.rgb8_pixels().chunks_exact(3).all(|pixel| {
+    let (pixels, _) = scene.rgb8_pixels().as_chunks::<3>();
+    pixels.iter().all(|pixel| {
         for ((least, greatest), value) in least.iter_mut().zip(&mut greatest).zip(pixel) {
             *least = (*least).min(*value);
             *greatest = (*greatest).max(*value);
@@ -106,7 +107,8 @@ pub enum UnknownScreenVerdict {
     /// one in two places included, or one block that is two or more declared words in a row.
     /// Nothing of it may be pressed. How many blocks equal a close word and how many a choice word,
     /// a block of several counted once for each of them; a word both lists hold once normalized is
-    /// a choice word.
+    /// a choice word. One choice word and nothing beside it ends no run (the coordinator's rulings of
+    /// 12-26 on the unknown screen, item 49).
     Choice { close_words: u32, choice_words: u32 },
     /// Exactly one close word and no choice word.
     Press(UnknownScreenButton),
@@ -125,7 +127,7 @@ pub fn unknown_screen_verdict(
 }
 
 /// What two frames of a screen that does not stand still show together (the coordinator's rulings
-/// of 12-26 on the unknown screen, items 37 and 48).
+/// of 12-26 on the unknown screen, items 37, 48 and 52).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnknownScreenMovingVerdict {
     /// Both were read whole and show exactly one close word and no choice word, the same word at the
@@ -136,8 +138,9 @@ pub enum UnknownScreenMovingVerdict {
     Choice { close_words: u32, choice_words: u32 },
     /// Anything else says nothing: nothing is pressed and nothing ends. So does one choice word alone
     /// on both, as a download that moves shows beside the word that breaks it off: it may be waited
-    /// for.
-    Nothing,
+    /// for. Whether either of them shows a declared word, one read below the target's
+    /// `minimum_confidence` included (item 52): a read that failed or left boxes out shows none.
+    Nothing { words: bool },
 }
 
 /// What `earlier` and `later`, two frames of a screen that moves, no page on either, show together
@@ -151,6 +154,14 @@ pub fn unknown_screen_moving_verdict(
     let (earlier, words_before) = judged(declared, earlier);
     let (later, words) = judged(declared, later);
     let same_words = all_met(&words_before, words);
+    let words = [&earlier, &later].into_iter().any(|verdict| {
+        matches!(
+            verdict,
+            UnknownScreenVerdict::Press(_)
+                | UnknownScreenVerdict::Choice { .. }
+                | UnknownScreenVerdict::Unread(UnknownScreenUnread::Uncertain)
+        )
+    });
     match (earlier, later) {
         (UnknownScreenVerdict::Press(one), UnknownScreenVerdict::Press(other))
             if unknown_screen_same_button(&one, &other) =>
@@ -169,7 +180,7 @@ pub fn unknown_screen_moving_verdict(
                 choice_words,
             }
         }
-        _ => UnknownScreenMovingVerdict::Nothing,
+        _ => UnknownScreenMovingVerdict::Nothing { words },
     }
 }
 
