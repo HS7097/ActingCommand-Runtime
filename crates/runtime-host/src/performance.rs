@@ -54,6 +54,10 @@ mod gate_503_noise_a;
 // a fresh sample with no score as a recovery, and the newest pipeline sample's window.
 #[cfg(test)]
 mod gate_503_perf_gate;
+// PERF-TICK-ORDER (the coordinator's ruling): records two threads hand over in the other order than
+// their times, and a tick's time, never before the newest sample the monitor holds.
+#[cfg(test)]
+mod gate_perf_tick_order;
 
 const BASIS_POINTS_MAX: u16 = 10_000;
 const DEFAULT_SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
@@ -925,6 +929,25 @@ impl PerformanceMonitor {
         self.config.is_some() && !self.pipeline_stopped
     }
 
+    /// The one time of a performance tick (`contracts/performance-control.md`, "A tick's time";
+    /// the coordinator's ruling), settled while the tick holds the monitor's lock:
+    /// `clock_unix_ms`, the clock read under that lock, or the time of the newest system or
+    /// pipeline sample the monitor holds, whichever is latest.
+    pub(crate) fn tick_time(&self, clock_unix_ms: u64) -> u64 {
+        let system = self
+            .system_samples
+            .back()
+            .map(|sample| sample.observed_at_unix_ms);
+        let pipeline = self
+            .pipeline_samples
+            .back()
+            .map(|sample| sample.observed_at_unix_ms);
+        system
+            .into_iter()
+            .chain(pipeline)
+            .fold(clock_unix_ms, u64::max)
+    }
+
     pub(crate) fn tick(&mut self, observed_at_unix_ms: u64) -> RuntimeHostResult<PerformanceTick> {
         if self.sampling_stopped {
             return Ok(PerformanceTick {
@@ -965,9 +988,13 @@ impl PerformanceMonitor {
         }
     }
 
+    /// Keeps one pipeline sample. A producer hands its record over once its append let go of its
+    /// gate, so two threads' records can come here in the other order than their times: the
+    /// earlier one is kept at the time of the newest sample before it, its spans as measured, and
+    /// the ring stays in time order (the coordinator's ruling).
     pub(crate) fn record_pipeline_signal(
         &mut self,
-        signal: PipelinePerformanceSignal,
+        mut signal: PipelinePerformanceSignal,
     ) -> RuntimeHostResult<Vec<PerformanceSemanticEvent>> {
         signal.validate()?;
         let Some(config) = self.config.as_ref() else {
@@ -982,15 +1009,8 @@ impl PerformanceMonitor {
                 HostLocation::RecordPerformancePipelineSignal,
             ));
         }
-        if self
-            .pipeline_samples
-            .back()
-            .is_some_and(|previous| previous.observed_at_unix_ms > signal.observed_at_unix_ms)
-        {
-            return Err(performance_fatal(
-                HostCode::PerformancePipelineTimeInvalid,
-                HostLocation::RecordPerformancePipelineSignal,
-            ));
+        if let Some(newest) = self.pipeline_samples.back() {
+            signal.observed_at_unix_ms = signal.observed_at_unix_ms.max(newest.observed_at_unix_ms);
         }
         let mut events = Vec::new();
         if signal
@@ -1062,14 +1082,22 @@ impl PerformanceMonitor {
                 validate_pending_instance(&pending, &observation.instance_id)?;
                 let capture_latency_ms =
                     elapsed_ms(pending.started_at_unix_ms, observation.observed_at_unix_ms)?;
-                let frame_gap_ms = self
+                // A run's frame and an observer's of one instance complete on two threads, so they
+                // can come here in the other order than their times, or at one time: the later
+                // time stays the instance's newest completion, and a completion not after it has
+                // no gap (the coordinator's ruling).
+                let completed = observation.observed_at_unix_ms;
+                let previous = self
                     .last_capture_completed
-                    .insert(
-                        observation.instance_id.clone(),
-                        observation.observed_at_unix_ms,
-                    )
-                    .map(|previous| elapsed_ms(previous, observation.observed_at_unix_ms))
-                    .transpose()?;
+                    .get(&observation.instance_id)
+                    .copied();
+                self.last_capture_completed.insert(
+                    observation.instance_id.clone(),
+                    previous.map_or(completed, |previous| previous.max(completed)),
+                );
+                let frame_gap_ms = previous
+                    .and_then(|previous| completed.checked_sub(previous))
+                    .filter(|gap_ms| *gap_ms > 0);
                 if self.last_capture_completed.len() > maximum {
                     return Err(performance_fatal(
                         HostCode::PerformanceInstanceTrackingExhausted,
@@ -1481,7 +1509,7 @@ impl PerformanceMonitor {
     /// Runtime drove no measured device work there.
     pub(crate) fn pipeline_quiet(&self, observed_at_unix_ms: u64) -> RuntimeHostResult<bool> {
         let freshness_ms = self.control_freshness_ms(HostLocation::ReadPerformancePipelineQuiet)?;
-        // The ring is in time order (an out-of-order sample is refused), so `back` is newest.
+        // The ring is in time order (`record_pipeline_signal`), so `back` is newest.
         Ok(self.pipeline_samples.back().is_none_or(|sample| {
             observed_at_unix_ms.saturating_sub(sample.observed_at_unix_ms) > freshness_ms
         }))
@@ -3634,21 +3662,27 @@ mod tests {
         assert_eq!(monitor.pipeline_samples.len(), 2);
     }
 
+    /// Adapted and renamed by PERF-TICK-ORDER (the coordinator's ruling; retired name in
+    /// `ci/retired-gates.toml`): it pinned that a signal earlier than the newest one is refused.
     #[test]
-    fn out_of_order_pipeline_signal_fails_without_mutating_the_ring() {
+    fn out_of_order_pipeline_signal_is_kept_at_the_newest_samples_time() {
         let mut monitor = monitor(Vec::new());
-        monitor
-            .record_pipeline_signal(
-                PipelinePerformanceSignal::new("fixture-instance", 2_000, 100).expect("signal"),
-            )
-            .expect("first signal");
-        let error = monitor
-            .record_pipeline_signal(
-                PipelinePerformanceSignal::new("fixture-instance", 1_000, 100).expect("signal"),
-            )
-            .expect_err("out-of-order signal");
-        assert_eq!(error.code(), "performance_pipeline_time_invalid");
-        assert_eq!(monitor.pipeline_samples.len(), 1);
+        for (at, frame_gap_ms) in [(2_000, 100), (1_000, 200), (3_000, 300)] {
+            monitor
+                .record_pipeline_signal(
+                    PipelinePerformanceSignal::new("fixture-instance", at, frame_gap_ms)
+                        .expect("signal"),
+                )
+                .expect("a signal in any order");
+        }
+        assert_eq!(
+            monitor
+                .pipeline_samples
+                .iter()
+                .map(|sample| (sample.observed_at_unix_ms, sample.frame_gap_ms))
+                .collect::<Vec<_>>(),
+            vec![(2_000, Some(100)), (2_000, Some(200)), (3_000, Some(300))]
+        );
     }
 
     #[test]
