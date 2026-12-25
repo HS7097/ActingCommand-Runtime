@@ -340,8 +340,8 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   does not say a run would be refused.
   Workflow #522 C2b (0.12.183) adds `calibration_missing`, which no map gives either: the
   instance's rule is `calibrated` and the entry has no factor with which to judge a frame.
-  Since 0.12.184 a run resolves its own factor, and the entries that do not measure answer it
-  only where none is stored for the frame's shape (section 15).
+  Since 0.12.184 a run resolves its own factor; since 0.12.185 the entries that do not measure
+  answer it only where none is stored for the frame's shape (section 15).
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),

@@ -1380,7 +1380,7 @@ frame_width, frame_height, base_width?, base_height?, rotation?}`, a general rea
   takes the insets of the frame the Runtime captures for it, by the display and the rotation that
   frame's capture recorded, as a run's frame does ([display-adapter.md](display-adapter.md) section
   11). The answer carries no insets.
-- **An instance's rule by `calibrated`** (Workflow #522, since 0.12.184;
+- **An instance's rule by `calibrated`** (Workflow #522, since 0.12.185;
   [display-adapter.md](display-adapter.md) section 15, "The entries that only read"): the factor is
   the one stored for a frame of that size, the stated `rotation` and the insets above, and the
   answer is the one a rule that gives that factor gets. Without a stored factor it is `unresolved`
