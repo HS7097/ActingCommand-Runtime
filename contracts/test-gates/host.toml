@@ -6907,6 +6907,19 @@ tests = [
 ]
 incident = ["#522 C3"]
 
+# Workflow #522 (contracts/display-adapter.md section 15, "The entries that only read"; the coordinator's rulings of 12-20 on the first-run calibration, items 21, 22 and 26): on a calibrated instance a Lab request (its press included), a ladder's comparison and DisplayRuleView map by the row a run stored for their frame's exact shape as by the factor given; without it calibration_missing, no input record and the fact as it was, byte for byte.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_stored::a_lab_request_maps_and_presses_by_the_stored_row_as_by_the_factor_given",
+    "actingcommand-runtime-host::lib::tests::gate_522_stored::a_lab_request_without_its_frames_row_is_refused_before_any_input",
+    "actingcommand-runtime-host::lib::tests::gate_522_stored::the_rule_view_answers_by_the_stored_row_and_by_no_other_shape",
+    "actingcommand-runtime-host::lib::tests::gate_522_stored::a_ladder_recognises_the_entry_page_under_the_stored_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_stored::a_ladder_without_its_frames_row_compares_nothing_and_holds",
+    "actingcommand-runtime-host::lib::tests::gate_522_stored::the_three_readers_leave_the_fact_byte_for_byte",
+]
+incident = ["#522"]
+
 # Workflow #501 S1 (the coordinator's ruling of 12-14: its S1 row, E3, E7 and E8, and the two additions of the same day, a channel wiring of standard input and output whose reads and writes return by their deadline and at the stop; no interface rises, no outcome code is added): the process-tree runner (crates/device/src/process_tree.rs, which nothing calls yet) through a fake system whose clock moves only while the runner, a read or a write waits. Collected: past its deadline the whole tree (the started process, a child, a grandchild) is named by its image file names, terminated once and confirmed empty, started outside this process's job, which it may leave (1); a stop at 500 ms ends it then in the same way, started inside a job that lets no child leave (2); standard output of 100 bytes past a limit of 16 keeps the first 16, says it was cut and counts 100, standard error under the limit is kept whole, and an exit with code 3 that leaves nothing terminates nothing (3); a start the system fails says its step and the system's error and ends nothing, one whose created process could not be confirmed ended is not confirmed, and a program or a directory that is not absolute or an argument holding a NUL is refused before any start (4); a termination that ends nothing leaves the tree not confirmed once the confirmation bound has passed, its three processes counted (5); an exit that leaves a child and a grandchild ends them and names them (6). Channel: two requests each taken and answered at once, then the stream's end at the exit (7); a read with nothing coming returns at its own bound of 300 ms, and one bounded at 10 s at the run's deadline (8); a read stopped midway returns at the stop (9); a write the process never reads returns at its bound of 400 ms, its bytes unread (10); a read after the exit finds the stream's end (11). On Windows, real trees of the system's own programs only (its command interpreter starting another that starts its PowerShell, sleeping): a collected run past its deadline of 5 s had the three in its job, confirms it empty, and no process carrying the run's marker on its command line runs on (12); a channel run of the same tree whose write of 8 MiB and whose read each return within 3 s (bounded at 1 s), then its tree ended as in (12) (13); the command interpreter on the channel answers a request with the system's name, then ends at a second request, its output read to its end, and the run is its exit (14)
 [[gate]]
 coverage = "Y"

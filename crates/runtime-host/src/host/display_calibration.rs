@@ -3,22 +3,29 @@
 //! First-run display calibration (Workflow #522 C3). Only a run takes a second
 //! frame and writes a measurement. No operation here has an input capability of
 //! its own. Only a resolved factor can reach the run's geometry prerequisite.
+//!
+//! The entries that never measure (a Lab request, a recovery ladder's comparison and
+//! `DisplayRuleView`; the coordinator's rulings of 12-20 on the first-run calibration, item 21)
+//! read a stored row by the run's own load and lookup ([`HostShared::load_calibration`],
+//! [`HostShared::stored_factor`]) and map by it as a run does, or answer `calibration_missing`.
+//! They sweep nothing and store nothing.
 
 use super::contained_task::{RuntimeContainedTask, task_geometry_request_failure};
 use super::facts::FactPublicationPurpose;
-use super::standard_pack::RegisteredPack;
+use super::runtime_facts::{TASK_GAME_FACT_KEY, TASK_SERVER_FACT_KEY};
+use super::standard_pack::{LabFrameRule, RegisteredPack, display_calibration_missing};
 use super::*;
 use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::{
-    CaptureGeometryObservation, CaptureRotationObservation, DisplayArea, DisplayScaleBy,
-    FactObservation, StandardPackDisplayCalibration, StandardPackDisplayLayout, StandardPackPages,
-    StandardPackRootIssue, check_standard_pack_display_calibration_references,
-    parse_standard_pack_display_calibration,
+    CaptureGeometryObservation, CaptureInsets, CaptureRotation, CaptureRotationObservation,
+    DisplayArea, DisplayScaleBy, FactObservation, StandardPackDisplayCalibration,
+    StandardPackDisplayLayout, StandardPackPages, StandardPackRootIssue,
+    check_standard_pack_display_calibration_references, parse_standard_pack_display_calibration,
 };
 use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
 use actingcommand_execution_kernel::{
     CalibrationDecision, CalibrationImage, CalibrationPlan, CalibrationPoint, CalibrationProbe,
-    ContainedTaskError,
+    ContainedTaskError, RunTables,
 };
 use actingcommand_runtime_config::{InstanceCalibratedRule, InstanceDisplayRule};
 
@@ -84,21 +91,56 @@ fn analysis_failed(error: ContainedTaskError) -> RequestFailure {
     )
 }
 
-fn unresolved(frame: &Frame, base: (u32, u32), problem: DisplayProblem) -> RuntimeHostError {
+/// `size` is the frame's; `None` where nothing is captured yet.
+fn unresolved(
+    size: Option<(u32, u32)>,
+    base: (u32, u32),
+    problem: DisplayProblem,
+) -> RuntimeHostError {
     RuntimeHostError::request(
         DisplayCode::MapUnresolved,
         HostLocation::ObserveTaskGeometry,
         RuntimeErrorCode::CaptureFailed,
     )
     .with_outcome_values(|outcome| {
-        outcome
+        let outcome = outcome
             .display_problem(problem)
-            .stage(DisplayLocation::Calibration)
-            .frame_width(frame.width)
-            .frame_height(frame.height)
-            .base_width(base.0)
-            .base_height(base.1)
+            .stage(DisplayLocation::Calibration);
+        let outcome = match size {
+            Some((width, height)) => outcome.frame_width(width).frame_height(height),
+            None => outcome,
+        };
+        outcome.base_width(base.0).base_height(base.1)
     })
+}
+
+/// Why the calibration of an instance's game cannot be loaded.
+enum LoadRefused {
+    /// `calibration_undeclared`: no usable declaration, feature package or marks.
+    Undeclared(RuntimeHostError),
+    /// The game root's refusal, or the host's own failure.
+    Failed(RequestFailure),
+}
+
+impl From<RequestFailure> for LoadRefused {
+    fn from(failure: RequestFailure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl From<RuntimeHostError> for LoadRefused {
+    fn from(error: RuntimeHostError) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<LoadRefused> for RequestFailure {
+    fn from(refusal: LoadRefused) -> Self {
+        match refusal {
+            LoadRefused::Undeclared(error) => refused(error),
+            LoadRefused::Failed(failure) => failure,
+        }
+    }
 }
 
 /// Only the transient calibration failures and the gate's ordinary turned frame
@@ -142,28 +184,50 @@ fn layout(game: &str, area: DisplayArea, factor: u32) -> StandardPackDisplayLayo
     .layout(game)
 }
 
+/// The rotation and the insets a frame's producer recorded with it.
+fn recorded(
+    geometry: &CaptureGeometryObservation,
+) -> (Option<CaptureRotation>, Option<CaptureInsets>) {
+    match geometry {
+        CaptureGeometryObservation::Observed(observed) => {
+            let rotation = match observed.rotation {
+                CaptureRotationObservation::Observed { rotation, .. } => Some(rotation),
+                CaptureRotationObservation::NotProvidedBySource => None,
+            };
+            (rotation, observed.safe_insets)
+        }
+        CaptureGeometryObservation::Unknown(_) | CaptureGeometryObservation::NotApplicable(_) => {
+            (None, None)
+        }
+    }
+}
+
+/// The exact key of a frame's stored row, a run's and a reading entry's alike.
+fn shape(
+    rule: InstanceCalibratedRule,
+    digest: &str,
+    (width, height): (u32, u32),
+    (rotation, insets): (Option<CaptureRotation>, Option<CaptureInsets>),
+) -> Shape {
+    Shape {
+        width,
+        height,
+        rotation,
+        insets,
+        anchor_area: rule.anchor_area,
+        digest: digest.to_owned(),
+        generation: rule.generation,
+    }
+}
+
 impl Features {
     fn shape(&self, frame: &Frame, rule: InstanceCalibratedRule) -> Shape {
-        let (rotation, insets) = match &frame.geometry {
-            CaptureGeometryObservation::Observed(observed) => {
-                let rotation = match observed.rotation {
-                    CaptureRotationObservation::Observed { rotation, .. } => Some(rotation),
-                    CaptureRotationObservation::NotProvidedBySource => None,
-                };
-                (rotation, observed.safe_insets)
-            }
-            CaptureGeometryObservation::Unknown(_)
-            | CaptureGeometryObservation::NotApplicable(_) => (None, None),
-        };
-        Shape {
-            width: frame.width,
-            height: frame.height,
-            rotation,
-            insets,
-            anchor_area: rule.anchor_area,
-            digest: self.digest.clone(),
-            generation: rule.generation,
-        }
+        shape(
+            rule,
+            &self.digest,
+            (frame.width, frame.height),
+            recorded(&frame.geometry),
+        )
     }
 
     fn plan(&self, shape: &Shape) -> Result<CalibrationPlan, RequestFailure> {
@@ -207,7 +271,7 @@ impl Features {
         )? {
             CalibrationDecision::Candidate { page, point, .. } => Ok((&page.page, point)),
             CalibrationDecision::Refused(problem) => Err(refused(unresolved(
-                frame,
+                Some((frame.width, frame.height)),
                 self.package.resolution(),
                 problem,
             ))),
@@ -220,25 +284,26 @@ impl Features {
     }
 }
 
-impl RuntimeContainedTask<'_> {
-    fn load_calibration(&mut self, frame: &Frame) -> Result<Arc<Features>, RequestFailure> {
-        let (game, server) = &self.declared_game_server;
-        let base = self
-            .display_base
-            .map(|extent| (extent.width(), extent.height()))
-            .ok_or_else(|| {
-                refused(RuntimeHostError::request(
-                    HostCode::ContainedTaskGeometryFrameExtentInvalid,
-                    HostLocation::ObserveTaskGeometry,
-                    RuntimeErrorCode::CaptureFailed,
-                ))
-            })?;
-        let undeclared = || unresolved(frame, base, DisplayProblem::CalibrationUndeclared);
-        let Some(declared) = self.host.calibration_declaration(game, server)? else {
-            return Err(refused(undeclared()));
+impl HostShared {
+    /// The calibration of `game`'s root for `server`'s frames on the instance `alias`, for
+    /// packages of `base`. A run measures with it; every entry finds a stored row by its digest,
+    /// so the digest has this one source. Only a run gives `tables` (its feature package then
+    /// reads pages) and records what it read of them; without them nothing is recorded.
+    fn load_calibration(
+        &self,
+        alias: &str,
+        (game, server): (&str, &str),
+        base: (u32, u32),
+        size: Option<(u32, u32)>,
+        deadline: Instant,
+        tables: Option<&mut RunTables>,
+    ) -> Result<Features, LoadRefused> {
+        let undeclared = || unresolved(size, base, DisplayProblem::CalibrationUndeclared);
+        let Some(declared) = self.calibration_declaration(game, server)? else {
+            return Err(LoadRefused::Undeclared(undeclared()));
         };
         let invalid = |issues: &[StandardPackRootIssue]| {
-            refused(undeclared().with_outcome_values(|outcome| {
+            LoadRefused::Undeclared(undeclared().with_outcome_values(|outcome| {
                 let outcome = outcome.path(&declared.path);
                 match issues.first() {
                     Some(issue) => outcome.json_pointer(issue.pointer.clone()),
@@ -248,35 +313,32 @@ impl RuntimeContainedTask<'_> {
         };
         let declarations = parse_standard_pack_display_calibration(&declared.bytes, game)
             .map_err(|issues| invalid(&issues))?;
-        let templates = self
-            .host
-            .instance_templates(self.instance_alias)
-            .map_err(refused)?;
+        let templates = self.instance_templates(alias).map_err(refused)?;
         let (admitted, _, hash) = PreparedContainedTask::load_path_with_resident_bytes(
-            self.instance_alias,
+            alias,
             &declared.features.path,
-            self.host.execution()?.vision_provider(),
-            self.host
-                .package_material_deadline(self.control.deadline())?,
+            self.execution()?.vision_provider(),
+            deadline,
         )
-        .map_err(|error| refused(undeclared().with_caused_by(error.outcome())))?;
+        .map_err(|error| LoadRefused::Undeclared(undeclared().with_caused_by(error.outcome())))?;
         let Some(hash) = hash else {
-            return Err(refused(undeclared()));
+            return Err(LoadRefused::Undeclared(undeclared()));
         };
         let package = templates.task(admitted);
         let whole_pages = package
             .calibration_whole_pages(&declared.pages)
-            .ok_or_else(|| refused(undeclared()))?;
-        if package.game() != game.as_str()
-            || package.server() != server.as_str()
-            || package.resolution() != base
-        {
-            return Err(refused(undeclared()));
+            .ok_or_else(|| LoadRefused::Undeclared(undeclared()))?;
+        if package.game() != game || package.server() != server || package.resolution() != base {
+            return Err(LoadRefused::Undeclared(undeclared()));
         }
-        self.host.bind_run_tables(&package, &mut self.tables)?;
+        if let Some(tables) = tables {
+            self.bind_run_tables(&package, tables)?;
+        }
         let marks = package
             .declared_calibration_marks(&declarations)
-            .map_err(|error| refused(undeclared().with_caused_by(error.outcome())))?;
+            .map_err(|error| {
+                LoadRefused::Undeclared(undeclared().with_caused_by(error.outcome()))
+            })?;
         let issues = check_standard_pack_display_calibration_references(
             &declarations,
             Some(&declared.pages),
@@ -295,12 +357,277 @@ impl RuntimeContainedTask<'_> {
             templates.allowance.milli(),
             templates.smoothed_retry,
         ))?;
-        Ok(Arc::new(Features {
+        Ok(Features {
             digest,
             declarations,
             package,
             whole_pages,
-        }))
+        })
+    }
+
+    /// The factor stored on the instance `alias` for a frame of `shape`: the one lookup of a run
+    /// and of every entry that only reads. The inner error is a record that cannot be read whole,
+    /// which holds no row for its reader.
+    fn stored_factor(
+        &self,
+        alias: &str,
+        shape: &Shape,
+    ) -> RuntimeHostResult<Result<Option<u32>, CalibrationDefect>> {
+        let _gate = lock(&self.fact_write_gate, DisplayLocation::Calibration)?;
+        Ok(self
+            .read_calibration_under_gate(alias)?
+            .map(|rows| rows.factor(shape)))
+    }
+
+    /// Records a stored record that cannot be read whole, in the daemon's log and the ledger.
+    fn warn_unreadable_record(&self, warning: Outcome) -> Result<(), RequestFailure> {
+        self.fatal.report_warning(&warning);
+        self.append_event_raw(
+            EventSeverity::Warning,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            self.events.system_links()?,
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                warning,
+                DiagnosticDetailDraft::new(
+                    DIAGNOSTIC_CATEGORY,
+                    HostLocation::CommitFact,
+                    "runtime_host",
+                    DisplayLocation::Calibration.as_str(),
+                ),
+                AuditInput::new(),
+            ),
+        )
+        .map_err(refused)?;
+        Ok(())
+    }
+}
+
+fn unreadable_record(alias: &str, defect: CalibrationDefect) -> Outcome {
+    Outcome::new(DisplayCode::CalibrationRecordUnreadable)
+        .operation(DisplayLocation::Calibration)
+        .alias(alias)
+        .fact_key(KEY)
+        .json_pointer(defect.pointer())
+}
+
+/// The calibrated rule of one instance as an entry that never measures reads it: what the rows of
+/// its record are found by, loaded once for the request, and whether the request already warned of
+/// a record it could not read.
+pub(super) struct StoredCalibration {
+    alias: String,
+    game: String,
+    base: (u32, u32),
+    rule: InstanceCalibratedRule,
+    digest: String,
+    warned: AtomicBool,
+}
+
+/// The areas a calibrated `rule` measures on, for a reader of areas alone: its factor, 1, is no
+/// measurement, and no frame is mapped under it.
+pub(super) fn unmeasured(game: &str, rule: InstanceCalibratedRule) -> StandardPackDisplayLayout {
+    layout(game, rule.anchor_area, 1_000)
+}
+
+impl HostShared {
+    /// The calibrated `rule` of the instance `alias` as an entry that never measures reads it, for
+    /// a package of `game` and `server` whose base is `base`; `size` is the frame's when the
+    /// caller has one. The inner error is why no row can be found at all
+    /// (`calibration_undeclared`); a game root that cannot be read refuses the entry with its own
+    /// code, as it refuses a run.
+    pub(super) fn stored_calibration(
+        &self,
+        alias: &str,
+        (game, server): (&str, Option<&str>),
+        base: (u32, u32),
+        size: Option<(u32, u32)>,
+        rule: InstanceCalibratedRule,
+        deadline: Instant,
+    ) -> RuntimeHostResult<Result<StoredCalibration, Outcome>> {
+        let Some(server) = server else {
+            let undeclared = unresolved(size, base, DisplayProblem::CalibrationUndeclared);
+            return Ok(Err(undeclared.outcome()));
+        };
+        match self.load_calibration(alias, (game, server), base, size, deadline, None) {
+            Ok(features) => Ok(Ok(StoredCalibration {
+                alias: alias.to_owned(),
+                game: game.to_owned(),
+                base,
+                rule,
+                digest: features.digest,
+                warned: AtomicBool::new(false),
+            })),
+            Err(LoadRefused::Undeclared(error)) => Ok(Err(error.outcome())),
+            Err(LoadRefused::Failed(failure)) => Err(*failure.error),
+        }
+    }
+
+    /// The rule and the insets a captured frame of `size`, with its producer's `geometry`, takes
+    /// under `stored`: the row of its exact shape, as a rule that gives the factor. The insets are
+    /// those the frame takes under a factor given ([`Self::lab_frame_safe_insets`]), and so is the
+    /// refusal of a frame whose insets cannot be known (`safe_area_unavailable`, or the
+    /// declaration's own). Without a row, `calibration_missing` with the frame's size.
+    pub(super) fn stored_frame_rule(
+        &self,
+        instance_id: InstanceId,
+        stored: &StoredCalibration,
+        size: (u32, u32),
+        geometry: &CaptureGeometryObservation,
+    ) -> RuntimeHostResult<Result<LabFrameRule, RuntimeHostError>> {
+        let rule = stored.rule;
+        let areas = unmeasured(&stored.game, rule);
+        let safe_insets =
+            match self.lab_frame_safe_insets(instance_id, Some(&areas), size, geometry)? {
+                Ok(insets) => insets,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        let (rotation, reported) = recorded(geometry);
+        let insets = match rule.anchor_area {
+            DisplayArea::Screen => reported,
+            DisplayArea::SafeArea if safe_insets.is_none() => {
+                return Ok(Err(safe_area_unavailable(size, stored.base)));
+            }
+            DisplayArea::SafeArea => safe_insets,
+        };
+        let shape = shape(rule, &stored.digest, size, (rotation, insets));
+        match self.stored_factor(&stored.alias, &shape)? {
+            Ok(Some(factor)) => Ok(Ok(LabFrameRule {
+                layout: Some(layout(&stored.game, rule.anchor_area, factor)),
+                safe_insets,
+            })),
+            Ok(None) => Ok(Err(display_calibration_missing(Some(size), None))),
+            Err(defect) => {
+                let unreadable = unreadable_record(&stored.alias, defect);
+                if !stored.warned.swap(true, Ordering::Relaxed) {
+                    self.warn_unreadable_record(unreadable.clone())
+                        .map_err(|failure| *failure.error)?;
+                }
+                Ok(Err(display_calibration_missing(
+                    Some(size),
+                    Some(unreadable),
+                )))
+            }
+        }
+    }
+
+    /// `DisplayRuleView` under a calibrated `rule`: the rule a frame of `size` that shows itself,
+    /// with the display's rotation and the insets of `display`, maps under by its stored row. The
+    /// inner error answers `calibration_missing`, with its cause when the row was not merely
+    /// absent. The view records nothing, so a record that cannot be read whole is told to the
+    /// daemon's log and, as that cause, to the caller.
+    pub(super) fn viewed_calibration(
+        &self,
+        alias: &str,
+        (game, base): (&str, (u32, u32)),
+        rule: InstanceCalibratedRule,
+        size: (u32, u32),
+        display: (Option<CaptureRotation>, Option<CaptureInsets>),
+    ) -> RuntimeHostResult<Result<StandardPackDisplayLayout, Option<Outcome>>> {
+        let server = self.instance_server(alias, game)?;
+        let deadline = Instant::now()
+            + Duration::from_millis(ContainedTaskRequest::DEFAULT_RESPONSE_DEADLINE_MS);
+        let stored = match self.stored_calibration(
+            alias,
+            (game, server.as_deref()),
+            base,
+            Some(size),
+            rule,
+            deadline,
+        )? {
+            Ok(stored) => stored,
+            Err(undeclared) => return Ok(Err(Some(undeclared))),
+        };
+        let shape = shape(rule, &stored.digest, size, display);
+        Ok(match self.stored_factor(alias, &shape)? {
+            Ok(Some(factor)) => Ok(layout(game, rule.anchor_area, factor)),
+            Ok(None) => Err(None),
+            Err(defect) => {
+                let unreadable = unreadable_record(alias, defect);
+                self.fatal.report_warning(&unreadable);
+                Err(Some(unreadable))
+            }
+        })
+    }
+
+    /// The server whose packages of `game` the instance `alias` runs: its configured identity's,
+    /// else the one the last package admitted on it named. `None` when neither names `game`.
+    fn instance_server(&self, alias: &str, game: &str) -> RuntimeHostResult<Option<String>> {
+        let configured = lock(&self.policy_inputs, DisplayLocation::Calibration)?
+            .as_ref()
+            .and_then(|inputs| {
+                inputs
+                    .instance_identities()
+                    .find(|identity| identity.instance_id == alias && identity.game_id == game)
+                    .map(|identity| identity.server_id.to_owned())
+            });
+        if configured.is_some() {
+            return Ok(configured);
+        }
+        let registered = lock(&self.registered_instances, DisplayLocation::Calibration)?
+            .values()
+            .find(|instance| instance.instance_alias == alias)
+            .map(|instance| instance.instance_id);
+        let Some(instance_id) = registered else {
+            return Ok(None);
+        };
+        let scope = RuntimeFactScope::Instance { instance_id };
+        let facts = lock(&self.runtime_facts, DisplayLocation::Calibration)?;
+        let named = |key: &str| match facts.get(&scope, key).map(|record| &record.value) {
+            Some(ContractFactValue::String(name)) => Some(name.clone()),
+            _ => None,
+        };
+        Ok(named(TASK_SERVER_FACT_KEY)
+            .filter(|_| named(TASK_GAME_FACT_KEY).as_deref() == Some(game)))
+    }
+}
+
+/// The frame gate's refusal of a rule on the safe area for a frame with no insets, which a rule
+/// that gives its factor gets there.
+fn safe_area_unavailable((width, height): (u32, u32), base: (u32, u32)) -> RuntimeHostError {
+    RuntimeHostError::request(
+        DisplayCode::MapUnresolved,
+        HostLocation::ObserveTaskGeometry,
+        RuntimeErrorCode::CaptureFailed,
+    )
+    .with_outcome_values(|outcome| {
+        outcome
+            .display_problem(DisplayProblem::SafeAreaUnavailable)
+            .stage(DisplayLocation::MapBuild)
+            .frame_width(width)
+            .frame_height(height)
+            .base_width(base.0)
+            .base_height(base.1)
+    })
+}
+
+impl RuntimeContainedTask<'_> {
+    fn load_calibration(&mut self, frame: &Frame) -> Result<Arc<Features>, RequestFailure> {
+        let base = self
+            .display_base
+            .map(|extent| (extent.width(), extent.height()))
+            .ok_or_else(|| {
+                refused(RuntimeHostError::request(
+                    HostCode::ContainedTaskGeometryFrameExtentInvalid,
+                    HostLocation::ObserveTaskGeometry,
+                    RuntimeErrorCode::CaptureFailed,
+                ))
+            })?;
+        let deadline = self
+            .host
+            .package_material_deadline(self.control.deadline())?;
+        let (game, server) = &self.declared_game_server;
+        let features = self.host.load_calibration(
+            self.instance_alias,
+            (game.as_str(), server.as_str()),
+            base,
+            Some((frame.width, frame.height)),
+            deadline,
+            Some(&mut self.tables),
+        )?;
+        Ok(Arc::new(features))
     }
 
     fn check_calibration_time(&self) -> Result<(), RequestFailure> {
@@ -354,12 +681,8 @@ impl RuntimeContainedTask<'_> {
         if let Some(state) = &mut self.display_calibration {
             state.settled = None;
         }
-        let stored = {
-            let _gate = lock(&self.host.fact_write_gate, DisplayLocation::Calibration)?;
-            self.host.read_calibration_under_gate(self.instance_alias)?
-        };
-        let previous = match stored {
-            Ok(rows) => rows.factor(&shape),
+        let previous = match self.host.stored_factor(self.instance_alias, &shape)? {
+            Ok(previous) => previous,
             Err(defect) => {
                 self.warn_bad_calibration(defect)?;
                 None
@@ -417,7 +740,7 @@ impl RuntimeContainedTask<'_> {
                 .map_err(analysis_failed)?
         {
             return Err(refused(unresolved(
-                verify,
+                Some((verify.width, verify.height)),
                 features.package.resolution(),
                 DisplayProblem::CalibrationUnverified,
             )));
@@ -429,7 +752,7 @@ impl RuntimeContainedTask<'_> {
             score_milli: (point.score.clamp(0.0, 1.0) * 1_000.0).round() as u32,
             misplaced_px: point.misplaced_px.ok_or_else(|| {
                 refused(unresolved(
-                    verify,
+                    Some((verify.width, verify.height)),
                     features.package.resolution(),
                     DisplayProblem::CalibrationMisplaced,
                 ))
@@ -451,34 +774,8 @@ impl RuntimeContainedTask<'_> {
             }
             state.warned = true;
         }
-        let warning = Outcome::new(DisplayCode::CalibrationRecordUnreadable)
-            .operation(DisplayLocation::Calibration)
-            .alias(self.instance_alias)
-            .fact_key(KEY)
-            .json_pointer(defect.pointer());
-        self.host.fatal.report_warning(&warning);
         self.host
-            .append_event_raw(
-                EventSeverity::Warning,
-                EventSource::Runtime,
-                OriginModule::Runtime,
-                EventActor::Runtime,
-                self.host.events.system_links()?,
-                RuntimePayloadDraft::failed(
-                    DiagnosticCode::RuntimeDiagnostic,
-                    EffectDisposition::NotPerformed,
-                    warning,
-                    DiagnosticDetailDraft::new(
-                        DIAGNOSTIC_CATEGORY,
-                        HostLocation::CommitFact,
-                        "runtime_host",
-                        DisplayLocation::Calibration.as_str(),
-                    ),
-                    AuditInput::new(),
-                ),
-            )
-            .map_err(refused)?;
-        Ok(())
+            .warn_unreadable_record(unreadable_record(self.instance_alias, defect))
     }
 
     fn store_measurement(&self, measurement: Measurement) -> Result<(), RequestFailure> {
@@ -589,6 +886,18 @@ impl RuntimeHost {
         let host = self.shared_ref(DisplayLocation::Calibration)?;
         *lock(&host.calibration_tick, DisplayLocation::Calibration)? = Some(tick);
         Ok(())
+    }
+
+    /// The instance's active record of the calibration, as its readers find it.
+    pub(crate) fn calibration_record_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<FactRecord>> {
+        let host = self.shared_ref(DisplayLocation::Calibration)?;
+        let _gate = lock(&host.fact_write_gate, DisplayLocation::Calibration)?;
+        host.synchronize_fact_store_under_gate()?;
+        let facts = lock(&host.facts, DisplayLocation::Calibration)?;
+        Ok(facts.active_record(&scope(alias), KEY).cloned())
     }
 
     pub(crate) fn publish_calibration_for_test(

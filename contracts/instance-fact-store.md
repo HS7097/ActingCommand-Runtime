@@ -922,6 +922,9 @@ One to sixteen rows follow, oldest first. Each carries:
 
 A malformed header, row or duplicate shape invalidates the entire record: one warning
 `display_calibration_record_unreadable` per run, with the alias, key and JSON pointer.
+The entries that only read the record (a Lab request, a recovery ladder's comparison,
+`DisplayRuleView`; [display-adapter.md](display-adapter.md#15-first-run-calibration)) take
+it as holding no row too, and never write the key.
 The next successful measurement writes a fresh record. Under the fact write gate a
 successful run measurement replaces the matching row, or appends one and drops the oldest
 if needed. Its observation advances beyond the prior revision even if the clock has not

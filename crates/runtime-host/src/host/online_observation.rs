@@ -176,8 +176,14 @@ impl HostShared {
             // layout rule a run of the instance maps its frames under, settled now as a run's
             // preparation settles it, and nothing recorded (fix round 1: with the safe insets a
             // run's frames of the instance take under it; Workflow #522 S5: or, for an instance that
-            // declares a device model, the insets of the frame it captures, below).
-            let display = self.lab_display_layout(instance_alias, observer.game())?;
+            // declares a device model, the insets of the frame it captures, below; section 15: or,
+            // for one whose rule is `calibrated`, the factor stored for that frame's shape).
+            let display = self.lab_display_layout(
+                instance_alias,
+                (observer.game(), observer.server()),
+                observer.base(),
+                deadline,
+            )?;
             Ok((
                 observer.with_display_layout(display.layout, display.safe_insets),
                 display.by_frame,
@@ -236,22 +242,25 @@ impl HostShared {
         // declares a device model under a rule on the safe area reads the observation under the
         // insets its declaration gives the observation's frame, by the display and the rotation
         // its capture recorded, as a run's frame takes them; the declaration's refusal of the frame
-        // refuses the observation with the run's code for it.
-        if by_frame {
-            let insets = self
-                .lab_frame_safe_insets(
-                    resolved.instance_id(),
-                    prepared.display_layout(),
-                    (
-                        completed.observation.width(),
-                        completed.observation.height(),
-                    ),
-                    &completed.producer_geometry,
-                )?
-                .map_err(|refused| {
-                    self.observation_failure(refused, links.clone(), RuntimeReceiptState::Failed)
-                })?;
-            prepared.set_safe_insets(insets);
+        // refuses the observation with the run's code for it. Section 15: an instance whose rule is
+        // `calibrated` reads it under the factor stored for that frame's shape, and one without a
+        // stored factor is refused `calibration_missing`.
+        let framed = self
+            .lab_frame_rule(
+                resolved.instance_id(),
+                &by_frame,
+                prepared.display_layout(),
+                (
+                    completed.observation.width(),
+                    completed.observation.height(),
+                ),
+                &completed.producer_geometry,
+            )?
+            .map_err(|refused| {
+                self.observation_failure(refused, links.clone(), RuntimeReceiptState::Failed)
+            })?;
+        if let Some(rule) = framed {
+            prepared.set_display_layout(rule.layout, rule.safe_insets);
         }
         // #411 Lab L5b: the page's candidate layouts that need more frames take their series.
         let mut series = SeriesTransactions {

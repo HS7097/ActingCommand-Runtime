@@ -211,11 +211,28 @@ pub(super) struct GameRoot {
 pub(super) struct LabDisplay {
     pub(super) layout: Option<StandardPackDisplayLayout>,
     pub(super) safe_insets: Option<actingcommand_contract::CaptureInsets>,
-    /// Workflow #522 S5: the instance declares a device model under a rule on the safe area, whose
-    /// declaration gives insets by the display's size and rotation: each frame the request captures
-    /// takes the insets its own capture geometry finds there ([`HostShared::lab_frame_safe_insets`]),
-    /// as a run's frame does, in place of `safe_insets` (then none).
-    pub(super) by_frame: bool,
+    pub(super) by_frame: LabByFrame,
+}
+
+/// What each frame a Lab request captures settles by its own capture geometry, as a run's frame
+/// does, in place of what the request's admission gave ([`HostShared::lab_frame_rule`]).
+pub(super) enum LabByFrame {
+    /// Nothing: the admission settled the rule and the insets.
+    Settled,
+    /// Workflow #522 S5: the insets. The instance declares a device model under a rule on the safe
+    /// area, whose declaration gives insets by the display's size and rotation
+    /// ([`HostShared::lab_frame_safe_insets`]); the admission gave none.
+    SafeInsets,
+    /// Workflow #522 (`contracts/display-adapter.md` section 15): the rule and the insets. The
+    /// instance's rule is `calibrated`, and the frame's shape finds the stored factor
+    /// ([`HostShared::stored_frame_rule`]); the admission gave no rule, so nothing maps before.
+    Calibrated(super::display_calibration::StoredCalibration),
+}
+
+/// The rule and the insets one captured frame maps under.
+pub(super) struct LabFrameRule {
+    pub(super) layout: Option<StandardPackDisplayLayout>,
+    pub(super) safe_insets: Option<actingcommand_contract::CaptureInsets>,
 }
 
 /// Workflow #392 (`runtime-client` 22; the coordinator's rulings of 12-05, item 19): what the
@@ -240,9 +257,9 @@ enum FrameSafeInsets {
 /// source and the outcome `display_map_unresolved` with `problem` (`base_undeclared` when it names
 /// no base and the registry holds no package of the game, `base_not_unique` when its packages have
 /// several coordinate spaces, `rotation_unknown` when the instance needs the display's rotation and
-/// the request states none; Workflow #522 C2b: `calibration_missing` when the instance's rule is
-/// `calibrated`) at stage `display_map_build`, where the map of the frame is built, and the frame's
-/// size `frame`; no base's size.
+/// the request states none; Workflow #522: `calibration_missing` when the instance's rule is
+/// `calibrated` and no row is stored for the frame's shape) at stage `display_map_build`, where the
+/// map of the frame is built, and the frame's size `frame`; no base's size.
 fn base_unresolved(
     rule_source: actingcommand_contract::DisplayRuleSource,
     problem: actingcommand_display_adapter::DisplayProblem,
@@ -266,18 +283,22 @@ fn base_unresolved(
 enum SettledDisplay {
     /// The game root's own declaration, else the instance's rule as written, else none.
     Layout(Option<StandardPackDisplayLayout>),
-    /// The instance's rule by `calibrated`, the game declaring none: no declaration until the
-    /// run has resolved a factor on the frame.
+    /// The instance's rule by `calibrated`, the game declaring none: no declaration until a
+    /// factor is known for the frame.
     Calibrated(actingcommand_runtime_config::InstanceCalibratedRule),
 }
 
-/// Workflow #522 C2b (the coordinator's rulings of 12-20 on the first-run calibration, items 4, 5
-/// and 14): the refusal of an entry that cannot measure a calibrated instance's factor
-/// (a Lab request, a ladder's comparison):
-/// `display_map_unresolved` with `calibration_missing` at `display_map_build`, with the frame's
-/// size when there is a frame (`frame`, width and height). Nothing is judged, pressed or stored.
-pub(super) fn display_calibration_missing(frame: Option<(u32, u32)>) -> RuntimeHostError {
-    RuntimeHostError::request(
+/// Workflow #522 C2b (the coordinator's rulings of 12-20 on the first-run calibration, items 4, 5,
+/// 14 and 21): the refusal of an entry that never measures a calibrated instance's factor (a Lab
+/// request, a ladder's comparison) and finds none stored for its frame: `display_map_unresolved`
+/// with `calibration_missing` at `display_map_build`, with the frame's size when there is a frame
+/// (`frame`, width and height), and `cause` where more than the row is missing (the calibration is
+/// undeclared, the record cannot be read). Nothing is judged, pressed or stored.
+pub(super) fn display_calibration_missing(
+    frame: Option<(u32, u32)>,
+    cause: Option<Outcome>,
+) -> RuntimeHostError {
+    let missing = RuntimeHostError::request(
         actingcommand_display_adapter::DisplayCode::MapUnresolved,
         HostLocation::ObserveTaskGeometry,
         RuntimeErrorCode::CaptureFailed,
@@ -290,7 +311,11 @@ pub(super) fn display_calibration_missing(frame: Option<(u32, u32)>) -> RuntimeH
             Some((width, height)) => outcome.frame_width(width).frame_height(height),
             None => outcome,
         }
-    })
+    });
+    match cause {
+        Some(cause) => missing.with_caused_by(cause),
+        None => missing,
+    }
 }
 
 /// Why a game root (or the root itself) cannot be used.
@@ -917,8 +942,8 @@ impl HostShared {
     /// Workflow #392 DA-2b-B fix round 1 (review item 1): the one place a run's display declaration
     /// is settled, for every way a run of the instance `instance_alias` is prepared (a direct run,
     /// a scheduled run, a host-started package, a ladder's comparison of a frame with its entry):
-    /// the game root's own, else the instance's rule in effect ([`Self::run_display_layout`]).
-    /// Workflow #392 DA-2b-C1: the rule is settled by [`Self::run_display_layout`], which a Lab
+    /// the game root's own, else the instance's rule in effect ([`Self::settle_display`]).
+    /// Workflow #392 DA-2b-C1: the rule is settled by [`Self::settle_display`], which a Lab
     /// request settles its rule by too ([`Self::lab_display_layout`]).
     ///
     /// Workflow #522 C3: keep the instance's calibrated rule for the first capture.
@@ -990,7 +1015,7 @@ impl HostShared {
     /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): what one of the Lab's
     /// requests the Runtime serves (an `observe --capture`, a Lab operation) of a package of `game`
     /// on the instance `instance_alias` maps its frames by, settled now: the rule a run's is
-    /// ([`Self::run_display_layout`]: the game's own declaration, else the instance's rule in
+    /// ([`Self::settle_display`]: the game's own declaration, else the instance's rule in
     /// effect, else none) and, fix round 1 (review item 2), the safe insets its frames take under it
     /// ([`Self::lab_safe_insets`]). Fix round 1 (review item 3): of the game root it reads only the
     /// declaration ([`Self::game_display_layout`]), so the root's other files, broken or not, change
@@ -999,15 +1024,36 @@ impl HostShared {
     /// root's code for it, as it refuses a run. Workflow #522 S5: an instance that declares a
     /// device model under a rule on the safe area takes its insets frame by frame
     /// ([`LabDisplay::by_frame`]).
+    ///
+    /// Workflow #522 (section 15): an instance whose rule is `calibrated` takes the factor stored
+    /// for each frame's shape, frame by frame too. What its rows are found by is read here, by
+    /// `deadline`: the calibration of the game root and the feature package of `server`, the
+    /// package's, for its base `base`. Where they give nothing a row can be found by, the request
+    /// is refused `calibration_missing` with that cause before anything is captured; a game root
+    /// that cannot be read refuses it with the root's code, as it refuses a run.
     pub(super) fn lab_display_layout(
         &self,
         instance_alias: &str,
-        game: &str,
+        (game, server): (&str, Option<&str>),
+        base: (u32, u32),
+        deadline: Instant,
     ) -> RuntimeHostResult<LabDisplay> {
         let game_layout = self
             .game_display_layout(game)
             .map_err(|failure| failure.request_error(game))?;
-        let layout = self.run_display_layout(instance_alias, game, game_layout)?;
+        let layout = match self.settle_display(instance_alias, game, game_layout)? {
+            SettledDisplay::Layout(layout) => layout,
+            SettledDisplay::Calibrated(rule) => {
+                let stored = self
+                    .stored_calibration(instance_alias, (game, server), base, None, rule, deadline)?
+                    .map_err(|cause| display_calibration_missing(None, Some(cause)))?;
+                return Ok(LabDisplay {
+                    layout: None,
+                    safe_insets: None,
+                    by_frame: LabByFrame::Calibrated(stored),
+                });
+            }
+        };
         let (safe_insets, by_frame) = self.lab_safe_insets(instance_alias, layout.as_ref())?;
         Ok(LabDisplay {
             layout,
@@ -1016,10 +1062,39 @@ impl HostShared {
         })
     }
 
+    /// Workflow #522 S5 and section 15: the rule and the insets a frame of `size` (width, height)
+    /// that a Lab request of the instance `instance_id` captured, with its producer's `geometry`,
+    /// maps under, by what the request's admission left to the frame (`by_frame`); `layout` is the
+    /// rule the admission gave. `None` where it left nothing. The outer error is the host's own; the
+    /// inner one refuses the frame.
+    pub(super) fn lab_frame_rule(
+        &self,
+        instance_id: InstanceId,
+        by_frame: &LabByFrame,
+        layout: Option<&StandardPackDisplayLayout>,
+        size: (u32, u32),
+        geometry: &actingcommand_contract::CaptureGeometryObservation,
+    ) -> RuntimeHostResult<Result<Option<LabFrameRule>, RuntimeHostError>> {
+        Ok(match by_frame {
+            LabByFrame::Settled => Ok(None),
+            LabByFrame::SafeInsets => self
+                .lab_frame_safe_insets(instance_id, layout, size, geometry)?
+                .map(|safe_insets| {
+                    Some(LabFrameRule {
+                        layout: layout.cloned(),
+                        safe_insets,
+                    })
+                }),
+            LabByFrame::Calibrated(stored) => self
+                .stored_frame_rule(instance_id, stored, size, geometry)?
+                .map(Some),
+        })
+    }
+
     /// Workflow #392 (`runtime-client` 22; `contracts/display-adapter.md` section 11, "The rule in
     /// effect"): `DisplayRuleView`, how the Runtime's own frame gate judges a frame of `frame` size
     /// (width, height) on the instance `instance_alias` for a package of `game` whose base is
-    /// `base`. The rule is settled as a Lab request's is ([`Self::run_display_layout`] over the
+    /// `base`. The rule is settled as a Lab request's is ([`Self::settle_display`] over the
     /// game root's own declaration, [`Self::game_display_layout`]), and where it came from is
     /// answered. The coordinator's rulings of 12-05: the frame's insets are those a Lab request's
     /// frame of the instance takes ([`Self::lab_safe_insets`], read from the configuration alone:
@@ -1037,8 +1112,11 @@ impl HostShared {
     /// instance is not a handset and its declaration has exactly one form of that size, whose
     /// insets it takes). The frame's map is
     /// the frame gate's own (`lab_display_map_under`), of a frame that shows itself; the answer is
-    /// the map's kind, or (item 18) the gate's refusal itself, the outcome it gives. It touches no
-    /// device, reads no package and records nothing. An alias no instance has is Denied
+    /// the map's kind, or (item 18) the gate's refusal itself, the outcome it gives. Workflow #522
+    /// (section 15): under an instance's rule by `calibrated` the factor is the one stored for the
+    /// frame's size, the stated rotation and those insets ([`Self::viewed_calibration`], which
+    /// reads the feature package of the instance's server); without one, `calibration_missing`. It
+    /// touches no device, reads no other package and records nothing. An alias no instance has is Denied
     /// `instance_unknown`; a game root's `display-layout.json` that cannot be read or is not one,
     /// the root's code, as a Lab request is refused.
     pub(super) fn display_rule_view(
@@ -1091,16 +1169,14 @@ impl HostShared {
             .game_display_layout(game)
             .map_err(|failure| failure.request_error(game))?;
         let declared_by_game = game_layout.is_some();
-        let layout = match self.settle_display(instance_alias, game, game_layout)? {
-            SettledDisplay::Layout(layout) => layout,
-            // Rule inspection cannot start a calibration.
-            SettledDisplay::Calibrated(_) => {
-                return Ok(base_unresolved(
-                    actingcommand_contract::DisplayRuleSource::Instance,
-                    actingcommand_display_adapter::DisplayProblem::CalibrationMissing,
-                    frame,
-                ));
-            }
+        // A calibrated rule names what it measures on; its factor is looked up below, once the
+        // base and the insets a rule that gives its factor would take are known.
+        let (layout, calibrated) = match self.settle_display(instance_alias, game, game_layout)? {
+            SettledDisplay::Layout(layout) => (layout, None),
+            SettledDisplay::Calibrated(rule) => (
+                Some(super::display_calibration::unmeasured(game, rule)),
+                Some(rule),
+            ),
         };
         let rule_source = match (&layout, declared_by_game) {
             (None, _) => actingcommand_contract::DisplayRuleSource::None,
@@ -1152,6 +1228,36 @@ impl HostShared {
                     unresolved: Some(outcome),
                 });
             }
+        };
+        let layout = match calibrated {
+            // With no insets for its anchors the gate below refuses the rule whatever its factor.
+            Some(rule)
+                if rule.anchor_area == actingcommand_contract::DisplayArea::SafeArea
+                    && safe_insets.is_none() =>
+            {
+                layout
+            }
+            Some(rule) => match self.viewed_calibration(
+                instance_alias,
+                (game, base),
+                rule,
+                frame,
+                (rotation, safe_insets),
+            )? {
+                Ok(found) => Some(found),
+                Err(cause) => {
+                    let mut view = base_unresolved(
+                        rule_source,
+                        actingcommand_display_adapter::DisplayProblem::CalibrationMissing,
+                        frame,
+                    );
+                    if let Some(cause) = cause {
+                        view.unresolved = view.unresolved.map(|missing| missing.caused_by(cause));
+                    }
+                    return Ok(view);
+                }
+            },
+            None => layout,
         };
         Ok(
             match actingcommand_execution_kernel::lab_display_map_under(
@@ -1207,19 +1313,20 @@ impl HostShared {
     /// (`instance.<id>.display_safe_area.model`) takes an emulator's 0, and a handset none (the
     /// frame gate then refuses the rule, `display_map_unresolved` (`safe_area_unavailable`)).
     /// Workflow #522 S5 (it replaces the refusal of an instance that declares a model): one that
-    /// declares a model takes none before a frame, and the second member is true: its declaration
-    /// gives insets by the display's size and rotation, which each frame the request captures
-    /// records, so each takes its own ([`Self::lab_frame_safe_insets`]).
+    /// declares a model takes none before a frame, and the second member says so
+    /// ([`LabByFrame::SafeInsets`]): its declaration gives insets by the display's size and
+    /// rotation, which each frame the request captures records, so each takes its own
+    /// ([`Self::lab_frame_safe_insets`]).
     fn lab_safe_insets(
         &self,
         instance_alias: &str,
         layout: Option<&StandardPackDisplayLayout>,
-    ) -> RuntimeHostResult<(Option<actingcommand_contract::CaptureInsets>, bool)> {
+    ) -> RuntimeHostResult<(Option<actingcommand_contract::CaptureInsets>, LabByFrame)> {
         Ok(
             match self.frame_safe_insets(instance_alias, layout, None)? {
-                FrameSafeInsets::Taken(insets) => (insets, false),
-                FrameSafeInsets::RotationUnknown => (None, true),
-                FrameSafeInsets::Refused(_) => (None, false),
+                FrameSafeInsets::Taken(insets) => (insets, LabByFrame::Settled),
+                FrameSafeInsets::RotationUnknown => (None, LabByFrame::SafeInsets),
+                FrameSafeInsets::Refused(_) => (None, LabByFrame::Settled),
             },
         )
     }
@@ -1523,29 +1630,13 @@ impl HostShared {
     /// instance's rule in effect (`instance.<id>.display_layout.*`), when it declares one, is the
     /// run's declaration: its `scale` and `anchor_area` as written, the game the run's, and no
     /// nearest correction (`radius_px` 0), which no map reads. Neither: none, as before. Fix round
-    /// 1 (review item 1): called only from [`Self::prepare_run_interrupts`], so every run entry of an
-    /// instance takes the same declaration; Workflow #392 DA-2b-C1: and from
-    /// [`Self::lab_display_layout`], so the Lab's requests take the declaration a run takes.
+    /// 1 (review item 1): every run entry of an instance takes the same declaration
+    /// ([`Self::prepare_run_interrupts`]); Workflow #392 DA-2b-C1: and so do the Lab's requests
+    /// ([`Self::lab_display_layout`]) and `DisplayRuleView`.
     /// Workflow #522 S1: an instance's rule by `factor` carries its factor in the declaration
     /// (`InstanceDisplayRule::layout`), which the frame gate and the run's records take as it is.
-    /// Workflow #522 C2b: this request does not capture a run frame, so it has no factor
-    /// to apply for an instance's rule by `calibrated` ([`display_calibration_missing`]).
-    fn run_display_layout(
-        &self,
-        instance_alias: &str,
-        game: &str,
-        game_layout: Option<StandardPackDisplayLayout>,
-    ) -> RuntimeHostResult<Option<StandardPackDisplayLayout>> {
-        match self.settle_display(instance_alias, game, game_layout)? {
-            SettledDisplay::Layout(layout) => Ok(layout),
-            SettledDisplay::Calibrated(_) => Err(display_calibration_missing(None)),
-        }
-    }
-
-    /// Workflow #522 C2b: the display a run of `game` on the instance `instance_alias` maps under,
-    /// as [`Self::run_display_layout`] settles it (the game root's own declaration `game_layout`,
-    /// else the instance's rule as written, else none), or the instance's rule by `calibrated`
-    /// when the game declares none.
+    /// Workflow #522 C2b: or the instance's rule by `calibrated`, whose factor each caller resolves
+    /// for its frame: a run measures or reads it, every other entry only reads it.
     fn settle_display(
         &self,
         instance_alias: &str,

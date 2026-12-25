@@ -48,7 +48,7 @@ const GATE_WAIT: Duration = Duration::from_secs(120);
 const POLL_MS: u64 = 100;
 const PROBE_FRAMES: u64 = 3;
 const PROBE_INTERVAL_MS: u64 = 500;
-const RECHECK_MS: u64 = 40_000;
+pub(super) const RECHECK_MS: u64 = 40_000;
 const MAX_WAIT_MS: u64 = 100_000;
 /// The code of the return-home run's failure on the fake's unknown frame.
 const PAGE_UNKNOWN: &str = "contained_task_page_unknown";
@@ -91,7 +91,7 @@ struct SettleLadder {
 
 /// The settle gate's configuration of these rows: the test values above, every other member
 /// (the classes, the threshold, `on_exhausted`) from the defaults file unless a row sets it.
-fn screen_config() -> Value {
+pub(super) fn screen_config() -> Value {
     json!({
         "probe_frames": PROBE_FRAMES,
         "probe_interval_ms": PROBE_INTERVAL_MS,
@@ -285,7 +285,7 @@ fn wait_for(host: &RuntimeHost, what: &str, ready: impl Fn(&[PersistedEvent]) ->
 /// Closes `host` while its ladder holds, on a thread of its own, waiting at most `GATE_WAIT`: the
 /// hold makes its holding check at every poll, so the shutdown ends it at the next one and the
 /// close returns.
-fn close_while_holding(host: RuntimeHost) {
+pub(super) fn close_while_holding(host: RuntimeHost) {
     let (closed_tx, closed_rx) = mpsc::channel();
     thread::spawn(move || {
         let _ = closed_tx.send(host.close());

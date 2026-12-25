@@ -18,7 +18,7 @@ use actingcommand_contract::{
 use serde_json::{Value, json};
 
 const FEATURES: &str = "neutral.test.features";
-const FRAME: (u32, u32) = (280, 112);
+pub(super) const FRAME: (u32, u32) = (280, 112);
 const MARKS: [[&str; 3]; 2] = [["#.#", ".##", "#.."], ["##.", "..#", ".#."]];
 
 fn cell(mark: usize, x: usize, y: usize) -> [u8; 3] {
@@ -49,7 +49,7 @@ fn write_json(path: &Path, value: Value) {
     fs::write(path, serde_json::to_vec(&value).expect("fixture JSON")).expect("write fixture");
 }
 
-fn root(temp: &TempDir) -> PathBuf {
+pub(super) fn root(temp: &TempDir) -> PathBuf {
     let mut root = GameRoot::new(temp.path());
     let rect =
         |x, y, size| json!({"mode": "rect", "rect": {"x":x,"y":y,"width":size,"height":size}});
@@ -93,14 +93,19 @@ fn root(temp: &TempDir) -> PathBuf {
 }
 
 #[derive(Clone, Copy)]
-enum Picture {
+pub(super) enum Picture {
     Good,
     WithoutMarks,
     Shifted,
     SecondChanged,
 }
 
-fn pixels(width: usize, height: usize, picture: Picture, home: bool) -> Vec<(usize, [u8; 3])> {
+pub(super) fn pixels(
+    width: usize,
+    height: usize,
+    picture: Picture,
+    home: bool,
+) -> Vec<(usize, [u8; 3])> {
     // C1's two synthetic marks, in a 160x64 scale frame. Both axes have
     // whole four-pixel cells at factors 1.75 and 2.
     let mark1 = if matches!(picture, Picture::Shifted) {
@@ -128,16 +133,16 @@ fn pixels(width: usize, height: usize, picture: Picture, home: bool) -> Vec<(usi
         .collect()
 }
 
-struct Fixture {
-    host: RuntimeHost,
+pub(super) struct Fixture {
+    pub(super) host: RuntimeHost,
     state: Arc<FakeState>,
     clock: Arc<ManualRuntimeClock>,
     instance: InstanceId,
-    temp: TempDir,
+    pub(super) temp: TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let temp = TempDir::new().expect("temporary root");
         let state = Arc::new(FakeState::default());
         state.physical_task_geometry.store(true, Ordering::Release);
@@ -179,7 +184,7 @@ impl Fixture {
         }
     }
 
-    fn run(&self, size: (u32, u32), picture: Picture) -> InputRun {
+    pub(super) fn run(&self, size: (u32, u32), picture: Picture) -> InputRun {
         self.state.input_count.store(0, Ordering::Release);
         *self.state.physical_task_extent.lock().expect("extent") = Some(size);
         let start = self.state.capture_count.load(Ordering::Acquire);

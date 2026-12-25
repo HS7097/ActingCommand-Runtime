@@ -5,6 +5,7 @@ use super::online_observation::{
     observation_admission_error, observation_artifact_failure, observation_integrity_failure,
     observation_kernel_error,
 };
+use super::standard_pack::LabByFrame;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::codes::{RuntimeContractCode, SharedCode};
@@ -109,8 +110,14 @@ impl HostShared {
             // under it and its input leaves under it (fix round 1: with the safe insets a run's
             // frames of the instance take under it; Workflow #522 S5: or, for an instance that
             // declares a device model, the insets of each frame it captures,
-            // [`HostShared::evaluate_lab_operation_frame`]).
-            let display = self.lab_display_layout(instance_alias, observer.game())?;
+            // [`HostShared::evaluate_lab_operation_frame`]; section 15: or, for one whose rule is
+            // `calibrated`, the factor stored for each frame's shape, there too).
+            let display = self.lab_display_layout(
+                instance_alias,
+                (observer.game(), observer.server()),
+                observer.base(),
+                deadline,
+            )?;
             let observer = observer.with_display_layout(display.layout, display.safe_insets);
             if input
                 .after
@@ -196,7 +203,7 @@ impl HostShared {
             let projection = self.evaluate_lab_operation_frame(
                 original,
                 request,
-                (&mut observer, by_frame),
+                (&mut observer, &by_frame),
                 &samples,
                 &frame,
                 resolved.instance_id(),
@@ -442,7 +449,7 @@ impl HostShared {
                         record.after_projection = Some(self.evaluate_lab_operation_frame(
                             original,
                             request,
-                            (&mut observer, by_frame),
+                            (&mut observer, &by_frame),
                             &samples,
                             &frame,
                             resolved.instance_id(),
@@ -727,8 +734,14 @@ impl HostShared {
             // insets a run's frames of the instance take under it,
             // [`LabOperationRuntime::read_back_safe_insets`]; Workflow #522 S5: for an instance
             // that declares a device model, the insets of each frame it captures,
-            // [`LabOperationRuntime::capture_frame`]).
-            let display = self.lab_display_layout(instance_alias, task.game())?;
+            // [`LabOperationRuntime::capture_frame`]; section 15: for one whose rule is
+            // `calibrated`, the factor stored for each frame's shape, there too).
+            let display = self.lab_display_layout(
+                instance_alias,
+                (task.game(), Some(task.server())),
+                task.resolution(),
+                deadline,
+            )?;
             let observer = templates
                 .observation(
                     PreparedPageObservation::load_path(
@@ -874,7 +887,7 @@ impl HostShared {
             base: task.resolution(),
             display_layout: observer.display_layout().cloned(),
             safe_insets: observer.safe_insets(),
-            by_frame,
+            by_frame: &by_frame,
         };
         let outcome = task.run_declared_operation(&mut runtime, operation_id);
         let recheck_frames = runtime.recheck_frames()?;
@@ -963,7 +976,7 @@ impl HostShared {
                 .evaluate_lab_operation_frame(
                     original,
                     request,
-                    (&mut observer, by_frame),
+                    (&mut observer, &by_frame),
                     &[],
                     captured,
                     instance_id,
@@ -1375,16 +1388,17 @@ impl HostShared {
 
     /// One observation of a Lab operation, its transaction's earlier frames `samples` and its frame
     /// `captured`, evaluated by `observer`. Workflow #522 S5 (`contracts/display-adapter.md`
-    /// sections 9.3 and 11): with `by_frame` (the instance declares a device model under a rule on
-    /// the safe area, `LabDisplay::by_frame`) the observer first takes the
-    /// insets the declaration gives `captured`, by the display and the rotation its capture
-    /// recorded, as a run's frame takes them, and keeps them for the input decided on it; the
-    /// declaration's refusal of the frame fails the observation with the run's code for it.
+    /// sections 9.3 and 11): what `by_frame` leaves to the frame (`LabDisplay::by_frame`) the
+    /// observer takes first, by the display and the rotation the capture of `captured` recorded, as
+    /// a run's frame takes it, and keeps for the input decided on it: the insets the declaration of
+    /// the instance's device model gives it, or (section 15) the factor stored for its shape under
+    /// a rule by `calibrated`. The refusal of the frame (the declaration's, `calibration_missing`)
+    /// fails the observation, so nothing is resolved or pressed on it.
     fn evaluate_lab_operation_frame(
         &self,
         original: &RuntimeRequest,
         request: &ValidatedRuntimeRequest<'_>,
-        observed: (&mut PreparedPageObservation, bool),
+        observed: (&mut PreparedPageObservation, &LabByFrame),
         samples: &[CompletedReadonlyObservation],
         captured: &CompletedReadonlyObservation,
         instance_id: InstanceId,
@@ -1407,7 +1421,7 @@ impl HostShared {
         &self,
         original: &RuntimeRequest,
         request: &ValidatedRuntimeRequest<'_>,
-        (observer, by_frame): (&mut PreparedPageObservation, bool),
+        (observer, by_frame): (&mut PreparedPageObservation, &LabByFrame),
         (samples, captured): (
             &[CompletedReadonlyObservation],
             &CompletedReadonlyObservation,
@@ -1437,18 +1451,19 @@ impl HostShared {
             links.clone(),
             RecognitionPayloadDraft::requested(EventAction::RecognitionObserve, AuditInput::new()),
         )?;
-        if by_frame {
-            let insets = self
-                .lab_frame_safe_insets(
-                    instance_id,
-                    observer.display_layout(),
-                    (captured.observation.width(), captured.observation.height()),
-                    &captured.producer_geometry,
-                )?
-                .map_err(|refused| {
-                    self.observation_failure(refused, links.clone(), RuntimeReceiptState::Failed)
-                })?;
-            observer.set_safe_insets(insets);
+        let framed = self
+            .lab_frame_rule(
+                instance_id,
+                by_frame,
+                observer.display_layout(),
+                (captured.observation.width(), captured.observation.height()),
+                &captured.producer_geometry,
+            )?
+            .map_err(|refused| {
+                self.observation_failure(refused, links.clone(), RuntimeReceiptState::Failed)
+            })?;
+        if let Some(rule) = framed {
+            observer.set_display_layout(rule.layout, rule.safe_insets);
         }
         let evaluated = observer.evaluate_frames_with_clicks(
             &frames,
@@ -2006,16 +2021,16 @@ struct LabOperationRuntime<'a> {
     base: (u32, u32),
     /// Workflow #392 DA-2b-C1: the display layout rule a run of the instance maps its frames under,
     /// settled at the operation's admission; `None` without one. The kernel reads every frame under
-    /// it and the input leaves under it.
+    /// it and the input leaves under it. Workflow #522: that of the frame captured last where
+    /// `by_frame` leaves it to the frame.
     display_layout: Option<actingcommand_contract::StandardPackDisplayLayout>,
     /// Workflow #392 DA-2b-C1 fix round 1: the safe area's insets its frames, read back from their
     /// pictures, take under that rule, as a run's frames of the instance take them; `None` without.
-    /// Workflow #522 S5: with `by_frame`, those of the frame captured last.
+    /// Workflow #522 S5: those of the frame captured last where `by_frame` leaves them to it.
     safe_insets: Option<actingcommand_contract::CaptureInsets>,
-    /// Workflow #522 S5: the instance declares a device model under a rule on the safe area: each
-    /// frame the operation captures takes the insets its declaration gives that frame
+    /// Workflow #522 S5 and section 15: what each frame the operation captures settles itself
     /// ([`Self::capture_frame`]).
-    by_frame: bool,
+    by_frame: &'a LabByFrame,
 }
 
 impl LabOperationRuntime<'_> {
@@ -2050,12 +2065,13 @@ impl LabOperationRuntime<'_> {
     /// One frame under the lease, fenced before and after as an element operation's: its entry
     /// is listed whether or not its fence held, and a fence that failed ends the operation. The
     /// frame after the last one listed is refused, `lab_operation_frame_limit_reached`. Workflow
-    /// #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): with `by_frame` the frame
-    /// takes the insets the instance's declaration gives it, by the display and the rotation its
-    /// capture recorded, as a run's frame takes them when it is captured; the kernel's frame gate
-    /// reads it with them (`read_back_safe_insets`) and its input leaves under them
-    /// ([`Self::press`]). The declaration's refusal of the frame ends the operation with the run's
-    /// code for it.
+    /// #522 S5 (`contracts/display-adapter.md` sections 9.3 and 11): what `by_frame` leaves to the
+    /// frame it takes here, by the display and the rotation its capture recorded, as a run's frame
+    /// takes it when it is captured: the insets the instance's declaration gives it, or (section 15)
+    /// the factor stored for its shape. The kernel's frame gate reads it with them
+    /// (`display_layout`, `read_back_safe_insets`) and its input leaves under them
+    /// ([`Self::press`]). The refusal of the frame (the declaration's, `calibration_missing`) ends
+    /// the operation with its code.
     fn capture_frame(&mut self) -> Result<ObservedFrame, RequestFailure> {
         self.clock_read()?;
         if self.frames.len() >= MAX_LAB_DECLARED_OPERATION_FRAMES {
@@ -2094,19 +2110,22 @@ impl LabOperationRuntime<'_> {
         });
         self.last_capture = Some(completed);
         fence?;
-        if self.by_frame {
-            let captured = self.last_capture.as_ref().expect("the frame captured");
-            self.safe_insets = self
-                .host
-                .lab_frame_safe_insets(
-                    self.instance_id,
-                    self.display_layout.as_ref(),
-                    (observation.width(), observation.height()),
-                    &captured.producer_geometry,
-                )?
-                .map_err(|refused| {
-                    RequestFailure::request(refused, RuntimeReceiptState::Failed, None)
-                })?;
+        let captured = self.last_capture.as_ref().expect("the frame captured");
+        let framed = self
+            .host
+            .lab_frame_rule(
+                self.instance_id,
+                self.by_frame,
+                self.display_layout.as_ref(),
+                (observation.width(), observation.height()),
+                &captured.producer_geometry,
+            )?
+            .map_err(|refused| {
+                RequestFailure::request(refused, RuntimeReceiptState::Failed, None)
+            })?;
+        if let Some(rule) = framed {
+            self.display_layout = rule.layout;
+            self.safe_insets = rule.safe_insets;
         }
         let png = read_projected_verified(self.host.artifacts.root(), observation.artifact())
             .map_err(observation_artifact_failure)?;
@@ -2354,7 +2373,8 @@ impl ContainedTaskRuntime for LabOperationRuntime<'_> {
     }
 
     /// Workflow #392 DA-2b-C1 (`contracts/display-adapter.md` section 11): the display layout rule
-    /// a run of the instance maps its frames under, settled at the operation's admission: the
+    /// a run of the instance maps its frames under, settled at the operation's admission (section
+    /// 15: under a rule by `calibrated`, by the frame the kernel captured last): the
     /// kernel's frame gate reads every frame of the operation under it, as a run's, and draws its
     /// input in the base; the input leaves under the same rule ([`Self::press`]).
     fn display_layout(&self) -> Option<&actingcommand_contract::StandardPackDisplayLayout> {

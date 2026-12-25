@@ -2835,8 +2835,9 @@ writes it:
   whenever the display shape changes ([display-adapter.md](display-adapter.md) section 15).
   A measured factor is stored in the instance's `display.calibration` fact. A manually given
   factor and a game declaration neither read nor write that fact. A Lab request, a recovery
-  ladder comparison and `DisplayRuleView` still return `calibration_missing` under this
-  rule; none starts a calibration. A Runtime
+  ladder comparison and `DisplayRuleView` take the factor stored for their frame's shape, as a
+  factor given, and answer `calibration_missing` where none is; none starts a calibration
+  ([display-adapter.md](display-adapter.md) section 15, "The entries that only read"). A Runtime
   before 62 refuses a file that writes the word or the member: take such a rule out of the instance
   (or write it by `height`, `width` or `factor`) before going back.
 
