@@ -1999,7 +1999,9 @@ verified second frame is returned to the kernel, after storing the result. Mappi
 geometry evidence and input use the existing factor path and ledger vocabulary.
 
 Failure is `display_map_unresolved`, stage `display_calibration`, frame and base sizes,
-with `calibration_undeclared` for missing declarations, features or unusable marks;
+with `calibration_undeclared` for missing declarations, features or unusable marks (since
+0.12.185 a `display-calibration.json` that is no declaration, or whose references do not hold,
+adds its `path` and the `json_pointer` where it breaks; until then these two stood alone);
 `calibration_unmatched` for no qualifying factor; `calibration_misplaced` for a residual
 beyond tolerance; `calibration_unverified` when verification does not hold. No factor
 is stored or input sent on failure. Only the last three can count as a missed frame in
