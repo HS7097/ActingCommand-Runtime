@@ -12659,10 +12659,10 @@
           "description": "The plan (on a device group of several, the earliest-evaluated member's, idle_hold_alias) was evaluated before the last idle check that found the instance in use; the next evaluation brings a plan that counts that work."
         },
         "task_due": {
-          "description": "A task is due that can be dispatched now (task_id; on a device group of several the member's, idle_hold_alias); next_occurrence_unix_ms is the evaluation's time."
+          "description": "The latest evaluation counts a task due (task_id; on a device group of several the member's, idle_hold_alias): it was selected, or its trigger is true and nothing that holds it names a later time. That is not always a task that can be dispatched now: gate_code (since 0.12.188) is the code it waits with. next_occurrence_unix_ms is the evaluation's time. Since 0.12.188 another member of the device whose every task that evaluation held for its instance's sake (instance_unavailable, instance_entry_blocked, activity_profile_missing) is not read, so its tasks give no such word."
         },
         "reading_due": {
-          "description": "A fact-refresh reading of the instance (or of such a member, idle_hold_alias) is due."
+          "description": "A fact-refresh reading of the instance (or of such a member, idle_hold_alias) is due; gate_code (since 0.12.188) is the code it waits with. Another member whose instance is so held gives no such word either."
         },
         "next_work_close": {
           "description": "The next task or reading (next_occurrence_unix_ms; on a device group of several the earliest member's, idle_hold_alias) is closer than idle.return_home_min_gap_ms."

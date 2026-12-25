@@ -84,6 +84,13 @@
 //!   lacks its startup package, each rests once within the stretch's first two cycles: M1 with its
 //!   round task's cooldown's end as its next due time (no wake from its pool task's step), M2 with
 //!   its clock task's time. Before, the pool's step kept M1 from resting.
+//!
+//! Rest undispatchable (0.12.188; the coordinator's ruling of 12-26), on the same fixture:
+//! - u1: M2's clock task due as the stretch begins, M2's availability withdrawn just before: the
+//!   evaluator blocks that task `instance_unavailable` with no wake of its own, so the plan of M2
+//!   counts it due; M3 in front does not read that plan and rests once, its next due time the
+//!   earliest cooldown's end. Before, M2 kept the group from resting for as long as it stayed
+//!   unavailable. The other cases: `gate_526_rest_undispatchable`.
 
 use super::gate_369_s6c::{claims_after, head};
 use super::gate_373_nav3a::{AWAY, MENU, RETURN_HOME, screens};
@@ -92,6 +99,7 @@ use super::gate_idle2_auto_host::{admitted, idle_outcomes, packs, rest_record};
 use super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use crate::codes::{HostCode, IdleCode};
+use crate::fact_store::POLICY_INSTANCE_AVAILABLE_KEY;
 use crate::idle_action::{MemberRest, device_plan};
 use crate::pack_admission::PackAdmissionHold;
 use actingcommand_contract::codes::ContractLocation;
@@ -167,6 +175,7 @@ const CLOCK_PAST_COOLDOWNS_MS: u64 = 5 * HOUR_MS;
 const SUSPENDED_PROCEDURE: &str = "procedure.observe-b";
 const TASK_COOLDOWN_ACTIVE: &str = "task_cooldown_active";
 const PACK_ADMISSION_SUSPENDED: &str = "pack_admission_suspended";
+const INSTANCE_UNAVAILABLE: &str = "instance_unavailable";
 
 /// Idle plan first slice: what the group's fixture varies.
 #[derive(Debug, Clone, Copy)]
@@ -903,6 +912,33 @@ impl Group {
         cycle
     }
 
+    /// u1: `alias`'s availability withdrawn at `unix_ms` by a publisher that is none of the
+    /// Runtime's own, as `gate_469_h1` withdraws one; no device self-check gates a member here, so
+    /// nothing publishes it again.
+    fn withdraw_availability(&self, alias: &str, unix_ms: u64) {
+        self.clock.set_unix_ms(unix_ms);
+        self.host
+            .publish_fact(FactRecord {
+                scope: FactScope::Instance {
+                    instance_id: alias.to_owned(),
+                },
+                key: POLICY_INSTANCE_AVAILABLE_KEY.to_owned(),
+                content: FactContent::Inline {
+                    value: ContractFactValue::Boolean(false),
+                },
+                observed_at_unix_ms: unix_ms,
+                expires_at_unix_ms: None,
+                ttl_policy: None,
+                confidence_milli: 1_000,
+                source_detector: "neutral.availability-publisher".to_owned(),
+                source_snapshot_id: "snapshot:rest-undispatchable".to_owned(),
+                schema_version: "fact.v1".to_owned(),
+                resource_bundle_hash: "c".repeat(64),
+                invalidate_on: Vec::new(),
+            })
+            .expect("the availability withdrawn");
+    }
+
     fn rested(&self, alias: &str) -> bool {
         self.host
             .idle_rested_for_test(alias)
@@ -1312,6 +1348,49 @@ fn rest_s1c_a_task_its_suspended_package_holds_keeps_the_group_from_resting_no_m
             .map(|reason| reason.outcome.code().as_str()),
         Some(PACK_ADMISSION_SUSPENDED),
         "held back by its suspended package: {held:?}"
+    );
+    let earliest = earliest_cooldown_end(&cycle, STRETCH, false);
+    group.assert_rest_claimed(&cycle, &front, before, STRETCH);
+    assert_eq!(
+        group.host.await_idle_action_ends_for_test(1, GATE_WAIT),
+        Some(1),
+        "the rest ended; the claims: {}",
+        group.claims()
+    );
+    for minute in 1..=2 {
+        group.cycle_with_the_pool_step_ahead(STRETCH + minute * MINUTE_MS);
+    }
+    group.assert_rested_once(&front, before);
+    assert_eq!(
+        group.next_due(&front, before),
+        [Some(earliest)],
+        "the rest's next due time: the earliest cooldown's end"
+    );
+    group.close();
+}
+
+// u1 (rest undispatchable): M2's clock task due as the stretch begins and M2 unavailable by then: the
+// evaluation blocks the task at placement, eligible, `instance_unavailable`, no wake of its own.
+// The member in front, another, rests exactly once, its next due time the earliest cooldown's end.
+#[test]
+fn rest_u1_an_unavailable_members_task_due_keeps_the_group_from_resting_no_more() {
+    let group = Group::start(STRETCH);
+    let front = group.dispatch_rounds();
+    assert_ne!(front, M2, "the member in front is another than M2");
+    let before = head(&group.host);
+
+    group.withdraw_availability(M2, STRETCH);
+    let cycle = group.cycle_with_the_pool_step_ahead(STRETCH);
+    let held = decision_on(&cycle, CLOCK_TASK, M2);
+    assert_eq!(held.state, SchedulingDecisionState::Blocked, "{held:?}");
+    assert_eq!(held.eligibility, EligibilityState::True, "{held:?}");
+    assert_eq!(held.next_wake_unix_ms, None, "no wake of its own: {held:?}");
+    assert_eq!(
+        held.reasons
+            .last()
+            .map(|reason| reason.outcome.code().as_str()),
+        Some(INSTANCE_UNAVAILABLE),
+        "blocked for its instance: {held:?}"
     );
     let earliest = earliest_cooldown_end(&cycle, STRETCH, false);
     group.assert_rest_claimed(&cycle, &front, before, STRETCH);

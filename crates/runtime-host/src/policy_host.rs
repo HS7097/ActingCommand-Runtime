@@ -4486,6 +4486,19 @@ impl PolicyHost {
         self.explanation.idle_due_task(alias).map(str::to_owned)
     }
 
+    /// Workflow #526 rest undispatchable (0.12.188): why the latest evaluation dispatched no work
+    /// of `alias` ([`crate::schedule_explanation::IdleNotRun`]), read from its decisions. Its
+    /// `undispatchable` stands only while that evaluation counts the end of every run the policy
+    /// dispatched on the instance ([`Self::idle_runs_counted`]): one that does not says nothing of
+    /// what follows that run, so the instance's plan is read as before.
+    pub(crate) fn idle_not_run(&self, alias: &str) -> crate::schedule_explanation::IdleNotRun {
+        let read = self.explanation.idle_not_run(alias);
+        crate::schedule_explanation::IdleNotRun {
+            undispatchable: read.undispatchable && self.idle_runs_counted(alias),
+            ..read
+        }
+    }
+
     /// IDLE-3 (#447, register §1.332): the policy's own dispatches as an evaluation reads its
     /// inputs at the ledger position `through`, under the guard it projects them under: the
     /// instances on which a dispatch is still open, from its intent until its completion (or its
