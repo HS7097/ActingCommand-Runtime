@@ -85,9 +85,10 @@
 //!   each look is as near to the one before it as a press asks for, its time starts with the frame that
 //!   starts the handling, not with the wait's before it, and starts again after a press on it. It is
 //!   the same screen as it moves on, also over the reads of two looks at it, however long they took
-//!   (item 54). So a dialog that took the place of another passes, a screen that goes on moving is dealt
-//!   with by its words alone, and one that goes on between two buttons is not read again. The time a
-//!   press keeps is the device's (item 30): an iOS handset's two reads of what is in front take longer.
+//!   (item 54), and over a press by its words (item 56). So a dialog that took the place of another
+//!   passes, a screen that goes on moving is dealt with by its words alone, and one that goes on
+//!   between two buttons is not read again. The time a press keeps is the device's (item 30): an iOS
+//!   handset's two reads of what is in front take longer.
 //!   A frame the run cannot use after a press ends the run, whatever is in front. Every press and every
 //!   end is a `navigation_warning` of the run; the texts of the screen go to its diagnostics alone.
 
@@ -292,7 +293,8 @@ impl RunUnknownScreen {
 
     /// A look of `digest` at `seen` on which no page is known goes on with the screens seen before, or
     /// is the first of them; `scene` is that look where no page was looked for on it yet. The first after
-    /// two reads whose last look was of an unsteady screen is of the same one (item 54).
+    /// two reads whose last look was of an unsteady screen is of the same one (item 54), and so is the
+    /// first after a press by such reads (item 56).
     fn seen_on(
         &mut self,
         scene: Option<&Scene>,
@@ -410,7 +412,8 @@ impl RunUnknownScreen {
 /// Screens without a page, one after the other, none of which stood for `settle_ms`: one that goes on
 /// changing a little, or others in its place every other second (items 37 and 46).
 struct Restless {
-    /// When the first of them was seen; none from two reads of them to the next one.
+    /// When the first of them was seen; none from two reads of them, or a press by those on an unsteady
+    /// one, to the next one.
     since: Option<Instant>,
     /// The first of them, while no page was looked for on it: a wait's frame that differs from the one
     /// before it is only looked at once the run would go on with it.
@@ -419,8 +422,8 @@ struct Restless {
     moment: ScreenMoment,
     /// How long they are seen before two of them are read (item 52).
     gap: Duration,
-    /// Whether the last look of two reads before them was of an unsteady screen
-    /// ([`RunUnknownScreen::moved_on`]).
+    /// Whether the last look of two reads before them, or the one a press by those went by, was of an
+    /// unsteady screen ([`RunUnknownScreen::moved_on`]).
     unsteady: bool,
 }
 
@@ -1616,6 +1619,17 @@ impl RuntimeContainedTask<'_> {
         let sent = self.press_gesture(run, handling, &gesture, press, &now.digest)?;
         // It changes by itself: whether the press changed it is not known.
         handling.last_press_changed = None;
+        // Item 56: the first look after a press on an unsteady screen is of the same one, however far it
+        // moved on meanwhile ([`RunUnknownScreen::seen_on`]).
+        if matches!(sent, Sent::Pressed) && run.is_unsteady(&now.digest)? {
+            run.restless = Some(Restless {
+                since: None,
+                first: None,
+                moment: self.screen_moment(),
+                gap: run.settle(),
+                unsteady: true,
+            });
+        }
         Ok(match sent {
             Sent::Done(verdict) => Some(verdict),
             Sent::Pressed | Sent::NotPerformed => None,

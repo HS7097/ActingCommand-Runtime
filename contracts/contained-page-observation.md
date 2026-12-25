@@ -415,7 +415,9 @@ itself; without the member every run is as before.
   it was left. Over the two reads of a screen that does not stand still (above), which may take long, a
   look after one of such a screen is of the same screen too, whatever it differs by: the second look,
   the one right before the press and the first after them; not so for one read as two buttons, which is
-  told by that change alone. Its time counts from the frame that starts the handling: what lay between
+  told by that change alone. So is the first look after a press by those reads, unless a page or a blank
+  frame shows first: no position and no key is pressed on what such a press brought before it stood so
+  for the whole of `settle_ms`. Its time counts from the frame that starts the handling: what lay between
   the wait's frames before that, which nobody saw, is no part of it. It counts anew after a press on
   such a screen, before anything is read again. (Once it stood and was read, a small change before the
   press is dealt with as on every other screen.) So a dialog that took the place of another is dealt

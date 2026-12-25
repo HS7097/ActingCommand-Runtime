@@ -5094,6 +5094,15 @@ tests = [
 ]
 incident = ["unknown screen S3b second review"]
 
+# The coordinator's rulings of 12-26 on the unknown screen, item 56 (0.12.188; contracts/contained-page-observation.md, "A screen no page is recognised on"), on the same bench. A screen left as one that moves goes on by the clock, a step every 1300 ms, each read of it taking 700 or 3000 ms, and is pressed by its close word by two reads; the first look after the press differs from the one before it by a change. Where the screen goes on so without a word it is the same one still: that press is the run's only input, no position and no back key, until max_ms is used. Where the press brought a still screen without a word, that stands for the whole of settle_ms from the second look on, by the bound a press asks for, before it is read, and its first position is pressed after the sixth look
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3b::us3b_a_screen_that_moves_on_after_its_press_is_pressed_at_no_position",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3b::us3b_a_still_screen_after_a_press_on_an_unsteady_one_stands_before_a_position",
+]
+incident = ["unknown screen S3b second review fix"]
+
 # Workflow #453 S5b fix round 1 (0.12.73; register §1.474; brief rd-1118/brief-453-s5b-fix1.md, item 4): on gate_rl1b's workbench bench (composer mode, game A bound to one instance, a manual Runtime clock), game A holding two packages is composed with rule R1 and then with R1 and R2 at a higher catalog version: each time check-config's preview of the same root and instance (catalog version 1) gives the rules digest of the active generation's composition record (policy/catalogs/generations/<hex>/standard-packs.json, by the contract crate's layout constants), the two digests differing; two rules each naming a held package are then added and nothing else: the preview's digest does not move, and the workbench, reading the changed file again, activates no generation (two catalog.activated in all)
 [[gate]]
 coverage = "Y"

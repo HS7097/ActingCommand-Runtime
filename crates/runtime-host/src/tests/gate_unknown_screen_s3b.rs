@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-26 on the unknown screen, items 33 to 37 and 46 to 54, and of their
+//! The coordinator's rulings of 12-26 on the unknown screen, items 33 to 37, 46 to 54 and 56, and of their
 //! reviews (contracts/contained-page-observation.md, "A screen no page is recognised on"): the icons of
 //! the declaration, the back key, a screen that does not stand still, a frame that shows no screen, one
 //! choice word alone, and what comes between a press and the screen after it. The fixture, its screens,
@@ -1337,6 +1337,99 @@ fn us3b_a_screen_left_as_moving_is_the_same_one_over_reads_that_take_long() {
             }
             bench.close();
         }
+    }
+}
+
+/// A bench of the startup package, a step of which waits for 60 s, whose screen is left as one that moves
+/// and goes on by the clock, a step every 1300 ms, `into_ms` into one at first, `close-a` on it. After the
+/// press of its word, and until the next input, the device shows `after` of the step it is at. Each read
+/// after the first handling's two takes `read_ms`. The back key is declared.
+fn bench_left_moving(read_ms: u64, into_ms: u64, after: fn(usize) -> Colour) -> Bench {
+    let mut game = Game::declaring(member_with(&[("back_key", json!(true))]));
+    game.packs = vec![Package {
+        step_timeout_ms: 60_000,
+        timeout_ms: 100_000,
+        ..startup()
+    }];
+    let bench = bench(&game);
+    let clock = Arc::clone(&bench.clock);
+    *bench.reader.own.lock().expect("own texts") =
+        Some(Box::new(move |colour: Colour, earlier: usize| {
+            if earlier >= 2 {
+                clock.advance(read_ms);
+            }
+            moving_texts(colour, earlier)
+        }));
+    let clock = Arc::clone(&bench.clock);
+    let origin = std::sync::OnceLock::<u64>::new();
+    film(&bench, move |inputs, frame| {
+        // The first handling takes seven frames, a step each, and its reads no time.
+        let steps = if inputs == 1 && frame < 7 {
+            frame
+        } else {
+            let now = clock.monotonic_ms();
+            let shown_ms = now - *origin.get_or_init(|| now) + into_ms;
+            7 + usize::try_from(shown_ms / 1_300).expect("a few steps")
+        };
+        // To and fro over 28 steps.
+        let step = (steps % 56).min(56 - steps % 56);
+        Picture::Of(match inputs {
+            1 => drift(step, CLOSING),
+            2 => after(step),
+            _ => HOME,
+        })
+    });
+    bench
+}
+
+/// Item 56: a screen left as one that moves is pressed by its word, by two reads, and the press does not
+/// close it. The first look after it differs from the one before it by a change, and the screen goes on a
+/// step every 1300 ms, without a word: two looks a second apart never differ by a change, and no step stays
+/// for `settle_ms`. It is the same screen, which never stands: neither a position nor the back key is
+/// pressed on it until `max_ms` is used.
+#[test]
+fn us3b_a_screen_that_moves_on_after_its_press_is_pressed_at_no_position() {
+    for (read_ms, into_ms) in [(700, 700), (3_000, 0)] {
+        let bench = bench_left_moving(read_ms, into_ms, |step| drift(step, ONE_NOTICE));
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{read_ms}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            [
+                "left screen_moving after 0",
+                "pressed 1/8 close_word close-a",
+                "left time_used after 1"
+            ],
+            "{read_ms}"
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A], "{read_ms}");
+        bench.close();
+    }
+}
+
+/// Item 56: the same press brings a screen that stands, without a word. It stands by the bound a press asks
+/// for, for the whole of `settle_ms` from the second look on, before it is read: its first position is
+/// pressed after the two looks that show it still, three more and the last, however long the reads take.
+#[test]
+fn us3b_a_still_screen_after_a_press_on_an_unsteady_one_stands_before_a_position() {
+    for (read_ms, into_ms) in [(700, 700), (3_000, 0)] {
+        let bench = bench_left_moving(read_ms, into_ms, |_| PLAIN);
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{read_ms}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            [
+                "left screen_moving after 0",
+                "pressed 1/8 close_word close-a",
+                "pressed 2/8 position blank",
+                "cleared home after 2"
+            ],
+            "{read_ms}"
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A, BLANK], "{read_ms}");
+        assert_eq!(frames_between_inputs(&run.events)[2], 6, "{read_ms}");
+        assert_eq!(bench.reader.reads(), 5, "{read_ms}");
+        bench.close();
     }
 }
 
