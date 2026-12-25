@@ -206,7 +206,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// The execution mode of a feature package (M-373 §3.4).
-const RECOGNIZE_ONLY: &str = "recognize_only";
+pub(crate) const RECOGNIZE_ONLY: &str = "recognize_only";
 /// The instance label the cross-check admits packages under.
 pub(crate) const CHECK_LABEL: &str = "standard-pack-check";
 /// The pack table of `bundle.json` (Workflow #411 A40).
@@ -1880,7 +1880,7 @@ fn refuse(
 }
 
 /// `package_bundle_navigation_package_invalid`: the package cannot be the `role` package.
-fn navigation_package_invalid(
+pub(crate) fn navigation_package_invalid(
     package_id: &str,
     role: NavigationRole,
     problem: NavigationProblem,

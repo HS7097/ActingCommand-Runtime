@@ -297,7 +297,8 @@ mod standard_pack_trial;
 // Workflow #463 S3-14: `standard-pack status`, where each pack of a game root stands.
 mod standard_pack_status;
 // The member `unknown_screen` of `interrupts.json` in `package bundle` and `standard-pack check`:
-// its words once normalized and the targets it names in every feature package.
+// its words once normalized and the targets it names in every feature package; and what the Lab's
+// offline trial of a saved frame reads of a game root (`unknown-screen probe`).
 mod standard_pack_unknown_screen;
 
 pub use adopt::{
@@ -413,3 +414,7 @@ pub use standard_pack_status::{
 };
 // Workflow #463 S3-15a fix round 1: the composed bindings with the warnings of their reading.
 pub use standard_pack_status::ComposedBindings;
+// What the Lab's offline trial of a saved frame reads of a game root's `unknown_screen`.
+pub use standard_pack_unknown_screen::{
+    UnknownScreenFeatures, UnknownScreenRoot, read_unknown_screen_root,
+};

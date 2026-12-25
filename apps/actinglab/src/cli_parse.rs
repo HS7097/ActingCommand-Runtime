@@ -234,7 +234,7 @@ fn command_path_and_args(rest: Vec<String>) -> (Vec<String>, Vec<String>) {
     let path_len = match top.as_str() {
         "user-config" | "env" | "lab" | "package" | "operation" | "control" | "runtime"
         | "resource" | "run" | "report" | "session" | "scheduling" | "standard-pack" | "layout"
-        | "realtime" => rest.get(1).map(|_| 2).unwrap_or(1),
+        | "unknown-screen" | "realtime" => rest.get(1).map(|_| 2).unwrap_or(1),
         _ => 1,
     };
     let command = rest.iter().take(path_len).cloned().collect::<Vec<_>>();
