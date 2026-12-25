@@ -225,7 +225,8 @@ mod unknown_screen_targets;
 mod unknown_screen;
 pub use unknown_screen::{
     UnknownScreenButton, UnknownScreenReading, UnknownScreenSight, UnknownScreenUnread,
-    UnknownScreenVerdict, unknown_screen_verdict, whole_screen_digest, whole_screen_moved,
+    UnknownScreenVerdict, judged_screen_moved, unknown_screen_reads_same, unknown_screen_verdict,
+    whole_screen_digest, whole_screen_moved,
 };
 // The coordinator's rulings of 12-25 on the unknown screen, items 3, 12, 14 and 15: the judgement.
 #[cfg(test)]
@@ -669,6 +670,9 @@ pub struct ContainedTaskError {
     /// recorded, whichever code the run ends with; the runtime names the frame of the run's
     /// `Failure` pin by this verdict, not by the code.
     closing_unrecorded: bool,
+    /// Since 0.12.185: a page evaluation whose every failed page ran out of the vision provider's
+    /// time ([`Self::provider_timed_out`]).
+    provider_timed_out: bool,
 }
 
 impl ContainedTaskError {
@@ -688,6 +692,7 @@ impl ContainedTaskError {
             values: None,
             recognition_abandoned: false,
             closing_unrecorded: false,
+            provider_timed_out: false,
         }
     }
 
@@ -703,6 +708,7 @@ impl ContainedTaskError {
             values: None,
             recognition_abandoned: false,
             closing_unrecorded: false,
+            provider_timed_out: false,
         }
     }
 
@@ -718,6 +724,14 @@ impl ContainedTaskError {
     /// ([`UnrecordedScreenEnd`]): the frame of the run's `Failure` pin is that decision's last.
     pub fn closing_found_unrecorded(&self) -> bool {
         self.closing_unrecorded
+    }
+
+    /// Since 0.12.185 (the coordinator's rulings of 12-26 on the review of the unknown screen's
+    /// loop, item 4 of those that do not block): whether a page evaluation failed for the vision
+    /// provider's time alone, its wait for a model another request held included
+    /// (`RecognitionPackError::provider_timed_out`): another moment may judge the same pages.
+    pub fn provider_timed_out(&self) -> bool {
+        self.provider_timed_out
     }
 
     /// Workflow #386 SR-1: a failure of `code` whose outcome carries the values `values` adds to
@@ -5548,6 +5562,7 @@ impl PreparedContainedTask {
         };
         let failure_code = page_batch_failure_code(&results);
         let unresolved = page_batch_unresolved(&results);
+        let timed_out = page_batch_timed_out(&results);
         let evaluations = results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -5555,8 +5570,11 @@ impl PreparedContainedTask {
             })
             .and_then(require_all_page_evaluations)
             .map_err(|error| {
-                page_recognition_failure(unresolved, failure_code, error.to_string())
-                    .with_ppocr_diagnostics(error.ppocr_diagnostics())
+                let mut failure =
+                    page_recognition_failure(unresolved, failure_code, error.to_string())
+                        .with_ppocr_diagnostics(error.ppocr_diagnostics());
+                failure.provider_timed_out = timed_out;
+                failure
             })?;
         Ok(evaluations
             .into_iter()
@@ -14605,6 +14623,28 @@ fn pages_failed_by_provider(results: &PageBatchResult) -> bool {
     outcomes
         .iter()
         .any(|outcome| outcome.result.as_ref().is_err_and(page_failed_by_provider))
+}
+
+/// Since 0.12.185: whether a batch evaluation failed and every page of it that failed ran out of the
+/// vision provider's time ([`ContainedTaskError::provider_timed_out`]); a page that failed for any
+/// other cause fails so at any moment.
+fn page_batch_timed_out(results: &PageBatchResult) -> bool {
+    let timed_out = |error: &actingcommand_page_detector::PageDetectorError| {
+        error
+            .failed_target
+            .as_ref()
+            .is_some_and(|failed| failed.cause.provider_timed_out())
+    };
+    match results {
+        Ok(outcomes) => {
+            let mut failures = outcomes
+                .iter()
+                .filter_map(|outcome| outcome.result.as_ref().err())
+                .peekable();
+            failures.peek().is_some() && failures.all(timed_out)
+        }
+        Err(error) => timed_out(&error.cause),
+    }
 }
 
 /// Workflow #387 D1c-G (Alice 10-14: a code's class follows its real cause): a run's page

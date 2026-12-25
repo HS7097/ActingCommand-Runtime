@@ -3335,7 +3335,7 @@
     },
     "last_press_changed": {
       "type": "boolean",
-      "description": "Whether the press before this one, in the same handling of a screen no page is recognised on, changed the screen, on contained_task_unknown_screen_pressed; absent for the handling's first press (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
+      "description": "Whether the press before this one, in the same handling of a screen no page is recognised on, changed the screen (its frame, the page on it, or its texts where the frame hardly changed), on contained_task_unknown_screen_pressed; absent for the handling's first press (contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185)."
     },
     "close_words_shown": {
       "type": "integer",
@@ -9306,8 +9306,14 @@
         "unknown_screen_text_not_detected": {
           "description": "A feature package's OCR target unknown_screen's text_target names does not read block by block (it declares no locate with blocks detect), at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
         },
+        "unknown_screen_text_timeout_long": {
+          "description": "The timeout_ms of a feature package's OCR target unknown_screen's text_target names is above 10000: a read of the whole screen holds its recognition model until it ends, and every other instance's read by that model waits behind it, at the id; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.185)."
+        },
         "unknown_screen_icon_not_template": {
           "description": "A feature package's target one of unknown_screen's icon_targets names is no template target, at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
+        },
+        "unknown_screen_max_ms_short": {
+          "description": "unknown_screen's max_ms is less than one press takes from the start: its settle_ms, the timeout_ms of a feature package's OCR target text_target names, its after_press_ms and the 23000 ms a press keeps for its three looks at the screen and its two reads of what is in front, so no run would ever press, at max_ms; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.185)."
         }
       }
     },
@@ -13148,7 +13154,7 @@
       }
     },
     "unknown_screen_stop": {
-      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185).",
+      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26 on the review of its loop; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.185).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -13168,7 +13174,7 @@
           "description": "The run's own time (its host deadline, its admitted runtime budget or the task's timeout) is too short for the next step."
         },
         "text_unread": {
-          "description": "The screen's text could not be read whole (the read's time ran out, its model was not available, its provider failed, or its detector found more boxes than are read), so it cannot be told that it shows no second button; the read's outcome is the cause."
+          "description": "The screen's text could not be read whole (the read's time ran out, its model was not available, its provider failed, its detector found more boxes than are read, or its target does not read the whole frame block by block), so it cannot be told that it shows no second button; the read's outcome is the cause. A read that only ran out of its time is made again on a later frame, while the run has the time."
         },
         "word_uncertain": {
           "description": "A text read below the target's minimum_confidence equals a declared word, so it may be a button."
@@ -13180,7 +13186,13 @@
           "description": "None of the places to press lies on this display: the display's map refused each, or the display has no map."
         },
         "pages_unjudged": {
-          "description": "Whether a page of the running package or of the feature package is on the screen could not be judged; the evaluation's outcome is the cause."
+          "description": "Whether a page of the running package or of the feature package is on the screen could not be judged; the evaluation's outcome is the cause. One that only ran out of its provider's time is made again on a later frame, while the run has the time."
+        },
+        "press_refused": {
+          "description": "The foreground gate every input passes refused the press (it read that another application is in front, or could not read what is): nothing was sent; the refusal is the cause."
+        },
+        "choice_shown": {
+          "description": "After a press the screen shows a page only the game root's feature package knows, and the page asks something (a choice word, or more than one close word): nothing of it is pressed, and it is no choice of a screen no page is recognised on, which would end the run."
         }
       }
     }

@@ -704,6 +704,25 @@ fn users_detail(observation: &crate::ForegroundApplicationObservation) -> String
     }
 }
 
+/// Since 0.12.185 (the coordinator's rulings of 12-26 on the review of the unknown screen's loop,
+/// item 2 of those that do not block): whether `failure` is the gate's refusal of an input for the
+/// application the instance expects, by its read of what is in front: nothing was sent and nothing
+/// of the instance is left unconfirmed (a refusal whose read left a child unconfirmed fails with
+/// the instance's fence, another code).
+pub(super) fn refused_by_gate(failure: &RequestFailure) -> bool {
+    matches!(failure.state, RuntimeReceiptState::Denied)
+        && !failure.poison_runtime
+        && !failure.error.is_fatal()
+        && crate::error::spelled(
+            failure.error.code(),
+            &[
+                HostCode::ApplicationNotForeground.code(),
+                HostCode::ApplicationForegroundUnknown.code(),
+                HostCode::InputIosPressUnsettled.code(),
+            ],
+        )
+}
+
 fn gate_error(code: impl Into<Code>, instance_id: InstanceId, detail: String) -> RuntimeHostError {
     let mut error =
         RuntimeHostError::request(code, GATE_OPERATION, RuntimeErrorCode::InvalidRequest)

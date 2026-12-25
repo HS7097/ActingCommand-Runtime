@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen,
-//! items 3, 12, 14, 15 and 20 (`contracts/contained-page-observation.md`, "A screen no page is
+//! items 3, 12, 14, 15 and 20, and of 12-26 on the review of its loop
+//! (`contracts/contained-page-observation.md`, "A screen no page is
 //! recognised on"): what one frame shows, as a game root's `unknown_screen` reads it. The
 //! judgement ([`unknown_screen_verdict`]) is a pure function of what was read of the frame and of
 //! the declaration: it touches no device, reads no clock and records nothing, so the Runtime's
@@ -13,14 +14,20 @@
 //! text is no word of the declaration, whatever it says.
 
 use super::observation_window::StillScreen;
-use super::{ColorDigest, ContainedTaskError, PreparedContainedTask, Scene};
-use actingcommand_contract::StandardPackUnknownScreen;
+use super::unknown_screen_targets::target_kind;
+use super::{ColorDigest, ContainedTaskError, PreparedContainedTask, Scene, recognition_target_id};
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{StandardPackUnknownScreen, UnknownScreenTarget};
 use actingcommand_recognition_pack::{
-    OcrTextEvidence, PackRect, RecognitionPackCode, RecognitionPackResult, RecognitionTarget,
-    TargetEvaluation, normalize_name,
+    OcrTextEvidence, PackRect, RecognitionPackCode, RecognitionPackError, RecognitionPackErrorCode,
+    RecognitionPackResult, RecognitionTarget, TargetEvaluation, normalize_name,
 };
 use std::collections::BTreeMap;
+
+/// The largest frame change between the frame whose text was read and the one a press is decided
+/// on ([`judged_screen_moved`]), in milli: a third of the measure's default bound, by which a
+/// button that appears, or a dialog whose text is another's, still counts as no change.
+const JUDGED_SCREEN_MAX_MILLI: u32 = 500;
 
 /// Why a frame's text says nothing of its buttons (ruling 15): nothing may be pressed on it, and a
 /// missing second button may not be concluded from it.
@@ -64,7 +71,7 @@ pub enum UnknownScreenVerdict {
     Recognised,
     /// It asks something (rulings 2 and 3): a choice word, or more than one close word, the same
     /// one in two places included. Nothing of it may be pressed. How many blocks equal a close word
-    /// and how many a choice word.
+    /// and how many a choice word; a word both lists hold once normalized is a choice word.
     Choice { close_words: u32, choice_words: u32 },
     /// Exactly one close word and no choice word.
     Press(UnknownScreenButton),
@@ -104,8 +111,10 @@ pub fn unknown_screen_verdict(
         let Some(text) = normalize_name(&block.text, &confusions) else {
             continue;
         };
-        let closes = close.get(&text);
-        if closes.is_none() && !choice.contains_key(&text) {
+        // The tools refuse a word of both lists; a root placed without them asks something with it.
+        let asks = choice.contains_key(&text);
+        let closes = close.get(&text).filter(|_| !asks);
+        if closes.is_none() && !asks {
             continue;
         }
         if block
@@ -130,6 +139,46 @@ pub fn unknown_screen_verdict(
             choice_words,
         },
     }
+}
+
+/// Whether two reads of a screen read the same (the coordinator's rulings of 12-26 on the review of
+/// the unknown screen's loop, item 2 of those that block): as many blocks with a text, each of the
+/// one with its own of the other, whose normalized text is equal (as read, where it is too long for
+/// a name) and which stands at the same place. A press between them that changed nothing leaves both
+/// the same; another dialog in the same frame, which the frame-change measure does not tell, does
+/// not.
+pub fn unknown_screen_reads_same(earlier: &[OcrTextEvidence], later: &[OcrTextEvidence]) -> bool {
+    let confusions = BTreeMap::new();
+    let texts = |blocks: &[OcrTextEvidence]| {
+        blocks
+            .iter()
+            .map(|block| {
+                let text = normalize_name(&block.text, &confusions)
+                    .unwrap_or_else(|| block.text.trim().to_owned());
+                (text, block.rect)
+            })
+            .filter(|(text, _)| !text.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let earlier = texts(earlier);
+    let mut unmet = texts(later);
+    earlier.len() == unmet.len()
+        && earlier.iter().all(|(text, rect)| {
+            let met = unmet
+                .iter()
+                .position(|(other, place)| other == text && same_place(*rect, *place));
+            met.map(|index| unmet.swap_remove(index)).is_some()
+        })
+}
+
+/// Whether the middle of each box lies in the other: a detector draws the box of one text a few
+/// pixels apart from one frame to the next.
+fn same_place(one: PackRect, other: PackRect) -> bool {
+    let holds = |area: PackRect, of: PackRect| {
+        let (x, y) = (of.x + of.width / 2, of.y + of.height / 2);
+        (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y)
+    };
+    holds(one, other) && holds(other, one)
 }
 
 /// One read of a frame's whole text by a feature package's target that `text_target` names: the
@@ -175,6 +224,14 @@ impl UnknownScreenReading {
         }
     }
 
+    /// Whether the read failed for the provider's time alone, its wait for the model included: the
+    /// same screen may be read at another moment.
+    pub fn timed_out(&self) -> bool {
+        self.evaluation
+            .as_ref()
+            .is_err_and(RecognitionPackError::provider_timed_out)
+    }
+
     /// Whether the read may have left boxes out. Where none of the target's own words was found, a
     /// read that dropped boxes is refused by the evaluation itself; where one was, the located text
     /// says so; and a word found outside the target's cells is no located text, so nothing tells.
@@ -206,9 +263,34 @@ impl PreparedContainedTask {
     }
 
     /// The whole text of `scene` by this package's OCR target `text_target`, one read of the frame.
+    /// A target that does not read the whole frame block by block, which the tools refuse, reads
+    /// nothing: a text it leaves out would not be told from one that is not there.
     pub fn read_unknown_screen(&self, scene: &Scene, text_target: &str) -> UnknownScreenReading {
+        let unfit = self
+            .evaluator
+            .pack()
+            .targets
+            .iter()
+            .find(|target| recognition_target_id(target) == text_target)
+            .is_some_and(|target| {
+                !matches!(
+                    target_kind(target),
+                    UnknownScreenTarget::Text {
+                        full_frame: true,
+                        detects: true,
+                        ..
+                    }
+                )
+            });
         UnknownScreenReading {
-            evaluation: self.evaluator.evaluate_target(scene, text_target),
+            evaluation: if unfit {
+                Err(RecognitionPackError::fatal_with_code(
+                    RecognitionPackErrorCode::UnsupportedTarget,
+                    format!("target '{text_target}' does not read the whole frame block by block"),
+                ))
+            } else {
+                self.evaluator.evaluate_target(scene, text_target)
+            },
             minimum_confidence: self
                 .text_target(text_target)
                 .map_or(1.0, |target| target.minimum_confidence),
@@ -247,4 +329,15 @@ pub fn whole_screen_moved(
     current: &ColorDigest,
 ) -> Result<bool, ContainedTaskError> {
     StillScreen::WHOLE_FRAME.moved(previous, current)
+}
+
+/// Whether the frame of `current`, on which a press is decided, changed from the frame of
+/// `previous`, whose text was read, by the same measure at a tighter bound (the coordinator's
+/// rulings of 12-26 on the review of the unknown screen's loop, item 1 of those that block): a
+/// change it finds and [`whole_screen_moved`] does not asks for one more read, never for a press.
+pub fn judged_screen_moved(
+    previous: &ColorDigest,
+    current: &ColorDigest,
+) -> Result<bool, ContainedTaskError> {
+    StillScreen::whole_frame_within(JUDGED_SCREEN_MAX_MILLI).moved(previous, current)
 }

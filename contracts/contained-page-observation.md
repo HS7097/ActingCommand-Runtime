@@ -255,40 +255,66 @@ text was read there.
 ## A screen no page is recognised on
 
 Since 0.12.185 (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown
-screen). A run on its way to the home page may meet a screen no package knows: a notice, a gift, a
-greeting. Where the game root's `interrupts.json` writes `unknown_screen`
-([package-reference.md](package-reference.md), "Standard package root"), the run deals with it by
-itself; without the member every run is as before.
+screen and of 12-26 on the review of its loop). A run on its way to the home page may meet a screen
+no package knows: a notice, a gift, a greeting. Where the game root's `interrupts.json` writes
+`unknown_screen` ([package-reference.md](package-reference.md), "Standard package root"), the run
+deals with it by itself; without the member every run is as before.
 
 - **When.** A frame of a wait did not show what the running package awaited and no shared interrupt
   page matched ([README.md](README.md), "Shared interrupt pages"). The package is on the way home:
   the bundle registers it as `startup` or `return_home`, whoever started the run; or it is a run
-  the Runtime starts itself, a request's own recovery package, a step of the recovery chain, or a
-  main package's entry looked at again after a return home. Another main package's step, a declared
-  prerequisite, a navigation edge and an interrupt handler are not. No page of the running package,
-  loading pages included, and none of the feature package is on the frame, it is no transition frame
-  of the wait, and the screen stays unchanged for `settle_ms`, by the frame-change measure
+  the Runtime starts itself, a request's own recovery package or a step of the recovery chain. An
+  entry looked at again is on the way too in two places: in the gate of a prerequisite chain, right
+  after the return-home package, and after a navigation, where a recovery chain step ran in it or a
+  return-home or the request's own recovery package before it. A navigation that only located the
+  entry or went by its edges leads to a page of business, not home. Not covered is the entry of a
+  page-graph main package without a prerequisite chain, looked at again right after its return home:
+  a dialog that comes only then is left to the navigation, where the game has one, and to what
+  follows a failed entry. Another main package's step, a declared prerequisite, a navigation edge
+  and an interrupt handler are not on the way. No page of the running package, loading pages
+  included, and none of the feature package is on the frame, it is no transition frame of the wait,
+  and the screen stays unchanged for `settle_ms`, by the frame-change measure
   ([color-digest.md](color-digest.md)). The Runtime waits that time out itself, so a step's own
-  limit may be shorter; the wait's clock stands still for the time it took, the task's does not.
-- **What.** The whole screen is read once by `text_target`. A box is a word only when its whole
+  limit may be shorter; the wait's clock stands still for the time a handling took that hands the
+  screen back to it, the task's does not. A page that is only recognised on two frames or more
+  (`target_consensus`) cannot be judged on the one frame looked at here: a package or a feature
+  package with such pages always leaves the screen.
+- **What.** The whole screen is read by `text_target`. A box is a word only when its whole
   normalized text equals it. One close word and no choice word: it is pressed in the middle of its
   box, where it was seen. None of the words: the `positions` are pressed in their order, each placed
   on the display as an input's box is. A choice word, even alone, or more than one close word, the
   same one twice included: nothing is pressed and the run ends with
-  `contained_task_unknown_screen_choice`, which the ladder takes by its class. A word pressed in
-  vain is followed by the positions.
-- **Before a press** one more frame shows the same screen, and what is in front of the device is
-  read once: another application, and the screen is left; no answer, and the press is made. The
-  input is the run's own, on that frame, and names no step.
+  `contained_task_unknown_screen_choice`, which the ladder takes by its class; where what is in front,
+  read once first, is another application, the screen is left instead. A word pressed in vain is
+  followed by the positions.
+- **Before a press** what is in front of the device is read once: another application, and the screen
+  is left; no answer, and the press is asked for. Then one more frame shows the screen that was read
+  and no page: a page that came is never pressed on, and a frame changed by more than 500 milli since
+  the read, though not by the 1500 of a change, has its text read once more. The input is the run's
+  own, on that frame, and names no step. The foreground gate every input passes
+  ([application-lifecycle.md](application-lifecycle.md), "The foreground gate") reads what is in front
+  again: a press it refuses, also because it got no answer, was not sent, and the screen is left.
 - **After it** the Runtime waits `after_press_ms` and until the screen is still. A page of the
-  running package, or an interrupt page: the wait goes on. The same screen: the next thing to try.
-  Another screen: read anew. A page only the feature package knows is pressed by its one close word,
-  never at a position, and else handed back to the wait.
-- **When it stops.** Everything was tried; `max_presses` or `max_ms` of the run is used up; the run's
-  own time is too short for the next step; the text could not be read whole (its time ran out, no
-  model, boxes dropped), or a box below the target's `minimum_confidence` equals a word; whether a
-  page is on the screen could not be judged; no position lies on this display. The screen is left,
-  not tried again in the run, and the run goes on as without the member.
+  running package, or an interrupt page: the wait goes on. Every other screen is read again before
+  the next press, whether or not its frame changed, since one dialog in the place of another changes
+  a frame too little to tell. The same texts at the same places on an unchanged frame: the press did
+  nothing, and the next thing is tried. Anything else: a new screen, from the first thing. A page
+  only the feature package knows is pressed by its one close word, never at a position; one that asks
+  something or cannot be read is left, and one without a word is handed back to the wait.
+- **When it stops.** Everything was tried; `max_presses` or `max_ms` of the run is used up, after
+  which the run handles no such screen any more; the run's own time is too short for the next step
+  (a press keeps 23000 ms beside `after_press_ms`, for two reads of what is in front and three
+  looks); the text could not be read whole (its time ran out, no model, boxes dropped), or a box
+  below the target's `minimum_confidence` equals a word; whether a page is on the screen could not be
+  judged; no position lies on this display. The screen is left and not tried again in the run, but
+  where only a read's time ran out, its wait for a model another instance holds included: a later
+  frame may bring it again, within `max_ms`. The run goes on as without the member, and the time the
+  handling took counts in the wait it interrupted, which may end with it.
+- **A frame the run cannot use** (of the other orientation than its package's, or of a display not
+  calibrated yet): before any press nothing is done, and the wait goes on by its own rules. After
+  one, with another application in front, the screen is left and the run ends with
+  `contained_task_page_unknown`, the refused frame its cause, so that its recovery brings the
+  application back; otherwise it ends with the refusal.
 - **Records**, each a `navigation_warning` of `task.entry_preflight`:
   `contained_task_unknown_screen_pressed` for each press, linked to its input's action, with the word
   or the position's id; `_cleared` with the page that came; `_left` with why

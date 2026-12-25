@@ -2404,8 +2404,8 @@ pub(super) struct RuntimeContainedTask<'a> {
     pub(super) entry_scene: Option<Scene>,
     /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.185): whether
     /// the layer or the recheck running now leads to the home page by its place in the run: a
-    /// request's own home recovery package, a recovery chain step, the recheck of an entry after a
-    /// return home. Set on entering it, put back on leaving.
+    /// request's own home recovery package, a recovery chain step, the recheck of an entry a gate
+    /// or a navigation makes after a return home. Set on entering it, put back on leaving.
     pub(super) way_home: bool,
     /// The `package_id` of the run's own package, which a run the host starts itself takes to the
     /// home page whether or not the game's bundle registers it (the same item).
@@ -3008,8 +3008,11 @@ fn geometry_read_failure(error: RuntimeHostError, instance_id: InstanceId) -> Ru
 
 /// Workflow #479 IOS-ENTRY (0.12.119): whether `error` is the frame gate's refusal of a frame of
 /// the other orientation than its package's: `display_map_unresolved` with `display_problem`
-/// `orientation_mismatch` at stage `display_map_build`.
-fn orientation_refusal(error: &actingcommand_execution_kernel::ContainedTaskError) -> bool {
+/// `orientation_mismatch` at stage `display_map_build`. Since 0.12.185 the handling of a screen no
+/// page is recognised on asks it of its own looks.
+pub(super) fn orientation_refusal(
+    error: &actingcommand_execution_kernel::ContainedTaskError,
+) -> bool {
     use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
     let outcome = error.outcome();
     let says = |key: &str, word: &str| {
@@ -13856,8 +13859,8 @@ impl HostShared {
             recovery_outcome.executed_steps
         } else if runtime.navigates() {
             // Workflow #373 NAV-5 (M-373 §4.4 ① then ②): the request's own recovery package ran
-            // and the entry still does not pass; the run navigates.
-            runtime.navigate_to_entry(prepared, recovery_outcome.executed_steps)?
+            // and the entry still does not pass; the run navigates, after a return home.
+            runtime.navigate_to_entry(prepared, recovery_outcome.executed_steps, true)?
         } else {
             return fail_contained_task_entry(
                 runtime,

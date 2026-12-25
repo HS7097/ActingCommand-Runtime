@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15
-//! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the judgement
-//! of one frame by a declaration of neutral words. No clock is read here.
+//! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15, and of 12-26 on the
+//! review of its loop (contracts/contained-page-observation.md, "A screen no page is recognised
+//! on"): the judgement of one frame by a declaration of neutral words, and whether two reads of a
+//! screen read the same. No clock is read here.
 
 use super::unknown_screen::{
     UnknownScreenButton, UnknownScreenSight, UnknownScreenUnread, UnknownScreenVerdict,
-    unknown_screen_verdict,
+    unknown_screen_reads_same, unknown_screen_verdict,
 };
 use actingcommand_contract::{StandardPackUnknownScreen, UnknownScreenPosition};
 use actingcommand_recognition_pack::{OcrTextEvidence, PackRect};
@@ -129,4 +130,111 @@ fn us2_the_judgement_presses_one_close_word_and_nothing_else() {
             "{sight:?}"
         );
     }
+}
+
+/// A word that stands in both lists once normalized, which the tools refuse, asks something: it is
+/// no button, alone or beside one.
+#[test]
+fn us2_a_word_of_both_lists_asks_something() {
+    let mut declared = declared();
+    declared.choice_words.push("CLOSE-A".to_owned());
+    let sure = Some(0.9);
+    for (sight, close_words, choice_words) in [
+        (screen(&[("close-a", sure)]), 0, 1),
+        (screen(&[("close-a", sure), ("closeb", sure)]), 1, 1),
+    ] {
+        assert_eq!(
+            unknown_screen_verdict(&declared, &sight),
+            UnknownScreenVerdict::Choice {
+                close_words,
+                choice_words,
+            },
+            "{sight:?}"
+        );
+    }
+}
+
+/// Two reads of one screen read the same though a box moved by less than half its size, the blocks
+/// came in another order, a confidence differs, a letter's width or case does, or a blank block came:
+/// each text once more at its place. Another text, one more, one less, one of two equal texts, a
+/// text at another place and a long text that differs only at its end read otherwise.
+#[test]
+fn us2_two_reads_are_the_same_by_their_texts_and_places() {
+    let block = |text: &str, x: i32, confidence: f32| OcrTextEvidence {
+        text: text.to_owned(),
+        rect: PackRect {
+            x,
+            y: 10,
+            width: 40,
+            height: 12,
+        },
+        confidence: Some(confidence),
+        strips: Vec::new(),
+    };
+    let long = |last: &str| format!("{}{last}", "a long neutral text ".repeat(200));
+    let earlier = [
+        block("a notice", 0, 0.9),
+        block("close-a", 100, 0.9),
+        block(&long("one"), 200, 0.9),
+    ];
+    for (later, same) in [
+        (earlier.to_vec(), true),
+        (
+            vec![
+                block(&long("one"), 203, 0.6),
+                block("ＣＬＯＳＥ-a", 97, 0.7),
+                block("a notice", 5, 0.8),
+                block("  ", 60, 0.9),
+            ],
+            true,
+        ),
+        (vec![earlier[0].clone(), earlier[1].clone()], false),
+        (
+            vec![
+                earlier[0].clone(),
+                block("close-b", 100, 0.9),
+                earlier[2].clone(),
+            ],
+            false,
+        ),
+        (
+            vec![
+                earlier[0].clone(),
+                block("close-a", 150, 0.9),
+                earlier[2].clone(),
+            ],
+            false,
+        ),
+        (
+            vec![
+                earlier[0].clone(),
+                earlier[1].clone(),
+                block(&long("two"), 200, 0.9),
+            ],
+            false,
+        ),
+        (
+            earlier
+                .iter()
+                .cloned()
+                .chain([block("choice-a", 300, 0.9)])
+                .collect(),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            unknown_screen_reads_same(&earlier, &later),
+            same,
+            "{later:?}"
+        );
+        assert_eq!(
+            unknown_screen_reads_same(&later, &earlier),
+            same,
+            "the other way round: {later:?}"
+        );
+    }
+    let once = [block("close-a", 0, 0.9), block("a notice", 1, 0.9)];
+    let twice = [block("close-a", 0, 0.9), block("close-a", 1, 0.9)];
+    assert!(!unknown_screen_reads_same(&once, &twice));
+    assert!(unknown_screen_reads_same(&[], &[]));
 }

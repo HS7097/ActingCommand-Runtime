@@ -275,6 +275,10 @@ pub struct RecognitionPackError {
     /// error. Never serialized: the error's bytes are those it had before.
     #[serde(skip)]
     sample_time: Option<SampleTimeRefusal>,
+    /// Since 0.12.185: whether the vision provider ran out of the request's own time
+    /// ([`Self::provider_timed_out`]). Never serialized, as `sample_time`.
+    #[serde(skip)]
+    provider_timed_out: bool,
 }
 
 impl RecognitionPackError {
@@ -294,6 +298,7 @@ impl RecognitionPackError {
             sample: None,
             outcome: None,
             sample_time: None,
+            provider_timed_out: false,
         }
     }
 
@@ -309,6 +314,15 @@ impl RecognitionPackError {
     /// deadline had passed, or less of it was left than the read's own limit.
     pub fn sample_time_refusal(&self) -> Option<SampleTimeRefusal> {
         self.sample_time
+    }
+
+    /// Since 0.12.185 (the coordinator's rulings of 12-26 on the review of the unknown screen's
+    /// loop, item 4 of those that do not block): whether the vision provider ran out of the
+    /// request's own time, its wait for a model another request held included
+    /// ([`VisionProviderErrorCode::Timeout`]). Such a failure is of its moment and says nothing of
+    /// the frame: the same read made later may end otherwise.
+    pub fn provider_timed_out(&self) -> bool {
+        self.provider_timed_out
     }
 
     /// A text read that refused to conclude, under its registered outcome (Workflow #396).
@@ -1903,6 +1917,7 @@ impl SceneEvaluation<'_> {
                 sample: None,
                 outcome: None,
                 sample_time: None,
+                provider_timed_out: false,
             }
         };
         if !evaluated.passed {
@@ -5104,7 +5119,7 @@ fn provider_error(
     } else {
         RecognitionPackErrorCode::VisionProviderFailure
     };
-    RecognitionPackError::fatal_with_code(
+    let mut error = RecognitionPackError::fatal_with_code(
         code,
         format!(
             "{capability} provider failed for target '{target_id}' with {:?}: {}",
@@ -5112,7 +5127,9 @@ fn provider_error(
             err.message()
         ),
     )
-    .with_ppocr_diagnostics(err.ppocr_diagnostics().clone())
+    .with_ppocr_diagnostics(err.ppocr_diagnostics().clone());
+    error.provider_timed_out = err.code() == VisionProviderErrorCode::Timeout;
+    error
 }
 
 /// The execution bindings an OCR observation's evidence may carry (Workflow #407 GPU-1 design

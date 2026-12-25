@@ -445,6 +445,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
     const READS: Target = Target::Text {
         full_frame: true,
         detects: true,
+        timeout_ms: 1_000,
     };
     const TEXT: &str = "/unknown_screen/text_target";
     const ICON: &str = "/unknown_screen/icon_targets/0";
@@ -492,6 +493,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
             vec![text_of(Target::Text {
                 full_frame: false,
                 detects: true,
+                timeout_ms: 1_000,
             })],
             vec![at(Problem::UnknownScreenTextNotFullFrame, TEXT)],
         ),
@@ -500,6 +502,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
             vec![text_of(Target::Text {
                 full_frame: true,
                 detects: false,
+                timeout_ms: 1_000,
             })],
             vec![at(Problem::UnknownScreenTextNotDetected, TEXT)],
         ),
@@ -509,6 +512,7 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
                 text_of(Target::Text {
                     full_frame: false,
                     detects: false,
+                    timeout_ms: 1_000,
                 }),
                 package(&[("unknown/back", Target::Template)]),
             ],
@@ -547,6 +551,64 @@ fn us1_every_feature_package_has_the_targets_the_member_names() {
             check_standard_pack_unknown_screen_references(&declared, &features),
             expected,
             "{case}"
+        );
+    }
+}
+
+// The coordinator's rulings of 12-26 on the review of the unknown screen's loop. A read of the whole
+// screen may take 10000 ms and no more (`unknown_screen_text_timeout_long`, at the target). The
+// member's `max_ms` holds at least one press: `settle_ms`, the target's `timeout_ms`,
+// `after_press_ms` and the 23000 ms a press keeps for its looks and its two reads of what is in
+// front; one less is `unknown_screen_max_ms_short`, by the slowest package, told once. A member whose
+// target is no OCR target says that alone.
+#[test]
+fn us2_a_read_too_long_and_a_time_too_short_for_one_press_are_refused() {
+    use StandardPackProblem as Problem;
+    use UnknownScreenTarget as Target;
+    const TEXT: &str = "/unknown_screen/text_target";
+    const TIME: &str = "/unknown_screen/max_ms";
+    let with_target =
+        |target: Target| package(&[("unknown/text", target), ("unknown/back", Target::Template)]);
+    let read_within = |timeout_ms: u64| {
+        with_target(Target::Text {
+            full_frame: true,
+            detects: true,
+            timeout_ms,
+        })
+    };
+    // 8000 for the settling and 2000 after the press, as the member that keeps every rule.
+    for (max_ms, features, expected) in [
+        (120_000, vec![read_within(10_000)], vec![]),
+        (
+            120_000,
+            vec![read_within(10_001)],
+            vec![at(Problem::UnknownScreenTextTimeoutLong, TEXT)],
+        ),
+        (34_000, vec![read_within(1_000)], vec![]),
+        (
+            33_999,
+            vec![read_within(1_000), read_within(1_000)],
+            vec![at(Problem::UnknownScreenMaxMsShort, TIME)],
+        ),
+        (
+            34_000,
+            vec![read_within(1_000), read_within(1_001)],
+            vec![at(Problem::UnknownScreenMaxMsShort, TIME)],
+        ),
+        (
+            10_000,
+            vec![with_target(Target::Other)],
+            vec![at(Problem::UnknownScreenTextNotOcr, TEXT)],
+        ),
+    ] {
+        let declared = read(with("max_ms", json!(max_ms)))
+            .expect("a member within its bounds")
+            .unknown_screen
+            .expect("the member");
+        assert_eq!(
+            check_standard_pack_unknown_screen_references(&declared, &features),
+            expected,
+            "{max_ms} {features:?}"
         );
     }
 }

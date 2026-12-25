@@ -530,9 +530,18 @@ crate::outcome_vocabulary! {
         /// A feature package's OCR target `unknown_screen`'s `text_target` names does not read
         /// block by block (it declares no `locate` with `blocks: "detect"`), at the id (the tools).
         UnknownScreenTextNotDetected => "unknown_screen_text_not_detected",
+        /// The `timeout_ms` of a feature package's OCR target `unknown_screen`'s `text_target` names
+        /// is above 10000: a read of the whole screen holds its recognition model until it ends, and
+        /// every other read by that model waits, at the id (the tools).
+        UnknownScreenTextTimeoutLong => "unknown_screen_text_timeout_long",
         /// A feature package's target one of `unknown_screen`'s `icon_targets` names is no template
         /// target, at the id (the tools).
         UnknownScreenIconNotTemplate => "unknown_screen_icon_not_template",
+        /// `unknown_screen`'s `max_ms` is less than one press takes from the start (its `settle_ms`,
+        /// the `timeout_ms` of a feature package's target `text_target` names, its `after_press_ms`
+        /// and the time a press keeps for its looks and for reading what is in front), so no run
+        /// would ever press, at `max_ms` (the tools).
+        UnknownScreenMaxMsShort => "unknown_screen_max_ms_short",
     }
 }
 

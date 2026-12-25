@@ -4968,7 +4968,8 @@ actingcommand_contract::outcome_codes! {
         Cleared => "contained_task_unknown_screen_cleared": info / none,
         /// Warning (since 0.12.185). The run left the screen as it is: why is `unknown_screen_stop`,
         /// after `presses` presses of the handling, with the failure behind it as its cause where
-        /// there is one. The run goes on as without the declaration.
+        /// there is one. The run goes on as without the declaration; where a press brought another
+        /// application whose frames the run cannot use, it ends (`contained_task_page_unknown`).
         Left => "contained_task_unknown_screen_left": warning / none,
         /// Error (since 0.12.185). The screen asks something: a choice word (`choice_words_shown`),
         /// or more than one close word (`close_words_shown`). Nothing of it was pressed, whatever
@@ -5010,6 +5011,10 @@ actingcommand_contract::outcome_vocabulary! {
         PositionUnplaced => "position_unplaced",
         /// Whether a page is on it could not be judged.
         PagesUnjudged => "pages_unjudged",
+        /// The foreground gate every input passes refused the press: nothing was sent.
+        PressRefused => "press_refused",
+        /// It is a page only the feature package knows, reached by a press, and asks something.
+        ChoiceShown => "choice_shown",
     }
 }
 // ---- A screen no page is recognised on: end ----

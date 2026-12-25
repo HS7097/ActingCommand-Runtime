@@ -14,6 +14,8 @@
 //   alone is `unknown_screen_word_blank`.
 // - A target one feature package lacks, and one of another kind than the member needs, are each
 //   their word at the target's pointer; so is a member the file's own reader refuses.
+// - The coordinator's rulings of 12-26 on the review of the unknown screen's loop: so are a text
+//   target whose read may take longer than 10000 ms and, at `max_ms`, a time no press fits in.
 //
 // A refusal is `standard_pack_root_invalid` by both tools, `package bundle` writing no `--out`.
 //
@@ -73,9 +75,12 @@ fn ocr(id: &str, region: Value, detects: bool) -> Value {
 /// Writes the feature package of `server`, `recognize_only`, of the pages `home` and `menu`, as a
 /// source package directory. No page names any of its other targets: `unknown/text` reads the whole
 /// frame block by block, `text/part` a part of it so, `text/whole` the whole frame without locating
-/// anything, and `unknown/back` is a template, left out when `icon` is false.
+/// anything, `text/slow` the whole frame block by block within 10001 ms, and `unknown/back` is a
+/// template, left out when `icon` is false.
 fn write_features(directory: &Path, server: &str, icon: bool) {
     let whole = || json!({"mode": "full_frame"});
+    let mut slow = ocr("text/slow", whole(), true);
+    slow["timeout_ms"] = json!(10_001);
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
         "package_id": features_of(server),
@@ -103,7 +108,8 @@ fn write_features(directory: &Path, server: &str, icon: bool) {
         "ocr_targets": [
             ocr("unknown/text", whole(), true),
             ocr("text/part", rect(0, 0, 640, 720), true),
-            ocr("text/whole", whole(), false)
+            ocr("text/whole", whole(), false),
+            slow
         ],
         "page_rules": {
             "home": {"required": ["home_colour"]},
@@ -388,7 +394,9 @@ fn us1_words_equal_once_normalized_are_one_word() {
 // Every feature package has each target the member names, of the kind it needs: one the second
 // server's package lacks, one none has, a text target that is a colour probe, reads a part of the
 // frame or locates nothing, and an icon target that is an OCR target are each refused by both tools
-// at the target. A member the file's own reader refuses is refused the same way.
+// at the target; so are, by the rulings of 12-26, a text target whose read may take longer than 10000
+// ms and a `max_ms` shorter than one press takes from the start, 34000 ms here. A member the file's
+// own reader refuses is refused the same way.
 #[test]
 fn us1_each_feature_package_has_the_targets_named_or_the_root_is_refused() {
     const TEXT: &str = "/unknown_screen/text_target";
@@ -423,6 +431,18 @@ fn us1_each_feature_package_has_the_targets_named_or_the_root_is_refused() {
             with("text_target", json!("text/whole")),
             true,
             ("unknown_screen_text_not_detected", TEXT),
+        ),
+        (
+            "a text target whose read may take too long",
+            with("text_target", json!("text/slow")),
+            true,
+            ("unknown_screen_text_timeout_long", TEXT),
+        ),
+        (
+            "a time no press fits in",
+            with("max_ms", json!(33_999)),
+            true,
+            ("unknown_screen_max_ms_short", "/unknown_screen/max_ms"),
         ),
         (
             "an icon target that is an OCR target",
