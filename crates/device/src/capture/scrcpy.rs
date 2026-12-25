@@ -29,6 +29,11 @@
 //! [`SlotLiveSource`]), the same one for as long as the stream lives. Every close of the backend,
 //! and so its drop, ends the slot first, so the handle answers that the stream ended from then on
 //! and a reader waiting on it is woken (item 2).
+//!
+//! The console's live view, slice S6 (since 0.12.185; the coordinator's rulings of 12-20 on S6 and
+//! of 12-25 on the S6 review): [`display`] opens the same stream for the live views alone, with its
+//! own bit rate and frame rate, no control channel and a file of its own on the device; that open
+//! can be given up, and its forward is removed by its socket's name. A capture's is as before.
 
 use super::{
     CaptureBackend, CaptureBackendName, CaptureExtent, CaptureFloor, CaptureFrameTransform,
@@ -37,7 +42,7 @@ use super::{
     LiveStreamGeometry, LiveStreamPicture, LiveStreamSource, LiveStreamWait, PixelFormat,
     read_adb_capture_geometry, require_geometry_open, verify_adb_device,
 };
-use crate::adb::{Adb, AdbConfig, parse_wm_size, stop_child};
+use crate::adb::{Adb, AdbConfig, CommandOutput, parse_wm_size, stop_child};
 use crate::{
     DeviceCloseAuthority, DeviceError, DeviceErrorCategory, DeviceErrorSeverity,
     DeviceResourceCloseOutcome, DeviceResourceQuiescence, DeviceResult, DeviceTarget,
@@ -59,6 +64,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 mod control;
+// The console's live view, S6: a stream opened for the live views alone.
+mod display;
+#[cfg(test)]
+mod gate_live_view_s6;
 // The console's live view, S3: the stream's handle read with no device.
 #[cfg(test)]
 mod gate_live_view_s3;
@@ -67,6 +76,7 @@ mod h264;
 mod tests;
 
 use control::{ResetOnlyControl, ResetVideo, drain_device_messages};
+pub use display::open_scrcpy_display_stream;
 
 /// The pinned scrcpy server version (`build.rs`, from the pin in
 /// `scripts/windows-tools/windows-tool-sources.v1.json`). The server refuses a client of any
@@ -89,6 +99,17 @@ const CONFIG_PACKET_FLAG: u64 = 1 << 62;
 const PTS_MASK: u64 = (1 << 61) - 1;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const SERVER_STOP_TIMEOUT: Duration = Duration::from_millis(500);
+/// The console's live view, S6: how long an open for the views waits for a connection or for the
+/// first frame without asking whether it was given up. An implementation detail: the wait itself
+/// is `ScrcpyConfig::start_timeout`.
+const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+/// The console's live view, S6: how often an open for the views looks whether its socket has a
+/// byte to read.
+const READABLE_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// The console's live view, S6: what answers whether an open for the views was given up; none for
+/// a capture's open, which waits as it did before.
+type StopCheck<'a> = Option<&'a dyn Fn() -> bool>;
 
 /// Workflow #402 SCRCPY-STILL: how long a capture with a floor waits for a frame that meets it
 /// before it asks the server for a new capture session. A screen that changes sends its frames
@@ -113,6 +134,12 @@ pub struct ScrcpyConfig {
     /// Where the server is pushed; it must stay under `/data/local/tmp/`.
     pub remote_path: String,
     pub video_bit_rate: u32,
+    /// The console's live view, S6: the most frames a second the server encodes; `None` sends no
+    /// such option, and the server encodes every change of the screen.
+    pub max_fps: Option<u32>,
+    /// Whether the control channel is opened, for the video reset alone (Workflow #402
+    /// SCRCPY-STILL). The console's live view, S6: a stream of the live views opens none.
+    pub control: bool,
     /// The size alignment the video keeps: 1, 2, 4, 8 or 16. A display whose sides are not
     /// multiples of it is cropped to a centred aligned region, never scaled.
     pub size_alignment: u32,
@@ -134,6 +161,8 @@ impl Default for ScrcpyConfig {
         Self {
             remote_path: "/data/local/tmp/actingcommand-scrcpy-server.jar".to_owned(),
             video_bit_rate: 8_000_000,
+            max_fps: None,
+            control: true,
             size_alignment: 8,
             start_timeout: Duration::from_secs(10),
             fresh_wait: Duration::from_secs(2),
@@ -148,6 +177,7 @@ impl ScrcpyConfig {
         let valid = matches!(self.size_alignment, 1 | 2 | 4 | 8 | 16)
             && self.video_bit_rate > 0
             && i32::try_from(self.video_bit_rate).is_ok()
+            && self.max_fps != Some(0)
             && self.remote_path.starts_with("/data/local/tmp/")
             && !self.remote_path.chars().any(char::is_whitespace)
             && !self.start_timeout.is_zero()
@@ -289,6 +319,10 @@ pub(crate) fn stream_geometry(
 /// server delete the file pushed to the device as soon as it starts. Its clean-up restores only
 /// what the server changed itself (`show_touches`, `stay_awake`, `screen_off_timeout`, a display's
 /// IME policy, the display's power after a power message), and every one of those stays off.
+///
+/// The console's live view, S6: a configuration without the control channel sends
+/// `control=false`, and one with a frame rate ends with `max_fps=`; the default configuration's
+/// arguments are as before.
 pub(crate) fn server_arguments(
     config: &ScrcpyConfig,
     scid: u32,
@@ -304,7 +338,7 @@ pub(crate) fn server_arguments(
         "log_level=warn".to_owned(),
         "video=true".to_owned(),
         "audio=false".to_owned(),
-        "control=true".to_owned(),
+        format!("control={}", config.control),
         "tunnel_forward=true".to_owned(),
         "video_codec=h264".to_owned(),
         format!("video_bit_rate={}", config.video_bit_rate),
@@ -328,6 +362,9 @@ pub(crate) fn server_arguments(
             "crop={}:{}:{}:{}",
             crop.width, crop.height, crop.x, crop.y
         ));
+    }
+    if let Some(max_fps) = config.max_fps {
+        arguments.push(format!("max_fps={max_fps}"));
     }
     arguments
 }
@@ -743,6 +780,14 @@ impl FrameSlot {
         self.state.lock().ok().and_then(|state| state.video)
     }
 
+    /// The console's live view, S6: how the stream ended, `None` while it lives.
+    fn ended(&self) -> Result<Option<StreamEnd>, FreshWaitFailure> {
+        self.state
+            .lock()
+            .map(|state| state.ended)
+            .map_err(|_| FreshWaitFailure::Poisoned)
+    }
+
     fn sessions(&self) -> Result<u64, FreshWaitFailure> {
         self.state
             .lock()
@@ -1127,7 +1172,13 @@ pub struct ScrcpyBackend {
     /// [`DeviceTarget::label`]. The raw serial is never kept in a field of its own.
     target: DeviceTarget,
     crop: Option<ScrcpyCrop>,
+    /// The number that names the server's socket on the device.
+    scid: u32,
+    /// The local port of a capture's forward, which its close removes.
     forward_port: Option<u16>,
+    /// The console's live view, S6 ([`display`]): whether adb may hold a forward to this stream's
+    /// own socket; it is removed by that socket's name. Never set for a capture.
+    views_forward: bool,
     child: Option<Child>,
     stream: Option<StreamHandle>,
     control: Option<ControlHandle>,
@@ -1135,6 +1186,37 @@ pub struct ScrcpyBackend {
     /// close ends it.
     live: Option<LiveHandle>,
     close_result: Option<DeviceResult<DeviceResourceCloseOutcome>>,
+}
+
+/// The console's live view, S6: refuses the next step of an open that was given up.
+fn unless_stopped(stopped: StopCheck<'_>, step: Location) -> DeviceResult<()> {
+    if stopped.is_some_and(|stopped| stopped()) {
+        return Err(start_failure(step, "the open was given up"));
+    }
+    Ok(())
+}
+
+/// The console's live view, S6: waits until a read of `socket` answers at once (bytes, the end or
+/// a failure, which the read tells); `false` once `stopped` answers true or `deadline` passes
+/// first. Nothing is read from the socket, which blocks again afterwards.
+fn wait_readable(socket: &TcpStream, deadline: Instant, stopped: &dyn Fn() -> bool) -> bool {
+    if socket.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let mut first = [0u8; 1];
+    let readable = loop {
+        match socket.peek(&mut first) {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            _ => break true,
+        }
+        if stopped() || Instant::now() >= deadline {
+            break false;
+        }
+        thread::sleep(READABLE_POLL_INTERVAL);
+    };
+    // A socket that does not block again fails the read that follows, which says so.
+    let _ = socket.set_nonblocking(false);
+    readable
 }
 
 impl ScrcpyBackend {
@@ -1159,7 +1241,9 @@ impl ScrcpyBackend {
                 "the display is smaller than the size alignment",
             ));
         }
-        push_server(&adb, &serial, server, &config.remote_path)?;
+        push_server(server, &|local| {
+            adb.push(&serial, local, &config.remote_path)
+        })?;
         let scid = next_scid();
         let forwarded = adb
             .forward(&serial, "tcp:0", &format!("{SOCKET_NAME_PREFIX}{scid:08x}"))
@@ -1175,14 +1259,16 @@ impl ScrcpyBackend {
             config,
             target,
             crop,
+            scid,
             forward_port: Some(port),
+            views_forward: false,
             child: None,
             stream: None,
             control: None,
             live: None,
             close_result: None,
         };
-        match backend.start(&adb, scid, port, (natural.width, natural.height)) {
+        match backend.start(&adb, port, (natural.width, natural.height), None) {
             Ok(()) => Ok(backend),
             Err(primary) => match backend.close_once(DeviceCloseAuthority::LocalOnly) {
                 Ok(_) => Err(primary),
@@ -1191,8 +1277,16 @@ impl ScrcpyBackend {
         }
     }
 
-    fn start(&mut self, adb: &Adb, scid: u32, port: u16, natural: (u32, u32)) -> DeviceResult<()> {
-        let arguments = server_arguments(&self.config, scid, self.crop);
+    /// Starts the server behind the forward at `port`, connects to it and waits for its first
+    /// frame. `stopped`: an open for the views, given up once it answers true.
+    fn start(
+        &mut self,
+        adb: &Adb,
+        port: u16,
+        natural: (u32, u32),
+        stopped: StopCheck<'_>,
+    ) -> DeviceResult<()> {
+        let arguments = server_arguments(&self.config, self.scid, self.crop);
         let arguments = arguments.iter().map(String::as_str).collect::<Vec<_>>();
         let child = adb
             .shell_spawn(&self.target.adb_arg(), &arguments)
@@ -1205,11 +1299,16 @@ impl ScrcpyBackend {
         self.child = Some(child);
         let deadline = Instant::now() + self.config.start_timeout;
         // The server accepts the video socket, sends its connection byte on it, then accepts the
-        // control socket, and only then sends the stream header on the video socket.
-        let mut socket = self.connect(port, deadline)?;
-        let control = connect_control(port, deadline, self.config.fresh_wait)?;
-        read_stream_header(&mut socket, deadline)?;
-        self.control = Some(ControlHandle::open(control)?);
+        // control socket (with `control=true` alone), and only then sends the stream header on the
+        // video socket.
+        let mut socket = self.connect(port, deadline, stopped)?;
+        let control = if self.config.control {
+            Some(connect_control(port, deadline, self.config.fresh_wait)?)
+        } else {
+            None
+        };
+        read_stream_header(&mut socket, deadline, stopped)?;
+        self.control = control.map(ControlHandle::open).transpose()?;
         socket.set_read_timeout(None).map_err(|error| {
             start_failure(
                 crate::codes::DeviceStage::CaptureScrcpySocket.location(),
@@ -1240,22 +1339,42 @@ impl ScrcpyBackend {
             reader,
         });
         self.live = Some(LiveHandle::of(&slot, natural, self.crop));
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match slot.wait_fresh(None, remaining, self.config.fresh_margin, &SystemSlotClock) {
-            Ok(_) => Ok(()),
-            Err(FreshWaitFailure::Stale { .. }) => Err(start_failure(
-                crate::codes::DeviceStage::CaptureScrcpyFirstFrame.location(),
-                "no frame arrived within the start timeout",
-            )),
-            Err(failure) => Err(self.fresh_failure(failure)),
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let wait = stopped.map_or(remaining, |_| remaining.min(STOP_CHECK_INTERVAL));
+            match slot.wait_fresh(None, wait, self.config.fresh_margin, &SystemSlotClock) {
+                Ok(_) => return Ok(()),
+                Err(FreshWaitFailure::Stale { .. }) if wait < remaining => {
+                    unless_stopped(
+                        stopped,
+                        crate::codes::DeviceStage::CaptureScrcpyFirstFrame.location(),
+                    )?;
+                }
+                Err(FreshWaitFailure::Stale { .. }) => {
+                    return Err(start_failure(
+                        crate::codes::DeviceStage::CaptureScrcpyFirstFrame.location(),
+                        "no frame arrived within the start timeout",
+                    ));
+                }
+                Err(failure) => return Err(self.fresh_failure(failure)),
+            }
         }
     }
 
     /// Connects through the forward until the server answers with its dummy byte. Before the
     /// server listens, adb accepts and then closes the connection; that is retried.
-    fn connect(&mut self, port: u16, deadline: Instant) -> DeviceResult<TcpStream> {
+    fn connect(
+        &mut self,
+        port: u16,
+        deadline: Instant,
+        stopped: StopCheck<'_>,
+    ) -> DeviceResult<TcpStream> {
         let address = SocketAddr::from(([127, 0, 0, 1], port));
         loop {
+            unless_stopped(
+                stopped,
+                crate::codes::DeviceStage::CaptureScrcpyConnect.location(),
+            )?;
             if let Some(child) = self.child.as_mut()
                 && let Ok(Some(_)) = child.try_wait()
             {
@@ -1273,7 +1392,14 @@ impl ScrcpyBackend {
                         "the scrcpy server did not accept the connection within the start timeout",
                     )
                 })?;
-            if let Ok(mut stream) = TcpStream::connect_timeout(&address, remaining) {
+            let bound = stopped.map_or(remaining, |_| remaining.min(STOP_CHECK_INTERVAL));
+            if let Ok(mut stream) = TcpStream::connect_timeout(&address, bound) {
+                if let Some(asked) = stopped
+                    && !wait_readable(&stream, deadline, asked)
+                {
+                    // The checks above say why: given up, or the deadline passed.
+                    continue;
+                }
                 stream.set_read_timeout(Some(remaining)).map_err(|error| {
                     start_failure(
                         crate::codes::DeviceStage::CaptureScrcpySocket.location(),
@@ -1548,7 +1674,28 @@ fn connect_control(port: u16, deadline: Instant, write_bound: Duration) -> Devic
     Ok(socket)
 }
 
-fn read_stream_header(socket: &mut TcpStream, deadline: Instant) -> DeviceResult<()> {
+/// The console's live view, S6: before a read of the stream header of an open for the views, waits
+/// for it to have bytes; a capture's open (`stopped` none) goes on to its read.
+fn await_header(socket: &TcpStream, deadline: Instant, stopped: StopCheck<'_>) -> DeviceResult<()> {
+    let Some(asked) = stopped else {
+        return Ok(());
+    };
+    if wait_readable(socket, deadline, asked) {
+        return Ok(());
+    }
+    let step = crate::codes::DeviceStage::CaptureScrcpyHeader.location();
+    unless_stopped(stopped, step)?;
+    Err(start_failure(
+        step,
+        "the scrcpy stream header did not arrive within the start timeout",
+    ))
+}
+
+fn read_stream_header(
+    socket: &mut TcpStream,
+    deadline: Instant,
+    stopped: StopCheck<'_>,
+) -> DeviceResult<()> {
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .filter(|remaining| !remaining.is_zero())
@@ -1565,6 +1712,7 @@ fn read_stream_header(socket: &mut TcpStream, deadline: Instant) -> DeviceResult
         )
     })?;
     // The device name field is read and dropped; nothing of it is kept.
+    await_header(socket, deadline, stopped)?;
     let mut device_name = [0u8; DEVICE_NAME_FIELD_BYTES];
     socket.read_exact(&mut device_name).map_err(|error| {
         start_failure(
@@ -1572,6 +1720,7 @@ fn read_stream_header(socket: &mut TcpStream, deadline: Instant) -> DeviceResult
             error,
         )
     })?;
+    await_header(socket, deadline, stopped)?;
     let mut codec = [0u8; 4];
     socket.read_exact(&mut codec).map_err(|error| {
         start_failure(
@@ -1588,9 +1737,13 @@ fn read_stream_header(socket: &mut TcpStream, deadline: Instant) -> DeviceResult
     }
 }
 
-fn push_server(adb: &Adb, serial: &str, server: &[u8], remote: &str) -> DeviceResult<()> {
+/// Pushes `server` through `push`, which is given the path of a checked local copy of it.
+fn push_server(
+    server: &[u8],
+    push: &dyn Fn(&str) -> DeviceResult<CommandOutput>,
+) -> DeviceResult<()> {
     let local = LocalServerCopy::write(server)?;
-    let pushed = adb.push(serial, &local.path.to_string_lossy(), remote);
+    let pushed = push(&local.path.to_string_lossy());
     let removed = local.remove();
     pushed.map_err(|error| {
         start_failure_from(
@@ -1716,6 +1869,7 @@ fn coded_error(
     detail: impl Display,
 ) -> DeviceError {
     DeviceError::with_severity(severity, format!("{}: {detail}", code.as_str()))
+        .with_stream_capture_code(code)
 }
 
 /// `scrcpy_server_start_failed` is a transient device error (coordinator ruling 10-13, the
@@ -1734,14 +1888,12 @@ fn start_failure(step: Location, detail: impl Display) -> DeviceError {
 /// An adb step of the start failed: `scrcpy_server_start_failed`, transient as in
 /// [`start_failure`], keeping the adb error's resource summary.
 fn start_failure_from(error: DeviceError, step: Location) -> DeviceError {
-    let message = format!(
-        "{}: {}",
-        StreamCaptureCode::ScrcpyServerStartFailed.as_str(),
-        error.message()
-    );
+    let code = StreamCaptureCode::ScrcpyServerStartFailed;
+    let message = format!("{}: {}", code.as_str(), error.message());
     error
         .with_severity_and_message(DeviceErrorSeverity::Transient, message)
         .with_diagnostic(DeviceErrorCategory::BackendLaunch, step)
+        .with_stream_capture_code(code)
 }
 
 fn fold_failure(failure: &mut Option<DeviceError>, error: DeviceError) {

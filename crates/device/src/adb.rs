@@ -561,6 +561,24 @@ impl Adb {
         run_text_with_timeout(&self.config.adb_path, args, self.config.command_timeout)
     }
 
+    /// The console's live view, S6: [`Self::run`] that is refused before it starts, and whose
+    /// child is stopped while it runs, once `stopped` answers true or `deadline` passes (the
+    /// boundary [`Self::ensure_device_until`] runs its commands in).
+    pub(crate) fn run_unless(
+        &self,
+        args: &[&str],
+        deadline: Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<CommandOutput> {
+        run_text_command_until(
+            &self.config.adb_path,
+            args,
+            self.config.command_timeout,
+            None,
+            Some((deadline, stopped)),
+        )
+    }
+
     /// A device-effect command, admitted by the scheduler-issued step witness. The
     /// witness is the type-level proof that a step was begun; the scheduler validates it.
     pub fn run_write(&self, _witness: &FencedWrite, args: &[&str]) -> DeviceResult<CommandOutput> {

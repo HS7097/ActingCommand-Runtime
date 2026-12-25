@@ -1137,7 +1137,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: computing the scrcpy capture crop from the display size."
+      "description": "Device stage: computing the scrcpy capture crop from the display size; of a stream opened for the live views (since 0.12.185) also reading that size."
     },
     "capture_scrcpy_first_frame": {
       "owner": "device",

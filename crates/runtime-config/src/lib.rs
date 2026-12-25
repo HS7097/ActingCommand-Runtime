@@ -38,7 +38,8 @@
 //!   priority actingd gives its own process at start); `store_foreground` (STORE-FG-2: the store
 //!   applications a store update package may tap in, only from the configuration file);
 //!   `live_view` (the console's live view, S2: how many views may be open, the frames a second
-//!   each performance level allows them and the original tier's largest picture);
+//!   each performance level allows them and the original tier's largest picture; S6: the stream
+//!   the Runtime manages for them, for whose device, its rates, its next try and its linger);
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
 //!   absent, with no default anywhere); `external_runners` (Workflow #501 S2: the programs an
 //!   external step may run, with the digests of their files, only from the configuration file;
@@ -170,7 +171,7 @@ pub use instance::{
     STUCK_RECOVERY_COOLDOWN_SECS, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS, backend_switch_instance,
 };
 pub use ledger_observer::{CaptureTiers, LedgerObserverConfig, LedgerObserverFile};
-pub use live_view::{LiveViewConfig, LiveViewFile, LiveViewLevelFps};
+pub use live_view::{LiveViewConfig, LiveViewDisplayStream, LiveViewFile, LiveViewLevelFps};
 pub use performance::PerformanceFile;
 pub use recovery_ladder::{
     AlreadyRunning, BurstWindow, BusyConfig, BusyOutcomeConfig, BusyScreenConfig, CodePattern,
@@ -334,6 +335,10 @@ mod gate_diag_evict;
 // STORE-FG-2 (T10): the `store_foreground` section's key.
 #[cfg(test)]
 mod gate_store_fg2;
+
+// The console's live view, S6: the `live_view.display_stream` keys.
+#[cfg(test)]
+mod gate_live_view_s6;
 
 // Workflow #526 A1: the value `return_home` of `idle.action`.
 #[cfg(test)]

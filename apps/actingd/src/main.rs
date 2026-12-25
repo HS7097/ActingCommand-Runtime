@@ -298,6 +298,14 @@ impl RuntimeDaemonReporter for DaemonReporter {
     fn live_view_memory(&self, outcome: &Outcome) {
         write_stderr(&developer_line(outcome, None));
     }
+
+    /// The console's live view, S6: a stream managed for the views opened or closed is one `INFO
+    /// actingd:` line, one that failed or left something not confirmed closed one `WARN actingd:`
+    /// line: `live_view_stream_opened`, `_closed`, `_failed`, `_unconfirmed` with the application's
+    /// alias, a failure's code and step, and numbers.
+    fn live_view_stream(&self, outcome: &Outcome) {
+        write_stderr(&developer_line(outcome, None));
+    }
 }
 
 /// The developer-line level of a category (model section 7.4): `INFO` for a success or an info.

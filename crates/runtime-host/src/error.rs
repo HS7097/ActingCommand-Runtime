@@ -1358,6 +1358,14 @@ pub trait RuntimeDaemonReporter: Send + Sync {
     /// (`live_view_surface_mapped`, `live_view_surface_released`, with `count` and
     /// `mapped_bytes`): numbers only, nothing of a frame. Nothing is recorded or latched.
     fn live_view_memory(&self, _outcome: &Outcome) {}
+
+    /// The console's live view, S6 (the coordinator's rulings of 12-20 on S6, items 6 and 7): a
+    /// stream the Runtime manages for the live views opened, closed or failed, or its close left a
+    /// resource not confirmed closed (`live_view_stream_opened`, `live_view_stream_closed`,
+    /// `live_view_stream_failed`, `live_view_stream_unconfirmed`): the application's alias, a
+    /// failure's code and step, and numbers; nothing of a frame and no device. Nothing is recorded
+    /// or latched.
+    fn live_view_stream(&self, _outcome: &Outcome) {}
 }
 
 /// #411 A50: a capture open failure's cause as a token of the catalog vocabulary
@@ -1644,6 +1652,14 @@ impl FatalState {
     pub(crate) fn report_live_view_memory(&self, outcome: &Outcome) {
         if let Some(reporter) = self.reporter.as_ref() {
             reporter.live_view_memory(outcome);
+        }
+    }
+
+    /// The console's live view, S6: hands an event of a stream managed for the views to the
+    /// daemon's log (one line).
+    pub(crate) fn report_live_view_stream(&self, outcome: &Outcome) {
+        if let Some(reporter) = self.reporter.as_ref() {
+            reporter.live_view_stream(outcome);
         }
     }
 
