@@ -296,3 +296,16 @@ itself; without the member every run is as before.
   `unknown_screen`. None of these codes accumulates toward a pause.
 
 `icon_targets`, `back_key` and a screen that never stands still are not used yet.
+
+### The offline trial
+
+`actinglab unknown-screen probe` (MCP `ac_unknown_screen_probe`, since 0.12.185) says what a run
+would make of one saved frame, by a game root's `unknown_screen` and the feature package of one
+server: the page recognised on it, on which a run starts nothing and whose text is not read; or its
+verdict, what would be pressed and where on the device, and why, by the Runtime's own judgement,
+with every box of text read and what each is by the declaration. It sees that one frame: whether the
+screen stands still, what is in front of the device, the pages of the running package and the limits
+of a run are not in it. The frame of an instance with a display rule is given with that rule; the
+root's `display-calibration.json` is not read. It reaches no Runtime and no device and writes
+nothing. Its answer holds the screen's whole text, a player's name among it perhaps: it is material
+of this machine, answered to the one who asked and never put into a ledger, a record or a file.

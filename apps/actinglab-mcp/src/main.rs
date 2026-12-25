@@ -132,6 +132,10 @@ mod gate_503_list_a3;
 // written to a file, even past the budget.
 #[cfg(test)]
 mod gate_pool_view;
+// Test-only: the offline trial of an unknown screen is offered as `ac_unknown_screen_probe`, served by
+// a `serve` child, and the texts it read are never written to a file.
+#[cfg(test)]
+mod gate_unknown_screen_s4;
 
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};

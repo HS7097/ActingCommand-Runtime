@@ -1095,7 +1095,7 @@ fn pack_rect(rect: PackRect) -> Rect {
     )
 }
 
-fn probe_rect(rect: Rect) -> ProbeRect {
+pub(crate) fn probe_rect(rect: Rect) -> ProbeRect {
     ProbeRect {
         x: rect.x,
         y: rect.y,

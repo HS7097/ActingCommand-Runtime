@@ -307,6 +307,17 @@ pub(super) fn help_data() -> Value {
         anchors,
         "--out <png> (writes the frame with every box drawn on it to that file, and nothing else)"
     ]);
+    // The coordinator's rulings of 12-25 on the unknown screen: what a run would make of a saved
+    // frame by a game root's `unknown_screen`, offline.
+    help["command_options"]["unknown-screen probe"] = json!([
+        "--scene <png> (one saved frame)",
+        "--root <game root> (a directory named as its game, with bundle.json, pages.json and interrupts.json)",
+        "--server <server> (global: the server whose feature package reads the frame)",
+        allowance,
+        variants,
+        factor,
+        anchors
+    ]);
     help
 }
 

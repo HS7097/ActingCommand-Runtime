@@ -245,6 +245,10 @@ mod gate_522_c;
 // Workflow #522 C: a candidate layout's anchor also places its boxes and its scans' tracking areas.
 #[cfg(test)]
 mod gate_522_c_anchor;
+// The coordinator's rulings of 12-25 on the unknown screen: the offline trial of a saved frame
+// judges as the Runtime does, says where a press lands and lists every text it read.
+#[cfg(test)]
+mod gate_unknown_screen_s4;
 mod lab_run;
 mod lab_run_api;
 // Workflow #522 C: the layout boxes, where every box of a page lands on a display under a rule,
@@ -281,6 +285,9 @@ mod scripted_clock;
 mod state;
 // Workflow #406 T4: the touch keys of the Lab's root configuration.
 mod touch;
+// The coordinator's rulings of 12-25 on the unknown screen: the offline trial of a saved frame by a
+// game root's `unknown_screen`.
+mod unknown_screen_probe;
 
 // #463 RC-1: and the words of a regression case's verdict.
 pub use codes::{
@@ -353,6 +360,13 @@ pub use select_fix::{
 };
 pub use state::*;
 pub use touch::LabTouch;
+// The coordinator's rulings of 12-25 on the unknown screen: the offline trial, its request and its
+// answer.
+pub use unknown_screen_probe::{
+    ScreenChoice, ScreenPoint, ScreenPosition, ScreenPress, ScreenRead, ScreenText, ScreenUnread,
+    ScreenVerdict, TextClass, UnknownScreenProbeRequest, UnknownScreenProbeResponse, UnreadWhy,
+    probe_unknown_screen,
+};
 
 pub use actingcommand_artifact_store::{FrameStoreControl, MemorySample, MemorySampleSource};
 pub use actingcommand_contract::{LabError, LabResult};

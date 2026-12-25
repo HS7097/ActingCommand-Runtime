@@ -129,7 +129,10 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// The console's live view, the Lab's probe (`LIVE-VIEW-PROBE`): its row `live-view probe`
 /// (`ac_live_view_probe`), served in this process (`lab_ops::core_ops`).
 /// Workflow #522 C (`522-C`): its row `layout boxes` (`ac_layout_boxes`), through a `serve` child.
-pub(crate) const ACTINGLAB_SLICES: [&str; 30] = [
+/// The offline trial of an unknown screen (`UNKNOWN-SCREEN-S4`): its row `unknown-screen probe`
+/// (`ac_unknown_screen_probe`), through a `serve` child, its answer never exported
+/// (`after_child::NEVER_EXPORTED`).
+pub(crate) const ACTINGLAB_SLICES: [&str; 31] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -160,6 +163,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 30] = [
     "RPT-1",
     "SP-ADOPT",
     "TASK-LIFT",
+    "UNKNOWN-SCREEN-S4",
 ];
 /// The slice whose planned rows this server offers itself (§9.2): `record draft`, `mcp config`,
 /// `mcp entries` and, since LAB-5G5b, `mcp plan` (Workflow #434 LAB-5G2b, second part: the three

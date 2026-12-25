@@ -149,6 +149,7 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `locate` | no_effect | | |
 | `layout probe` | no_effect | | reads a package and one saved frame; with `--calibration-root`, also the game's registry, page list and calibration declaration; writes nothing (Workflow #392 DA-L0, #522 C4, [display-adapter.md](display-adapter.md) section 14) |
 | `layout boxes` | mixed | | without `--out`: no_effect, it reads a package and a saved frame (or a frame's size) only; `--out <png>`: refused, `dry_run_unsupported`, after the flags and before the package is read, alternative `layout boxes` without `--out` (its picture is a file written; Workflow #522 C, [display-adapter.md](display-adapter.md) section 14) |
+| `unknown-screen probe` | no_effect | | reads a game root's registry, page list and `interrupts.json`, one feature package and one saved frame; writes nothing ([contained-page-observation.md](contained-page-observation.md), "The offline trial") |
 | `tap-target` | preview | `executed_false` | |
 | `navigate` | preview | `executed_false` | |
 | `monitor` | no_effect | | retired |

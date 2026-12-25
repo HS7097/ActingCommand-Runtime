@@ -115,8 +115,9 @@ pub(crate) const STRICT_ROWS: [&str; 38] = [
 /// ready` too. #463 S2-13: and `record frames`. #463 S2-2: and `record review`. Workflow #392
 /// DA-L0: and `layout probe`, parsed by its list from the start. #517 LOOK-2: and `look`, the
 /// same. Realtime S5: and `realtime pause`, `realtime resume` and `realtime step`, the same.
-/// Workflow #522 C: and `layout boxes`, the same.
-pub(crate) const READ_LIST_ROWS: [&str; 36] = [
+/// Workflow #522 C: and `layout boxes`, the same. The offline trial of an unknown screen: and
+/// `unknown-screen probe`, the same.
+pub(crate) const READ_LIST_ROWS: [&str; 37] = [
     "touch-probe",
     "recover",
     "tap-target",
@@ -149,6 +150,7 @@ pub(crate) const READ_LIST_ROWS: [&str; 36] = [
     "locate",
     "layout probe",
     "layout boxes",
+    "unknown-screen probe",
     "look",
     "realtime pause",
     "realtime resume",
@@ -512,6 +514,8 @@ pub(crate) fn reads(row: &str) -> Option<Reads> {
         "layout probe" => (&layout_cli::LAYOUT_PROBE_READS, None),
         // Workflow #522 C.
         "layout boxes" => (&layout_cli::LAYOUT_BOXES_READS, None),
+        // The offline trial of an unknown screen: its server is actinglab's global `--server`.
+        "unknown-screen probe" => (&crate::unknown_screen_cli::UNKNOWN_SCREEN_PROBE_READS, None),
         // #517 LOOK-2.
         "look" => (&crate::look::LOOK_READS, None),
         // Realtime S5.
@@ -555,8 +559,9 @@ pub(crate) const UNROWED_READS: [&FlagReads; 4] = [
 /// Workflow #392 DA-L0: `layout probe`, by its read list. #463 SEL-F: `package fix-select`, against
 /// its strict list. Workflow #503 LIST-A3: `package list-check`, against its strict list. #517
 /// LOOK-2: `look`, by its read list. Realtime S5: `realtime pause`, `realtime resume` and
-/// `realtime step`, each by its read list. Workflow #522 C: `layout boxes`, by its read list.
-pub(crate) const REFUSING_COMMANDS: [&str; 77] = [
+/// `realtime step`, each by its read list. Workflow #522 C: `layout boxes`, by its read list. The
+/// offline trial of an unknown screen: `unknown-screen probe`, by its read list.
+pub(crate) const REFUSING_COMMANDS: [&str; 78] = [
     "schema",
     "touch-probe",
     "tap",
@@ -631,6 +636,8 @@ pub(crate) const REFUSING_COMMANDS: [&str; 77] = [
     "layout probe",
     // Workflow #522 C: the same.
     "layout boxes",
+    // The offline trial of an unknown screen: the same.
+    "unknown-screen probe",
     // Realtime S5: each refuses every flag off its read list and any positional.
     "realtime pause",
     "realtime resume",

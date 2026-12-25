@@ -153,6 +153,16 @@ by the display adapter's own placement, its anchor and whether it fits; with `--
 frame with the boxes drawn on it to that file. Every option is given once; the line is parsed by
 its read list.
 
+The offline trial of an unknown screen (0.12.185;
+[contained-page-observation.md](contained-page-observation.md), "The offline trial"):
+`unknown-screen probe --scene <png> --root <game root> --server <server>
+[--template-allowance-milli <n>] [--template-variants <name>[,<name>...]] [--factor-milli <n>]
+[--anchor-area screen|safe_area] [--inset-left-px <n>] [--inset-top-px <n>] [--inset-right-px <n>]
+[--inset-bottom-px <n>]` (MCP `ac_unknown_screen_probe`), a row of the authoring module, needs
+`offline` and `read_only`, is `available` and declares `no_effect`. It answers what a run would
+press on a saved frame no page is recognised on, and why, with every text read. Every option is
+given once; the line is parsed by its read list.
+
 #463 SEL-F (0.12.83; [lab-recording.md](lab-recording.md), "Converting a package from its own
 files"): `package fix-select --package <directory> --variable <name> [--fixed <name,name,...>]`
 (MCP `ac_package_fix_select`), a row of the authoring module beside `package edit`, needs

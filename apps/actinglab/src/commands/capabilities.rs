@@ -231,6 +231,14 @@ pub(crate) fn command_capabilities() -> Vec<Value> {
         // Workflow #522 C: where every box of a page lands on a display; it reads the package and
         // the frame and writes only the picture `--out` names.
         command_cap("layout boxes", ["offline"], "available"),
+        // The coordinator's rulings of 12-25 on the unknown screen: what a run would make of a saved
+        // frame by a game root's `unknown_screen`; it reads the root, its feature package and the
+        // frame only.
+        command_cap(
+            "unknown-screen probe",
+            ["offline", "read_only"],
+            "available",
+        ),
         // Workflow #434 LW-1 fix round 1 (register §1.435): they only plan, on a saved frame
         // (`--scene` with `--dry-run`), and press nothing; `do --capture` and `ensure --capture`
         // press.
