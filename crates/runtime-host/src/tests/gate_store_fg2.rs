@@ -816,7 +816,6 @@ fn store_fg2_t7_ordinary_lab_and_client_inputs_never_tap_the_store() {
             frame: None,
             token: token.clone(),
             action: InputAction::Tap { x: 1, y: 0 },
-            named_application_id: None,
         });
         let receipt = client.send(&request);
         assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");

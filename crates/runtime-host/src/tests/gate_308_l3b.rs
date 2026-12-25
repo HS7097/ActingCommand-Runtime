@@ -33,7 +33,6 @@ fn l3b_the_host_performs_a_drag_with_a_pause_and_a_brake_as_one_prepared_plan() 
         frame: None,
         token: token.clone(),
         action: drag.clone(),
-        named_application_id: None,
     });
     let request_id = request.request_id();
     let receipt = client.send(&request);
@@ -115,7 +114,6 @@ fn l3b_the_host_performs_a_drag_with_a_pause_and_a_brake_as_one_prepared_plan() 
         frame: None,
         token,
         action: drag,
-        named_application_id: None,
     });
     let mut wire = serde_json::to_value(&valid).expect("request wire shape");
     wire["operation"]["action"]["pause_ms"] = serde_json::json!(0);

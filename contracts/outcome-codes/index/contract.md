@@ -310,8 +310,8 @@ column means. 961 codes.
 | `invalid_input_coordinate` | error | none | 0.12.0 | active | settled | written | An input point falls outside its permitted coordinate domain. |
 | `invalid_input_duration` | error | none | 0.12.0 | active | settled | written | An input action specifies an unsupported duration. |
 | `invalid_input_execution_plan` | error | none | 0.12.0 | active | settled | written | A recorded input execution plan is inconsistent with its profile, timing or declared action. |
-| `invalid_input_named_action` | error | none | 0.12.175 | active | settled | written | An input request names a target application for an action other than a plain tap. |
-| `invalid_input_named_application` | error | none | 0.12.175 | active | settled | written | The named application on an input request is not a valid Android package ID. |
+| `invalid_input_named_action` | error | none | 0.12.175 | retired | settled | written | Retired (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate): the request member Input.named_application_id is removed… |
+| `invalid_input_named_application` | error | none | 0.12.175 | retired | settled | written | Retired (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate): the request member Input.named_application_id is removed… |
 | `invalid_input_provenance` | error | none | 0.12.0 | active | settled | written | Recorded input provenance does not match the reported input action. |
 | `invalid_input_sampling_action` | error | none | 0.12.0 | active | settled | written | The input action does not match its recorded sampling regions. |
 | `invalid_input_sampling_fact` | error | none | 0.12.0 | active | settled | written | Input sampling is present on a fact other than an effect intent. |

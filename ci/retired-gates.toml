@@ -4155,6 +4155,108 @@ ruling = "A pause lifted by hand (the coordinator's rulings of 12-20 on lifting 
 reason = "Renamed: the name gave the range [18, 35] and the row of revision 35, while the test asserts the declaration [18, 36] and the rows of revision 25 (its floor 18) and 36 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_36_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 36], the row of revision 25 says min is 18 and the row of revision 36 declares [18, 36]."
 
+# The named tap removed (0.12.185): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 37]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_36"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (contracts/component-interfaces.md, the runtime-client row of revision 37: the request member Input.named_application_id removed, declared [18, 37])"
+reason = "Renamed: the name gave the range [18, 36] the build declared since a pause lifted by hand, while the test asserts [18, 37] (runtime-client max 37), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_37, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 37]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_36_and_its_rows_say_so"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (contracts/component-interfaces.md, the runtime-client row of revision 37: the request member Input.named_application_id removed, declared [18, 37])"
+reason = "Renamed: the name gave the range [18, 36] and the row of revision 36, while the test asserts the declaration [18, 37] and the rows of revision 25 (its floor 18) and 37 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_37_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 37], the row of revision 25 says min is 18 and the row of revision 37 declares [18, 37]."
+
+# The named tap removed (0.12.185): the rows of Workflow #515 NAMED-TAP in host.toml, apps.toml and
+# contract.toml.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t1_an_unlisted_package_is_denied_before_the_foreground_is_read"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that a named tap whose package named_tap.allowed_application_ids does not list is denied application_named_tap_not_allowed. No input names a package any more, and the list and the code are gone."
+covered_by = "None: this behaviour is gone. A request that still names a package does not decode: actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_gone_n1_an_input_that_names_a_package_does_not_decode, in contract.toml."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t2_the_named_window_in_focus_takes_the_tap_and_its_intent_names_it"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that a listed named tap is sent and that its intent names the package and the window's Android user. No input names a package any more, and nothing writes that member of the intent."
+covered_by = "None for the named tap: this behaviour is gone. A stored intent that names a package is still read, checked and written out the same: actingcommand-contract::lib::event::tests::gate_named_tap_read::named_tap_gone_l1_an_intent_that_named_a_package_reads_checks_and_writes_back_the_same, in contract.toml. Its ordinary tap stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f1_the_applications_window_in_focus_takes_a_tap_and_a_key, in the host.toml row of Workflow #515 FREE-TOUCH."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t3_the_named_packages_own_activity_resumed_takes_the_tap"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that a named tap is sent while the named package's own activity is the resumed one. No input names a package any more."
+covered_by = "None: this behaviour is gone."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t4_a_focus_that_is_not_the_named_window_is_denied_naming_what_was_expected"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that a named tap is denied when the default display's focus is not the named package's window. No input names a package any more."
+covered_by = "None for the named tap: this behaviour is gone. The same focus check of every other input stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f2_another_packages_window_in_focus_is_denied_and_nothing_is_sent and free_touch_f3_a_system_window_no_focus_or_a_failed_read_is_denied, in the host.toml row of Workflow #515 FREE-TOUCH."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t5_a_third_package_resumed_is_denied_before_the_focus_is_read"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that a named tap is denied by the resumed activity of a third package. No input names a package any more."
+covered_by = "None for the named tap: this behaviour is gone. The same denial of an ordinary tap stays in actingcommand-runtime-host::lib::tests::gate_515_free_touch::free_touch_f7_a_third_package_resumed_is_denied_before_the_focus_is_read, in the host.toml row of Workflow #515 FREE-TOUCH."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t6_an_emulator_and_an_ios_handset_are_denied_before_anything_is_read"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that a named tap off an Android handset is denied application_named_tap_not_android_handset. No input names a package any more, and the code is retired."
+covered_by = "None: this behaviour is gone."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t7_a_long_tap_or_a_swipe_that_names_a_package_is_refused_by_its_validation"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that a long tap or a swipe that names a package is refused invalid_input_named_action. The member and the code are gone."
+covered_by = "None: this behaviour is gone. An input of any action that carries the member does not decode: actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_gone_n1_an_input_that_names_a_package_does_not_decode, in contract.toml."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_515_named_tap::named_tap_t8_an_unconfirmed_focus_read_fences_the_instance_and_sends_nothing"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned the fence of a named tap's focus read that leaves its adb child unconfirmed. No input names a package any more."
+covered_by = "None of its own: the same fence of an ordinary input's focus read is unchanged and has no test of its own until the next slice of these rulings removes the gate with it. The fence of the gate's other read, the resumed activity, stays in actingcommand-runtime-host::lib::tests::gate_387_d1cg::d1cg_an_unconfirmed_foreground_gate_adb_query_fences_its_instance_and_the_other_runs, in host.toml."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-config::lib::gate_515_named_tap::named_tap_k1_the_list_parses_defaults_to_empty_and_is_not_settable"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned the values, the default and the refusals of named_tap.allowed_application_ids. The section and its key table row are gone (actingd-config 64)."
+covered_by = "None for the list: this behaviour is gone. A file that still names the section is refused and the key has no row: actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_named_tap::named_tap_gone_a1_a_configuration_naming_the_section_is_config_decode_failed, in apps.toml."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_named_tap::named_tap_a1_the_list_defaults_to_empty_and_never_names_an_instances_own_application"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned what the start reports of named_tap.allowed_application_ids and that the list never names a configured instance's own application. The section is gone (actingd-config 64)."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::gate_515_named_tap::named_tap_gone_a1_a_configuration_naming_the_section_is_config_decode_failed, in apps.toml: a file that still names the section is refused, whatever its list."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n1_an_input_without_the_member_is_revision_30s_and_one_with_it_round_trips"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned that an Input with named_application_id round-trips. The member is gone (runtime-client 37)."
+covered_by = "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_gone_n1_an_input_that_names_a_package_does_not_decode, in contract.toml: an Input without the member keeps its bytes and one that carries it does not decode."
+
+[[retired]]
+fragment = "contract"
+test = "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_n2_only_a_plain_tap_names_a_package_and_only_an_android_package"
+ruling = "The coordinator's rulings of 12-25 on the foreground gate (the owner's decision of 12-24)"
+reason = "Its feature is removed: it pinned the two refusals of the member's check, invalid_input_named_action and invalid_input_named_application. The member is gone (runtime-client 37) and both codes are retired."
+covered_by = "actingcommand-contract::lib::runtime::gate_515_named_tap::named_tap_gone_n1_an_input_that_names_a_package_does_not_decode, in contract.toml: an Input that carries the member, whatever it holds, does not decode."
+
 # Workflow #515 NAMED-TAP: host.toml, the row of #503 FACT-R (ledger [3, 18]).
 [[retired]]
 fragment = "host"

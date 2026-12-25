@@ -143,7 +143,6 @@ fn input(
             token: token.clone(),
             action,
             frame: None,
-            named_application_id: None,
         },
         connection,
     )

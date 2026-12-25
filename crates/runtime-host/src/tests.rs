@@ -875,10 +875,6 @@ mod gate_515_acipb_wire;
 // focus through the host's own entry; an iOS handset is refused before anything is asked, and a
 // failed query fails its request alone, writing and invalidating no fact.
 mod gate_515_focus_read;
-// Workflow #515 NAMED-TAP: a client's plain tap that names the package of the window it is for
-// passes the gate's list, its resumed activity and the default display's window focus, and its
-// intent names the package; every refusal sends nothing.
-mod gate_515_named_tap;
 // Workflow #515 FREE-TOUCH: on an Android handset the gate reads the default display's window
 // focus after the resumed activity, and refuses an input whose expected application's window does
 // not hold it; an emulator reads none.

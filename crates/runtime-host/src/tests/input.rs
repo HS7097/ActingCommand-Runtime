@@ -100,7 +100,6 @@ fn typed_ipc_routes_input_once_and_correlates_ledger_events() {
             frame: None,
             token: token.clone(),
             action: action.clone(),
-            named_application_id: None,
         });
         let receipt = client.send(&request);
         assert_eq!(receipt.state(), RuntimeReceiptState::Completed);
@@ -239,7 +238,6 @@ fn segmented_swipe_intent_records_the_exact_prepared_plan_before_input() {
             slope_in: 2,
             slope_out: 0,
         },
-        named_application_id: None,
     });
     let request_id = request.request_id();
     let input_thread = thread::spawn(move || {

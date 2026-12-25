@@ -14,7 +14,6 @@ fn backend_failure_is_visible_and_revokes_the_guard() {
         frame: None,
         token,
         action: InputAction::Reset,
-        named_application_id: None,
     });
     let receipt = client.send(&input);
     assert_eq!(receipt.state(), RuntimeReceiptState::Failed);
@@ -357,7 +356,6 @@ fn input_failure_persists_adb_bounds_context() {
                 frame: None,
                 token,
                 action: InputAction::Tap { x: 101, y: 50 },
-                named_application_id: None,
             },
         );
         let receipt = client.send(&request);
@@ -583,7 +581,6 @@ fn input_failure_preserves_device_diagnostic_detail_in_global_ledger() {
             frame: None,
             token,
             action: InputAction::Reset,
-            named_application_id: None,
         },
     );
 

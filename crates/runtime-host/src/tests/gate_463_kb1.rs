@@ -115,7 +115,6 @@ fn input(
         frame,
         token: token.clone(),
         action,
-        named_application_id: None,
     });
     client.send(&request)
 }

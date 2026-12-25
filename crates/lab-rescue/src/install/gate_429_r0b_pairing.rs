@@ -72,7 +72,10 @@
 // range it asserts, the second's consoles that pair, which take [18, 35] too, and its refused row,
 // whose R* is that range. A pause lifted by hand raises `max` to 36 and keeps the floor: [18, 36];
 // the first test, renamed for the range it asserts, the second's consoles that pair, which take
-// [18, 36] too, and its refused row, whose R* is that range.
+// [18, 36] too, and its refused row, whose R* is that range. The removal of the named tap (0.12.185)
+// raises `max` to 37 and keeps the floor: [18, 37]; the first test, renamed for the range it
+// asserts, the second's consoles that pair, which take [18, 37] too, and its refused row, whose R*
+// is that range.
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};
 use super::plan::{Edge, EdgeResult, ui_edges};
@@ -111,7 +114,7 @@ fn failed(edges: &[Edge]) -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
-fn r0b_the_build_declares_runtime_client_18_to_36() {
+fn r0b_the_build_declares_runtime_client_18_to_37() {
     // Workflow #432 AGT-1b (register §1.246) raises `max` to 5, #407 PERF-READ (§1.280) to 6,
     // #428 S168-LB1a (§1.311) to 7, #434 LAB-6S1a (§1.287) to 8, #463 V3 (§1.383) to 9, #437
     // G1 fix round 2 (§1.433) to 10, #463 S3-8 (§1.444) to 11, #480 PG-2c (§1.472) to 12,
@@ -122,19 +125,19 @@ fn r0b_the_build_declares_runtime_client_18_to_36() {
     // to 22, POOL-VIEW to 23, HOLD-WAIT to 24, FGBG-1 to 25, LIFECYCLE-PHASE to 26, FACT-PREFIX
     // to 27, PAUSE-EXPIRY to 28, Workflow #515 INSTANCE-FACTS to 29, Workflow #515 ACIPB-WIRE to
     // 30, Workflow #515 FOCUS-READ to 31, Workflow #468 S4b to 32, Realtime S2 to 33, the
-    // console's live view, S0, to 34, Realtime S3 to 35 and a pause lifted by hand to 36; the floor
-    // this test is about stayed at 3 until #480 PG-2e (§1.485) raised it to 12, and FGBG-1 raised
-    // it to 18.
-    assert_eq!(own_speaks().get("runtime-client"), Some(&[18, 36]));
+    // console's live view, S0, to 34, Realtime S3 to 35, a pause lifted by hand to 36 and the
+    // removal of the named tap to 37; the floor this test is about stayed at 3 until #480 PG-2e
+    // (§1.485) raised it to 12, and FGBG-1 raised it to 18.
+    assert_eq!(own_speaks().get("runtime-client"), Some(&[18, 37]));
 }
 
 #[test]
 fn r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused() {
     // FGBG-1: a console that reads revision 18 pairs ([12, 18], [12, 24], [18, 25], the build
     // before LIFECYCLE-PHASE, [18, 26], [18, 27], [18, 28], [18, 29], [18, 30], [18, 31], [18, 32],
-    // [18, 33], [18, 34], [18, 35], the build before this one, and [18, 36]); one whose `max` is
-    // below the floor ([12, 17], [3, 11] and [2, 2], the one R-0b refused) fails `ui_meets_next`,
-    // the only failed edge.
+    // [18, 33], [18, 34], [18, 35], [18, 36], the build before this one, and [18, 37]); one whose
+    // `max` is below the floor ([12, 17], [3, 11] and [2, 2], the one R-0b refused) fails
+    // `ui_meets_next`, the only failed edge.
     for range in [
         [12, 18],
         [12, 24],
@@ -150,6 +153,7 @@ fn r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused() 
         [18, 34],
         [18, 35],
         [18, 36],
+        [18, 37],
     ] {
         let edges = edges_with(range);
         assert!(
@@ -178,7 +182,7 @@ fn r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused() 
             "result": "fail",
             "parties": [
                 {"party": "U*", "source": "manifest", "range": [12, 17]},
-                {"party": "R*", "source": "manifest", "range": [18, 36]},
+                {"party": "R*", "source": "manifest", "range": [18, 37]},
             ],
         })
     );

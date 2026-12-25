@@ -1067,7 +1067,7 @@ const DISPLAY_HEADER: &str = "Display: mDisplayId=";
 const FOCUS_MARKER: &str = "mCurrentFocus=";
 /// Workflow #515 NAMED-TAP: Android's default display (`Display.DEFAULT_DISPLAY`), the one a
 /// handset's own screen is and the one its InputBridge module streams (`DISPLAY_ZERO_READY`): the
-/// display whose window focus the foreground gate reads for a tap that names a package. A platform
+/// display whose window focus the foreground gate reads for an Android handset's input. A platform
 /// constant, not a setting.
 pub const ANDROID_DEFAULT_DISPLAY: u32 = 0;
 /// Workflow #515 FOCUS-READ: how a window record opens, and the focus of a display that has none.

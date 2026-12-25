@@ -4161,25 +4161,9 @@ actingcommand_contract::outcome_locations! {
 }
 // ---- STORE-FG-2: end ----
 
-// ---- Workflow #515 NAMED-TAP (contracts/application-lifecycle.md, "The foreground gate"): begin
-actingcommand_contract::outcome_codes! {
-    /// The host's codes of a client's plain tap that names the package of the window it is for
-    /// (Workflow #515 NAMED-TAP). No existing code says either cause; a named window that does not
-    /// hold the focus is the existing `application_not_foreground`, a focus read that fails the
-    /// existing `application_foreground_unknown`.
-    pub(crate) enum NamedTapCode {
-        /// Error. The instance is no Android handset (any other instance: an emulator, an iOS
-        /// handset, a fixture): the tap is refused at its admission, before anything of the
-        /// device is read and nothing sent (`operation` `require_foreground_application`). Keys
-        /// `alias`, `application_id` (the named package).
-        NotAndroidHandset => "application_named_tap_not_android_handset": error / none,
-        /// Error. `named_tap.allowed_application_ids` does not list the named package: the tap is
-        /// refused before the foreground is read, nothing sent (`operation`
-        /// `require_foreground_application`). Keys `alias`, `application_id` (the named package).
-        NotAllowed => "application_named_tap_not_allowed": error / none,
-    }
-}
-// ---- Workflow #515 NAMED-TAP: end ----
+// 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate): the two codes of Workflow
+// #515 NAMED-TAP, `application_named_tap_not_android_handset` and
+// `application_named_tap_not_allowed`, are retired with the named tap.
 
 // ---- ACT-1, ACT-2 (Workflow #407, register §1.250): begin ----
 actingcommand_contract::outcome_codes! {

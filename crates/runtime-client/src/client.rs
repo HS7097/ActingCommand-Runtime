@@ -3621,20 +3621,6 @@ impl RuntimeClient {
         action: InputAction,
         frame: Option<InputFrameReference>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
-        self.input_named(token, action, frame, None)
-    }
-
-    /// Workflow #515 NAMED-TAP (`runtime-client` 31; `contracts/application-lifecycle.md`, "The
-    /// foreground gate"): [`Self::input_with_frame`], a plain tap naming `named_application_id`,
-    /// the package of the window it is for (`None`: the request is byte for byte as before). A
-    /// Runtime of 30 or lower cannot decode a request that names one: it ends the connection.
-    pub fn input_named(
-        &self,
-        token: &LeaseToken,
-        action: InputAction,
-        frame: Option<InputFrameReference>,
-        named_application_id: Option<String>,
-    ) -> RuntimeClientResult<RuntimeReceipt> {
         #[cfg(feature = "test-observation")]
         record_active(
             ObservationStage::ClientInputStart,
@@ -3651,7 +3637,6 @@ impl RuntimeClient {
                 frame,
                 token: token.clone(),
                 action,
-                named_application_id,
             },
             None,
         ) {
@@ -6855,25 +6840,12 @@ impl RuntimeDebugSession {
         action: InputAction,
         frame: Option<InputFrameReference>,
     ) -> RuntimeClientResult<RuntimeReceipt> {
-        self.input_named(token, action, frame, None)
-    }
-
-    /// Workflow #515 NAMED-TAP: [`Self::input_with_frame`], a plain tap naming
-    /// `named_application_id`, as [`RuntimeClient::input_named`].
-    pub fn input_named(
-        &self,
-        token: &LeaseToken,
-        action: InputAction,
-        frame: Option<InputFrameReference>,
-        named_application_id: Option<String>,
-    ) -> RuntimeClientResult<RuntimeReceipt> {
         let receipt = self.client.execute_receipt_with_correlation(
             ClientLocation::DebugRuntimeInput.location(),
             RuntimeOperation::Input {
                 frame,
                 token: token.clone(),
                 action,
-                named_application_id,
             },
             self.correlation,
             None,
