@@ -75,6 +75,8 @@ const SECOND: Colour = [40, 200, 120];
 /// The sentence alone.
 const PLAIN: Colour = [120, 40, 200];
 const PLAIN_TOO: Colour = [80, 160, 80];
+/// In the place of `PLAIN`, one step of 8 from it as the screens below: `close-b` at its box.
+const PLAIN_NEXT: Colour = [120, 48, 200];
 const TWO_BUTTONS: Colour = [200, 200, 40];
 const CHOICE: Colour = [40, 40, 120];
 const SAME_TWICE: Colour = [120, 200, 200];
@@ -186,7 +188,7 @@ fn reading(colour: Colour, width: u32, earlier: usize) -> Reading {
     };
     match colour {
         POPUP | POPUP_SHADE => Reading::Texts(vec![sentence, close_a]),
-        SECOND | LISTED | POPUP_NEXT => Reading::Texts(vec![close_b]),
+        SECOND | LISTED | POPUP_NEXT | PLAIN_NEXT => Reading::Texts(vec![close_b]),
         TWO_BUTTONS => Reading::Texts(vec![close_a, close_b]),
         CHOICE | ASKING => Reading::Texts(vec![("choice-a", first, 0.9)]),
         POPUP_ASKS => Reading::Texts(vec![close_a, ("choice-a", second, 0.9)]),
@@ -1896,13 +1898,13 @@ fn us2_a_page_that_came_since_the_read_is_not_pressed_on() {
 }
 
 /// The first that blocks, the tighter bound: a frame that changed too little for a change, but more
-/// than a press allows, has its text read once more. Another dialog came: its own word is pressed,
-/// not the one read before. A screen that shimmers between two shades of one dialog reads the same
-/// and is pressed after that one read.
+/// than a press allows, has its text read once more. A dialog with a word came in the place of one
+/// without: its word is pressed, no position. A screen that shimmers between two shades of one dialog
+/// reads the same and is pressed after that one read.
 #[test]
 fn us2_a_screen_a_little_changed_since_its_read_is_read_once_more() {
     let replaced = bench(&Game::declaring(member()));
-    replaced.show_until_read(POPUP, POPUP_NEXT);
+    replaced.show_until_read(PLAIN, PLAIN_NEXT);
     let run = replaced.run(STARTUP);
     assert!(run.succeeded(), "{:?}", run.receipt);
     assert_eq!(

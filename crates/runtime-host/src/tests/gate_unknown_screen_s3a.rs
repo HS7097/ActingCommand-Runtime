@@ -15,8 +15,7 @@ use super::*;
 const SHELF_SHADE: Colour = [255, 0, 247];
 /// No word; what a test writes on it changes from one read to the next.
 const SPECKLED: Colour = [40, 80, 160];
-/// `PLAIN` in another shade, one step of 8 from it: the same sentence, but for what a test writes on
-/// it.
+/// `PLAIN` in another shade, one step of 8 from it: the same sentence.
 const PLAIN_SHADE: Colour = [120, 40, 208];
 
 // The first pixels of three frames alike in every other pixel, of 16 by 9 in all: 48 steps of 8 from
@@ -67,9 +66,9 @@ fn to_and_fro(bench: &Bench, at: usize, looks: [Colour; 2]) {
     });
 }
 
-/// On the wide base, a screen that goes to and fro between two looks after the package's press: one
-/// shows `close-a`, the other `word` in a box `far` pixels farther on. A step waits for 30 s.
-fn two_buttons_by_turns(word: &'static str, far: i32) -> Bench {
+/// A bench of the wide base on which `POPUP` shows `close-a` and `POPUP_SHADE` shows `word` in a box
+/// `far` pixels farther on. A step waits for 30 s.
+fn two_buttons(word: &'static str, far: i32) -> Bench {
     let mut package = startup().patient();
     package.base = WIDE_BASE;
     let mut game = Game::declaring(member());
@@ -81,7 +80,6 @@ fn two_buttons_by_turns(word: &'static str, far: i32) -> Bench {
             POPUP_SHADE => Some(vec![(word, rect(20 + far, 40, 20, 10), 0.9)]),
             _ => None,
         }));
-    to_and_fro(&bench, 1, [POPUP, POPUP_SHADE]);
     bench
 }
 
@@ -159,7 +157,8 @@ fn us3_a_screen_that_moves_after_a_press_is_read_twice_and_left() {
 #[test]
 fn us3_a_screen_between_two_looks_is_pressed_by_the_read_of_the_one_it_shows() {
     for far in [0, 8] {
-        let bench = two_buttons_by_turns("close-a", far);
+        let bench = two_buttons("close-a", far);
+        to_and_fro(&bench, 1, [POPUP, POPUP_SHADE]);
         let run = bench.run(STARTUP);
         assert!(run.succeeded(), "{far}: {:?}", run.receipt);
         assert_eq!(
@@ -184,7 +183,25 @@ fn us3_a_screen_between_two_looks_is_pressed_by_the_read_of_the_one_it_shows() {
 #[test]
 fn us3_two_looks_with_a_button_each_are_left() {
     for (word, far) in [("close-b", 0), ("close-a", 9)] {
-        let bench = two_buttons_by_turns(word, far);
+        let bench = two_buttons(word, far);
+        to_and_fro(&bench, 1, [POPUP, POPUP_SHADE]);
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{word}: {:?}", run.receipt);
+        assert_eq!(run.said(), ["left buttons_differ after 0"], "{word}");
+        assert_eq!(bench.inputs(), [STEP], "{word}");
+        assert_eq!(bench.reader.reads(), 2, "{word}");
+        bench.close();
+    }
+}
+
+/// Item 42, whichever look comes last: the second look is there from the first read on, so the last
+/// look shows the frame read last. The two reads make two buttons all the same: nothing is pressed,
+/// and the screen is not tried again.
+#[test]
+fn us3_two_looks_with_a_button_each_are_left_on_the_one_read_last() {
+    for (word, far) in [("close-b", 0), ("close-a", 9)] {
+        let bench = two_buttons(word, far);
+        bench.show_until_read(POPUP, POPUP_SHADE);
         let run = bench.run(STARTUP);
         assert!(!run.succeeded(), "{word}: {:?}", run.receipt);
         assert_eq!(run.said(), ["left buttons_differ after 0"], "{word}");
@@ -232,20 +249,10 @@ fn us3_a_screen_between_two_looks_is_pressed_once_it_stood() {
 #[test]
 fn us3_a_look_with_a_button_is_pressed_when_it_comes_back() {
     let bench = bench(&Game::declaring(member()));
-    *bench.reader.own.lock().expect("own texts") = Some(Box::new(|colour: Colour, _: usize| {
-        (colour == PLAIN_SHADE).then(|| vec![("close-b", rect(2, 5, 4, 2), 0.9)])
-    }));
     bench.show(vec![
         vec![TITLE],
         vec![
-            PLAIN,
-            PLAIN,
-            PLAIN,
-            PLAIN,
-            PLAIN,
-            PLAIN_SHADE,
-            PLAIN,
-            PLAIN_SHADE,
+            PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN_NEXT, PLAIN, PLAIN_NEXT,
         ],
         vec![HOME],
     ]);
@@ -464,21 +471,21 @@ fn slow_look_after_the_read(bench: &Bench, took_ms: u64) -> Arc<AtomicBool> {
     made
 }
 
-/// Item 31: telling whether a page is on the last look takes its time, and meanwhile another dialog
-/// comes in the place of the one that was read. After more than a second one more frame is compared:
-/// the new dialog is read, and its own word pressed. A second is not too long.
+/// Item 31: telling whether a page is on the last look takes its time, and meanwhile a dialog with a
+/// word comes in the place of the one that was read, which has none. After more than a second one more
+/// frame is compared: the new dialog is read, and its word pressed. A second is not too long.
 #[test]
 fn us3_a_last_look_too_old_is_made_again() {
-    for (took_ms, word, input, reads) in [
-        (1_000, "close-a", CLOSE_A, 1),
-        (1_001, "close-b", CLOSE_B, 2),
+    for (took_ms, press, input, reads) in [
+        (1_000, "position blank", BLANK, 1),
+        (1_001, "close_word close-b", CLOSE_B, 2),
     ] {
         let bench = bench(&counted_pages());
         let looked = slow_look_after_the_read(&bench, took_ms);
         paint(&bench.state, move |inputs| match inputs {
             0 => TITLE,
-            1 if looked.load(Ordering::Acquire) => POPUP_NEXT,
-            1 => POPUP,
+            1 if looked.load(Ordering::Acquire) => PLAIN_NEXT,
+            1 => PLAIN,
             _ => HOME,
         });
         let run = bench.run(STARTUP);
@@ -486,7 +493,7 @@ fn us3_a_last_look_too_old_is_made_again() {
         assert_eq!(
             run.said(),
             [
-                format!("pressed 1/8 close_word {word}"),
+                format!("pressed 1/8 {press}"),
                 "cleared home after 1".to_owned()
             ]
         );
@@ -518,21 +525,19 @@ fn us3_a_last_look_made_again_on_the_same_screen_presses() {
 }
 
 /// Item 31: two small changes make a greater one. The last look is 333 milli from the frame that was
-/// read, and telling whether a page is on it takes more than a second; the one more frame is 312 from
-/// that look and 645 from the frame that was read, and shows another dialog: it is read, and its own
-/// word pressed. A second is not too long, and no other frame is taken.
+/// read, which has no word, and telling whether a page is on it takes more than a second; the one more
+/// frame is 312 from that look and 645 from the frame that was read, and shows a dialog with a word:
+/// it is read, and its word pressed. A second is not too long, and no other frame is taken.
 #[test]
 fn us3_two_small_changes_since_the_read_are_read_again() {
-    for (took_ms, word, input, reads) in [
-        (1_000, "close-a", CLOSE_A, 1),
-        (1_001, "close-b", CLOSE_B, 2),
+    for (took_ms, press, input, reads) in [
+        (1_000, "position blank", BLANK, 1),
+        (1_001, "close_word close-b", CLOSE_B, 2),
     ] {
         let bench = bench(&counted_pages());
         *bench.reader.own.lock().expect("own texts") =
-            Some(Box::new(|colour: Colour, _: usize| match colour {
-                DARK => Some(vec![("close-a", rect(4, 2, 6, 3), 0.9)]),
-                LIGHT => Some(vec![("close-b", rect(2, 5, 4, 2), 0.9)]),
-                _ => None,
+            Some(Box::new(|colour: Colour, _: usize| {
+                (colour == LIGHT).then(|| vec![("close-b", rect(2, 5, 4, 2), 0.9)])
             }));
         let looked = slow_look_after_the_read(&bench, took_ms);
         let reader = Arc::clone(&bench.reader);
@@ -554,7 +559,7 @@ fn us3_two_small_changes_since_the_read_are_read_again() {
         assert_eq!(
             run.said(),
             [
-                format!("pressed 1/8 close_word {word}"),
+                format!("pressed 1/8 {press}"),
                 "cleared home after 1".to_owned()
             ]
         );

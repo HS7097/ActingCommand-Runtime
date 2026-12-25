@@ -5034,8 +5034,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// It moves (since 0.12.187): after its text was read a second time for a small change, a
         /// look showed neither of the frames that were read.
         ScreenMoving => "screen_moving",
-        /// It goes to and fro between two looks (since 0.12.187), each read with one close word, not
-        /// the same one at the same place.
+        /// Two looks of it were read with one close word each (since 0.12.187), not the same one at
+        /// the same place, whichever of them it shows last.
         ButtonsDiffer => "buttons_differ",
     }
 }

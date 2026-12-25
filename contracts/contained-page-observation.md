@@ -304,10 +304,11 @@ itself; without the member every run is as before.
   differs by more than 500 milli from the frame read last is compared with the frame of the screen's
   other look read before it too. Within 500 of that one, the screen goes to and fro between two
   looks, and what was read of the one it shows is what is pressed, after one more read of it where it
-  was not read right before the last; but where both looks were read with exactly one close word, not
-  the same word or its box's middle more than 8 pixels away, the screen is left (`buttons_differ`)
-  with nothing pressed. Farther than 500 from both, the screen moves: it is left (`screen_moving`),
-  nothing pressed and nothing more read. Where telling whether a page is on the last frame took more
+  was not read right before the last. Farther than 500 from both, the screen moves: it is left
+  (`screen_moving`), nothing pressed and nothing more read. Where both looks were read with exactly
+  one close word, not the same word or its box's middle more than 8 pixels away, the two reads
+  together show two buttons: the screen is left (`buttons_differ`) with nothing pressed, whichever of
+  the two looks the last frame shows. Where telling whether a page is on the last frame took more
   than a second, one more frame is taken. Within 500 milli of the last frame and of the one that was
   read, the press is made on it, or the screen is left where the time a press keeps is gone by then;
   farther from either, the screen is read again. No page is looked for on that one more frame before

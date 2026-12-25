@@ -30,11 +30,12 @@
 //!   has the text read once more. Where a later look still differs so much from the frame read last,
 //!   it is told from the screen's other look, read before that, as well (item 27). It shows that
 //!   one: the screen goes to and fro between the two, and what was read of the one it shows is what
-//!   is pressed, after one more read of it where it was not read right before the last; but where
-//!   both were read with one button each, not the same one at the same place, the screen is left
-//!   (item 42). Or it shows neither: the screen moves, and it is left with nothing pressed. Where
-//!   telling whether a page is on that frame took more than [`LAST_LOOK_MAX`], one more frame is
-//!   compared with it and with the frame that was read (item 31), and the limits are asked again.
+//!   is pressed, after one more read of it where it was not read right before the last. Or it shows
+//!   neither: the screen moves, and it is left with nothing pressed. Where both looks were read with
+//!   one button each, not the same one at the same place, the screen is left whichever of them it
+//!   shows (item 42). Where telling whether a page is on that frame took more than
+//!   [`LAST_LOOK_MAX`], one more frame is compared with it and with the frame that was read (item
+//!   31), and the limits are asked again.
 //!   No input of an emulator or an Android handset asks what is in front (since 0.12.185), so there
 //!   this read is the only one before the press. The press is the run's own input: its stop, its
 //!   deadline, its instance's fence, its key and its display map hold for it, and an iOS handset's
@@ -970,19 +971,23 @@ impl RuntimeContainedTask<'_> {
         // but the one it was read with.
         let declared = Arc::clone(&run.declared);
         let look = self.look(handling, &declared)?;
-        let mut now = match self.tell(interrupts, run, handling, shown, reads, look)? {
+        let told = self.tell(interrupts, run, handling, shown, reads, look)?;
+        // Whichever of the two looks it shows, the reads of both together are of two buttons.
+        if let Told::Last(now) | Told::Before(now) = &told
+            && reads.buttons_differ()
+        {
+            let stop = UnknownScreenStop::ButtonsDiffer;
+            return self
+                .leave_screen(run, handling, Some(&now.digest), stop, None)
+                .map(Step::Done);
+        }
+        let mut now = match told {
             Told::Done(verdict) => return Ok(Step::Done(verdict)),
             Told::Changed => return Ok(Step::Changed),
             // What a small change brought is read before anything is pressed on it.
             Told::Little(now) => return Ok(reads.read_again(shown, now)),
             Told::Last(now) => now,
             Told::Before(now) => {
-                if reads.buttons_differ() {
-                    let stop = UnknownScreenStop::ButtonsDiffer;
-                    return self
-                        .leave_screen(run, handling, Some(&now.digest), stop, None)
-                        .map(Step::Done);
-                }
                 // What was read of the frame it shows now is what stands on it; read once more
                 // first where that read is not the one right before the last.
                 let right_before = reads.turn();
