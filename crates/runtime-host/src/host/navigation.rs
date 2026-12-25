@@ -191,6 +191,8 @@ struct NavigationGate {
     hops: u32,
     /// The index of the recovery chain's next step.
     chain_next: usize,
+    /// Since 0.12.186: whether a layer that leads to the home page ran before the navigation.
+    returned_home: bool,
     /// The outcome of the last verdict that sent the run to its recovery chain.
     last: Option<Outcome>,
     /// The edges' and chain steps' packages, admitted once each per run (§7).
@@ -236,9 +238,10 @@ fn check_steps(
     Ok(())
 }
 
-/// A capture or cancellation failure of the navigation's own waits, classified as the kernel
-/// classifies the runtime's errors.
-fn operation_failure(failure: RequestFailure) -> ContainedTaskRunError<RequestFailure> {
+/// A capture or cancellation failure of the navigation's own waits (since 0.12.186: and of the
+/// handling of a screen no page is recognised on), classified as the kernel classifies the
+/// runtime's errors.
+pub(super) fn operation_failure(failure: RequestFailure) -> ContainedTaskRunError<RequestFailure> {
     if failure.error.is_fatal() {
         ContainedTaskRunError::Boundary(failure)
     } else {
@@ -318,7 +321,7 @@ impl RuntimeContainedTask<'_> {
             self.entry_scene = None;
             0
         } else {
-            self.navigate_to_entry(prepared, 0)?
+            self.navigate_to_entry(prepared, 0, false)?
         };
         self.begin_layer(executed).ok_or_else(step_limit)?;
         self.record_entry_fact(TaskSemanticFact::EntryTargetDisposition {
@@ -337,11 +340,14 @@ impl RuntimeContainedTask<'_> {
     /// steps of its explicit layers: locate, route, hops and recovery chain until the run's
     /// package's own recheck passes. The steps the gate's layers executed, those before it
     /// included; a failure ends the gate (`EntryTargetDisposition { FailClosed }`, after a
-    /// failed layer's `EntryRecoveryFailed`) and the run with it.
+    /// failed layer's `EntryRecoveryFailed`) and the run with it. `returned_home`: a layer that
+    /// leads to the home page (a return-home package, the request's own recovery package) ran in
+    /// the run before it.
     pub(super) fn navigate_to_entry(
         &mut self,
         prepared: &PreparedContainedTask,
         executed_before: u32,
+        returned_home: bool,
     ) -> Result<u32, ContainedTaskRunError<RequestFailure>> {
         let scene = self.entry_scene.take();
         let navigation = self
@@ -361,6 +367,7 @@ impl RuntimeContainedTask<'_> {
             locates: 0,
             hops: 0,
             chain_next: 0,
+            returned_home,
             last: None,
             admitted: BTreeMap::new(),
         };
@@ -874,6 +881,12 @@ impl RuntimeContainedTask<'_> {
         }
         self.begin_layer(executed_before).ok_or_else(step_limit)?;
         let previous_timing = self.task_timing.context();
+        // The coordinator's rulings of 12-25 on the unknown screen, item 4: a recovery chain step
+        // leads home, whichever package it is; an edge's package does not.
+        let way_home = std::mem::replace(
+            &mut self.way_home,
+            matches!(role, Some(TaskEntryRecoveryRole::RecoveryChain)),
+        );
         let execution = {
             let mut layer_runtime = EntryRecoveryRuntime { inner: self };
             if host_layer {
@@ -882,6 +895,7 @@ impl RuntimeContainedTask<'_> {
                 package.run_as_prerequisite(&mut layer_runtime)
             }
         };
+        self.way_home = way_home;
         if let Err(ContainedTaskRunError::Task(error)) = &execution {
             self.task_timing
                 .task_failure(error.timing(), error.timing_check_position());
@@ -950,7 +964,18 @@ impl RuntimeContainedTask<'_> {
             .navigation_entry_pages()
             .ok_or_else(entry_pages_missing)?;
         let budget = Duration::from_millis(prepared.effective_timing().step_timeout.milliseconds);
-        let waited = prepared.await_navigation_entry(self, budget, TaskTimingBudgetOrigin::Task)?;
+        // The coordinator's rulings of 12-25 on the unknown screen, item 4, and of 12-26 on the
+        // review of its loop (item 3 of those that block): a dialog often comes only once the home
+        // page is reached, so the recheck is on the way there where the run did return home, by a
+        // layer before the navigation or by a recovery chain step in it. A navigation that only
+        // located the entry or went by its edges led to a page of the package's business.
+        let way_home = std::mem::replace(
+            &mut self.way_home,
+            gate.returned_home || gate.chain_next > 0,
+        );
+        let waited = prepared.await_navigation_entry(self, budget, TaskTimingBudgetOrigin::Task);
+        self.way_home = way_home;
+        let waited = waited?;
         self.record_entry_fact(TaskSemanticFact::EntryRecognition {
             phase: TaskEntryRecognitionPhase::PostRecovery,
             required_pages,

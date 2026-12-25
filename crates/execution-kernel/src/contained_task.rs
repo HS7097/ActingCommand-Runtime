@@ -220,6 +220,17 @@ mod calibration_marks;
 pub use calibration_marks::{CalibrationDecision, CalibrationImage, CalibrationProbe};
 // What the tools read of a feature package's targets that a game root's `unknown_screen` names.
 mod unknown_screen_targets;
+// The owner's direction of 12-25 (0.12.186): what one frame no page is recognised on shows, judged
+// by the game root's `unknown_screen`; pure, for the Runtime's own handling and an offline trial.
+mod unknown_screen;
+pub use unknown_screen::{
+    UnknownScreenButton, UnknownScreenReading, UnknownScreenSight, UnknownScreenUnread,
+    UnknownScreenVerdict, judged_screen_moved, unknown_screen_reads_same, unknown_screen_verdict,
+    whole_screen_digest, whole_screen_moved,
+};
+// The coordinator's rulings of 12-25 on the unknown screen, items 3, 12, 14 and 15: the judgement.
+#[cfg(test)]
+mod gate_unknown_screen_s2;
 // Workflow #386 SR-1.
 mod sample_retry;
 // #411 A43b: a wait on a still screen it cannot recognise is counted unpaced.
@@ -659,6 +670,9 @@ pub struct ContainedTaskError {
     /// recorded, whichever code the run ends with; the runtime names the frame of the run's
     /// `Failure` pin by this verdict, not by the code.
     closing_unrecorded: bool,
+    /// Since 0.12.186: a page evaluation whose every failed page ran out of the vision provider's
+    /// time ([`Self::provider_timed_out`]).
+    provider_timed_out: bool,
 }
 
 impl ContainedTaskError {
@@ -678,6 +692,7 @@ impl ContainedTaskError {
             values: None,
             recognition_abandoned: false,
             closing_unrecorded: false,
+            provider_timed_out: false,
         }
     }
 
@@ -693,6 +708,7 @@ impl ContainedTaskError {
             values: None,
             recognition_abandoned: false,
             closing_unrecorded: false,
+            provider_timed_out: false,
         }
     }
 
@@ -708,6 +724,14 @@ impl ContainedTaskError {
     /// ([`UnrecordedScreenEnd`]): the frame of the run's `Failure` pin is that decision's last.
     pub fn closing_found_unrecorded(&self) -> bool {
         self.closing_unrecorded
+    }
+
+    /// Since 0.12.186 (the coordinator's rulings of 12-26 on the review of the unknown screen's
+    /// loop, item 4 of those that do not block): whether a page evaluation failed for the vision
+    /// provider's time alone, its wait for a model another request held included
+    /// (`RecognitionPackError::provider_timed_out`): another moment may judge the same pages.
+    pub fn provider_timed_out(&self) -> bool {
+        self.provider_timed_out
     }
 
     /// Workflow #386 SR-1: a failure of `code` whose outcome carries the values `values` adds to
@@ -2710,6 +2734,10 @@ pub enum ContainedTaskGuardEvaluation {
     /// ACT-4 (Workflow #407, register §1.254): a target of an operation's `expect_after`
     /// (`target_present`, `target_gone`) was evaluated on a frame of its step.
     ExpectAfter,
+    /// The owner's direction of 12-25 (0.12.186): the whole-screen OCR target a game root's
+    /// `unknown_screen` names was evaluated by the host on a screen no page is recognised on. The
+    /// kernel records none.
+    UnknownScreen,
 }
 
 impl ContainedTaskGuardEvaluation {
@@ -2721,6 +2749,7 @@ impl ContainedTaskGuardEvaluation {
             Self::When => "when",
             Self::AgreementSample => actingcommand_contract::TASK_DIAGNOSTIC_PHASE_AGREEMENT_SAMPLE,
             Self::ExpectAfter => "expect_after",
+            Self::UnknownScreen => "unknown_screen",
         }
     }
 
@@ -2745,7 +2774,8 @@ impl ContainedTaskGuardEvaluation {
             | Self::Evaluated
             | Self::When
             | Self::AgreementSample
-            | Self::ExpectAfter => None,
+            | Self::ExpectAfter
+            | Self::UnknownScreen => None,
             Self::TrustedCoordinate => Some(ExecutionKernelCode::ContainedTaskGuardSkipped.code()),
             Self::PageMismatch => Some(ExecutionKernelCode::ContainedTaskGuardPageMismatch.code()),
         }
@@ -2872,6 +2902,13 @@ pub struct SharedInterruptFrame<'a> {
     pub scene: &'a Scene,
     pub game: &'a str,
     pub own_pages: &'a [&'a str],
+    /// Since 0.12.186 (the coordinator's rulings of 12-25 on the unknown screen): the package
+    /// itself, a run's or a layer's, whose every page a runtime may look for on the frame: a wait
+    /// awaits a page or two, and the screen may show another page of the same package.
+    pub package: &'a PreparedContainedTask,
+    /// Since 0.12.186: the frame is a transition frame of the wait (its loading pages held under
+    /// `execution.loading.mode` `on`), offered before the wait goes on over it.
+    pub transition: bool,
 }
 
 /// Workflow #386 SR-1 (scheduling model v1.4.2 §2.1 item 4; performance model §5.6): what the
@@ -5421,12 +5458,33 @@ impl PreparedContainedTask {
         runtime: &mut R,
         scene: &Scene,
     ) -> Result<Option<Duration>, ContainedTaskRunError<R::Error>> {
+        self.offer_interrupt_frame(runtime, scene, false)
+    }
+
+    /// [`Self::offer_shared_interrupt`] of a transition frame of a wait (its loading pages held
+    /// under `on`), which says so ([`SharedInterruptFrame::transition`]).
+    fn offer_transition_interrupt<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        scene: &Scene,
+    ) -> Result<Option<Duration>, ContainedTaskRunError<R::Error>> {
+        self.offer_interrupt_frame(runtime, scene, true)
+    }
+
+    fn offer_interrupt_frame<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        scene: &Scene,
+        transition: bool,
+    ) -> Result<Option<Duration>, ContainedTaskRunError<R::Error>> {
         let own_pages = self.detector.page_ids().collect::<Vec<_>>();
         let started = runtime.monotonic_now();
         match runtime.shared_interrupt(SharedInterruptFrame {
             scene,
             game: &self.control.game,
             own_pages: &own_pages,
+            package: self,
+            transition,
         })? {
             SharedInterruptVerdict::NotHandled => Ok(None),
             SharedInterruptVerdict::Handled => Ok(Some(elapsed_since(runtime, started))),
@@ -5449,6 +5507,8 @@ impl PreparedContainedTask {
             scene,
             game: &self.control.game,
             own_pages: &own_pages,
+            package: self,
+            transition: false,
         })
     }
 
@@ -5471,6 +5531,7 @@ impl PreparedContainedTask {
         };
         let failure_code = page_batch_failure_code(&results);
         let unresolved = page_batch_unresolved(&results);
+        let timed_out = page_batch_timed_out(&results);
         let evaluations = results
             .map_err(|error| {
                 actingcommand_page_detector::PageDetectorError::fatal(error.to_string())
@@ -5478,8 +5539,11 @@ impl PreparedContainedTask {
             })
             .and_then(require_all_page_evaluations)
             .map_err(|error| {
-                page_recognition_failure(unresolved, failure_code, error.to_string())
-                    .with_ppocr_diagnostics(error.ppocr_diagnostics())
+                let mut failure =
+                    page_recognition_failure(unresolved, failure_code, error.to_string())
+                        .with_ppocr_diagnostics(error.ppocr_diagnostics());
+                failure.provider_timed_out = timed_out;
+                failure
             })?;
         Ok(evaluations
             .into_iter()
@@ -8342,7 +8406,7 @@ impl PreparedContainedTask {
                 // one pauses the wait and spends nothing. Otherwise the frame spends the
                 // allowance and pauses the wait, or ends it once the allowance is spent; it is
                 // never still.
-                match self.offer_shared_interrupt(runtime, &scene)? {
+                match self.offer_transition_interrupt(runtime, &scene)? {
                     Some(paused) => {
                         let paused = pace.budget_span(paused);
                         started += paused;
@@ -9566,7 +9630,7 @@ impl PreparedContainedTask {
                         Ok(observation) => &observation.scene,
                         Err(scene) => scene,
                     };
-                    let paused = match self.offer_shared_interrupt(runtime, scene)? {
+                    let paused = match self.offer_transition_interrupt(runtime, scene)? {
                         Some(paused) => Some(paused),
                         None => match loading.frame(runtime, game, at(true))? {
                             Charge::Spent(limit) => {
@@ -14520,6 +14584,28 @@ fn pages_failed_by_provider(results: &PageBatchResult) -> bool {
     outcomes
         .iter()
         .any(|outcome| outcome.result.as_ref().is_err_and(page_failed_by_provider))
+}
+
+/// Since 0.12.186: whether a batch evaluation failed and every page of it that failed ran out of the
+/// vision provider's time ([`ContainedTaskError::provider_timed_out`]); a page that failed for any
+/// other cause fails so at any moment.
+fn page_batch_timed_out(results: &PageBatchResult) -> bool {
+    let timed_out = |error: &actingcommand_page_detector::PageDetectorError| {
+        error
+            .failed_target
+            .as_ref()
+            .is_some_and(|failed| failed.cause.provider_timed_out())
+    };
+    match results {
+        Ok(outcomes) => {
+            let mut failures = outcomes
+                .iter()
+                .filter_map(|outcome| outcome.result.as_ref().err())
+                .peekable();
+            failures.peek().is_some() && failures.all(timed_out)
+        }
+        Err(error) => timed_out(&error.cause),
+    }
 }
 
 /// Workflow #387 D1c-G (Alice 10-14: a code's class follows its real cause): a run's page

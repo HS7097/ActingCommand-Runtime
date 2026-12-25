@@ -2,11 +2,12 @@
 
 //! The optional member `unknown_screen` of a game root's `interrupts.json`
 //! ([`STANDARD_PACK_INTERRUPTS_FILE`]; the owner's direction of 12-25; the coordinator's rulings of
-//! 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21): what a run on its way to the home
-//! page may do on a screen no page of the game is recognised on. The words that close such a
-//! screen, the words that say it asks something, the places to press when it shows neither, and the
-//! run's limits, all the game's own declaration: the Runtime names no word, place or limit and has
-//! no default for any of them. A root without the member declares nothing.
+//! 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21, of 12-26 on the review of its loop,
+//! and of 12-26 on the unknown screen, item 22): what a run on its way to the home page may do on a
+//! screen no page of the game is recognised on. The words that close such a screen, the words that
+//! say it asks something, the places to press when it shows neither, and the run's limits, all the
+//! game's own declaration: the Runtime names no word, place or limit and has no default for any of
+//! them. A root without the member declares nothing.
 //!
 //! Two pure steps. [`check_standard_pack_unknown_screen`] holds the member to its own bounds, the
 //! words of each list written once and in one list only, and the positions' ids and boxes; the one
@@ -16,8 +17,8 @@
 //! read of every feature package of `pages.json` ([`UnknownScreenPackage`]). The words equal only
 //! once normalized are the tools' to refuse: the normalization is the recognition pack's.
 //!
-//! In this revision (`package` 57) the Runtime reads the member with the file and uses it nowhere:
-//! no run changes by it.
+//! What a run does by it is `contracts/contained-page-observation.md`'s, "A screen no page is
+//! recognised on" (since 0.12.186; `icon_targets` and `back_key` are read and not used yet).
 
 use crate::standard_pack::{
     MAX_STANDARD_PACK_PAGE_ID_BYTES, STANDARD_PACK_INTERRUPTS_FILE, StandardPackProblem,
@@ -48,6 +49,20 @@ pub const UNKNOWN_SCREEN_AFTER_PRESS_MS: RangeInclusive<u32> = 500..=10_000;
 pub const UNKNOWN_SCREEN_MAX_PRESSES: RangeInclusive<u32> = 1..=16;
 /// The bounds of `max_ms`, in milliseconds.
 pub const UNKNOWN_SCREEN_MAX_MS: RangeInclusive<u32> = 10_000..=300_000;
+/// The longest `timeout_ms` of the OCR target `text_target` names, in milliseconds: a read of the
+/// whole screen holds its recognition model from its first box to its last, and every other
+/// instance's read by the same model waits behind it within a time of its own.
+pub const MAX_UNKNOWN_SCREEN_TEXT_TIMEOUT_MS: u64 = 10_000;
+/// The largest `gap_factor` of the `line_merge` of the OCR target `text_target` names (`"none"`
+/// merges nothing). Boxes of one line that lie within that many box heights of each other are read
+/// as one box. A larger factor takes in two buttons side by side: their one text is neither's word,
+/// and a screen that asks something would read as one without a word.
+pub const MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR: u32 = 2;
+/// The time a run keeps for one press beside `after_press_ms`, in milliseconds: the reads of what is
+/// in front of the device, the run's own and, on an iOS handset, its input's (up to 10 s each
+/// there), and three looks at the screen, the one before the press and the two that tell whether it
+/// is still again (1 s each). It is the same for every device.
+pub const UNKNOWN_SCREEN_PRESS_RESERVE_MS: u32 = 23_000;
 
 /// The JSON pointer of the member.
 const MEMBER: &str = "/unknown_screen";
@@ -58,7 +73,8 @@ const MEMBER: &str = "/unknown_screen";
 #[serde(deny_unknown_fields)]
 pub struct StandardPackUnknownScreen {
     /// The OCR target every feature package of `pages.json` has under this id, which reads the
-    /// whole frame block by block (`full_frame`, `locate` with `blocks: "detect"`).
+    /// whole frame block by block (`full_frame`, `locate` with `blocks: "detect"` and a `line_merge`
+    /// of `"none"` or a `gap_factor` of at most [`MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR`]).
     pub text_target: String,
     /// The words of a button that closes the screen or goes back.
     pub close_words: Vec<String>,
@@ -116,6 +132,10 @@ pub enum UnknownScreenTarget {
         full_frame: bool,
         /// It declares `locate` with `blocks: "detect"`: every block is read with its own box.
         detects: bool,
+        /// The `gap_factor` of that `locate`'s `line_merge`; none where it merges no boxes.
+        gap_factor: Option<u32>,
+        /// The time one read of it may take, its wait for the model included, in milliseconds.
+        timeout_ms: u64,
     },
     /// A template target.
     Template,
@@ -251,9 +271,16 @@ pub fn check_standard_pack_unknown_screen(
 /// - `unknown_screen_text_not_full_frame`: that OCR target does not read the whole frame;
 /// - `unknown_screen_text_not_detected`: that OCR target does not read block by block (`locate`
 ///   with `blocks: "detect"`);
+/// - `unknown_screen_text_merge_wide`: the `gap_factor` of that OCR target's `line_merge` is above
+///   [`MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR`];
+/// - `unknown_screen_text_timeout_long`: that OCR target's `timeout_ms` is above
+///   [`MAX_UNKNOWN_SCREEN_TEXT_TIMEOUT_MS`];
 /// - `unknown_screen_icon_not_template`: its target of the id an `icon_targets` entry names is no
 ///   template target;
-/// - `unknown_screen_position_outside`: a position's box does not lie within the package's base.
+/// - `unknown_screen_position_outside`: a position's box does not lie within the package's base;
+/// - `unknown_screen_max_ms_short`: `max_ms` is less than `settle_ms`, that OCR target's
+///   `timeout_ms`, `after_press_ms` and [`UNKNOWN_SCREEN_PRESS_RESERVE_MS`] together, so no run could
+///   ever press once.
 pub fn check_standard_pack_unknown_screen_references(
     declared: &StandardPackUnknownScreen,
     features: &[UnknownScreenPackage],
@@ -290,7 +317,31 @@ pub fn check_standard_pack_unknown_screen_references(
             },
         );
     }
+    held_to_each(&mut issues, features, "max_ms", |package| {
+        match package.targets.get(&declared.text_target) {
+            Some(UnknownScreenTarget::Text { timeout_ms, .. })
+                if u64::from(declared.max_ms) < first_press_ms(declared, *timeout_ms) =>
+            {
+                vec![StandardPackProblem::UnknownScreenMaxMsShort]
+            }
+            _ => Vec::new(),
+        }
+    });
     issues
+}
+
+/// The time a run needs, by `declared`, from the frame that starts it on a screen to the end of its
+/// first press there, in milliseconds: the screen stays unchanged, is read once by a target of
+/// `text_timeout_ms`, is pressed and is looked at again.
+fn first_press_ms(declared: &StandardPackUnknownScreen, text_timeout_ms: u64) -> u64 {
+    [
+        declared.settle_ms,
+        declared.after_press_ms,
+        UNKNOWN_SCREEN_PRESS_RESERVE_MS,
+    ]
+    .into_iter()
+    .map(u64::from)
+    .fold(text_timeout_ms, u64::saturating_add)
 }
 
 /// Adds to `issues` what `problems` finds of the member at `at` in each of `features`, each problem
@@ -319,6 +370,8 @@ fn text_problems(target: Option<&UnknownScreenTarget>) -> Vec<StandardPackProble
         Some(UnknownScreenTarget::Text {
             full_frame,
             detects,
+            gap_factor,
+            timeout_ms,
         }) => {
             let mut problems = Vec::new();
             if !full_frame {
@@ -326,6 +379,12 @@ fn text_problems(target: Option<&UnknownScreenTarget>) -> Vec<StandardPackProble
             }
             if !detects {
                 problems.push(StandardPackProblem::UnknownScreenTextNotDetected);
+            }
+            if gap_factor.is_some_and(|factor| factor > MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR) {
+                problems.push(StandardPackProblem::UnknownScreenTextMergeWide);
+            }
+            if *timeout_ms > MAX_UNKNOWN_SCREEN_TEXT_TIMEOUT_MS {
+                problems.push(StandardPackProblem::UnknownScreenTextTimeoutLong);
             }
             problems
         }

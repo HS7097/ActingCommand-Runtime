@@ -409,11 +409,13 @@ impl HostShared {
 }
 
 /// The prerequisite packages of one gated run: those opened and not yet closed, outermost
-/// first, by `package_id` (Workflow #336 PKG-S2) with their role (Workflow #373 NAV-3a), and the
-/// steps the completed ones executed.
+/// first, by `package_id` (Workflow #336 PKG-S2) with their role (Workflow #373 NAV-3a), the
+/// steps the completed ones executed, and (since 0.12.186) whether one of them was the return-home
+/// package.
 struct Gate {
     open: Vec<(String, TaskEntryRecoveryRole)>,
     executed: u32,
+    returned_home: bool,
 }
 
 /// The entry gate of a package whose prerequisite chain is not empty (§5.3; Workflow #373
@@ -428,6 +430,7 @@ pub(super) fn run_gated(
     let mut gate = Gate {
         open: Vec::new(),
         executed: 0,
+        returned_home: false,
     };
     gate_layer(runtime, &mut gate, 0, prepared, prerequisites)?;
     // Workflow #373 NAV-3a: the gate recorded the entry decision; a page-graph package's own
@@ -562,6 +565,7 @@ fn gate_layer(
         })
         .map_err(ContainedTaskRunError::Boundary)?;
     gate.open.pop();
+    gate.returned_home |= role == TaskEntryRecoveryRole::ReturnHome;
     gate.executed = match gate.executed.checked_add(outcome.executed_steps) {
         Some(executed) => executed,
         None => {
@@ -588,7 +592,11 @@ fn gate_layer(
     // Workflow #373 NAV-5 (§5.2 item 1): the run's own recheck's last frame is the first
     // locate's.
     runtime.retain_entry_scene = layer == 0 && runtime.navigates();
+    // The coordinator's rulings of 12-25 on the unknown screen, item 4: a dialog often comes only
+    // once the home page is reached, so the recheck after a return home is on the way there too.
+    let way_home = std::mem::replace(&mut runtime.way_home, return_home.is_some());
     let waited = package.await_gate_entry(runtime, budget, origin, layer, return_home);
+    runtime.way_home = way_home;
     runtime.retain_entry_scene = false;
     let waited = waited.map_err(|error| fail_recognition(runtime, gate, false, error))?;
     runtime
@@ -603,7 +611,8 @@ fn gate_layer(
         // Workflow #373 NAV-5 (M-373 §4.4 ① then ②): the declared chain ran and the run's
         // own entry still does not pass; with navigation data the run navigates.
         if layer == 0 && runtime.navigates() {
-            gate.executed = runtime.navigate_to_entry(package, gate.executed)?;
+            gate.executed =
+                runtime.navigate_to_entry(package, gate.executed, gate.returned_home)?;
             return Ok(());
         }
         // The failure's timing belongs to the wait's own budget.

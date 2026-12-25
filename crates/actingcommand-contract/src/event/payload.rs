@@ -4839,7 +4839,10 @@ pub enum TaskSemanticFact {
     },
     /// Workflow #373 NAV-5 (M-373 §5.6): a warning of the entry gate's navigation that ends no
     /// run: `contained_task_navigation_route_missing`, `_navigation_hop_unconfirmed` or
-    /// `_navigation_entry_unlisted`, with its values.
+    /// `_navigation_entry_unlisted`, with its values. Since 0.12.186 also what a run on its way to
+    /// the home page did about a screen no page is recognised on
+    /// (`contained_task_unknown_screen_pressed`, `_cleared`, `_left`), wherever its wait stood; a
+    /// press's record names the action of the input it explains in its links.
     NavigationWarning {
         outcome: Outcome,
     },

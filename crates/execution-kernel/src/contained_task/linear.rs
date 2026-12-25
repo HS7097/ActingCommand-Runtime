@@ -4489,7 +4489,7 @@ impl PreparedContainedTask {
                         Ok(observation) => &observation.scene,
                         Err(scene) => scene,
                     };
-                    let span = match self.offer_shared_interrupt(runtime, scene)? {
+                    let span = match self.offer_transition_interrupt(runtime, scene)? {
                         Some(paused) => {
                             let paused = pace.budget_span(paused);
                             started += paused;
@@ -4920,7 +4920,7 @@ impl PreparedContainedTask {
                 // A transition frame (`on`) is offered to the shared interrupt pages first; a
                 // handled one pauses the wait as below and spends nothing. Otherwise it spends the
                 // allowance and pauses the wait, or ends it once the allowance is spent.
-                match self.offer_shared_interrupt(runtime, &scene)? {
+                match self.offer_transition_interrupt(runtime, &scene)? {
                     Some(paused) => {
                         let paused = pace.budget_span(paused);
                         started += paused;

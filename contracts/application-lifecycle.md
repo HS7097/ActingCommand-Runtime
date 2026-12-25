@@ -176,7 +176,10 @@ still has a check before it is sent ([device-binding.md](device-binding.md), "An
 
 The switch before a run ([device-group.md](device-group.md)), the check of an external step before
 its program starts ([linear-steps.md](linear-steps.md), "External steps"), an idle `close_app`, the
-handset start gate below and `ForegroundView` each read the foreground package through ADB:
+handset start gate below, a run before it presses by itself on a screen no page is recognised on
+([contained-page-observation.md](contained-page-observation.md), "A screen no page is recognised
+on"; like `ForegroundView` it writes and invalidates no fact) and `ForegroundView` each read the
+foreground package through ADB:
 
 - Query: `adb -s <serial> shell "{ dumpsys activity activities; echo ac_dumpsys_rc=$?; } | grep -e topResumedActivity= -e ResumedActivity: -e ac_dumpsys_rc="`
   (filtered on the device; a missing or non-integer `ac_dumpsys_rc=` status and a non-zero

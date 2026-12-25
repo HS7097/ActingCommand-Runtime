@@ -85,6 +85,7 @@ fn unresolved(
         sample: None,
         outcome: None,
         sample_time: None,
+        provider_timed_out: false,
     }
 }
 

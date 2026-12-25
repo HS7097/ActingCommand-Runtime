@@ -407,6 +407,9 @@ mod task_pause;
 #[cfg(test)]
 pub(crate) use task_pause::SETTLE_UNTOLD_FOR_TEST;
 mod task_timing;
+// The owner's direction of 12-25 (0.12.186): what a run on its way to the home page does on a
+// screen no page is recognised on, by its game root's `unknown_screen`.
+mod unknown_screen;
 // Workflow #434 LAB-6S3: the UI list on the `ui` channel, the gate's decision there.
 pub(crate) mod ui_gate;
 
