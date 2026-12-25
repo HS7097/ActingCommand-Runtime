@@ -114,6 +114,12 @@
 //! held to the root's page list and its feature packages (`standard_pack_display_calibration`)
 //! and warned of after `realtime.json`; a root without it answers as before.
 //!
+//! The owner's direction of 12-25 (since 0.12.185): right after the cross-check, the member
+//! `unknown_screen` of `interrupts.json` is held to its words once normalized and to the targets it
+//! names in every feature package (`standard_pack_unknown_screen`); a problem refuses the root
+//! (`standard_pack_root_invalid`, the first as the refusal's outcome, every one in the message), as
+//! the rest of that file's problems do. A root without the member answers as before.
+//!
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): before the goal
 //! declaration, the root check of the variables the packages' control declarations declare: each
 //! problem (`variable_conflict`, `variable_out_of_limits`, `variable_cap_range`) is one
@@ -156,11 +162,12 @@ use crate::standard_pack_display_calibration::{
     display_calibration_issues, read_display_calibration_file,
 };
 use crate::standard_pack_goals::{
-    GoalFiles, goal_issues, goal_warnings, read_goal_tables_file, read_goals_file,
+    GoalFiles, goal_issues, goal_warnings, read_goal_tables_file, read_goals_file, refuse_goals,
     root_irreversibility, variable_report,
 };
 use crate::standard_pack_realtime::{read_realtime_file, realtime_findings};
 use crate::standard_pack_schedule::{report_schedule, switched_catalog};
+use crate::standard_pack_unknown_screen::unknown_screen_issues;
 use crate::{
     DEFAULT_MAX_BUFFERED_PAYLOAD_BYTES, StandardPackCatalogReport, StandardPackCheckRequest,
     StandardPackCheckResponse, StandardPackModel, StandardPackRootFiles,
@@ -289,6 +296,11 @@ impl RootFileInputs {
             && self.goal_tables.is_none()
             && self.realtime.is_none()
             && self.display_calibration.is_none()
+    }
+
+    /// The `interrupts.json` given, if any.
+    pub(crate) fn interrupts(&self) -> Option<&RootFile> {
+        self.interrupts.as_ref()
     }
 
     /// ROUT-L RL-1a: the `schedule.json` given, if any.
@@ -557,6 +569,14 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         &checked,
         &|directory: &str| root.join(directory),
         BTreeMap::new(),
+    )?;
+    // The member `unknown_screen` of `interrupts.json`: its words once normalized and the targets
+    // it names in every feature package. A problem refuses the root.
+    let unknown_screen = unknown_screen_issues(&checked, &|directory: &str| root.join(directory))?;
+    refuse_goals(
+        &game,
+        &root.join(STANDARD_PACK_INTERRUPTS_FILE),
+        &unknown_screen,
     )?;
     // Workflow #453 S8: the models the root's packs need, read from the packages the cross-check
     // admitted; nothing is admitted again.

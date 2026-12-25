@@ -2111,7 +2111,7 @@ fn n6_12_a_handler_unfit_for_its_part_ends_the_run_before_any_input() {
 /// A run's records as they compare across two hosts: each record's type and severity, and each
 /// task fact in full but for what differs between any two runs (the response deadline instant,
 /// the timing observations and the geometry's frame).
-fn comparable(run: &Run) -> Vec<String> {
+pub(super) fn comparable(run: &Run) -> Vec<String> {
     run.events
         .iter()
         .map(|event| {

@@ -26,7 +26,9 @@
 //! `--goal-tables`, `goal-tables.json`, by the same check. Realtime S1: and `--realtime`,
 //! `realtime.json`, held to the packages it names (`standard_pack_realtime`). Workflow #522 C2a:
 //! and `--display-calibration`, `display-calibration.json`, held to the bundle's page list and
-//! feature packages (`standard_pack_display_calibration`).
+//! feature packages (`standard_pack_display_calibration`). Since 0.12.185 the member
+//! `unknown_screen` of `--interrupts` is held to the bundle's feature packages too
+//! (`standard_pack_unknown_screen`).
 
 use crate::codes::ResourceToolingCode;
 use crate::notices_directory::{NoticesDirectory, bundle_source};
@@ -40,6 +42,7 @@ use crate::standard_pack_display_calibration::display_calibration_issues;
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
 use crate::standard_pack_realtime::realtime_findings;
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
+use crate::standard_pack_unknown_screen::unknown_screen_issues;
 use crate::{PackageBundleRequest, PackageBundleResponse};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
@@ -360,6 +363,14 @@ fn write_bundle(
             &|directory: &str| packs_dir.join(directory),
             admitted,
         )?);
+        // The owner's direction of 12-25: the member `unknown_screen` of `--interrupts`, held to
+        // its words once normalized and to every feature package's targets, as `standard-pack
+        // check` holds it.
+        if let Some(interrupts) = root_files.interrupts() {
+            let issues =
+                unknown_screen_issues(&root, &|directory: &str| packs_dir.join(directory))?;
+            refuse_goals(&applications.game, &interrupts.path, &issues)?;
+        }
         // ROUT-L RL-1a: `--schedule`, composed with this root as the Runtime composes it; SS-2b:
         // with the judged rules' coverage and one warning per judged rule that declares no value;
         // SCHED-C1a: and who wrote their fixed values and the pools' valuation blocks.

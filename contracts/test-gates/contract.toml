@@ -1063,6 +1063,20 @@ tests = [
 ]
 incident = ["#522 C2a"]
 
+# The member unknown_screen of a game root's interrupts.json (0.12.185; the coordinator's rulings of 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21; contracts/package-reference.md, "Standard package root", unknown_screen; contracts/component-interfaces.md, the package row 57), the contract crate: the member reads and writes back as written, a position with its anchor and one without, and a file without it reads to none and serializes byte for byte as before (1); each bound itself is read (2) and one past it is unknown_screen_out_of_limits at what exceeds (3); each of the ten members and of a position's five is required and no other read, malformed on the whole document, a target id with a control character and a position's id outside its form malformed at the id (4); a word twice in one list unknown_screen_word_duplicate at the later, a choice word that is a close word unknown_screen_word_conflict at it (5); a position's id twice unknown_screen_position_duplicate, a box without a size or past an edge of the base unknown_screen_position_outside, a box that fills the base read (6); held to one feature package or two: a target one of them lacks, a text target that is no OCR target, reads a part of the frame or locates nothing, an icon target that is no template and a position outside a smaller base, each its word at its pointer, once (7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us1_the_member_reads_as_written_and_a_file_without_it_is_as_before",
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us1_each_bound_is_read",
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us1_one_past_each_bound_is_out_of_limits_at_what_exceeds",
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us1_every_member_is_required_and_no_other_is_read",
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us1_a_word_twice_in_one_list_or_in_both_is_refused",
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us1_positions_have_their_own_ids_and_boxes_within_the_base",
+    "actingcommand-contract::lib::standard_pack_unknown_screen::tests::us1_every_feature_package_has_the_targets_the_member_names",
+]
+incident = ["unknown screen S1"]
+
 # Workflow #455 RR4a (0.12.100; register §1.546; brief rd-1123/brief-455-rr4a.md with its addendum 1; contracts/standard-pack-goal-tables.md, "Names for people"; contracts/standard-pack-goals.md, "Texts and limits"), the contract crate: goal-tables.json may write names. The contract's first example with its example of names (items; a table's keys, columns, subs, classes and a condition; the positions of a column of width 1, of one of width 2 with two prefixes and the empty prefix's fallback, of a column of per sub with one sub's own list) reads, every name and list as written, and its game, items and tables are those of the same file without names, whose names are none (tests 1 and 4); each refusal at its pointer, the only problem: a name of an item, a table, a key, a column, a sub, a class or a condition the file does not declare, a sub named under a column not of per sub, an unknown member of a table's names and of names, a prefix longer than the width (a per sub column's too), two segments of one prefix, a placeholder at the width, a lone opening or closing brace and a brace of no placeholder, each malformed; 65 segments and none, and a 129-byte string, table_out_of_limits; of sub_positions a column not of per sub and a sub the column does not have malformed at the key, a prefix over the sub's own width at it; 64 segments and a 128-byte string read (test 2); a position said by the longest prefix that is its first elements, the empty prefix the fallback, its placeholders filled with decimal numbers (a negative one too) in every language the segment writes and no other, nothing for a column without a list or a placeholder past the position, a sub's own list alone for that sub and the column's list for a sub without one (test 3)
 [[gate]]
 coverage = "Y"

@@ -4922,6 +4922,14 @@ tests = [
 ]
 incident = ["#463 INT-1"]
 
+# The member unknown_screen of a game root's interrupts.json (0.12.185; the coordinator's rulings of 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21; contracts/package-reference.md, "Standard package root", unknown_screen; contracts/component-interfaces.md, the package row 57), the Runtime, which reads the member and uses it nowhere: on NAV-6's neutral fixtures a game root that writes it registers and runs as the same root without it, a run whose first screen is a shared interrupt page its handler closes and one whose first screen no page is recognised on, their records (type, severity and each task fact) and their inputs equal (1). gate_373_nav6's comparison of two runs' records is made visible to this gate (pub(super)), unchanged
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s1::us1_a_root_that_writes_the_member_runs_as_the_same_root_without_it",
+]
+incident = ["unknown screen S1"]
+
 # Workflow #453 S5b fix round 1 (0.12.73; register §1.474; brief rd-1118/brief-453-s5b-fix1.md, item 4): on gate_rl1b's workbench bench (composer mode, game A bound to one instance, a manual Runtime clock), game A holding two packages is composed with rule R1 and then with R1 and R2 at a higher catalog version: each time check-config's preview of the same root and instance (catalog version 1) gives the rules digest of the active generation's composition record (policy/catalogs/generations/<hex>/standard-packs.json, by the contract crate's layout constants), the two digests differing; two rules each naming a held package are then added and nothing else: the preview's digest does not move, and the workbench, reading the changed file again, activates no generation (two catalog.activated in all)
 [[gate]]
 coverage = "Y"

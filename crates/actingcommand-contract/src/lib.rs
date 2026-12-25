@@ -82,6 +82,9 @@ pub mod standard_pack_realtime;
 pub mod standard_pack_schedule;
 // Workflow #357 DB-1: the shared tables of a standard-pack game root (M-357a v1.1 §2).
 pub mod standard_pack_table;
+// The owner's direction of 12-25 (since 0.12.185): what a run on its way to the home page may do on
+// a screen no page is recognised on, the member `unknown_screen` of a game root's `interrupts.json`.
+pub mod standard_pack_unknown_screen;
 pub mod state;
 // STORE-FG-1 (since 0.12.29): a package's `control.json` `store_update` declaration.
 pub mod store_update;
@@ -141,6 +144,7 @@ pub use standard_pack_notices::*;
 pub use standard_pack_realtime::*;
 pub use standard_pack_schedule::*;
 pub use standard_pack_table::*;
+pub use standard_pack_unknown_screen::*;
 pub use state::*;
 pub use store_update::*;
 pub use task_schema::TaskSchema;
