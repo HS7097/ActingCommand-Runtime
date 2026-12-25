@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The coordinator's rulings of 12-25 on the unknown screen, items 3, 15, 19 and 20, and of 12-26,
-//! items 22, 23, 38 and 47 (contracts/contained-page-observation.md, "The offline trial"): what
+//! items 22, 23, 38, 45 and 47 (contracts/contained-page-observation.md, "The offline trial"): what
 //! `unknown-screen probe` says of one saved frame.
 //!
 //! A synthetic `neutral` game whose feature package knows the pages `home`, `listed` and `shelf`, and
@@ -10,8 +10,8 @@
 //! are made up. No model is loaded, no clock is read here and nothing sleeps.
 
 use crate::{
-    LabOcr, OfflineDisplayRule, ScreenPoint, ScreenVerdict, TextClass, UnknownScreenProbeRequest,
-    UnknownScreenProbeResponse, UnreadWhy, probe_unknown_screen,
+    DisplayRuleParts, LabOcr, OfflineDisplayRule, ScreenPoint, ScreenVerdict, TextClass,
+    UnknownScreenProbeRequest, UnknownScreenProbeResponse, UnreadWhy, probe_unknown_screen,
 };
 use actingcommand_contract::{
     CaptureInsets, DisplayArea, LabError, StandardPackUnknownScreen, TemplateAllowance,
@@ -487,6 +487,17 @@ impl Bench {
         rule: Option<OfflineDisplayRule>,
         ocr: &LabOcr,
     ) -> Result<UnknownScreenProbeResponse, LabError> {
+        self.tried_under(png, server, (rule, None), ocr)
+    }
+
+    /// The same, given a rule or parts of one.
+    fn tried_under(
+        &self,
+        png: Vec<u8>,
+        server: &str,
+        (rule, rule_parts): (Option<OfflineDisplayRule>, Option<DisplayRuleParts>),
+        ocr: &LabOcr,
+    ) -> Result<UnknownScreenProbeResponse, LabError> {
         let scene = self.temp.path().join("frame.png");
         fs::write(&scene, png).expect("the saved frame");
         probe_unknown_screen(
@@ -495,6 +506,7 @@ impl Bench {
                 root: self.root.clone(),
                 server: server.to_owned(),
                 rule,
+                rule_parts,
                 template_allowance: TemplateAllowance::NONE,
                 template_variants: Vec::new(),
             },
@@ -812,6 +824,124 @@ fn us3b_a_frame_of_one_colour_alone_is_blank_and_not_read() {
     assert_eq!(bench.reads(), 0);
     assert_eq!(bench.probe(PLAIN).verdict, ScreenVerdict::Positions);
     assert_eq!(bench.probe(HOME).verdict, ScreenVerdict::Recognised);
+}
+
+/// Item 45 of the rulings of 12-26: a game root with a `display-layout.json` of its own has the frame
+/// mapped by it, as a run has. By its height a frame of 390 by 180 is twice the base of 160 by 90, 35
+/// more across: a position moves by its anchor, a word is pressed where it was seen, and the answer
+/// names the declaration. A rule or an anchor area beside it is refused, and so is an inset it does not
+/// measure by; where its anchors lie on the safe area the insets given are that area's. Without the
+/// file the same frame has no map, the parts of a rule are refused as they were given, and a rule maps
+/// it as before.
+#[test]
+fn us3b_the_roots_own_display_layout_maps_the_frame() {
+    let mut wide = member();
+    wide["positions"] = json!([
+        {"id": "corner", "x": 140, "y": 80, "width": 10, "height": 6,
+         "display_anchor": "bottom_right"},
+        {"id": "near", "x": 20, "y": 6, "width": 10, "height": 6, "display_anchor": "top_left"}
+    ]);
+    let bench = Bench::of(Some(Some(wide)), WIDE_BASE, Reader::default());
+    let file = bench.root.join("display-layout.json");
+    let declare = |area: &str| {
+        write_json(
+            &file,
+            &json!({
+                "schema_version": "actingcommand.display-layout.v1",
+                "game": GAME,
+                "scale": {"by": "height", "area": "screen"},
+                "anchor_area": area,
+                "correction": {"radius_px": 16}
+            }),
+        );
+    };
+    let frame = |colour: Colour| {
+        png(390, 180, move |x, y| {
+            if (x, y) == (389, 179) {
+                [0, 0, 0]
+            } else {
+                colour
+            }
+        })
+    };
+    let parts = |anchor_area: bool, left: u32| DisplayRuleParts {
+        anchor_area,
+        insets: CaptureInsets {
+            left,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        refused: LabError::usage("the parts of a rule")
+            .with_details(json!({"argument": "--part", "argument_problem": "conflicting"})),
+    };
+    let tried = |colour, given| bench.tried_under(frame(colour), SERVER, given, &bench.ocr());
+    let answered = |colour, given| {
+        tried(colour, given)
+            .unwrap_or_else(|error| panic!("{colour:?}: {}: {}", error.code, error.message))
+    };
+    let devices = |answer: &UnknownScreenProbeResponse| {
+        answer
+            .positions
+            .iter()
+            .flatten()
+            .map(|position| position.device)
+            .collect::<Vec<_>>()
+    };
+    let refused = |given| {
+        let error = tried(PLAIN, given).expect_err("a refusal");
+        let argument = error
+            .details
+            .as_ref()
+            .map(|details| details["argument"].clone());
+        (error.code, argument.unwrap_or_default())
+    };
+    let conflicting = |argument: &str| ("validation_failed".to_owned(), json!(argument));
+
+    // Without the file.
+    assert_eq!(refused((None, None)).0, "lab_scene_size_unsupported");
+    assert_eq!(
+        refused((None, Some(parts(false, 10)))),
+        conflicting("--part")
+    );
+    let given = answered(PLAIN, (Some(by_factor(2_000)), None));
+    assert_eq!(
+        devices(&given),
+        [Some(point(360, 166)), Some(point(50, 18))]
+    );
+    assert_eq!(given.root_display, None);
+
+    declare("screen");
+    let answer = answered(PLAIN, (None, None));
+    assert_eq!(devices(&answer), devices(&given));
+    let display = answer.root_display.expect("the root's declaration");
+    assert_eq!(
+        (display.anchor_area, display.insets),
+        (DisplayArea::Screen, None)
+    );
+    assert_eq!(answer.rule, None);
+    let press = answered(POPUP, (None, None)).press.expect("the button");
+    assert_eq!(press.device, Some(point(320, 90)));
+    for (given, argument) in [
+        ((Some(by_factor(2_000)), None), "--factor-milli"),
+        ((None, Some(parts(true, 0))), "--anchor-area"),
+        ((None, Some(parts(false, 10))), "--part"),
+    ] {
+        assert_eq!(refused(given), conflicting(argument));
+    }
+
+    declare("safe_area");
+    let answer = answered(PLAIN, (None, Some(parts(false, 10))));
+    assert_eq!(
+        devices(&answer),
+        [Some(point(360, 166)), Some(point(60, 18))]
+    );
+    let display = answer.root_display.expect("the root's declaration");
+    assert_eq!(display.insets.map(|insets| insets.left), Some(10));
+    assert_eq!(
+        refused((None, Some(parts(true, 10)))),
+        conflicting("--anchor-area")
+    );
 }
 
 /// A frame that shows a page says which, and that a run does nothing there; its text is not read.

@@ -13,6 +13,11 @@
 //   with no room for the next, `texts_truncated` true and `texts_total` 9; the verdict and the
 //   positions are whole, the template allowance given is answered, and no file is written. Nine
 //   short texts are answered whole, `texts_truncated` false.
+// - `us3b_the_roots_display_layout_decides_over_the_command_line` (item 45 of the rulings of 12-26 on
+//   the unknown screen): over a root without a display-layout.json an inset or an anchor area without a
+//   factor is refused as every offline reader refuses it, naming the option, the root absent or not.
+//   Over one with a file whose anchors lie on the safe area the inset is taken, and a factor and an
+//   anchor area are refused, naming theirs.
 // A synthetic `neutral` game root (gate_373_navt's, 16x9) whose feature package reads the whole frame,
 // a fake OCR provider and a green frame, on which no page of its list is recognised. No Runtime, no
 // model, no clock: temporary files.
@@ -219,6 +224,74 @@ fn us4_the_command_line_is_refused_before_anything_is_read() {
     let result = run_cli(["--json", "unknown-screen", "other"], true);
     let error = result.envelope.error.as_ref().expect("a refusal");
     assert_eq!(error.code, "validation_failed");
+}
+
+#[test]
+fn us3b_the_roots_display_layout_decides_over_the_command_line() {
+    let temp = TempDir::new().unwrap();
+    let (root, scene) = fixture(&temp);
+    let global = GlobalOptions {
+        server: Some("test".to_owned()),
+        ..GlobalOptions::default()
+    };
+    let ocr = LabOcr::with_provider(Arc::new(Rows { length: 4 }));
+    let tried = |root: &Path, options: &[&str]| {
+        let named = [
+            "--scene",
+            scene.to_str().unwrap(),
+            "--root",
+            root.to_str().unwrap(),
+        ];
+        let args = [&named[..], options]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        probe(&global, &args, || &ocr)
+    };
+    let refused = |root: &Path, options: &[&str]| {
+        let error = tried(root, options).expect_err("a refusal");
+        assert_eq!(error.code, "validation_failed", "{options:?}");
+        let details = error.details.expect("the argument");
+        assert_eq!(details["argument_problem"], "conflicting", "{options:?}");
+        (details["argument"].clone(), error.message)
+    };
+    let inset = ["--inset-left-px", "2"];
+    let area = ["--anchor-area", "screen"];
+    let absent = temp.path().join("absent");
+    for options in [&inset, &area] {
+        let (argument, message) = refused(&root, options);
+        assert_eq!(argument, options[0]);
+        assert_eq!(refused(&absent, options), (argument, message));
+    }
+
+    let layout = |area: &str| {
+        write_json(
+            &root.join("display-layout.json"),
+            &json!({
+                "schema_version": "actingcommand.display-layout.v1",
+                "game": "neutral",
+                "scale": {"by": "height", "area": "screen"},
+                "anchor_area": area,
+                "correction": {"radius_px": 0}
+            }),
+        );
+    };
+    layout("safe_area");
+    let answer =
+        tried(&root, &inset).unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
+    assert_eq!(answer["root_display"]["anchor_area"], "safe_area");
+    assert_eq!(answer["root_display"]["insets"]["left"], 2);
+    for options in [&["--factor-milli", "1000"], &area] {
+        let (argument, message) = refused(&root, options);
+        assert_eq!(argument, options[0]);
+        assert!(message.contains("display-layout.json"), "{message}");
+    }
+    layout("screen");
+    let (argument, message) = refused(&root, &inset);
+    assert_eq!(argument, inset[0]);
+    assert!(message.contains("display-layout.json"), "{message}");
+    assert!(tried(&root, &[]).is_ok(), "the root's own rule alone");
 }
 
 #[test]

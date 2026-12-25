@@ -4,7 +4,8 @@
 //! `contracts/contained-page-observation.md`, "The offline trial"): `actinglab unknown-screen probe`,
 //! the operation table's row `unknown-screen probe` (MCP `ac_unknown_screen_probe`), offline. Its
 //! command line is parsed by its read list ([`UNKNOWN_SCREEN_PROBE_READS`]), every argument refused
-//! before the game root or the frame is read; the trial is the Lab's
+//! before the game root or the frame is read, but for a display rule beside a game root that declares
+//! its own display layout (since 0.12.188); the trial is the Lab's
 //! (`actingcommand_lab::probe_unknown_screen`), its text read by the process's OCR provider. Nothing is
 //! captured, pressed, sent, recorded or written.
 //!
@@ -102,13 +103,14 @@ pub(crate) fn probe<'ocr>(
     )?;
     let allowance = super::readonly_cli::template_allowance_option(&flags)?;
     let variants = super::offline_variants::template_variants_option(&flags)?;
-    let rule = super::offline_rule::reader_rule(&flags)?;
+    let (rule, rule_parts) = super::offline_rule::trial_rule(&flags)?;
     let answer = probe_unknown_screen(
         &UnknownScreenProbeRequest {
             scene: PathBuf::from(scene),
             root: PathBuf::from(root),
             server,
             rule,
+            rule_parts,
             template_allowance: allowance.unwrap_or(TemplateAllowance::NONE),
             template_variants: variants.clone().unwrap_or_default(),
         },

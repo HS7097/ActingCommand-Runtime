@@ -322,6 +322,25 @@ pub(crate) fn scene_refused_under(
     )
 }
 
+/// Since 0.12.188: [`scene_refused_under`] for a scene refused under the game root's own
+/// `display-layout.json`, by which the offline trial of an unknown screen maps it.
+pub(crate) fn scene_refused_by_root(
+    refusal: &ContainedTaskError,
+    given: (u32, u32),
+    base: (u32, u32),
+) -> LabError {
+    refused_with_word(
+        refusal,
+        given,
+        base,
+        format!(
+            "the scene is {}x{} and its package's coordinate_space {}x{}: the frame gate does not \
+             take it under the game root's display-layout.json; nothing was evaluated",
+            given.0, given.1, base.0, base.1
+        ),
+    )
+}
+
 /// The refusal of a scene the frame gate refused (`refusal`): `lab_scene_size_unsupported` with
 /// `message` and the gate's own word, the `display_problem` its refusal carries; a refusal that
 /// carries no such word (a frame the gate could not read at all) is relayed as the device error it

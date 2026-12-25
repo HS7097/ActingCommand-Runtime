@@ -14,7 +14,7 @@
 use super::{CliError, CliOutcome, FlagArgs};
 use crate::flag_args::reads::ReadPart;
 use actingcommand_contract::{CaptureInsets, DisplayArea};
-use actingcommand_lab::{LayoutCalibration, OfflineDisplayRule, ProbeScale};
+use actingcommand_lab::{DisplayRuleParts, LayoutCalibration, OfflineDisplayRule, ProbeScale};
 use serde_json::{Value, json};
 
 /// The option that gives the factor, in thousandths.
@@ -215,6 +215,51 @@ pub(super) fn reader_rule(flags: &FlagArgs) -> CliOutcome<Option<OfflineDisplayR
         (None, Some(flag)) => Err(needs_factor(flag, "")),
         (None, None) => Ok(None),
     }
+}
+
+/// Since 0.12.188 (`contracts/contained-page-observation.md`, "The offline trial"): the rule of
+/// `unknown-screen probe`, [`reader_rule`]'s, and what was given of one without its factor, with that
+/// function's refusal of it: whether it is refused so, or read beside the game root's own display
+/// declaration, is known once the root is read. A value none of its options takes is refused here.
+pub(super) fn trial_rule(
+    flags: &FlagArgs,
+) -> CliOutcome<(Option<OfflineDisplayRule>, Option<DisplayRuleParts>)> {
+    let refused = match reader_rule(flags) {
+        Ok(rule) => return Ok((rule, None)),
+        Err(refused) => refused,
+    };
+    let anchor_area = match flags.optional(ANCHOR_AREA_FLAG).as_deref() {
+        None => false,
+        Some("screen" | "safe_area") => true,
+        Some(_) => return Err(refused),
+    };
+    let mut insets = [0_u32; 4];
+    for (inset, flag) in insets.iter_mut().zip(INSET_FLAGS) {
+        match whole(
+            flags,
+            flag,
+            (0, u32::MAX),
+            "the safe area's inset, in pixels",
+        ) {
+            Ok(value) => *inset = value.unwrap_or(0),
+            Err(_) => return Err(refused),
+        }
+    }
+    if flags.given(FACTOR_FLAG) {
+        return Err(refused);
+    }
+    let [left, top, right, bottom] = insets;
+    let parts = DisplayRuleParts {
+        anchor_area,
+        insets: CaptureInsets {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        refused,
+    };
+    Ok((None, Some(parts)))
 }
 
 /// `conflicting` for `flag`, given without `--factor-milli` (`or` names what else would take it).

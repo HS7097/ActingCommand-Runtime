@@ -921,7 +921,9 @@ naming this file.
 - **A screen no page is recognised on** (0.12.186; `contracts/contained-page-observation.md`, "The
   offline trial"). `ac_unknown_screen_probe` (`scene`, `root`, a game root, `server`; the template
   options; the rule `factor_milli`, `anchor_area` and the four insets, as `ac_layout_probe` takes
-  it), through a child, offline and reading only: what a run on its way home would make of that
+  it, but none beside a game root with a `display-layout.json` of its own, which decides as in a run
+  since 0.12.188 and to whose safe area the insets then belong), through a child, offline and reading
+  only: what a run on its way home would make of that
   saved frame by the root's `unknown_screen`. `verdict` is `blank` (one colour alone, since 0.12.188:
   no screen to a run, nothing looked for or read), `recognised` (a page of the server's
   feature package is on it, `pages`; its text is not read), `press` (the word, its box, the device

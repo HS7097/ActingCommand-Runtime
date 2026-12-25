@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The offline trial of a game root's `unknown_screen` (since 0.12.186; the coordinator's rulings of
-//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21, and of 12-26, items 22, 23, 38 and 47;
+//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21, and of 12-26, items 22, 23, 38, 45 and 47;
 //! `contracts/contained-page-observation.md`, "The offline trial"): `unknown-screen probe` (MCP
 //! `ac_unknown_screen_probe`). Given one saved frame, a game root and one of its servers, it says what
 //! a run on its way to the home page would make of that frame: which boxes of text it reads there,
@@ -9,8 +9,8 @@
 //! where, and why. It is of a screen that stands still: what a run does by two looks at one that does
 //! not is not tried, since one frame does not tell it.
 //!
-//! - **What it reads.** The root's registry, its page list and its `interrupts.json`, the feature
-//!   package of the server, admitted for its part as a run admits it
+//! - **What it reads.** The root's registry, its page list, its `interrupts.json` and its
+//!   `display-layout.json`, the feature package of the server, admitted for its part as a run admits it
 //!   (`actingcommand_resource_tooling::read_unknown_screen_root`), and the saved frame. No capture,
 //!   no input, no Runtime; nothing is written.
 //! - **The judgement is the run's own.** The frame is brought to its scale frame by the kernel's
@@ -25,6 +25,9 @@
 //!   runs, so a frame pressed here may be a page to a run. A text target the tools refuse for what it
 //!   leaves out or merges is
 //!   no refusal of the trial: its read answers that nothing was read, as it does in a run.
+//! - **What the frame is mapped by**, as a run maps its frames (since 0.12.188): the root's own
+//!   `display-layout.json` where it has one, whose safe area's insets the caller gives and beside
+//!   which no rule may be given; else the rule given; else none.
 //! - **Where a press lands.** A box seen on the frame goes where it was seen, a declared position is
 //!   placed as an input's box is, with its anchor, both by the display adapter's own functions, as
 //!   the host's press takes them.
@@ -35,13 +38,16 @@
 //! The answer holds the whole text of the screen, a player's name among it perhaps. It is material of
 //! this machine: it goes into the answer alone, never into a ledger, a record or a log.
 
-use crate::display_base::{OfflineDisplayRule, scene_refused, scene_refused_under};
+use crate::display_base::{
+    OfflineDisplayRule, scene_refused, scene_refused_by_root, scene_refused_under,
+};
 use crate::layout_boxes::probe_rect;
 use crate::layout_probe::{ProbeRect, ProbeSize};
 use crate::ocr::LabOcr;
 use actingcommand_contract::outcome::{Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    DisplayAnchor, InputAction, LabError, LabErrorClass, LabResult, StandardPackUnknownScreen,
+    CaptureInsets, DisplayAnchor, DisplayArea, DisplayScaleBy, InputAction, LabError,
+    LabErrorClass, LabResult, StandardPackDisplayLayout, StandardPackUnknownScreen,
     UnknownScreenPosition, VisionModelMemoryStatus, VisionModelTimingStatus, ocr_confidence_milli,
 };
 use actingcommand_display_adapter::{Anchor, DisplayMap, Point, Rect};
@@ -77,16 +83,30 @@ const UNREAD_READING: &str = "the text does not tell the screen's buttons (unrea
 
 /// What `unknown-screen probe` is given: the saved frame, a PNG; the game root, a directory named as
 /// its game; the server whose feature package reads the frame; and what the frame's instance has of
-/// its own: its display rule (none: the map a frame without one takes), its template allowance and
-/// its template variants.
+/// its own: its display rule (none: the map a frame without one takes, or the game root's own
+/// declaration's), what was given of one without its factor, its template allowance and its template
+/// variants.
 #[derive(Debug, Clone)]
 pub struct UnknownScreenProbeRequest {
     pub scene: PathBuf,
     pub root: PathBuf,
     pub server: String,
     pub rule: Option<OfflineDisplayRule>,
+    pub rule_parts: Option<DisplayRuleParts>,
     pub template_allowance: TemplateAllowance,
     pub template_variants: Vec<String>,
+}
+
+/// What was given of a display rule without its factor (since 0.12.188): it is no rule. Beside a game
+/// root's own `display-layout.json` that measures on the safe area the insets are that area's.
+#[derive(Debug, Clone)]
+pub struct DisplayRuleParts {
+    /// Whether the anchor area was given, which the root's declaration says itself.
+    pub anchor_area: bool,
+    /// The safe area's insets in the frame's pixels, 0 where not given.
+    pub insets: CaptureInsets,
+    /// The refusal of them where the root declares no display layout, or cannot be read.
+    pub refused: LabError,
 }
 
 const BLANK_READING: &str = "the frame is of one colour alone, as a game shows while it starts or between two screens: it is no screen, a run looks for no page on it, reads and presses nothing, and waits on; nothing is looked for or read here";
@@ -227,6 +247,17 @@ pub struct ScreenText {
     pub class: TextClass,
 }
 
+/// The game root's own display declaration a frame was mapped by (its `display-layout.json`), with the
+/// insets given for the safe area it measures on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RootDisplay {
+    pub scale_by: DisplayScaleBy,
+    pub scale_area: DisplayArea,
+    pub anchor_area: DisplayArea,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insets: Option<CaptureInsets>,
+}
+
 /// The answer of `unknown-screen probe`. Of `press`, `positions`, `choice` and `unread` it has the
 /// one its verdict names; `icons` with the first two; `read` and the texts only where the frame is a
 /// screen and no page is recognised, since a run starts nothing on a page. (After a press of its own a
@@ -244,6 +275,9 @@ pub struct UnknownScreenProbeResponse {
     /// The rule given; absent without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<OfflineDisplayRule>,
+    /// The game root's own declaration the frame was mapped by; absent where the root has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_display: Option<RootDisplay>,
     /// The pages of the page list recognised on the frame, the first the one a run names.
     pub pages: Vec<String>,
     pub verdict: ScreenVerdict,
@@ -284,7 +318,14 @@ pub fn probe_unknown_screen(
     request: &UnknownScreenProbeRequest,
     ocr: &LabOcr,
 ) -> LabResult<UnknownScreenProbeResponse> {
-    let root = read_unknown_screen_root(&request.root, &request.server)?;
+    let root =
+        read_unknown_screen_root(&request.root, &request.server).map_err(|error| match &request
+            .rule_parts
+        {
+            Some(parts) => parts.refused.clone(),
+            None => error,
+        })?;
+    let display = mapped_by(request, root.display_layout.as_ref())?;
     let declared = &root.declared;
     let Some(provider) = ocr.ocr_provider() else {
         return Err(ocr
@@ -302,7 +343,7 @@ pub fn probe_unknown_screen(
     let saved = saved_scene(&request.scene)?;
     let frame = (saved.width(), saved.height());
     let base = package.resolution();
-    let (map, scene) = on_scale_frame(base, saved, request.rule.as_ref())?;
+    let (map, scene) = on_scale_frame(base, saved, request.rule.as_ref(), &display)?;
     let blank = blank_screen(&scene);
     let pages = if blank {
         Vec::new()
@@ -345,6 +386,7 @@ pub fn probe_unknown_screen(
         base: size(base),
         scale_frame: size((scale_frame.width(), scale_frame.height())),
         rule: request.rule,
+        root_display: display.root,
         verdict: ScreenVerdict::Recognised,
         reading: format!(
             "the page {} is recognised: a run that meets it does nothing by unknown_screen, and its text is not read here",
@@ -435,17 +477,96 @@ fn saved_scene(path: &Path) -> LabResult<Scene> {
     Scene::from_png(&png).map_err(|error| LabError::device(format!("{}: {error}", path.display())))
 }
 
-/// `scene` brought to the scale frame of the base `base` by the kernel's frame gate, under `rule` or
-/// as a frame without one, with the gate's map; a size it refuses is `lab_scene_size_unsupported`.
+/// What a frame is mapped by: the declaration, the insets of the safe area it measures on and, where
+/// it is the game root's own, what the answer says of it.
+struct Mapped {
+    layout: Option<StandardPackDisplayLayout>,
+    insets: Option<CaptureInsets>,
+    root: Option<RootDisplay>,
+}
+
+/// What the frame of `request` is mapped by, as a run of its instance maps its frames (the
+/// coordinator's rulings of 12-26 on the unknown screen, item 45): `declared`, the game root's own
+/// `display-layout.json`, where it has one, with the insets given where it measures on the safe area;
+/// else the rule given, or none. Beside the root's own declaration a rule, an anchor area, or insets it
+/// does not measure on are refused (`validation_failed`, `conflicting`), never left unread; without
+/// it the parts of a rule are.
+fn mapped_by(
+    request: &UnknownScreenProbeRequest,
+    declared: Option<&StandardPackDisplayLayout>,
+) -> LabResult<Mapped> {
+    let parts = request.rule_parts.as_ref();
+    let Some(layout) = declared else {
+        return match parts {
+            Some(parts) => Err(parts.refused.clone()),
+            None => Ok(Mapped {
+                layout: request.rule.as_ref().map(OfflineDisplayRule::layout),
+                insets: request
+                    .rule
+                    .as_ref()
+                    .and_then(OfflineDisplayRule::safe_insets),
+                root: None,
+            }),
+        };
+    };
+    let decided = |argument: &str| {
+        LabError::usage(format!(
+            "{argument}: the game root's own display-layout.json says how a run maps this game's \
+             frames, and no other rule is read beside it"
+        ))
+        .with_details(json!({"argument": argument, "argument_problem": "conflicting"}))
+    };
+    if request.rule.is_some() {
+        return Err(decided("--factor-milli"));
+    }
+    if parts.is_some_and(|parts| parts.anchor_area) {
+        return Err(decided("--anchor-area"));
+    }
+    let safe = [layout.scale.area, layout.anchor_area].contains(&DisplayArea::SafeArea);
+    let insets = match (parts, safe) {
+        (Some(parts), false) => {
+            return Err(LabError {
+                message: "the game root's own display-layout.json measures nothing on the safe \
+                          area, so no inset is read beside it"
+                    .to_owned(),
+                ..parts.refused.clone()
+            });
+        }
+        (None, false) => None,
+        (parts, true) => Some(parts.map_or(
+            CaptureInsets {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            |parts| parts.insets,
+        )),
+    };
+    Ok(Mapped {
+        layout: Some(layout.clone()),
+        insets,
+        root: Some(RootDisplay {
+            scale_by: layout.scale.by,
+            scale_area: layout.scale.area,
+            anchor_area: layout.anchor_area,
+            insets,
+        }),
+    })
+}
+
+/// `scene` brought to the scale frame of the base `base` by the kernel's frame gate, as `display`
+/// says (by the game root's own declaration, by `rule` or as a frame without one), with the gate's map;
+/// a size it refuses is `lab_scene_size_unsupported`.
 fn on_scale_frame(
     base: (u32, u32),
     scene: Scene,
     rule: Option<&OfflineDisplayRule>,
+    display: &Mapped,
 ) -> LabResult<(DisplayMap, Scene)> {
     let given = (scene.width(), scene.height());
-    let layout = rule.map(OfflineDisplayRule::layout);
-    let insets = rule.and_then(OfflineDisplayRule::safe_insets);
-    let mapped = lab_scene_under(base, &scene, layout.as_ref(), insets).and_then(|mapped| {
+    let layout = display.layout.as_ref();
+    let mapped = lab_scene_under(base, &scene, layout, display.insets).and_then(|mapped| {
         Ok(match mapped {
             Some(LabBaseScene { map, scene }) => (map, scene),
             // A frame of the base's size without a rule is its own scale frame.
@@ -453,6 +574,7 @@ fn on_scale_frame(
         })
     });
     mapped.map_err(|refusal| match rule {
+        _ if display.root.is_some() => scene_refused_by_root(&refusal, given, base),
         Some(rule) => scene_refused_under(&refusal, given, base, rule),
         None => scene_refused(&refusal, given, base),
     })

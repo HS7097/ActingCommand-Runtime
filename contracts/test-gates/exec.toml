@@ -5994,12 +5994,14 @@ tests = [
 ]
 incident = ["unknown screen S4"]
 
-# The offline trial since 0.12.188 (the coordinator's rulings of 12-26 on the unknown screen, items 38 and 47; contracts/contained-page-observation.md, "The offline trial"), on the root of the gate above, whose feature package has two icons and whose frames have one pixel of another colour: the declared icons found on the frame are listed in the declaration's order with their boxes and device pixels, beside the positions or the word, and none on a screen that asks something; the reading names the back key where it is declared (38); a frame of one colour alone is blank, nothing looked for or read on it, a page's colour included (47)
+# The offline trial since 0.12.188 (the coordinator's rulings of 12-26 on the unknown screen, items 38, 45 and 47; contracts/contained-page-observation.md, "The offline trial"), on the root of the gate above, whose feature package has two icons and whose frames have one pixel of another colour: the declared icons found on the frame are listed in the declaration's order with their boxes and device pixels, beside the positions or the word, and none on a screen that asks something; the reading names the back key where it is declared (38); a frame of one colour alone is blank, nothing looked for or read on it, a page's colour included (47); a frame of another shape is mapped by the root's own display-layout.json as a run maps it, a position by its anchor, the insets given its safe area's, a rule beside it refused, and without the file as before (45); on actinglab's command line the parts of a rule without a factor are refused as before over a root without the file, absent or not, and by the root's declaration over one with it (45)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-lab::lib::gate_unknown_screen_s4::us3b_the_icons_found_on_the_frame_are_listed_with_where_they_are_pressed",
     "actingcommand-lab::lib::gate_unknown_screen_s4::us3b_a_frame_of_one_colour_alone_is_blank_and_not_read",
+    "actingcommand-lab::lib::gate_unknown_screen_s4::us3b_the_roots_own_display_layout_maps_the_frame",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_unknown_screen_s4::us3b_the_roots_display_layout_decides_over_the_command_line",
 ]
 incident = ["unknown screen S3b"]
 

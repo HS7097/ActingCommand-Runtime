@@ -428,7 +428,11 @@ sends and the limits of a run are not in it, and what a run does by two looks at
 stand still is not tried. It looks for the feature package's pages alone, where a run also knows the
 pages
 and loading pages of the package it runs: on a frame the trial would press, a run may find a page and
-press nothing. The frame of an instance with a display rule is given with that rule; the root's
+press nothing. Since 0.12.188 the frame is mapped as a run maps its frames: by the root's own
+`display-layout.json` where it has one, the answer then naming it (`root_display`). A factor or an anchor
+area given beside it is refused (`validation_failed`, `conflicting`); where it measures on the safe area
+the area's insets are given on the command line. Over a root without that file the frame of an instance
+with a display rule is given with that rule; the root's
 `display-calibration.json` is not read. It reaches no Runtime and no device and writes nothing. Its
 answer holds the screen's whole text, a player's name among it perhaps: it is material of this
 machine, answered to the one who asked and never put into a ledger, a record or a file.

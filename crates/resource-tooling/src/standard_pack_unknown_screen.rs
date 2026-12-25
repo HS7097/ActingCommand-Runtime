@@ -27,8 +27,8 @@
 //! The coordinator's rulings of 12-25 on the unknown screen, item 20, the offline trial
 //! (`unknown-screen probe`, `actingcommand_lab`): [`read_unknown_screen_root`] reads the member of
 //! one game root and [`UnknownScreenRoot::admit`] the feature package of one server, held to its part
-//! as a run's admission holds it. Of the root it reads the registry, the page list and
-//! `interrupts.json` alone.
+//! as a run's admission holds it. Of the root it reads the registry, the page list, `interrupts.json`
+//! and (since 0.12.188, of 12-26 on the unknown screen, item 45) `display-layout.json` alone.
 
 use crate::package_directory::PACK_DEADLINE;
 use crate::standard_pack_check::{
@@ -38,10 +38,11 @@ use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     LabError, LabResult, NavigationProblem, NavigationRole, RuntimeErrorCode,
-    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_PAGES_FILE,
-    StandardPackProblem, StandardPackRoot, StandardPackRootBytes, StandardPackRootIssue,
-    StandardPackUnknownScreen, check_standard_pack_unknown_screen_references,
-    read_standard_pack_root, unknown_screen_first_press_ms,
+    STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_DISPLAY_LAYOUT_FILE, STANDARD_PACK_INTERRUPTS_FILE,
+    STANDARD_PACK_PAGES_FILE, StandardPackDisplayLayout, StandardPackProblem, StandardPackRoot,
+    StandardPackRootBytes, StandardPackRootIssue, StandardPackUnknownScreen,
+    check_standard_pack_unknown_screen_references, read_standard_pack_root,
+    unknown_screen_first_press_ms,
 };
 use actingcommand_execution_kernel::{
     ExternallyVerifiedBundle, PreparedContainedTask, canonical_page_anchor,
@@ -217,6 +218,9 @@ pub struct UnknownScreenRoot {
     /// The server's feature package, a package of `pages.json`'s `features`.
     pub package_id: String,
     pub declared: StandardPackUnknownScreen,
+    /// The root's own `display-layout.json`, by which every run of the game maps its frames; none
+    /// where it has none and an instance's rule may.
+    pub display_layout: Option<StandardPackDisplayLayout>,
     /// The feature package's directory.
     directory: PathBuf,
     /// The root's `interrupts.json`.
@@ -253,11 +257,13 @@ pub fn read_unknown_screen_root(root: &Path, server: &str) -> LabResult<UnknownS
     let bundle = read_bounded(&root.join(STANDARD_PACK_BUNDLE_FILE))?;
     let pages = read_bounded(&root.join(STANDARD_PACK_PAGES_FILE))?;
     let interrupts = read_bounded(&root.join(STANDARD_PACK_INTERRUPTS_FILE))?;
+    let display_layout = read_bounded(&root.join(STANDARD_PACK_DISPLAY_LAYOUT_FILE))?;
     let read = read_standard_pack_root(
         StandardPackRootBytes {
             bundle: bundle.as_deref(),
             pages: pages.as_deref(),
             interrupts: interrupts.as_deref(),
+            display_layout: display_layout.as_deref(),
             ..StandardPackRootBytes::default()
         },
         &game,
@@ -303,6 +309,7 @@ pub fn read_unknown_screen_root(root: &Path, server: &str) -> LabResult<UnknownS
         server: server.to_owned(),
         package_id: package_id.to_owned(),
         declared,
+        display_layout: read.display_layout,
         directory: root.join(&entry.directory),
         interrupts,
         pages: pages.pages.iter().map(|page| page.id.clone()).collect(),
