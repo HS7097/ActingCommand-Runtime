@@ -601,16 +601,20 @@ pub struct InputIntentProvenance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_frame_id: Option<crate::FrameId>,
     /// Ledger revision 18 (Workflow #515 NAMED-TAP): the package a plain tap named as the one whose
-    /// window it is for, with the Android user of the window the foreground gate read holding the
-    /// focus; written only for such a tap, so every other intent keeps its revision-17 bytes.
+    /// window it was for, with the Android user of the window the foreground gate read holding the
+    /// focus. Read only since 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate):
+    /// no request names a package any more (`runtime-client` 37), so nothing writes this member and
+    /// every new intent keeps its revision-17 bytes; a record that carries it is still read,
+    /// checked and written out again byte for byte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named_application: Option<InputNamedApplication>,
 }
 
-/// Ledger revision 18 (Workflow #515 NAMED-TAP): what an input intent records of a plain tap that
-/// named the package of the window it is for: that package (`application_id`), which the foreground
-/// gate found listed and holding the focus of the handset's default display, and the Android user
-/// of that window's record (`focus_user`), recorded and not compared.
+/// Ledger revision 18 (Workflow #515 NAMED-TAP): what an input intent recorded, until 0.12.185, of a
+/// plain tap that named the package of the window it was for: that package (`application_id`), which
+/// the foreground gate had found listed and holding the focus of the handset's default display, and
+/// the Android user of that window's record (`focus_user`), recorded and not compared. Kept to read
+/// those records; nothing writes one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputNamedApplication {
@@ -647,7 +651,8 @@ impl InputIntentPayload {
                     "action",
                 ));
             }
-            // Workflow #515 NAMED-TAP: only a plain tap names a package, an Android package name.
+            // Workflow #515 NAMED-TAP, for the records written before 0.12.185: only a plain tap
+            // named a package, an Android package name.
             if let Some(named) = &provenance.named_application
                 && (!matches!(provenance.input_action, InputAction::Tap { .. })
                     || !crate::android_package_id_valid(&named.application_id))
@@ -10997,28 +11002,6 @@ impl InputPayloadDraft {
             }),
             audit,
         }))
-    }
-
-    /// Ledger revision 18 (Workflow #515 NAMED-TAP): the same intent, its provenance naming the
-    /// package a plain tap named and the Android user of the window the foreground gate read
-    /// holding the focus ([`InputNamedApplication`]). Any other draft is returned as it is; the
-    /// sanitization refuses a named package on another action than a plain tap.
-    pub fn with_named_application(
-        mut self,
-        application_id: impl Into<String>,
-        focus_user: Option<u32>,
-    ) -> Self {
-        if let InputDraftKind::Intent(InputIntentDraft {
-            provenance: Some(provenance),
-            ..
-        }) = &mut self.0
-        {
-            provenance.named_application = Some(InputNamedApplication {
-                application_id: application_id.into(),
-                focus_user,
-            });
-        }
-        self
     }
 
     pub fn intent(action: EventAction, audit: AuditInput) -> Self {

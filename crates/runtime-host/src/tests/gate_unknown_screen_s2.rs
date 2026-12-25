@@ -15,6 +15,8 @@
 //! The words are made up. The page list holds `home`, `listed`, `shelf`, `asking` and `faint`; the
 //! startup package knows `title`, `home` and `other`, and presses `title` once.
 
+use super::gate_398_rd1b::resolved_handset;
+use super::gate_479_f3a::bound_ios;
 use super::gate_live_view_s2::{connection, manual_clock, normalised_ledger, request_of};
 use super::instance_workers::{
     admit_ladder_run, all_events, ladder_finished, ladder_setup_with_packages, phases,
@@ -723,24 +725,43 @@ struct Bench {
     host: RuntimeHost,
 }
 
-/// A host of [`ALIAS`] over `game`, its frames `size`.
+/// A host of [`ALIAS`], an emulator, over `game`, its frames `size`.
 fn bench_of(game: &Game, size: (u32, u32)) -> Bench {
+    bench_on(game, size, false)
+}
+
+/// A host of [`ALIAS`], a bound iOS handset alone on its device as `gate_switch_alert`'s is, over
+/// `game`. The fake provider has no `acib`: every read of what is in front of it before a press
+/// fails.
+fn handset_bench(game: &Game) -> Bench {
+    bench_on(game, BASE, true)
+}
+
+fn bench_on(game: &Game, size: (u32, u32), handset: bool) -> Bench {
     let temp = TempDir::new().expect("tempdir");
     let packages = game.write(temp.path());
     let state = Arc::new(FakeState::default());
     state.physical_task_geometry.store(true, Ordering::Release);
     *state.physical_task_extent.lock().expect("frame size") = Some(size);
     let reader = Arc::new(Reader::default());
-    let host = RuntimeHost::start(
-        config(&temp)
-            .with_runtime_clock(manual_clock())
-            .with_standard_packs_root(Some(packages.clone())),
-        Arc::new(
-            FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state))
-                .with_vision_provider(reader.clone()),
-        ),
-    )
-    .expect("runtime host");
+    let instance = instance_id();
+    let mut provider =
+        FakeProvider::one(ALIAS, instance, Arc::clone(&state)).with_vision_provider(reader.clone());
+    let mut host_config = config(&temp)
+        .with_runtime_clock(manual_clock())
+        .with_standard_packs_root(Some(packages.clone()));
+    if handset {
+        state.observed_open.store(true, Ordering::Release);
+        provider =
+            provider.with_resolved_for(ALIAS, resolved_handset(ALIAS, instance, bound_ios()));
+        host_config = host_config
+            .with_device_keys(BTreeMap::from([(instance, instance)]))
+            .with_device_group_names(BTreeMap::from([(
+                ALIAS.to_owned(),
+                "device.handset".to_owned(),
+            )]));
+    }
+    let host = RuntimeHost::start(host_config, Arc::new(provider)).expect("runtime host");
     Bench {
         temp,
         packages,
@@ -1628,7 +1649,6 @@ fn us2_the_press_is_no_steps_input() {
         frame: None,
         token,
         action: MIDDLE,
-        named_application_id: None,
     });
     assert_eq!(client.send(&tap).state(), RuntimeReceiptState::Completed);
     drop(client);
@@ -2106,28 +2126,36 @@ fn us2_a_turned_frame_before_a_press_is_left_to_the_wait() {
     bench.close();
 }
 
-/// The second that does not block: the device does not say what is in front, so the press is asked
-/// for, and the foreground gate, which reads it again, refuses it. Nothing was sent; the screen is
-/// left with the refusal as its cause, and the run fails with the code it fails with over a root
-/// without the member, not with the gate's.
+/// The second that does not block, on an iOS handset: the one device whose coordinate input still
+/// asks what is in front before it is sent (since 0.12.185). The screen comes while the step that
+/// starts the application waits for `title`. The device does not say what is in front, so the press
+/// is asked for, and its own read, which gets no answer either, refuses it. Nothing was sent; the
+/// screen is left with the refusal as its cause, and the run fails with the code it fails with over a
+/// root without the member, not with the refusal's.
 #[test]
 fn us2_a_press_the_gate_refuses_leaves_the_screen() {
-    let screens = [vec![TITLE], vec![POPUP]];
-    let bench = bench(&Game::declaring(member()));
-    bench.show(screens.to_vec());
-    bench.front_from(1, None);
-    let run = bench.run(STARTUP);
+    let run_over = |member: Option<Value>| {
+        let mut game = Game::of(Some(member));
+        game.packs = vec![two_steps(false)];
+        let bench = handset_bench(&game);
+        bench.show(vec![vec![PLAIN], vec![POPUP]]);
+        let run = bench.run(STARTUP);
+        assert!(bench.inputs().is_empty(), "{:?}", bench.inputs());
+        bench.close();
+        run
+    };
+    let run = run_over(Some(member()));
     assert_eq!(run.said(), ["left press_refused after 0"]);
     assert_eq!(
         causes(&noted(&run.events, "left")),
         ["application_foreground_unknown"]
     );
-    assert_eq!(bench.inputs(), [STEP]);
+    let without = run_over(None);
+    assert!(without.said().is_empty(), "{:?}", without.said());
     assert_eq!(
         run.failure().code().as_str(),
-        failure_without_the_member(&screens)
+        without.failure().code().as_str()
     );
-    bench.close();
 }
 
 /// The third that does not block: a question while another application is in front is not the game's.

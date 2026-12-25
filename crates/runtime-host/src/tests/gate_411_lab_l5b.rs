@@ -470,7 +470,6 @@ fn l5b_an_input_during_the_series_fails_the_observation() {
             frame: None,
             token: token.clone(),
             action: InputAction::Tap { x: 0, y: 0 },
-            named_application_id: None,
         });
         let tapped = client.send(&tap).state();
         let release = client.request(RuntimeOperation::ReleaseLease { token });

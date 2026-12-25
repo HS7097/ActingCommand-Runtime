@@ -53,10 +53,10 @@ pub const UNKNOWN_SCREEN_MAX_MS: RangeInclusive<u32> = 10_000..=300_000;
 /// whole screen holds its recognition model from its first box to its last, and every other
 /// instance's read by the same model waits behind it within a time of its own.
 pub const MAX_UNKNOWN_SCREEN_TEXT_TIMEOUT_MS: u64 = 10_000;
-/// The time a run keeps for one press beside `after_press_ms`, in milliseconds: two reads of what is
-/// in front of the device, the run's own and the foreground gate's (up to 10 s each on an iOS
-/// handset), and three looks at the screen, the one before the press and the two that tell whether
-/// it is still again (1 s each).
+/// The time a run keeps for one press beside `after_press_ms`, in milliseconds: the reads of what is
+/// in front of the device, the run's own and, on an iOS handset, its input's (up to 10 s each
+/// there), and three looks at the screen, the one before the press and the two that tell whether it
+/// is still again (1 s each). It is the same for every device.
 pub const UNKNOWN_SCREEN_PRESS_RESERVE_MS: u32 = 23_000;
 
 /// The JSON pointer of the member.

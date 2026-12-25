@@ -184,7 +184,6 @@ impl HostShared {
             before_frame_id,
             input_frame,
             input_control,
-            foreground,
         } = context;
         let (resolved, transferred) = {
             let instance_guard = self.instance_guard(token.instance_id())?;
@@ -217,8 +216,8 @@ impl HostShared {
         }
         // Workflow #479 F-2 fix round 1 (`contracts/device-binding.md`, "An iOS handset"): an
         // instance whose device system has no backend in this build is refused here, before the
-        // Nemu input's check, the key table, the frame, the foreground gate, the ADB baseline or
-        // any backend of its stand-in registration is looked at: `input_backend_open_failed`
+        // Nemu input's check, the key table, the frame, its foreground gate or any backend of its
+        // stand-in registration is looked at: `input_backend_open_failed`
         // caused by `device_system_backend_missing`, denied; nothing is recorded or changed.
         // Workflow #479 IOS-RUN: an iOS handset's coordinate inputs and reset pass, its key and
         // text are refused here as before (`acib` sends neither).
@@ -233,24 +232,12 @@ impl HostShared {
                 None,
             ));
         }
-        // Workflow #515 NAMED-TAP (a) (`contracts/application-lifecycle.md`, "The foreground
-        // gate"): a tap that names a package is taken on an Android handset alone; on any other
-        // instance it is refused here, before its frame, its touch's admission or anything of the
-        // device is looked at.
-        self.refuse_named_tap_off_android_handset(
-            request,
-            token,
-            &resolved,
-            action,
-            run_links,
-            &foreground,
-        )?;
         // Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): an
         // iOS handset's touch presses only on the frame the input was decided on, whose size and
         // orientation it sends: a coordinate input that names none is denied here, before its
         // foreground gate and its intent (`input_ios_frame_required`); nothing is sent.
         if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios)
-            && super::foreground_gate::coordinate_input(action)
+            && super::foreground::coordinate_input(action)
             && input_frame.is_none()
         {
             let mut refused = RuntimeHostError::request(
@@ -268,8 +255,8 @@ impl HostShared {
         // Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB
         // backends"): a handset whose touch is ACIPB presses only on the screen of a frame the
         // Runtime committed, and only what its session takes. An input it does not perform is
-        // denied here, before its foreground gate and its intent, nothing sent, on a code of no
-        // ladder class (`acipb_admission`).
+        // denied here, before its intent, nothing sent, on a code of no ladder class
+        // (`acipb_admission`).
         if self.touch_is_acipb(&resolved.instance_alias)?
             && let Some(problem) =
                 self.acipb_admission(&resolved.instance_alias, action, input_frame)?
@@ -353,21 +340,19 @@ impl HostShared {
                     )
                 })?;
         }
-        // Slice #316-B3: the foreground gate sits after the frame resolution and before the
-        // input is prepared, so both touch backends pass the same check. STORE-FG-2: it compares
-        // the foreground with the application this input expects. Workflow #515 NAMED-TAP: a tap
-        // that names a package passes the gate's (b) to (d), which answers what it read of it.
-        // Workflow #515 FREE-TOUCH: on an Android handset every other input it checks has the
-        // window focus of the default display read as well.
-        let named_window = self.require_foreground_application(
-            request,
-            token,
-            &resolved,
-            action,
-            run_links,
-            &foreground,
-            input_frame,
-        )?;
+        // Since 0.12.185 (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the
+        // foreground gate) no input of an emulator or an Android handset asks which application is
+        // in front. Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The
+        // foreground gate"): an iOS handset's coordinate input still asks `acib front` for the
+        // frame it was decided on (above: one that names none was denied), after the frame is
+        // resolved and before the input is prepared.
+        if resolved.provenance() == ExecutionBackendProvenance::PhysicalDevice
+            && resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios)
+            && super::foreground::coordinate_input(action)
+            && let Some(frame) = input_frame
+        {
+            self.require_ios_front(request, token, &resolved, action, run_links, frame)?;
+        }
         let before_frame_id = input_frame.map(|frame| frame.frame_id).or(before_frame_id);
         // Workflow #387 D1c-F: every producer refused an invalid action before this point (a
         // request by its contract check, a pack's action at admission and when it was built), so
@@ -425,14 +410,6 @@ impl HostShared {
             before_frame_id,
             execution_audit(execution_provenance, resolved.audit_endpoint()),
         );
-        // Workflow #515 NAMED-TAP (ledger 18): the intent of a named tap names the package and the
-        // Android user of the window the gate read holding the focus; every other intent is as
-        // before.
-        let intent_payload = match &named_window {
-            Some(named) => intent_payload
-                .with_named_application(named.application_id.clone(), named.focus_user),
-            None => intent_payload,
-        };
         let intent = self
             .events
             .draft(
@@ -905,7 +882,7 @@ impl HostShared {
                 .is_none()
                 .then_some(AcipbProblem::KeyUnsupported));
         }
-        if !super::foreground_gate::coordinate_input(action) {
+        if !super::foreground::coordinate_input(action) {
             return Ok(None);
         }
         let Some(frame) = frame else {
@@ -1773,29 +1750,6 @@ pub(super) struct RuntimeInputContext {
     pub(super) before_frame_id: Option<actingcommand_contract::FrameId>,
     pub(super) input_frame: Option<actingcommand_contract::InputFrameReference>,
     pub(super) input_control: Option<Arc<ContainedRunControl>>,
-    /// STORE-FG-2 (design-store-fg §2.7): the application the foreground gate expects in front.
-    pub(super) foreground: InputForeground,
-}
-
-/// STORE-FG-2 (design-store-fg §2.1, §2.7): the application an input expects in the foreground.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) enum InputForeground {
-    /// The instance's assigned application: every input of every package, of Lab operations and
-    /// of client `Input` requests, and of a store update package's other steps.
-    #[default]
-    Assigned,
-    /// A declared store step's tap in a store update package's own run (the kernel's
-    /// `ContainedTaskRuntime::store_input`): the store application its `store_update` names. The
-    /// gate checks it against `store_foreground.allowed_application_ids` again and expects it
-    /// only for a plain `Tap`; any other action still expects the assigned application.
-    Store(String),
-    /// Workflow #515 NAMED-TAP (`contracts/application-lifecycle.md`, "The foreground gate"): a
-    /// client `Input`'s plain tap that names the package of the window it is for
-    /// (`named_application_id`), on an Android handset alone. The gate checks it against
-    /// `named_tap.allowed_application_ids`, takes the resumed activity of the assigned application
-    /// or of that package, and expects that package's window to hold the focus of the handset's
-    /// default display.
-    Named(String),
 }
 
 fn input_execution_plan_record(

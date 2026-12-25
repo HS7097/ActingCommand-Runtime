@@ -81,8 +81,8 @@ mod gate_rb2;
 // own application.
 #[cfg(test)]
 mod gate_store_fg2;
-// Test-only: Workflow #515 NAMED-TAP, the `named_tap` section refuses a configured instance's own
-// application.
+// Test-only: the `named_tap` section of Workflow #515 NAMED-TAP is removed (0.12.185,
+// `actingd-config` 64); a file that still names it is refused.
 #[cfg(test)]
 mod gate_515_named_tap;
 // Test-only: Workflow #432 AGT-1a, the `agent_wake` section's keys, row and refusals.
@@ -413,19 +413,18 @@ pub(super) struct ActingdConfigFile {
     // members; a file that does not name it keeps its revision.
     #[serde(default)]
     store_foreground: Option<actingcommand_runtime_config::StoreForegroundFile>,
-    /// Workflow #515 NAMED-TAP: the packages a client's plain tap may name as the one whose window
-    /// it is for (`named_tap.allowed_application_ids`); the defaults file holds `[]`.
-    // Interface anchor `actingd-config` revision 56 (contracts/component-interfaces.md): a Runtime
-    // before NAMED-TAP refuses a file that names the section, because the file denies unknown
-    // members; a file that does not name it keeps its revision.
-    #[serde(default)]
-    named_tap: Option<actingcommand_runtime_config::NamedTapFile>,
+    // Interface anchor `actingd-config` revision 64 (contracts/component-interfaces.md; 0.12.185;
+    // the coordinator's rulings of 12-25 on the foreground gate): the section `named_tap`
+    // (`allowed_application_ids`, revision 56) is removed with the named tap; a file that still
+    // names it is refused as an unknown member.
     /// The console's live view, S2: how many views may be open, the frames a second each
-    /// performance level allows them and the original tier's largest picture (`live_view.*`), each
-    /// member optional; the defaults file holds every default.
+    /// performance level allows them and the original tier's largest picture (`live_view.*`), and
+    /// (S6) the stream the Runtime manages for them (`live_view.display_stream.*`), each member
+    /// optional; the defaults file holds every default.
     // Interface anchor `actingd-config` revision 61 (contracts/component-interfaces.md): a Runtime
     // before it refuses a file that names the section, because the file denies unknown members; a
-    // file that does not name it keeps its revision.
+    // file that does not name it keeps its revision. Revision 63: the same for its member
+    // `display_stream`, which the section denies before S6.
     #[serde(default)]
     live_view: Option<actingcommand_runtime_config::LiveViewFile>,
     /// Workflow #432 AGT-1a: the Runtime's messages to registered channels (`agent_wake.*`), whole
@@ -2151,7 +2150,7 @@ impl ActingdConfigFile {
         // order.
         let mut emulator_autostart = Vec::new();
         // STORE-FG-2 (design-store-fg §2.2): the instances' own applications, which the
-        // `store_foreground` list may not name; Workflow #515 NAMED-TAP: nor the `named_tap` list.
+        // `store_foreground` list may not name.
         let application_ids = instances
             .iter()
             .filter_map(|instance| instance.application_id.clone())
@@ -2362,8 +2361,6 @@ impl ActingdConfigFile {
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "store_foreground": serde_json::to_value(&self.store_foreground)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
-            "named_tap": serde_json::to_value(&self.named_tap)
-                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "live_view": serde_json::to_value(&self.live_view)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "agent_wake": serde_json::to_value(&self.agent_wake)
@@ -2530,11 +2527,6 @@ impl ActingdConfigFile {
                     // STORE-FG-2: a game is never its own store.
                     effective
                         .store_foreground()?
-                        .refuse_instance_applications(application_ids.iter().map(String::as_str))?;
-                    // Workflow #515 NAMED-TAP: a tap never names its way into an instance's own
-                    // application.
-                    effective
-                        .named_tap()?
                         .refuse_instance_applications(application_ids.iter().map(String::as_str))?;
                     // Workflow #432 AGT-1a: what only the assembly can check, and the row.
                     let agent_wake_row = agent_wake_named

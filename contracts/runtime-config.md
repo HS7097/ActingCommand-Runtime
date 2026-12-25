@@ -128,8 +128,6 @@ the `execution` section below (default `file`, settable). Workflow #407 PF-1's r
 rows: the `host` section below (string `normal` | `low`, default `file`, not settable: applied
 before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground` section below
 (list, default `file` `[]`, not settable: only the configuration file widens it; since 0.12.29).
-Workflow #515 NAMED-TAP's row: the `named_tap` section below (list, default `file` `[]`, not
-settable; since 0.12.175, `actingd-config` revision 56).
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
 Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
@@ -171,6 +169,8 @@ Workflow #513 A3 (since 0.12.137, `actingd-config` revision 46) retires three mo
 `agent_dispatcher.max_attempts`, `.max_session_ms` and `.max_projection_events`, with the section
 `agent_dispatcher` and the agent dispatcher: none has a row or a parameter, and a file that names
 `agent_dispatcher` is refused as an unknown member (`config_decode_failed`).
+0.12.185 (`actingd-config` revision 64) retires Workflow #515 NAMED-TAP's one row,
+`named_tap.allowed_application_ids`, with its section ("The `named_tap` section" below).
 A manifest key the table does not have fails
 the start (`config_key_unknown`). The manifest lists the exact keys in row order
 (`recovery_ladder`, `host_claims`, `standard_packs`, `performance`, `scheduling`,
@@ -189,7 +189,7 @@ climbs by the section it was admitted with (§4.7).
 | `recovery_ladder.trigger_defaults.start` | `immediately` \| `after_performance_release` | `immediately` |
 | `recovery_ladder.trigger_defaults.start_rung` | integer 1..=3 | `1` |
 | `recovery_ladder.trigger_defaults.respect_cooldown` | boolean | `true` |
-| `recovery_ladder.triggers` | list of trigger items `{id, stages, classes?, codes?, count?, window_ms?, start?, start_rung?, respect_cooldown?}` | `navigation_exhausted` (`start_rung` 3), `pack_logic`, `foreground_lost` (FG-LOST: `stability_warnings`, the code `application_foreground_unknown` alone, `count` 3, `window_ms` 1 800 000, `start_rung` 2; before `stability_burst`, so the foreground gate's refusal of that code counts here too), `stability_burst`, `preparation_backend`, `task_capture_backend` |
+| `recovery_ladder.triggers` | list of trigger items `{id, stages, classes?, codes?, count?, window_ms?, start?, start_rung?, respect_cooldown?}` | `navigation_exhausted` (`start_rung` 3), `pack_logic`, `foreground_lost` (FG-LOST: `stability_warnings`, the code `application_foreground_unknown` alone, `count` 3, `window_ms` 1 800 000, `start_rung` 2; before `stability_burst`, so every record of that code counts here), `stability_burst`, `preparation_backend`, `task_capture_backend` |
 | `recovery_ladder.exclude_codes` | list of codes or `prefix*`: a failure whose code it names starts no ladder by itself; since 0.12.77 (Workflow #490 ENTRY-A) such a code of class `pack_logic_mismatch` that a scheduled run meets at its entry blocks the instance, whose own recovery climbs under the item that takes the class, the list not read ([emulator-control.md](emulator-control.md), "Triggers"; [policy-suspension.md](policy-suspension.md), "A failure at the entry") | `contained_task_prerequisite_*`, `contained_task_return_home_entry_unmatched`, `device_link_lost` |
 | `recovery_ladder.rules.direct_runs` | `exempt` \| `trigger` | `exempt` |
 | `recovery_ladder.rules.preparation_superseded` | `suppress` \| `keep` | `suppress` |
@@ -2264,7 +2264,7 @@ store, as a pack of its own; her question 95, option A; design `rd-1029/design-s
 §2.2): the store applications a store update package may tap in
 ([application-lifecycle.md](application-lifecycle.md), "Store foreground allowance"). A package
 names the store its steps are written for (`control.json` `store_update.store_application_id`);
-its run starts, and each of its store taps is sent, only while this list names that store.
+its run starts only while this list names that store.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
@@ -2274,52 +2274,49 @@ its run starts, and each of its store taps is sent, only while this list names t
   `config_key_not_settable`), so no agent can widen it while the Runtime runs; the configuration
   file changes it, and the Runtime takes it at its next start. `actingd-config` revision 21
   ([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not
-  name it keeps its revision. The host reads the list in effect at each store run's start and at
-  each of its store taps; the row is reported in `config.parameters.store_foreground`.
+  name it keeps its revision. The host reads the list in effect at each store run's start (until
+  0.12.185 at each of its store taps too); the row is reported in `config.parameters.store_foreground`.
 - **Refusal**, each `config_value_invalid` naming the key (`config_key`), at start and in
   `check-config`: a value that is no list, or an entry that is no string, `wrong_type`; more than
   16 entries or an entry that is no Android package name, `out_of_range`; an entry listed twice,
   or an entry equal to a configured instance's `application_id` (a game is never its own store),
   `section_check`.
 
-## The `named_tap` section (Workflow #515 NAMED-TAP)
+## The `named_tap` section (removed)
 
-The packages a client's plain tap may name as the one whose window it is for, on an Android handset
-([application-lifecycle.md](application-lifecycle.md), "The foreground gate", "A named tap"). A tap
-that names a package the list does not name is refused `application_named_tap_not_allowed` before
-the foreground is read.
-
-| Key | Type | Default (`actingd.defaults.json`) | Settable |
-|---|---|---|---|
-| `named_tap.allowed_application_ids` | list of 0 to 16 unique Android package names (the grammar of `store_foreground.allowed_application_ids`) | `[]` (no package) | no (only a person widens it, in the configuration file) |
-
-- **Read at start only**, as `store_foreground.allowed_application_ids`: no instruction changes it
-  (`config_key_not_settable`); `actingd-config` revision 56 adds the section, a file that does not
-  name it keeps its revision. The host reads the list in effect at each named tap; the row is
-  reported in `config.parameters.named_tap`.
-- **Refusal**, each `config_value_invalid` naming the key, at start and in `check-config`: a value
-  that is no list, or an entry that is no string, `wrong_type`; more than 16 entries or an entry
-  that is no Android package name, `out_of_range`; an entry listed twice, or an entry equal to a
-  configured instance's `application_id` (a tap would name its way into that instance's
-  application), `section_check`.
+Since 0.12.185 (`actingd-config` revision 64; the coordinator's rulings of 12-25 on the foreground
+gate) no tap names a package and the section has no reader: a file that still names it, whatever
+its members, is refused as an unknown member (`config_decode_failed`), by a start and by
+`check-config`, so it comes out of the file before this version is installed.
 
 ## The `live_view` section (the console's live view, S2)
 
 The bounds of the console's live views ([live-view.md](live-view.md); the coordinator's rulings of
 12-20, items 7 and 9, and on S2, item 7); the code writes none of them. Since 0.12.182,
 `actingd-config` revision 61: nine keys; a file that does not name the section keeps its revision.
+Since 0.12.185 (S6, `actingd-config` revision 63; the coordinator's rulings of 12-20 on S6, items 3
+and 4) five more, `display_stream.*`: the stream the Runtime manages for the views alone
+([live-view.md](live-view.md), "The managed stream"); a file that does not name `display_stream`
+keeps its revision.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
 | `live_view.max_streams` | integer `1..=16`: the views open at once, whatever their connection or device | `2` | yes |
 | `live_view.original_max_edge` | integer `320..=4096`: the longest edge of an original view's picture | `2560` | yes |
 | `live_view.fps_by_level.<level>` | integer `0..=60` for each of `normal`, `dispatch_paused`, `throttled`, `yield_requested`, `qos_reduced`, `suspended`, `shutdown_requested`: the most frames a second at that performance level (`normal`'s is the everyday bound; there is no other), so a cap below the request's rate has the reason `performance_level`; 0 pauses the view `host_busy` | `60`, `30`, `30`, `15`, `10`, `0`, `0` | yes |
+| `live_view.display_stream.instances` | list of 0 to 64 unique application aliases: the applications for whose device the Runtime may open a stream for its views alone; only one on an Android emulator ever gets one (a handset named here gets none), and a name no application has opens nothing | `[]` (no stream is ever opened) | yes |
+| `live_view.display_stream.video_bit_rate` | integer `100000..=100000000`: the bits a second the stream's server encodes | `8000000` | yes |
+| `live_view.display_stream.max_fps` | integer `1..=60`: the most frames a second it encodes | `60` | yes |
+| `live_view.display_stream.retry_ms` | milliseconds `1000..=3600000`: how long after a stream that did not open or stopped by itself the next is tried, never before | `30000` | yes |
+| `live_view.display_stream.linger_ms` | milliseconds `0..=600000`: how long a stream no view uses stays open | `5000` | yes |
 
 - **Read at each `OpenLiveView`**: a view keeps the values it opened with; an instruction applies
-  to the views opened after it. No per-instance form; console tier `hidden`; the rows are reported
-  in `config.parameters.live_view`.
-- **Refusal**: a value of another type, `wrong_type`; one past its range, `out_of_range`; each
-  `config_value_invalid` naming the key.
+  to the views opened after it. A managed stream is opened with the values of the view that had it
+  opened, and shared as it is by the device's other views. No per-instance form; console tier
+  `hidden`; the rows are reported in `config.parameters.live_view`.
+- **Refusal**: a value of another type, `wrong_type`; one past its range, `out_of_range`; of the
+  list, an entry that is no string `wrong_type`, more than 64 entries or one that is no alias
+  `out_of_range`, one listed twice `section_check`; each `config_value_invalid` naming the key.
 
 ## The `agent_wake` section (Workflow #432 AGT-1a)
 
@@ -2838,8 +2835,9 @@ writes it:
   whenever the display shape changes ([display-adapter.md](display-adapter.md) section 15).
   A measured factor is stored in the instance's `display.calibration` fact. A manually given
   factor and a game declaration neither read nor write that fact. A Lab request, a recovery
-  ladder comparison and `DisplayRuleView` still return `calibration_missing` under this
-  rule; none starts a calibration. A Runtime
+  ladder comparison and `DisplayRuleView` take the factor stored for their frame's shape, as a
+  factor given, and answer `calibration_missing` where none is; none starts a calibration
+  ([display-adapter.md](display-adapter.md) section 15, "The entries that only read"). A Runtime
   before 62 refuses a file that writes the word or the member: take such a rule out of the instance
   (or write it by `height`, `width` or `factor`) before going back.
 

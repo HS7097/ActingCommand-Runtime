@@ -55,9 +55,15 @@ struct FakeState {
     nemu_input: AtomicBool,
     // #463 S1-1 fix round 2: a tap fails in the backend (a device failure of the input).
     tap_fails: AtomicBool,
-    // #463 S1-1 fix round 3: the device reports another application than the assigned one in the
-    // foreground, so the Runtime denies a pointer input (`application_not_foreground`).
-    foreground_other: AtomicBool,
+    // #463 S1-1 fix round 3: the instance's configured input is ACIPB, whose last open gave an idle
+    // time no gesture fits, so the Runtime denies a press on its frame before its intent, nothing
+    // sent (`input_acipb_unsupported`; until 0.12.185 the foreground gate's refusal served here).
+    // It presses only on a frame the Runtime captured, as `nemu_input`'s.
+    refused_input: AtomicBool,
+    // 0.12.185: how often the Runtime asked that idle time, once for each press on a frame it was
+    // asked to send (its ACIPB admission), so a press sent twice is seen though the refusal writes
+    // no record.
+    acipb_idle_reads: AtomicUsize,
     // #463 S1-9: the capture of this number (when not zero) fails in the backend.
     capture_fails_at: AtomicUsize,
     // Workflow #463 KB-1: the keys the fake performed.
@@ -2241,15 +2247,19 @@ impl ExecutionBackendProvider for FakeProvider {
     fn resolve(&self, instance_alias: &str) -> Option<ResolvedExecutionInstance> {
         (instance_alias == self.instance_alias).then(|| {
             let resolved = ResolvedExecutionInstance::new(self.instance_id, "<sealed-test>");
-            if !self.state.nemu_input.load(Ordering::Acquire) {
+            let input_backend = if self.state.refused_input.load(Ordering::Acquire) {
+                "acipb"
+            } else if self.state.nemu_input.load(Ordering::Acquire) {
+                "nemu_ipc"
+            } else {
                 return resolved;
-            }
+            };
             // #411 Lab L3: an instance configured as a Nemu one (neutral test values). Workflow #434
             // LW-1: with the capability table the Runtime's registry gives such an instance, which
             // the status shows and a plain press reads.
             resolved
                 .with_configuration(actingcommand_contract::EffectiveDeviceConfiguration {
-                    input_backend: "nemu_ipc".to_string(),
+                    input_backend: input_backend.to_string(),
                     capture_backend: "nemu_ipc".to_string(),
                     input_adb: "<sealed-test>".to_string(),
                     capture_adb: "<sealed-test>".to_string(),
@@ -2261,8 +2271,18 @@ impl ExecutionBackendProvider for FakeProvider {
                     configured_mumu_root: None,
                     configured_capture_dll: None,
                 })
-                .with_capabilities(nemu_capabilities())
+                .with_capabilities(frame_input_capabilities(input_backend))
         })
+    }
+
+    // The idle time the refused input's last open gave: a second, which the Runtime's margin
+    // takes whole. Each question is counted (`acipb_idle_reads`).
+    fn acipb_idle_timeout(&self, _instance_alias: &str) -> Option<Duration> {
+        self.state.acipb_idle_reads.fetch_add(1, Ordering::AcqRel);
+        self.state
+            .refused_input
+            .load(Ordering::Acquire)
+            .then_some(Duration::from_secs(1))
     }
 
     fn open_input(
@@ -2306,21 +2326,14 @@ impl ExecutionBackendProvider for FakeProvider {
         })
     }
 
-    // Slice #316-B3: the fake device reports its assigned application in the foreground, so the
-    // foreground gate passes exactly as before the gate existed; #463 S1-1 fix round 3: another
-    // one when a test asks for it.
+    // Slice #316-B3: the fake device reports its assigned application in the foreground.
     fn observe_foreground_application(
         &self,
         _instance_alias: &str,
     ) -> DeviceResult<actingcommand_runtime_host::ForegroundApplicationObservation> {
-        let foreground = if self.state.foreground_other.load(Ordering::Acquire) {
-            "neutral.other_application"
-        } else {
-            "neutral.application"
-        };
         Ok(
             actingcommand_runtime_host::ForegroundApplicationObservation {
-                foreground: Some(foreground.to_owned()),
+                foreground: Some("neutral.application".to_owned()),
                 foreground_user: None,
                 assigned: "neutral.application".to_owned(),
                 assigned_user: None,
@@ -4260,10 +4273,11 @@ fn s11_tap_record_sends_its_input_on_the_frame_captured_before_it() {
 }
 
 /// Workflow #434 LW-1: the capability table the Runtime's backend registry gives an instance whose
-/// input and capture are `nemu_ipc` (`runtime-host` `provider.rs`, `capability_profile`): each
-/// input row names the Nemu input as its evidence, `text` unsupported; neutral values. Workflow
+/// input is `input`, one that presses only on a frame the Runtime captured (`nemu_ipc`, `acipb`),
+/// and whose capture is `nemu_ipc` (`runtime-host` `provider.rs`, `capability_profile`): each
+/// input row names the input as its evidence, `text` unsupported; neutral values. Workflow
 /// #463 KB-1 (register §1.447): `key` supported (the back key alone).
-fn nemu_capabilities() -> actingcommand_contract::EmulatorCapabilityProfile {
+fn frame_input_capabilities(input: &str) -> actingcommand_contract::EmulatorCapabilityProfile {
     use actingcommand_contract::{
         EmulatorCapability, EmulatorCapabilityAvailability, EmulatorCapabilityEvidence,
         EmulatorCapabilityImplementation, EmulatorCapabilityProfile, EmulatorVersionEvidence,
@@ -4273,14 +4287,14 @@ fn nemu_capabilities() -> actingcommand_contract::EmulatorCapabilityProfile {
         .into_iter()
         .map(|capability| {
             let (supported, source) = match capability {
-                EmulatorCapability::InputText => (false, "nemu_ipc"),
+                EmulatorCapability::InputText => (false, input),
                 EmulatorCapability::InputTap
                 | EmulatorCapability::InputLongTap
                 | EmulatorCapability::InputSwipe
                 | EmulatorCapability::InputSegmentedSwipe
                 | EmulatorCapability::InputKey
-                | EmulatorCapability::InputReset
-                | EmulatorCapability::CaptureFrame => (true, "nemu_ipc"),
+                | EmulatorCapability::InputReset => (true, input),
+                EmulatorCapability::CaptureFrame => (true, "nemu_ipc"),
                 _ => (false, "execution_backend_registry"),
             };
             let (availability, implementation) = if supported {
@@ -4803,25 +4817,13 @@ fn lw1_fix2_a_press_whose_status_read_fails_on_a_frame_input_is_refused_with_the
     assert!(wire.is_empty(), "no capture, no input: {wire:?}");
 }
 
-/// Workflow #434 LW-1 fix round 2: the `command.rejected` records of the Runtime's ledger of the
-/// host at `runtime_root`: one for each input its foreground gate refused.
-fn lw1_rejected_inputs(runtime_root: &Path) -> usize {
-    let client = s17_client(runtime_root);
-    client
-        .query_events(EventQuery::default(), ProjectionProfile::Forensic)
-        .expect("Runtime events")
-        .iter()
-        .filter(|event| event.event_type == EventType::CommandRejected)
-        .count()
-}
-
 /// Workflow #434 LW-1 fix round 2 (the second review's (f): the retry must tell the frame's
 /// refusal from every other): `tap 0 0` without `--record` on an instance whose input presses only
-/// on a frame the Runtime captured (`nemu_ipc`), whose device shows another application than the
-/// assigned one, so that the Runtime refuses the press, sent on the frame it still holds, for
-/// another cause (`application_not_foreground`, nothing sent): that refusal is the answer at once
-/// (`device_error`, the lease released). One send (one `command.rejected`), one capture and no
-/// second: the ledger holds the capture, one lease and its release; no tap.
+/// on a frame the Runtime captured and whose input the Runtime refuses, sent on the frame it still
+/// holds, for another cause (`input_acipb_unsupported`, nothing sent): that refusal is the answer
+/// at once (`device_error`, the lease released). One capture and no second: the ledger holds the
+/// capture, one lease and its release; no tap. The press reached the Runtime once: this refusal
+/// writes no record, so the fake counts the one question the Runtime asks it for each such press.
 #[test]
 fn lw1_fix2_a_plain_press_refused_for_another_cause_is_neither_captured_nor_sent_again() {
     let root = TempDir::new().expect("tempdir");
@@ -4830,8 +4832,7 @@ fn lw1_fix2_a_plain_press_refused_for_another_cause_is_neither_captured_nor_sent
     let config = root.path().join("actinglab.json");
     fs::write(&config, "{}").expect("write config");
     let state = Arc::new(FakeState::default());
-    state.nemu_input.store(true, Ordering::Release);
-    state.foreground_other.store(true, Ordering::Release);
+    state.refused_input.store(true, Ordering::Release);
     let host = l3_host(
         &runtime_root,
         &state,
@@ -4845,19 +4846,17 @@ fn lw1_fix2_a_plain_press_refused_for_another_cause_is_neither_captured_nor_sent
         ["--json", "--instance", "node.a", "tap", "0", "0"],
     );
     let wire = s19_press_wire(&runtime_root);
-    let rejected = lw1_rejected_inputs(&runtime_root);
     host.close().expect("close host");
 
     assert_eq!(failed["outcome"]["code"], "device_error", "{failed}");
     assert!(
-        lw1_input_error(&failed).contains("application_not_foreground"),
+        lw1_input_error(&failed).contains("input_acipb_unsupported"),
         "the Runtime's refusal for another cause: {failed}"
     );
     assert_eq!(
         failed["details"]["input_outcome"]["close_stage"], "succeeded",
         "{failed}"
     );
-    assert_eq!(rejected, 1, "the press was sent once");
     assert_eq!(state.taps.load(Ordering::Acquire), 0);
     assert_eq!(
         state.captures.load(Ordering::Acquire),
@@ -4865,6 +4864,11 @@ fn lw1_fix2_a_plain_press_refused_for_another_cause_is_neither_captured_nor_sent
         "no second capture"
     );
     assert_eq!(wire, ["capture", "lease", "release"], "{wire:?}");
+    assert_eq!(
+        state.acipb_idle_reads.load(Ordering::Acquire),
+        1,
+        "the press is not sent again on the same frame"
+    );
 }
 
 /// Workflow #434 LW-1 fix round 2 (the second review's (f); `send_direct_touch_command`, the
@@ -5157,8 +5161,8 @@ fn s11_tap_record_records_a_device_failure_of_the_input_as_indeterminate() {
 }
 
 /// #463 S1-1 fix round 3: the Runtime denies the input of `tap 0 0 --record` for another reason
-/// than its frame (the device reports another application in the foreground,
-/// `application_not_foreground`): nothing was sent, so the command answers as `tap` does,
+/// than its frame (its input does not perform it, `input_acipb_unsupported`): nothing was sent, so
+/// the command answers as `tap` does,
 /// `device_error` with the input outcome, the press is not sent again (one capture, no tap), no
 /// click is recorded, and the capture before it stays as the frame of step 1. The command reads no
 /// local device configuration (the configuration file is empty and no ADB is set).
@@ -5171,7 +5175,7 @@ fn s11_tap_record_answers_a_denied_input_as_tap_and_keeps_the_capture_before_it(
     fs::write(&config, "{}").expect("write config");
     // Workflow #392 DA-5cd fix round 1: frames of the base size the recording's start wrote.
     let state = base_frames();
-    state.foreground_other.store(true, Ordering::Release);
+    state.refused_input.store(true, Ordering::Release);
     let host = l3_host(&runtime_root, &state, b"lab-s11-tap-record-denied-input");
     run_actinglab_json(
         &config,
@@ -6789,7 +6793,7 @@ fn s19_failed_tap(state: &Arc<FakeState>, label: &[u8]) -> (Value, Vec<&'static 
 /// the tap (`record_click_indeterminate`): the capture before it, one lease, the input and the
 /// lease's end right after it (a backend failure of an input ends its lease on the Runtime's side,
 /// so the command's release finds it ended, as it did before), no capture after. The Runtime
-/// denies the input for another application in the foreground (`device_error`, nothing sent): the
+/// denies an input its instance's input does not perform (`device_error`, nothing sent): the
 /// capture before it, one lease and the command's release of it, and the refusal's input outcome
 /// says the release succeeded.
 #[test]
@@ -6806,7 +6810,7 @@ fn s19_a_press_that_no_capture_follows_releases_its_lease_at_once() {
     assert_eq!(wire, ["capture", "lease", "input", "release"], "{wire:?}");
 
     let state = base_frames();
-    state.foreground_other.store(true, Ordering::Release);
+    state.refused_input.store(true, Ordering::Release);
     let (failed, wire) = s19_failed_tap(&state, b"lab-s19-refused-input");
     assert_eq!(failed["outcome"]["code"], "device_error", "{failed}");
     assert_eq!(

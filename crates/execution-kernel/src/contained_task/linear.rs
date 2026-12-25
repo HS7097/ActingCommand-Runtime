@@ -914,9 +914,6 @@ pub(super) struct LinearRun {
     pub(super) timing: ContainedTaskTimingContext,
     /// Workflow #386 SR-1: the pacing of the run's entry, then of the step in progress.
     pub(super) pacing: StepPacing,
-    /// STORE-FG-1 (design §2.3, §2.7): whether the run's declared store steps tap in the store:
-    /// the package's own run, not a layer or a declared operation's run.
-    pub(super) store_routing: bool,
     /// Workflow #463 U1: the run is a task's own run (a scheduled or a direct run of the
     /// package, or a Lab run of it), not a layer's, a recovery entry's or a run the host starts
     /// itself (a startup package, a ladder rung: fix round 2,
@@ -1646,8 +1643,8 @@ impl TaskProgram {
                     Some(&self.operations[index]),
                 ));
             }
-            // After a stop the assigned application is not in the foreground, where the
-            // foreground gate refuses every pointer input: only a launch or restart may follow.
+            // After a stop the assigned application no longer runs, so an input would land in
+            // whatever is in front instead of it: only a launch or restart may follow.
             if matches!(
                 pair[0].effect,
                 LinearEffect::Application(ApplicationLifecycleAction::Stop)
@@ -4008,13 +4005,9 @@ impl PreparedContainedTask {
                 )
                 .into());
         }
-        // STORE-FG-1 (design §2.7): a declared store step's tap goes to the store; every other
-        // input as before.
-        let sent = match self.store_input_target(run.store_routing, &operation.id, &action) {
-            Some(store) => runtime.store_input(action, input_context, store),
-            None => runtime.input(action, input_context),
-        };
-        sent.map_err(ContainedTaskRunError::operation::<R>)?;
+        runtime
+            .input(action, input_context)
+            .map_err(ContainedTaskRunError::operation::<R>)?;
         Self::linear_effect_completed(runtime, run, step_index, operation)
     }
 

@@ -2445,10 +2445,6 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// overlaid on every instance fact snapshot the run takes and never stored: its dispatch's
     /// `policy_dispatch_parameters`, else its package's declared defaults.
     run_parameters: actingcommand_execution_kernel::RunParameters,
-    /// STORE-FG-2 (design-store-fg §2.7): the application the next input expects in front: the
-    /// store for the tap `store_input` hands on, else the assigned application. The input takes
-    /// it first, so it holds for that one input only.
-    next_input_foreground: InputForeground,
     /// RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2): the run's first breach of its
     /// own account ([`run_breach`]), once one was met; every later request of the run's kernel
     /// answers it again, and the run ends with it ([`Self::settle_breach`]).
@@ -2507,12 +2503,11 @@ pub(super) struct EntryRecoveryRuntime<'a, 'host> {
 }
 
 // STORE-FG-2 (review L5): a layer (an entry recovery, prerequisite, navigation or interrupt
-// package) never routes a store step (the kernel asks only a package's own run, and a store update
-// package is never a layer), so this runtime overrides neither `admit_store_foreground` nor
-// `store_input`: its every tap expects the assigned application. RUN-SCOPE (0.12.149; the
-// coordinator's ruling of 12-09, P2): every request of a layer that can fail is the run's own
-// request (`RuntimeContainedTask::within_run`), so the run's breach answers it first and a breach
-// it meets is the run's.
+// package) never asks a store's admission (the kernel asks only a package's own run, and a store
+// update package is never a layer), so this runtime does not override `admit_store_foreground`.
+// RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2): every request of a layer that can
+// fail is the run's own request (`RuntimeContainedTask::within_run`), so the run's breach answers
+// it first and a breach it meets is the run's.
 impl ContainedTaskRuntime for EntryRecoveryRuntime<'_, '_> {
     type Error = RequestFailure;
 
@@ -6068,15 +6063,6 @@ impl ContainedTaskRuntime for RuntimeContainedTask<'_> {
         self.within_run(|run| run.admit_store(store_application_id))
     }
 
-    fn store_input(
-        &mut self,
-        action: InputAction,
-        frame: Option<InputFrameContext>,
-        store_application_id: &str,
-    ) -> Result<(), Self::Error> {
-        self.within_run(|run| run.store_tap(action, frame, store_application_id))
-    }
-
     fn input(
         &mut self,
         action: InputAction,
@@ -6985,29 +6971,15 @@ impl RuntimeContainedTask<'_> {
             })
     }
 
-    /// STORE-FG-2 (design-store-fg §2.2, §2.7; review L5): the start of a store update package's
-    /// own run, before any capture or input: its store must be in
-    /// `store_foreground.allowed_application_ids` (`application_store_not_allowed`). This runtime
-    /// overrides `store_input` too, which checks the list again at the gate.
+    /// STORE-FG-2 (design-store-fg §2.2): the start of a store update package's own run, before
+    /// any capture or input: its store must be in `store_foreground.allowed_application_ids`
+    /// (`application_store_not_allowed`). Its store steps' taps are inputs as any other.
     fn admit_store(&mut self, store_application_id: &str) -> Result<(), RequestFailure> {
         self.host.admit_store_foreground(
             self.control.instance_id,
             self.instance_alias,
             store_application_id,
         )
-    }
-
-    /// STORE-FG-2 (design-store-fg §2.7): a declared store step's tap is this run's input with
-    /// the store as the application the foreground gate expects (for a plain `Tap` only, and
-    /// only while the allowlist names it); everything else of the input is as for any input.
-    fn store_tap(
-        &mut self,
-        action: InputAction,
-        frame: Option<InputFrameContext>,
-        store_application_id: &str,
-    ) -> Result<(), RequestFailure> {
-        self.next_input_foreground = InputForeground::Store(store_application_id.to_owned());
-        self.send_input(action, frame)
     }
 
     fn send_input(
@@ -7027,9 +6999,6 @@ impl RuntimeContainedTask<'_> {
         frame: Option<InputFrameContext>,
         map_input: bool,
     ) -> Result<(), RequestFailure> {
-        // STORE-FG-2: what this input expects in front, taken first so that every later input
-        // expects the assigned application again, whatever this one's result.
-        let foreground = std::mem::take(&mut self.next_input_foreground);
         self.kernel_clock_read()?;
         let input_started = self.task_timing.begin_boundary(
             actingcommand_contract::TaskTimingBoundary::Input,
@@ -7074,7 +7043,6 @@ impl RuntimeContainedTask<'_> {
                     before_frame_id: None,
                     input_frame: frame.map(|frame| frame.reference()),
                     input_control: Some(Arc::clone(&self.control)),
-                    foreground,
                 },
             )?;
             self.ensure_active()?;
@@ -7434,9 +7402,10 @@ impl RuntimeContainedTask<'_> {
     /// E5 to E8, H2, H3, LD4, PR3 to PR5; `external_step.rs`): one external step of the run's own
     /// package on its instance. Only an instance with a physical device lends it (else
     /// `Unsupported`). The runner is read from the configuration and its files checked again, held
-    /// open for reading only until its program started; the foreground gate a tap passes; the
-    /// arguments filled; the program run, greeted and lent the device once it answered; its tree
-    /// ended. The device then comes back: its foreground and page facts are dropped (not its
+    /// open for reading only until its program started; the instance's own application checked to
+    /// be in front; the arguments filled; the program run, greeted and lent the device once it
+    /// answered; its tree ended. The device then comes back: its foreground and page facts are
+    /// dropped (not its
     /// connection's), and the next capture opens a new session and must show a frame newer than
     /// the step's end. The program's error output and its probe's events are attachments of the
     /// run; the step's result goes on its effect completion when its program exited by itself
@@ -7498,8 +7467,9 @@ impl RuntimeContainedTask<'_> {
         }
         let instance_id = self.control.instance_id;
         let links = self.links();
-        // E5: the gate a tap passes. Its read is the Runtime's own command, run before the program
-        // starts and outside its job, so an adb server it starts is never the program's.
+        // E5: the instance's own application in front. The read is the Runtime's own command, run
+        // before the program starts and outside its job, so an adb server it starts is never the
+        // program's.
         host.require_external_step_foreground(self.instance_alias, instance_id, links.clone())?;
         // K2: the configuration's fixed arguments first, then the step's own, filled.
         let device = host
@@ -12088,7 +12058,6 @@ impl HostShared {
             kernel_clock_failure: None,
             pacing: RunPacing::UNPACED,
             run_parameters,
-            next_input_foreground: InputForeground::Assigned,
             breach: None,
             breach_told: false,
             breach_refusal: None,
@@ -12788,9 +12757,9 @@ impl HostShared {
                     failure.poison_runtime,
                     linear_main,
                 );
-                // A policy run whose failure carries no task failure evidence (the foreground
-                // gate's or a handset start gate's refusal, among others) commits its terminal as
-                // a direct run does, with the failure's own outcome, whenever
+                // A policy run whose failure carries no task failure evidence (a handset start
+                // gate's refusal, among others) commits its terminal as a direct run does, with
+                // the failure's own outcome, whenever
                 // `policy_run_boundary_terminal` admits it; every other such run ends as before,
                 // with no terminal: its own lease end below releases a lease still current, and
                 // only a lease already gone gets its release from the run's settlement

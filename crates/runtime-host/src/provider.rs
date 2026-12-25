@@ -25,12 +25,13 @@ use actingcommand_contract::{
 use actingcommand_device::{
     AcibCaptureSource, Adb, AdbConfig, CaptureBackend, CaptureBackendChoice, CaptureBackendConfig,
     DeviceError, DeviceErrorCategory, DeviceErrorDiagnosticMessage, DeviceErrorSensitivity,
-    DeviceLocation, DeviceResult, DeviceTarget, HandsetApplication, InputBackend,
-    ManagerVersionFailure, MumuApplicationState, MumuDiscoveryReport, MumuManagerReads,
-    MumuManagerVersion, NemuAppIndex, NemuAppIndexProblem, NemuApplicationTarget, NemuInputConfig,
-    NemuIpcSession, NemuResolutionReason, NemuSessionBackends, PreparedSegmentedSwipePlan,
-    SystemMumuManagerReads, TouchBackendChoice, TouchBackendConfig,
-    create_touch_backend_for_fenced_input, discover_mumu_installation, mumu_state_wait,
+    DeviceLocation, DeviceResult, DeviceTarget, DisplayStreamOpenFailure, DisplayStreamSettings,
+    HandsetApplication, InputBackend, ManagerVersionFailure, MumuApplicationState,
+    MumuDiscoveryReport, MumuManagerReads, MumuManagerVersion, NemuAppIndex, NemuAppIndexProblem,
+    NemuApplicationTarget, NemuInputConfig, NemuIpcSession, NemuResolutionReason,
+    NemuSessionBackends, OpenedDisplayStream, PreparedSegmentedSwipePlan, SystemMumuManagerReads,
+    TouchBackendChoice, TouchBackendConfig, create_touch_backend_for_fenced_input,
+    discover_mumu_installation, mumu_state_wait,
 };
 use actingcommand_device::{AdbDeviceStateShell, DeviceStateShell};
 use actingcommand_device::{AdbTrackDevices, DeviceSerial, TrackDevicesEvent, TrackDevicesStopper};
@@ -912,7 +913,7 @@ impl ExecutionBackendEntry {
     /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): the input
     /// of a bound Android handset through its InputBridge module, opened by its handshake (the
     /// self-check, then one session's hello, `ping` and `capabilities`). Workflow #515 FREE-TOUCH:
-    /// a gesture binds no application; the window it presses on is the foreground gate's to check
+    /// a gesture binds no application, and since 0.12.185 nothing checks the window it presses on
     /// (`contracts/application-lifecycle.md`, "The foreground gate"). Its failures name their cause
     /// (`acipb_problem`) and land on the code it names (`RuntimeHostError::execution`). Fix round
     /// 1: the idle time its hello gave is kept for the host's admission of each gesture
@@ -1069,6 +1070,32 @@ impl ExecutionBackendEntry {
             source,
             binding.device_key().as_str(),
         ))
+    }
+
+    /// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): a scrcpy
+    /// stream of the entry's emulator for the live views alone, through the adb and the target of
+    /// its application commands; its own capture is not looked at. `None` for a handset, Android
+    /// or iOS, bound or not (this slice opens none on a phone, whatever the configuration names),
+    /// and while the endpoint is pending (a stopped emulator has no port).
+    fn open_display_stream(
+        &self,
+        settings: &DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
+        let target = {
+            let endpoint = self.endpoint();
+            if endpoint.handset().is_some() || endpoint.state.bound().is_none() {
+                return Ok(None);
+            }
+            endpoint.application_target.clone()
+        };
+        actingcommand_device::open_scrcpy_display_stream(
+            self.application_adb.clone(),
+            target,
+            settings,
+            stopped,
+        )
+        .map(Some)
     }
 
     fn open_nemu_session(
@@ -1402,15 +1429,16 @@ impl ExecutionBackendEntry {
             .map(|_| ())
     }
 
-    /// The ADB baseline query behind the foreground gate: same bound-endpoint guard as
-    /// `control_application`, then one read-only `dumpsys` query; only a failed query
+    /// The ADB baseline query of the application in front (the switch before a run, the idle
+    /// check, an external step, `ForegroundView`; no input since 0.12.185): same bound-endpoint
+    /// guard as `control_application`, then one read-only `dumpsys` query; only a failed query
     /// re-checks the transport (Workflow #191 E1). No session is opened; a Nemu paired
     /// session, when one is open, is not consulted.
     fn observe_foreground_application(&self) -> DeviceResult<ForegroundApplicationObservation> {
         // Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in
         // front"): an iOS handset has no Android foreground; a bound one answers its assigned
-        // application in front when `acib front` answers `in_front` of it, of either shape (the
-        // gate's reading, `observe_acib_application_front`), and none otherwise (`not_in_front`,
+        // application in front when `acib front` answers `in_front` of it, of either shape
+        // (`observe_acib_application_front`), and none otherwise (`not_in_front`,
         // `unknown`, a press not known to have ended, no `acib` known), so the switch before a run
         // takes the front as unknown then. A child whose end cannot be confirmed is the error.
         let ios = self.endpoint().ios_binding();
@@ -2332,6 +2360,23 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             RegistryEntry::Real(entry) => entry.open_capture(_memory, &self.instance_state_reader),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(fixture) => fixture.open_capture(),
+        }
+    }
+
+    /// The console's live view, S6: a real entry's stream for the live views; a fixture has none.
+    fn open_display_stream(
+        &self,
+        instance_alias: &str,
+        settings: &DisplayStreamSettings,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
+        let Some(entry) = self.registered(instance_alias) else {
+            return Ok(None);
+        };
+        match &*entry {
+            RegistryEntry::Real(entry) => entry.open_display_stream(settings, stopped),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Ok(None),
         }
     }
 

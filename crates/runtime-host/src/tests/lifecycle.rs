@@ -52,7 +52,6 @@ fn shutdown_records_lifecycle_failures_before_writer_close() {
             frame: None,
             token,
             action: InputAction::Reset,
-            named_application_id: None,
         });
         assert_eq!(
             client.send(&request).state(),

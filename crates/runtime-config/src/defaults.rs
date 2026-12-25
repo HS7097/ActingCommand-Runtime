@@ -13,8 +13,7 @@
 //! workbench's two keys; Workflow #392 DA-4b-D adds `display_safe_area`; #422 LN-7c Q adds
 //! `frame_retention_evidence_max_age_days`; Workflow #421 INST-1 adds `install`; RB-2 adds
 //! `host`; STORE-FG-2 adds `store_foreground`; Workflow #407 PF-1 adds `artifact_store`;
-//! Workflow #511 HOSTDESK-2 adds `emulator_host`; Workflow #515 NAMED-TAP adds `named_tap`; the
-//! console's live view, S2, adds `live_view`).
+//! Workflow #511 HOSTDESK-2 adds `emulator_host`; the console's live view, S2, adds `live_view`).
 
 use crate::artifact_store::ArtifactStoreFile;
 use crate::device_link::DeviceLinkFile;
@@ -29,7 +28,6 @@ use crate::idle::IdleFile;
 use crate::install::InstallFile;
 use crate::ledger_observer::LedgerObserverFile;
 use crate::live_view::LiveViewFile;
-use crate::named_tap::NamedTapFile;
 use crate::performance::PerformanceFile;
 use crate::recovery_ladder::RecoveryLadderFile;
 use crate::resolve::member;
@@ -114,11 +112,9 @@ pub struct DefaultsFile {
     /// STORE-FG-2: no store allowed (`[]`).
     #[serde(default)]
     pub store_foreground: Option<StoreForegroundFile>,
-    /// Workflow #515 NAMED-TAP: no package a tap may name (`[]`).
-    #[serde(default)]
-    pub named_tap: Option<NamedTapFile>,
     /// The console's live view, S2: two views, 2560 pixels for the original tier, and the frames a
-    /// second each performance level allows.
+    /// second each performance level allows; S6: a stream managed for the views for no application
+    /// (`[]`), its rates, its next try and its linger.
     #[serde(default)]
     pub live_view: Option<LiveViewFile>,
     /// Workflow #407 PF-1: a capacity decision per 1 MiB of a stream.

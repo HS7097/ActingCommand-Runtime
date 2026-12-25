@@ -102,6 +102,14 @@ fn device_host(
 /// `width`x`height`: the page colour at (0, 0) and one trusted tap at (1, 0) from `home` to
 /// `terminal`. Its timeouts leave room for full-size frames.
 pub(super) fn package_at(width: u32, height: u32) -> Vec<u8> {
+    package_paced((width, height), (1, 20_000, 40_000))
+}
+
+/// [`package_at`] whose control gives `(capture interval, step timeout, timeout)`, in ms.
+pub(super) fn package_paced(
+    (width, height): (u32, u32),
+    (capture_interval_ms, step_timeout_ms, timeout_ms): (u64, u64, u64),
+) -> Vec<u8> {
     let space = json!({"width": width, "height": height});
     let control = json!({
         "schema_version": "Lab-1y.control.v1",
@@ -111,9 +119,9 @@ pub(super) fn package_at(width: u32, height: u32) -> Vec<u8> {
         "server": "test",
         "resolution": space,
         "entry_task_id": "task",
-        "capture_interval_ms": 1,
-        "step_timeout_ms": 20_000,
-        "timeout_ms": 40_000,
+        "capture_interval_ms": capture_interval_ms,
+        "step_timeout_ms": step_timeout_ms,
+        "timeout_ms": timeout_ms,
         "max_steps": 2
     });
     let task = json!({

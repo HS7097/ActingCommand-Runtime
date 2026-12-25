@@ -291,9 +291,11 @@ deals with it by itself; without the member every run is as before.
   is left; no answer, and the press is asked for. Then one more frame shows the screen that was read
   and no page: a page that came is never pressed on, and a frame changed by more than 500 milli since
   the read, though not by the 1500 of a change, has its text read once more. The input is the run's
-  own, on that frame, and names no step. The foreground gate every input passes
-  ([application-lifecycle.md](application-lifecycle.md), "The foreground gate") reads what is in front
-  again: a press it refuses, also because it got no answer, was not sent, and the screen is left.
+  own, on that frame, and names no step. On an emulator and an Android handset no input asks what is
+  in front ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"), so that one
+  read is all that keeps a press out of another application. An iOS handset's coordinate input asks
+  again before it is sent ([device-binding.md](device-binding.md), "An iOS handset"): a press it
+  refuses, also because it got no answer, was not sent, and the screen is left.
 - **After it** the Runtime waits `after_press_ms` and until the screen is still. A page of the
   running package, or an interrupt page: the wait goes on. Every other screen is read again before
   the next press, whether or not its frame changed, since one dialog in the place of another changes
@@ -308,8 +310,8 @@ deals with it by itself; without the member every run is as before.
   something or cannot be read is left, and one without a word is handed back to the wait.
 - **When it stops.** Everything was tried; `max_presses` or `max_ms` of the run is used up, after
   which the run handles no such screen any more; the run's own time is too short for the next step
-  (a press keeps 23000 ms beside `after_press_ms`, for two reads of what is in front and three
-  looks); the text could not be read whole (its time ran out, no model, boxes dropped), or a box
+  (a press keeps 23000 ms beside `after_press_ms` on every device, for the reads of what is in front,
+  two on an iOS handset, and three looks); the text could not be read whole (its time ran out, no model, boxes dropped), or a box
   below the target's `minimum_confidence` equals a word; whether a page is on the screen could not be
   judged; no position lies on this display. The screen is left and not tried again in the run, but
   where only a read's time ran out, its wait for a model another instance holds included: a later

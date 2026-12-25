@@ -20,11 +20,14 @@
 //!   read whole leaves the screen as it is; without any declared word the declared positions are
 //!   tried in their order. The declaration's icons, its back key and a moving screen are not used in
 //!   this revision.
-//! - **Each press** follows one read of what is in front (another application: the screen is left)
-//!   and, after it, a frame that shows the screen that was read and no page: a page that came is
-//!   never pressed on, and a frame that changed a little since the read has the text read once more.
-//!   It is the run's own input: its stop, its deadline, its instance's fence, its key, its display
-//!   map and the foreground gate hold for it. A press the gate refuses leaves the screen.
+//! - **Each press** follows one read of what is in front (another application: the screen is left;
+//!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
+//!   page: a page that came is never pressed on, and a frame that changed a little since the read
+//!   has the text read once more. No input of an emulator or an Android handset asks what is in
+//!   front (since 0.12.185), so there this read is the only one before the press. The press is the
+//!   run's own input: its stop, its deadline, its instance's fence, its key and its display map hold
+//!   for it, and an iOS handset's own read before a coordinate input. A press that read refuses
+//!   leaves the screen.
 //! - **Afterwards** the screen is waited for until it is still again. A page: the wait goes on.
 //!   Every other screen is read again before anything else is pressed on it, whether its frame
 //!   changed or not, since a dialog in the place of another changes a frame too little to tell. An
@@ -42,7 +45,7 @@ use super::contained_task::{
     RuntimeContainedTask, ScreenMoment, ScreenPlace, orientation_refusal, saw_no_picture,
 };
 use super::display_calibration::may_retry_at_arrival;
-use super::foreground_gate::refused_by_gate;
+use super::foreground::refused_by_gate;
 use super::navigation::operation_failure;
 use super::standard_pack::{RunInterrupts, interrupt_failure};
 use super::*;
@@ -111,8 +114,8 @@ impl RunUnknownScreen {
         Ok(false)
     }
 
-    /// The time of a press on a screen already read, with the looks around it and the two reads of
-    /// what is in front before it.
+    /// The time of a press on a screen already read, with the looks around it and the reads of what
+    /// is in front before it.
     fn press_time(&self) -> Duration {
         milliseconds(self.declared.after_press_ms) + milliseconds(UNKNOWN_SCREEN_PRESS_RESERVE_MS)
     }
@@ -321,9 +324,9 @@ fn unusable(refused: &ContainedTaskRunError<RequestFailure>) -> bool {
 
 impl HostShared {
     /// Ruling 5: what is in front of the instance `instance_alias`, by one read-only query of its
-    /// device (an iOS handset's asks for the frame `frame`), the reads the foreground gate and
-    /// `ForegroundView` make, with nothing recorded or invalidated. It is no gate: a query that
-    /// fails says nothing. A child of it left unconfirmed is settled as every adb check of an
+    /// device: `ForegroundView`'s, or for an iOS handset the one its coordinate input makes, for the
+    /// frame `frame`, with nothing recorded or invalidated. It is no gate: a query that fails says
+    /// nothing. A child of it left unconfirmed is settled as every adb check of an
     /// instance's own is, the instance fenced and the run failing with the fence.
     fn front_application(
         &self,

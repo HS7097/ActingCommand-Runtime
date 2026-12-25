@@ -122,7 +122,7 @@ application's name, no command, no text and no separate press, move and release.
 - `unsupported`: the Runtime does not do this action here (a key outside its vocabulary, an input
   the instance's backend cannot send); nothing happened and the step goes on;
   `external_proxy_request_unsupported` records it.
-- `refused`: a gate refused it (the foreground, the fence, an input not on the last frame); the
+- `refused`: a gate refused it (the fence, an input not on the last frame); the
   step ends with that gate's own code and the Runtime reads nothing more. Workflow #501 P2 fix
   round 1: the run's own stop (a stop of it, its deadline, a pause, its key handed on) ends the
   program without an answer.
@@ -142,7 +142,7 @@ Workflow #501 P2 (the coordinator's work order of 12-16; [linear-steps.md](linea
 - **Through the run's own exit.** Every request goes through the run's capture, input or
   application effect, never the device layer: first the run's stop, its deadline and a pause, a
   fence of its instance and whether the run's key is still its own; then that exit, which checks
-  them again, holds the foreground gate for inputs and writes the intents and outcomes. Each
+  them again and writes the intents and outcomes. Each
   `capture.requested` and `application.intent` the program's requests leave names the step
   (`source_step_action_id`), and each input intent names it as every step's input does.
 - **Frames.** A capture's answer is the frame the run took, the device's own (`rgb8` or `rgba8`,
@@ -167,7 +167,7 @@ Workflow #501 P2 (the coordinator's work order of 12-16; [linear-steps.md](linea
   The coordinates are sent as they are, in the device's pixels: no display map applies.
 - **A gate's refusal.** A request a gate refuses ends the step with that gate's own failure, as
   the kernel's own input does when it meets it. Fix round 1: a gate that does not stop the run
-  (the fence, the foreground) is answered `refused`, at most 2 s; the run's own stop (a stop of
+  (the fence) is answered `refused`, at most 2 s; the run's own stop (a stop of
   it, its deadline, a pause, a key no longer the run's) ends the tree without an answer. A
   `refused` the program does not take changes nothing: the step's end is still the gate's, or
   `external_proxy_input_frame_stale`.

@@ -805,10 +805,9 @@ crate::outcome_codes! {
         InvalidRuntimeInfo => "invalid_runtime_info": error / none,
         InvalidInputCoordinate => "invalid_input_coordinate": error / none,
         InvalidInputDuration => "invalid_input_duration": error / none,
-        // Workflow #515 NAMED-TAP (`runtime-client` 31): an `Input` whose action is not a plain tap
-        // names a package, and one whose named package is no Android package name.
-        InvalidInputNamedAction => "invalid_input_named_action": error / none,
-        InvalidInputNamedApplication => "invalid_input_named_application": error / none,
+        // 0.12.185 (`runtime-client` 37; the coordinator's rulings of 12-25 on the foreground gate):
+        // `invalid_input_named_action` and `invalid_input_named_application`, the checks of the
+        // removed request member `Input.named_application_id`, are retired with it.
         InvalidSha256 => "invalid_sha256": error / none,
         InvalidGovernanceClientVersion => "invalid_governance_client_version": error / none,
         InvalidGovernanceInstance => "invalid_governance_instance": error / none,

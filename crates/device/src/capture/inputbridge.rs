@@ -75,8 +75,8 @@
 //! Workflow #515 FREE-TOUCH: the module's touch is free: it binds no application and checks no
 //! window focus, and the session's writer presses as soon as its handshake is done. Nothing binds
 //! or unbinds, no frame carries a binding's generation, and before a press this layer checks the
-//! screen's width, height and rotation alone, as the session's `capabilities` answer them; which
-//! window is in front is the Runtime's foreground gate's to read.
+//! screen's width, height and rotation alone, as the session's `capabilities` answer them. Which
+//! window is in front nothing asks (since 0.12.185 the Runtime does not either).
 //!
 //! Workflow #515 ACIPB-KEEP (the coordinator's rulings of 12-20 on the kept session, 1, 2, 3, 5,
 //! 11 and 12; the owner's direction of 12-20): the touch keeps its writer's session. The session

@@ -89,6 +89,15 @@ pub(super) fn manifest_with_model(
     rule: Option<Value>,
     model: Option<&str>,
 ) -> RuntimeConfigManifest {
+    manifest_with_section(instance, (rule, model), None)
+}
+
+/// [`manifest_with_model`] over a file that also holds `section`, a top-level member and its value.
+pub(super) fn manifest_with_section(
+    instance: InstanceId,
+    (rule, model): (Option<Value>, Option<&str>),
+    section: Option<(&str, Value)>,
+) -> RuntimeConfigManifest {
     let id = instance_text(instance);
     let mut entry = json!({ "instance_id": id.clone() });
     if let Some(rule) = rule {
@@ -97,10 +106,13 @@ pub(super) fn manifest_with_model(
     if let Some(model) = model {
         entry["display_safe_area"] = json!({ "model": model });
     }
-    let file = json!({
+    let mut file = json!({
         "device_state": {"sample_interval_ms": QUIET_MS, "fact_ttl_ms": QUIET_MS},
         "instances": [entry],
     });
+    if let Some((member, value)) = section {
+        file[member] = value;
+    }
     let (_, defaults) = DefaultsFile::shipped().expect("the defaults file parses");
     let mut parameters = render_parameters(&mechanism_rows(), &[id], &defaults, &file, &|_| None)
         .expect("the sections resolve");

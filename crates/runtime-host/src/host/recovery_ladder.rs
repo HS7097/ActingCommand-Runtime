@@ -690,10 +690,12 @@ enum ScreenProbe {
 
 /// #411 A56 (P10): the last frame of a changing probe, which a recheck compares with the
 /// return-home package's entry pages: its observation (its artifact and capture backend) and
-/// the links its records carry.
+/// the links its records carry. Workflow #522: and the geometry its producer recorded with it,
+/// by which a calibrated instance's stored factor is found.
 struct ProbeFrame {
     observation: ReadonlyObservation,
     links: EventLinksDraft,
+    producer_geometry: actingcommand_contract::CaptureGeometryObservation,
 }
 
 /// Rung 3's bounds from the ladder's configuration (§4.2).
@@ -3949,6 +3951,7 @@ impl HostShared {
                 ProbeFrame {
                     observation: current.observation,
                     links: current.links,
+                    producer_geometry: current.producer_geometry,
                 },
             ),
             // Only a failure that poisons the Runtime ends the climb, as it ends a read-only
@@ -4072,16 +4075,23 @@ impl HostShared {
         // instance maps under: the game's, else the instance's own rule (fix round 1: settled in
         // the one place every run's preparation settles it).
         let layout = match self.prepare_run_interrupts(&pending.instance_alias, &prepared) {
-            // Workflow #522 C2b: an instance whose rule is `calibrated` has no factor in this
-            // build to compare a frame under; the comparison is not made.
-            Ok(standard_pack) if standard_pack.display_calibration.is_some() => {
-                return not_compared(RequestFailure::request(
-                    super::standard_pack::display_calibration_missing(None),
-                    RuntimeReceiptState::Failed,
-                    None,
-                ));
-            }
-            Ok(standard_pack) => standard_pack.display_layout,
+            Ok(standard_pack) => match standard_pack.display_calibration {
+                None => standard_pack.display_layout,
+                // Workflow #522 (section 15): under a rule by `calibrated`, the factor stored for
+                // the frame's shape; the comparison measures none, and without one is not made.
+                Some(calibration) => {
+                    match self.probe_frame_layout(pending, &prepared, calibration.rule, frame) {
+                        Ok(layout) => layout,
+                        Err(error) => {
+                            return not_compared(RequestFailure::request(
+                                error,
+                                RuntimeReceiptState::Failed,
+                                None,
+                            ));
+                        }
+                    }
+                }
+            },
             Err(failure) => return not_compared(failure),
         };
         let png = match read_projected_verified(self.artifacts.root(), frame.observation.artifact())
@@ -4110,6 +4120,36 @@ impl HostShared {
             Ok(pages) => Ok(!pages.is_empty()),
             Err(error) => not_compared(entry_comparison_failure(&error)),
         }
+    }
+
+    /// Workflow #522 (`contracts/display-adapter.md` section 15): the rule `frame` is compared
+    /// with `prepared`'s entry pages under on an instance whose rule is `calibrated`: the factor
+    /// stored for the frame's shape, as a rule that gives it. Nothing is measured, pressed or
+    /// stored; without a stored factor, `calibration_missing`.
+    fn probe_frame_layout(
+        &self,
+        pending: &PendingRecoveryLadder,
+        prepared: &PreparedContainedTask,
+        rule: actingcommand_runtime_config::InstanceCalibratedRule,
+        frame: &ProbeFrame,
+    ) -> RuntimeHostResult<Option<actingcommand_contract::StandardPackDisplayLayout>> {
+        let size = (frame.observation.width(), frame.observation.height());
+        let deadline = Instant::now()
+            + Duration::from_millis(ContainedTaskRequest::DEFAULT_RESPONSE_DEADLINE_MS);
+        let stored = self
+            .stored_calibration(
+                &pending.instance_alias,
+                (prepared.game(), Some(prepared.server())),
+                prepared.resolution(),
+                Some(size),
+                rule,
+                deadline,
+            )?
+            .map_err(|cause| {
+                super::standard_pack::display_calibration_missing(Some(size), Some(cause))
+            })?;
+        self.stored_frame_rule(pending.instance_id, &stored, size, &frame.producer_geometry)?
+            .map(|rule| rule.layout)
     }
 
     /// R1: the failed run's bound recovery package (or the configured return-home package,

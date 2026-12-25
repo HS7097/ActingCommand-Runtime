@@ -2074,8 +2074,8 @@ actingcommand_contract::outcome_codes! {
         // sent, with no ladder class.
         /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch
         /// is ACIPB names no frame the Runtime committed: its touch presses only on the screen
-        /// such a frame shows. Denied at the input's admission, before its foreground gate and
-        /// its intent; nothing is sent. The session's own check, when the input got past the
+        /// such a frame shows. Denied at the input's admission, before its intent; nothing is
+        /// sent. The session's own check, when the input got past the
         /// admission, refuses it the same way before anything is pressed (value `acipb_problem`
         /// `frame_missing`), its record saying its effect not performed.
         InputAcipbFrameRequired => "input_acipb_frame_required": error / none,
@@ -3032,8 +3032,9 @@ actingcommand_contract::outcome_locations! {
         UpdatePolicyRunsInFlight => "update_policy_runs_in_flight",
         RunMonitorCapture => "run_monitor_capture",
         RunMonitorProbe => "run_monitor_probe",
-        /// Workflow #501 S4: a run's external step: its runner's recheck, its foreground gate,
-        /// its program's run and the end of its process tree, and its attachments.
+        /// Workflow #501 S4: a run's external step: its runner's recheck, its check of the
+        /// application in front, its program's run and the end of its process tree, and its
+        /// attachments.
         RunExternalStep => "run_external_step",
         /// Workflow #501 S4: the lend of an instance's device to an external step's program: the
         /// instance marked lent from the program's start, and its own session closed once the
@@ -4139,14 +4140,12 @@ actingcommand_contract::outcome_locations! {
 // ---- STORE-FG-2 (design-store-fg §2.2, §3; Alice's ruling of 2026-10-29 10:1x): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's code of the store foreground allowance (STORE-FG-2; design §3: the slice's one
-    /// new code). A store tap whose foreground is not the declared store is the existing
-    /// `application_not_foreground`.
+    /// new code).
     pub(crate) enum StoreForegroundCode {
-        /// Error. A store update package's run, or one of its store taps, names a store
-        /// application that `store_foreground.allowed_application_ids` does not list: the run is
-        /// refused before any capture or input (`operation` `admit_store_foreground`), a tap
-        /// before it is sent (`operation` `require_foreground_application`). Keys `alias`,
-        /// `application_id` (the declared store).
+        /// Error. A store update package's run names a store application that
+        /// `store_foreground.allowed_application_ids` does not list: the run is refused before any
+        /// capture or input (`operation` `admit_store_foreground`; until 0.12.185 a store tap was
+        /// refused too). Keys `alias`, `application_id` (the declared store).
         NotAllowed => "application_store_not_allowed": error / declaration_error,
     }
 }
@@ -4161,25 +4160,9 @@ actingcommand_contract::outcome_locations! {
 }
 // ---- STORE-FG-2: end ----
 
-// ---- Workflow #515 NAMED-TAP (contracts/application-lifecycle.md, "The foreground gate"): begin
-actingcommand_contract::outcome_codes! {
-    /// The host's codes of a client's plain tap that names the package of the window it is for
-    /// (Workflow #515 NAMED-TAP). No existing code says either cause; a named window that does not
-    /// hold the focus is the existing `application_not_foreground`, a focus read that fails the
-    /// existing `application_foreground_unknown`.
-    pub(crate) enum NamedTapCode {
-        /// Error. The instance is no Android handset (any other instance: an emulator, an iOS
-        /// handset, a fixture): the tap is refused at its admission, before anything of the
-        /// device is read and nothing sent (`operation` `require_foreground_application`). Keys
-        /// `alias`, `application_id` (the named package).
-        NotAndroidHandset => "application_named_tap_not_android_handset": error / none,
-        /// Error. `named_tap.allowed_application_ids` does not list the named package: the tap is
-        /// refused before the foreground is read, nothing sent (`operation`
-        /// `require_foreground_application`). Keys `alias`, `application_id` (the named package).
-        NotAllowed => "application_named_tap_not_allowed": error / none,
-    }
-}
-// ---- Workflow #515 NAMED-TAP: end ----
+// 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate): the two codes of Workflow
+// #515 NAMED-TAP, `application_named_tap_not_android_handset` and
+// `application_named_tap_not_allowed`, are retired with the named tap.
 
 // ---- ACT-1, ACT-2 (Workflow #407, register §1.250): begin ----
 actingcommand_contract::outcome_codes! {
@@ -4871,7 +4854,9 @@ actingcommand_contract::outcome_codes! {
 actingcommand_contract::outcome_codes! {
     /// The host's refusals of the four requests of the console's live view (S2, since 0.12.182;
     /// the coordinator's rulings of 12-20; one code for one cause, the cause's detail in a value),
-    /// and the two daemon lines of a view's memory. A request past a bound of the contract keeps
+    /// the two daemon lines of a view's memory and (S6, since 0.12.185) the four of a stream the
+    /// Runtime manages for the views, with one cause of its own. A request past a bound of the
+    /// contract keeps
     /// the contract's `invalid_live_view_request`, an unknown application `instance_unknown` and a
     /// Runtime that stops `runtime_stopping`.
     pub(crate) enum LiveViewCode {
@@ -4910,6 +4895,31 @@ actingcommand_contract::outcome_codes! {
         /// views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
         /// line only, numbers and nothing of a frame.
         SurfaceReleased => "live_view_surface_released": info / none,
+        /// Info (since 0.12.185; the coordinator's rulings of 12-20 on S6, item 7). The Runtime
+        /// opened a stream of the device of `alias` for the live views: how long the open took
+        /// (`elapsed_ms`) and the video's size (`frame_width`, `frame_height`). A daemon line
+        /// only, nothing of a frame.
+        StreamOpened => "live_view_stream_opened": info / none,
+        /// Info (since 0.12.185; the same item). The Runtime closed the stream it managed for the
+        /// live views of the device of `alias`, which was still running: no view used it any more,
+        /// its application was removed or the Runtime stops. `elapsed_ms` is how long it was open.
+        /// A daemon line only.
+        StreamClosed => "live_view_stream_closed": info / none,
+        /// Warning (since 0.12.185; items 5 and 7). A stream for the live views of the device of
+        /// `alias` did not open or stopped by itself: why (`failure_code`), at which step
+        /// (`stage`, when known), and after how long the next is tried (`retry_after_ms`). The
+        /// device's views go on, `paused` `capture_failed` until then. A daemon line only.
+        StreamFailed => "live_view_stream_failed": warning / none,
+        /// Error (since 0.12.185; the coordinator's rulings of 12-25 on the S6 review, S2). The
+        /// system did not start the thread that opens and keeps a stream for the live views, its
+        /// keeper. Only a `failure_code` of `live_view_stream_failed`.
+        StreamKeeperSpawnFailed => "live_view_stream_keeper_spawn_failed": error / none,
+        /// Warning (since 0.12.185; item 6). A stream for the live views of the device of `alias`
+        /// was closed, or did not open, and `count` of its resources (its server's process on this
+        /// host, its adb forward, an adb command of its open) are not confirmed closed. The
+        /// application is not fenced; the process and the forward are tried again before the next
+        /// open. A daemon line only.
+        StreamUnconfirmed => "live_view_stream_unconfirmed": warning / none,
     }
 }
 
@@ -5011,7 +5021,8 @@ actingcommand_contract::outcome_vocabulary! {
         PositionUnplaced => "position_unplaced",
         /// Whether a page is on it could not be judged.
         PagesUnjudged => "pages_unjudged",
-        /// The foreground gate every input passes refused the press: nothing was sent.
+        /// An iOS handset's read of what is in front before its coordinate input refused the press:
+        /// nothing was sent.
         PressRefused => "press_refused",
         /// It is a page only the feature package knows, reached by a press, and asks something.
         ChoiceShown => "choice_shown",

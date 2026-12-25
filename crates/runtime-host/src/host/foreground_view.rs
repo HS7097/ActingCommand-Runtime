@@ -3,10 +3,10 @@
 //! Workflow #515 FOCUS-READ (`runtime-client` 31; `contracts/application-lifecycle.md`, "The
 //! foreground gate"): `ForegroundView`, a read of what is in front of one instance's device now,
 //! for a person or an agent who has to see which window a dialog belongs to before anything is
-//! pressed. Two read-only adb queries through the instance's own endpoint, as the foreground gate
-//! reaches it (an emulator's `HOST:PORT`, a bound handset's serial, never a connect to it):
+//! pressed. Two read-only adb queries through the instance's own endpoint
+//! (an emulator's `HOST:PORT`, a bound handset's serial, never a connect to it):
 //!
-//! - the activity Android reports as resumed, exactly the gate's read
+//! - the activity Android reports as resumed, exactly the read of the switch before a run
 //!   (`observe_foreground_application`), its package and, on an Android handset, its user;
 //! - the window that holds the focus of each display whose block names one
 //!   (`observe_window_focus`), at least one, none picked here; a device that names no display's
@@ -14,10 +14,10 @@
 //!
 //! The two are two queries, one after the other, not one moment. The read is no gate and no
 //! producer: it records nothing, writes no fact and invalidates none (`application.foreground`,
-//! `device.connected` and `task.page` are the gate's and stay as they are), and the gate compares
-//! as before. A query that fails ends this request alone: Failed `application_foreground_unknown`
-//! (operation `read_foreground_view`), the instance and the Runtime going on. The one exception is
-//! the gate's own rule: an adb child or pipe the query left unconfirmed is settled as every ADB
+//! `device.connected` and `task.page` stay as they are). A query that fails ends this request alone:
+//! Failed `application_foreground_unknown`
+//! (operation `read_foreground_view`), the instance and the Runtime going on. The one exception:
+//! an adb child or pipe the query left unconfirmed is settled as every ADB
 //! check of an instance's own settles it (`settle_unconfirmed_adb`: the instance fenced,
 //! `instance_resources_fenced`, the request failing with the fence; only where no fence may take
 //! it is the Runtime halted). An iOS handset has no adb: it is refused before anything is asked,

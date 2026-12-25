@@ -516,8 +516,7 @@ actingcommand_contract::outcome_vocabulary! {
         /// nor a gesture's session's, which read its screen in a bind's place.
         CapabilitiesUnanswered => "capabilities_unanswered",
         /// The instance's application does not own the focused window, or lost it. No longer
-        /// given since Workflow #515 FREE-TOUCH: no gesture binds; the foreground gate reads the
-        /// focus.
+        /// given since Workflow #515 FREE-TOUCH: no gesture binds.
         NotInFront => "not_in_front",
         /// The bind was refused with another word. No longer given since Workflow #515
         /// FREE-TOUCH: no gesture binds.

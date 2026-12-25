@@ -733,9 +733,9 @@ code `application_foreground_unknown` alone, 3 failures within 1 800 000 ms, `st
 guest that answers ADB no more, whose switch before every run fails at its foreground read
 ([device-group.md](device-group.md), "Never a ladder from a failed switch"), climbs from the
 application restart, skipped while ADB does not answer, toward the emulator restart, which the
-instance's rungs or the start gate may leave out; it stands before `stability_burst`, so the
-foreground gate's refusal of an input with that code, and an idle `close_app` whose foreground
-read fails (it writes the same code), count here too, no more there); `stability_burst` (stage
+instance's rungs or the start gate may leave out; it stands before `stability_burst`, so an idle
+`close_app` whose foreground read fails and an external step whose check fails (they write the
+same code) count here too, no more there); `stability_burst` (stage
 `stability_warnings`, classes `stability_warning` and `environment_fault`, 3 records within
 600 000 ms); `preparation_backend` (the two preparation
 stages, codes `input_backend_open_failed`, `capture_backend_open_failed`,
@@ -803,8 +803,8 @@ failure started the ladder at once.
   for `outcome_relay_unregistered`, `scheduled_failure_code_str`) an item matches at `task` starts a
   ladder for the instance, unless the instance's `stuck_recovery` is `false`. Fixture-simulated
   instances, startup package runs and the ladder's own rung runs never trigger one, nor (since
-  0.12.147) the terminal of a failure that carries no task failure evidence (the foreground gate's
-  refusal, a handset's start gate; [policy-suspension.md](policy-suspension.md), "A failure
+  0.12.147) the terminal of a failure that carries no task failure evidence (a handset's start gate,
+  among others; [policy-suspension.md](policy-suspension.md), "A failure
   without task evidence"), whatever item names its code; direction ① counts that run's failure
   once, as before, whichever of its records comes first. A direct
   task run (the Lab's `run start` on the command line and through MCP, the console's task run) starts none while
@@ -908,7 +908,8 @@ failure started the ladder at once.
   own whose ADB child or pipe could not be confirmed gone fences that instance the same way
   (Workflow #387 D1c-G): a ladder's checks (the `application_restart` entry probe; the
   `emulator_restart` readiness wait's boot check and ADB probes), the startup package's ADB probe
-  (a startup run, a rung's startup run, a return-home run), the foreground gate's ADB query
+  (a startup run, a rung's startup run, a return-home run), the foreground read of a switch before
+  a run, of an idle `close_app`, of an external step's check and of `ForegroundView`
   (`contracts/application-lifecycle.md`) and the ADB wait after an emulator `start` or `restart`
   ("ADB baseline" above). The work that met it fails with `instance_resources_fenced`; a rung
   that met it fails, and the ladder, which holds the instance, goes on and decides at its end.

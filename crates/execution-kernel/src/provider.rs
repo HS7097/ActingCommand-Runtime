@@ -11,8 +11,8 @@ use actingcommand_contract::{
     VisionModelTimingStatus,
 };
 use actingcommand_device::{
-    CaptureBackend, DeviceError, DeviceErrorCategory, DeviceErrorSensitivity, DeviceResult, Frame,
-    InputBackend,
+    CaptureBackend, DeviceError, DeviceErrorCategory, DeviceErrorSensitivity, DeviceResult,
+    DisplayStreamOpenFailure, DisplayStreamSettings, Frame, InputBackend, OpenedDisplayStream,
 };
 pub use actingcommand_device::{
     DeviceProcessPresence, EmulatorControlFailure, EmulatorControlOutcome, EmulatorControlResult,
@@ -2070,6 +2070,20 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         instance_alias: &str,
         _memory: Option<&actingcommand_device::FrameMemoryBudget>,
     ) -> DeviceResult<actingcommand_device::OpenedBackend<Box<dyn CaptureBackend>>>;
+
+    /// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): opens a
+    /// stream of the application's device for the live views alone, beside whatever backend its
+    /// session captures with, and given up at its next step once `_stopped` answers true. It
+    /// touches no session's backend. `None`: this provider opens no such stream for the
+    /// application (the default, and every application that is not on an Android emulator).
+    fn open_display_stream(
+        &self,
+        _instance_alias: &str,
+        _settings: &DisplayStreamSettings,
+        _stopped: &dyn Fn() -> bool,
+    ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
+        Ok(None)
+    }
 
     /// `_memory` is the opening Capture command's frame budget (`None` for an Input command);
     /// a paired open with a budget primes its first frame (Workflow #317 sc2).
