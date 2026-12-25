@@ -162,6 +162,17 @@ System pressure keeps its own source timestamp and coverage rules;
 unavailable process coverage remains unknown. The original sampler-failure,
 idle-recovery, controller and admission rules below continue to apply.
 
+## A tick's time
+
+A performance tick has one time (the coordinator's ruling), settled under the
+monitor's lock: the clock read there, or the time of the newest system or
+pipeline sample the monitor holds when that is later. The shadow measurement's
+evaluation, the host sample and the controller's step all take it. Pipeline
+records that threads hand over in the other order than their times are all
+kept: an earlier one at the newest sample's time with its spans unchanged, and
+a frame that completes no later than its instance's newest completion has no
+`frame_gap_ms`.
+
 ## Recovery without evidence
 
 Every performance tick reaches the controller. A tick without a fresh sample

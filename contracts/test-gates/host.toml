@@ -329,7 +329,7 @@ tests = [
     "actingcommand-runtime-host::lib::performance::tests::sampler_failures_do_not_relabel_old_control_evidence_as_fresh",
     "actingcommand-runtime-host::lib::performance::tests::typed_pipeline_events_collect_capture_recognition_and_effect_latency",
     "actingcommand-runtime-host::lib::performance::tests::raw_buffers_never_exceed_declared_bounds",
-    "actingcommand-runtime-host::lib::performance::tests::out_of_order_pipeline_signal_fails_without_mutating_the_ring",
+    "actingcommand-runtime-host::lib::performance::tests::out_of_order_pipeline_signal_is_kept_at_the_newest_samples_time",
     "actingcommand-runtime-host::lib::performance::tests::pipeline_monitor_failure_is_explicitly_degraded_and_related_to_the_trigger",
     "actingcommand-runtime-host::lib::performance::tests::pipeline_monitor_recovers_only_after_a_successful_observation",
     "actingcommand-runtime-host::lib::performance::tests::repeated_sampler_failure_degrades_then_stops_bounded_sampling",
@@ -6284,6 +6284,17 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_perf_gate::perf_gate_11_the_host_scores_an_emulators_slow_tap_and_frame_and_no_swipe_or_handset_span",
 ]
 incident = ["#503 PERF-GATE-T"]
+
+# PERF-TICK-ORDER (the coordinator's ruling, after a production Runtime stopped itself with performance_control_sample_time_invalid on a busy host; contracts/performance-control.md, A tick's time): no order of threads makes a performance tick fatal while the clock never steps back. (1) Through the host (its loop held, records stamped by the manual clock), a tick handed a clock read 1 ms before an emulator's tap of 1 041 466 us that the monitor already took in, twice: neither tick fails, the host sampler is asked for the record's time, the two scores of 960 raise the level one step at the second record's time, a later tick is taken at its own clock, three host samples and the tap stay in the context, no perf.monitor_degraded and no fatal error. On the monitor: (2) a tick's time is the clock's while no sample is later, else the newest system or pipeline sample's, and the controller's read at it takes that sample; (3) of two instances' taps the earlier one, handed over second, is kept at the later one's time with its span, and its score is read; (4) five frames of one instance, one completing before a completion already taken in and one at the same time as another, are all kept with their own latencies, those two without a frame gap, the next gap counted from the newest completion. The signal-level half: out_of_order_pipeline_signal_is_kept_at_the_newest_samples_time of row 37.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_perf_tick_order::tick_order_1_a_tick_whose_clock_was_read_before_a_record_takes_the_records_time",
+    "actingcommand-runtime-host::lib::performance::gate_perf_tick_order::tick_order_2_a_ticks_time_is_never_before_the_newest_sample_the_monitor_holds",
+    "actingcommand-runtime-host::lib::performance::gate_perf_tick_order::tick_order_3_a_record_handed_over_after_a_later_one_is_kept_at_the_later_time",
+    "actingcommand-runtime-host::lib::performance::gate_perf_tick_order::tick_order_4_frames_of_one_instance_completing_out_of_order_are_all_kept",
+]
+incident = ["PERF-TICK-ORDER"]
 
 # #437 AG-1 (0.12.135; the coordinator's rulings of 12-05, 2 to 5, and their acceptance scenarios; contracts/device-group.md, Handsets of one Android device; contracts/runtime-config.md, Device state): the members of one device group bound to one Android device. Through the host, A and B on one made-up serial, each of its own application, one fake handset answering both: one sample consults the handset once and writes both members' facts (h1); a hot sample holds both, each with its own device_thermal_hold and availability withdrawn under device_state:thermal, a cool one lifts both (h2); A's start gate that meets a keyguard waiting for a person ends A's run device_locked and holds B with its own device_locked record (h3); under the in-use gate the other member's application in front is no other application for the gate and for the sample's look after the backoff, an application no member is assigned holds both (h4); one offline episode under kick_once sends one reconnect while each member waits on its own (h5); a person's launch with the other member's package in front stops that member alone (h6); fix round 1 (ruling 15): A's start gate that reads the phone hot, then cooled but unplugged and low, ends A's run device_thermal_hold, then device_battery_low, with no input and holds B each time with its own record and availability withdrawn, A's gates lift both (thermal once cooled, battery once plugged in), the gate passed and A's input are B's too, and a sample skipped while the device's link is not device puts off both (h7). The link machine alone: members keyed to one device send one reconnect per episode, the second member listed counts the first one's as its own, a handset alone beside them sends its own.
 [[gate]]

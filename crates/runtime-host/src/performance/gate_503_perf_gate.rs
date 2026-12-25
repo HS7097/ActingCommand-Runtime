@@ -28,7 +28,7 @@ const FAST_TAP_US: u64 = 81_019;
 
 /// The incident's host samples: taken at the time the monitor asks for, their process metrics
 /// unreadable, so the third-party pressure stays unknown.
-struct UnreadableProcesses;
+pub(super) struct UnreadableProcesses;
 
 impl HostSampler for UnreadableProcesses {
     fn sample(
@@ -83,7 +83,7 @@ impl HostSampler for NoSample {
     }
 }
 
-fn monitor_of(sampler: impl HostSampler + 'static) -> PerformanceMonitor {
+pub(super) fn monitor_of(sampler: impl HostSampler + 'static) -> PerformanceMonitor {
     PerformanceMonitor::enabled(PerformanceMonitorConfig::default(), Ok(Box::new(sampler)))
         .expect("monitor")
 }
@@ -98,7 +98,7 @@ fn level(controller: &PerformanceBalanceController) -> PerformanceControlLevel {
 }
 
 /// A pipeline event of `instance_id` at `observed_at_unix_ms` with nothing else.
-fn event(
+pub(super) fn event(
     event_type: EventType,
     instance_id: &str,
     observed_at_unix_ms: u64,
@@ -119,7 +119,7 @@ fn event(
 
 /// An `input.committed` whose touch response took `touch_response_us`: a tap's or a gesture's,
 /// on a handset or not.
-fn input(
+pub(super) fn input(
     instance_id: &str,
     observed_at_unix_ms: u64,
     touch_response_us: u64,
