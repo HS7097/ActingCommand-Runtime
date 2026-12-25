@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15, of 12-26 on the
-//! review of its loop, and of 12-26 on the unknown screen, item 23
+//! review of its loop, and of 12-26 on the unknown screen, items 23, 32 and 39
 //! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the judgement of
 //! one frame by a declaration of neutral words, and whether two reads of a screen read the same. No
 //! clock is read here.
 
 use super::unknown_screen::{
     UnknownScreenButton, UnknownScreenSight, UnknownScreenUnread, UnknownScreenVerdict,
-    unknown_screen_reads_same, unknown_screen_verdict,
+    unknown_screen_reads_same, unknown_screen_verdict, unknown_screen_word_is_joined,
 };
 use actingcommand_contract::{StandardPackUnknownScreen, UnknownScreenPosition};
 use actingcommand_recognition_pack::{OcrTextEvidence, PackRect};
@@ -286,7 +286,7 @@ fn us2_two_reads_are_the_same_by_their_texts_and_places() {
     ] {
         for (one, other) in [(&earlier[..], &later[..]), (&later[..], &earlier[..])] {
             assert_eq!(
-                unknown_screen_reads_same(&declared(), one, other),
+                unknown_screen_reads_same(&declared(), 0.5, one, other),
                 same,
                 "{one:?} {other:?}"
             );
@@ -294,6 +294,76 @@ fn us2_two_reads_are_the_same_by_their_texts_and_places() {
     }
     let once = [block("a gift", 0, 0.9), block("a notice", 1, 0.9)];
     let twice = [block("a gift", 0, 0.9), block("a gift", 1, 0.9)];
-    assert!(!unknown_screen_reads_same(&declared(), &once, &twice));
-    assert!(unknown_screen_reads_same(&declared(), &[], &[]));
+    assert!(!unknown_screen_reads_same(&declared(), 0.5, &once, &twice));
+    assert!(unknown_screen_reads_same(&declared(), 0.5, &[], &[]));
+}
+
+/// Item 32 of the rulings of 12-26 on the unknown screen: a text read below the target's floor, or
+/// with no confidence, is compared with nothing: one read holds it and the other does not, holds
+/// another one, or holds it elsewhere, and both read the same. At the floor it counts. A declared
+/// word counts however it was read.
+#[test]
+fn us3_a_text_below_the_floor_is_not_compared() {
+    let block = |text: &str, x: i32, confidence: Option<f32>| OcrTextEvidence {
+        text: text.to_owned(),
+        rect: place(x),
+        confidence,
+        strips: Vec::new(),
+    };
+    let sure = Some(0.9);
+    let earlier = [block("a notice", 0, sure), block("a speck", 40, Some(0.7))];
+    for (last, same) in [
+        (None, true),
+        (Some(block("a speck", 80, Some(0.7))), true),
+        (Some(block("a dot", 40, Some(0.1))), true),
+        (Some(block("a dot", 40, None)), true),
+        (Some(block("a dot", 40, Some(FLOOR))), false),
+        (Some(block("close-a", 40, Some(0.1))), false),
+    ] {
+        let later = std::iter::once(block("a notice", 1, sure))
+            .chain(last)
+            .collect::<Vec<_>>();
+        for (one, other) in [(&earlier[..], &later[..]), (&later[..], &earlier[..])] {
+            assert_eq!(
+                unknown_screen_reads_same(&declared(), FLOOR, one, other),
+                same,
+                "{one:?} {other:?}"
+            );
+        }
+    }
+}
+
+/// Item 39 of the rulings of 12-26 on the unknown screen: a declared word that is two or more others
+/// of either list in a row once normalized, wherever it stands in its list, is one a text can never
+/// be pressed by, as the judgement says of the same text; a word that only holds another, or that
+/// others begin with, is none.
+#[test]
+fn us3_a_declared_word_of_others_in_a_row_is_told() {
+    let mut declared = declared();
+    declared.close_words = ["ＧＯ on", "go", "go on it", "going", "on it goes"]
+        .map(str::to_owned)
+        .to_vec();
+    declared.choice_words = ["on", "it", "go　go"].map(str::to_owned).to_vec();
+    for (word, joined) in [
+        ("ＧＯ on", true),
+        ("go", false),
+        ("go on it", true),
+        ("going", false),
+        ("on it goes", false),
+        ("on", false),
+        ("it", false),
+        ("go　go", true),
+    ] {
+        assert_eq!(
+            unknown_screen_word_is_joined(&declared, word),
+            joined,
+            "{word}"
+        );
+        let asks = matches!(
+            unknown_screen_verdict(&declared, &screen(&[(word, Some(0.9))])),
+            UnknownScreenVerdict::Choice { .. }
+        );
+        let choice = declared.choice_words.iter().any(|choice| choice == word);
+        assert_eq!(asks, joined || choice, "{word}");
+    }
 }

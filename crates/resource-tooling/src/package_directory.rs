@@ -42,7 +42,7 @@ use crate::standard_pack_display_calibration::display_calibration_issues;
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
 use crate::standard_pack_realtime::realtime_findings;
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
-use crate::standard_pack_unknown_screen::unknown_screen_issues;
+use crate::standard_pack_unknown_screen::unknown_screen_findings;
 use crate::{PackageBundleRequest, PackageBundleResponse};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
@@ -367,9 +367,9 @@ fn write_bundle(
         // its words once normalized and to every feature package's targets, as `standard-pack
         // check` holds it.
         if let Some(interrupts) = root_files.interrupts() {
-            let issues =
-                unknown_screen_issues(&root, &|directory: &str| packs_dir.join(directory))?;
-            refuse_goals(&applications.game, &interrupts.path, &issues)?;
+            let found =
+                unknown_screen_findings(&root, &|directory: &str| packs_dir.join(directory))?;
+            refuse_goals(&applications.game, &interrupts.path, &found.issues)?;
         }
         // ROUT-L RL-1a: `--schedule`, composed with this root as the Runtime composes it; SS-2b:
         // with the judged rules' coverage and one warning per judged rule that declares no value;

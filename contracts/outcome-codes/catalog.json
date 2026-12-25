@@ -9288,6 +9288,9 @@
         "unknown_screen_word_blank": {
           "description": "A word of unknown_screen normalizes to nothing (white space alone, or a control character), so no text on a screen could equal it, at the word; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
         },
+        "unknown_screen_word_joined": {
+          "description": "A word of unknown_screen is, once normalized, two or more of its words of either list in a row and nothing else: a text that equals it is always taken for as many buttons read as one box, so the screen would end the run as one that asks something and no button of that word would ever be pressed, at the word; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the unknown screen, item 39, since 0.12.186)."
+        },
         "unknown_screen_position_duplicate": {
           "description": "Two of unknown_screen's positions have the same id, at the later's id (the owner's direction of 12-25, since 0.12.185)."
         },
@@ -9316,7 +9319,7 @@
           "description": "A feature package's target one of unknown_screen's icon_targets names is no template target, at the id; found by package bundle and standard-pack check (the owner's direction of 12-25, since 0.12.185)."
         },
         "unknown_screen_max_ms_short": {
-          "description": "unknown_screen's max_ms is less than one press takes from the start: its settle_ms, the timeout_ms of a feature package's OCR target text_target names, its after_press_ms and the 23000 ms a press keeps for its three looks at the screen and its reads of what is in front (two on an iOS handset), so no run would ever press, at max_ms; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.186)."
+          "description": "unknown_screen's max_ms is less than one press takes from the start: its settle_ms, the timeout_ms of a feature package's OCR target text_target names, its after_press_ms and the 23000 ms a press on an iOS handset keeps for its three looks at the screen and its two reads of what is in front, so a run there would never press (a game root does not know its device), at max_ms; found by package bundle and standard-pack check (the coordinator's rulings of 12-26 on the review of the unknown screen's loop, since 0.12.186)."
         }
       }
     },
@@ -13157,7 +13160,7 @@
       }
     },
     "unknown_screen_stop": {
-      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24 and 25; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
+      "description": "Why a run left a screen no page is recognised on, the value unknown_screen_stop of contained_task_unknown_screen_left, one word per cause; the run goes on as without the declaration, but after a press that brought a frame it cannot use (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, items 5, 10, 14 and 15, and of 12-26, items 24, 25 and 27; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -13199,6 +13202,9 @@
         },
         "choice_shown": {
           "description": "After a press the screen shows a page only the game root's feature package knows, and the page asks something (a choice word, or more than one close word): nothing of it is pressed, and it is no choice of a screen no page is recognised on, which would end the run."
+        },
+        "screen_moving": {
+          "description": "The screen moves: its text was read a second time because a look before a press showed a frame a little changed since the first read (more than 500 milli and at most the 1500 of a change by the frame-change measure), and a later look showed neither of the frames read last by the same 500. It is not read again and nothing is pressed on it; the run does not try the same screen again. A frame that shows one of them is a screen going to and fro between two looks and is pressed by what was read of the one it shows. A page only the game root's feature package knows that moves so is handed back to the wait instead (contained_task_unknown_screen_cleared) (the coordinator's rulings of 12-26 on the unknown screen, item 27)."
         }
       }
     }

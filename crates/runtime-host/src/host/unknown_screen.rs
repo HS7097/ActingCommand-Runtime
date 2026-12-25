@@ -14,33 +14,43 @@
 //!   ([`RuntimeContainedTask::on_the_way_home`]), the frame is no transition frame of the wait, no
 //!   page of the package and none of the feature package is on it, and the screen stayed unchanged
 //!   for `settle_ms`, which this waits out itself: a step's own limit may be shorter. A screen that
-//!   changes, or shows a page, goes back to the wait with nothing done.
+//!   changes, or shows a page, goes back to the wait with nothing done. A frame a page was
+//!   recognised on is remembered, and no page is looked for on the later ones that still show it
+//!   (item 29 of the rulings of 12-26 on the unknown screen, as every item below).
 //! - **What.** The whole screen is read. One button with a close word is pressed; one with a choice
 //!   word, a second button, or one box of several declared words in a row, ends the run with nothing
 //!   of it pressed; a text that could not be read whole leaves the screen as it is; without any
-//!   declared word the declared positions are tried in their order. The declaration's icons, its back
-//!   key and a moving screen are not used in this revision.
+//!   declared word the declared positions are tried in their order, each only once the screen itself
+//!   stood for the whole of `settle_ms`, the first screen and every later one alike (item 28), its
+//!   text read again after that wait. The declaration's icons and its back key are not used in this
+//!   revision.
 //! - **Each press** follows one read of what is in front (another application: the screen is left;
 //!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
 //!   page: a page that came is never pressed on, and a frame that changed a little since the read
-//!   has the text read once more. No input of an emulator or an Android handset asks what is in
-//!   front (since 0.12.185), so there this read is the only one before the press. The press is the
-//!   run's own input: its stop, its deadline, its instance's fence, its key and its display map hold
-//!   for it, and an iOS handset's own read before a coordinate input. A press that read refuses
-//!   leaves the screen.
+//!   has the text read once more. Where a later look still differs so much from the frame read last,
+//!   it is told from the one read before that as well (item 27): it shows that one, between whose
+//!   two looks the screen goes to and fro, and what was read of it is what is pressed; or it shows
+//!   neither, the screen moves, and it is left with nothing pressed. Where telling whether a page is
+//!   on that frame took more than [`LAST_LOOK_MAX`], one more frame is compared with it (item 31).
+//!   No input of an emulator or an Android handset asks what is in front (since 0.12.185), so there
+//!   this read is the only one before the press. The press is the run's own input: its stop, its
+//!   deadline, its instance's fence, its key and its display map hold for it, and an iOS handset's
+//!   own read before a coordinate input. A press that read refuses leaves the screen.
 //! - **Afterwards** the screen is waited for until it is still again. A page: the wait goes on.
 //!   Every other screen is read again before anything else is pressed on it, whether its frame
 //!   changed or not, since a dialog in the place of another changes a frame too little to tell. An
 //!   unchanged frame that reads the same ([`unknown_screen_reads_same`]: the very same declared
-//!   words, the other texts but for their numbers, each within a few pixels of its place): the press
-//!   did nothing, and the next thing is tried.
+//!   words, the other texts read well enough but for their numbers, each within a few pixels of its
+//!   place): the press did nothing, and the next thing is tried.
 //!   Anything else: a new screen, from the first. A page only the feature package knows is pressed by
-//!   its one close word alone, never at a position; without one the wait has it back, and where its
-//!   word did nothing or a limit came it is left as any screen is.
-//! - **The end.** Nothing left to try, or a limit: the screen is left and not tried again in this
-//!   run, but for a read that only ran out of its time, which a later frame may have again. A frame
-//!   the run cannot use after a press ends the run, whatever is in front. Every press and every end
-//!   is a `navigation_warning` of the run; the texts of the screen go to its diagnostics alone.
+//!   its one close word alone, never at a position; without one, or while it moves, the wait has it
+//!   back, and where its word did nothing or a limit came it is left as any screen is.
+//! - **The end.** Nothing left to try, a screen that moves, or a limit: the screen is left and not
+//!   tried again in this run, but for a read that only ran out of its time, which a later frame may
+//!   have again. The time a press keeps is the device's (item 30): an iOS handset's two reads of what
+//!   is in front take longer. A frame the run cannot use after a press ends the run, whatever is in
+//!   front. Every press and every end is a `navigation_warning` of the run; the texts of the screen
+//!   go to its diagnostics alone.
 
 use super::contained_task::{
     RuntimeContainedTask, ScreenMoment, ScreenPlace, orientation_refusal, saw_no_picture,
@@ -53,8 +63,8 @@ use super::*;
 use crate::codes::{UnknownScreenCode, UnknownScreenGesture, UnknownScreenStop};
 use actingcommand_contract::outcome::CauseRelation;
 use actingcommand_contract::{
-    StandardPackUnknownScreen, TaskTimingBudgetOrigin, UNKNOWN_SCREEN_PRESS_RESERVE_MS,
-    UnknownScreenPosition,
+    DeviceSystem, StandardPackUnknownScreen, TaskTimingBudgetOrigin,
+    UNKNOWN_SCREEN_LOOKS_RESERVE_MS, UNKNOWN_SCREEN_PRESS_RESERVE_MS, UnknownScreenPosition,
 };
 use actingcommand_device::{DeviceResourceQuiescence, IosFront, IosFrontMismatch};
 use actingcommand_display_adapter::{Anchor, Rect};
@@ -69,6 +79,11 @@ use actingcommand_recognition_pack::OcrTextEvidence;
 /// How often a screen is looked at while it is waited for.
 const LOOK_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How long after the last look at a screen a press may still go by it (the coordinator's rulings of
+/// 12-26 on the unknown screen, item 31): where telling whether a page is on it took longer, the
+/// screen is looked at once more.
+const LAST_LOOK_MAX: Duration = Duration::from_secs(1);
+
 type Answer<T> = Result<T, ContainedTaskRunError<RequestFailure>>;
 
 /// A run's `unknown_screen`, fixed at its preparation, and what the run did by it.
@@ -78,6 +93,8 @@ pub(super) struct RunUnknownScreen {
     way_home_packages: BTreeSet<String>,
     /// The frame offered last, while the run was on its way to the home page.
     watched: Option<Watched>,
+    /// The frame a page was recognised on last, handed back to the wait with nothing done.
+    recognised: Option<Recognised>,
     /// The screens the run left, each tried once in a run (but for a read that only ran out of its
     /// time, [`RuntimeContainedTask::leave_for_now`]).
     tried: Vec<ColorDigest>,
@@ -98,6 +115,7 @@ impl RunUnknownScreen {
             declared: Arc::new(declared),
             way_home_packages,
             watched: None,
+            recognised: None,
             tried: Vec::new(),
             presses: 0,
             spent: Duration::ZERO,
@@ -115,10 +133,32 @@ impl RunUnknownScreen {
         Ok(false)
     }
 
+    /// Whether a page was recognised on a frame that the one of `digest`, offered by a wait of the
+    /// package `package`, still shows, by the bound a press asks for ([`judged_moved`]); a frame that
+    /// shows another screen forgets it.
+    fn recognised_before(&mut self, package: &str, digest: &ColorDigest) -> Answer<bool> {
+        if let Some(known) = &self.recognised
+            && known.package == package
+            && !judged_moved(&known.digest, digest)?
+        {
+            return Ok(true);
+        }
+        self.recognised = None;
+        Ok(false)
+    }
+
+    /// The frame offered last showed a page: a screen without one stands since then at the earliest,
+    /// whether or not the frames differ enough to tell it from the page.
+    fn stands_from(&mut self, since: Instant) {
+        if let Some(watched) = &mut self.watched {
+            watched.since = since;
+        }
+    }
+
     /// The time of a press on a screen already read, with the looks around it and the reads of what
     /// is in front before it.
-    fn press_time(&self) -> Duration {
-        milliseconds(self.declared.after_press_ms) + milliseconds(UNKNOWN_SCREEN_PRESS_RESERVE_MS)
+    fn press_time(&self, handling: &Handling<'_>) -> Duration {
+        milliseconds(self.declared.after_press_ms) + handling.press_reserve
     }
 
     /// The time of one read of the whole screen, at most its target's own limit, and of a press by
@@ -128,8 +168,15 @@ impl RunUnknownScreen {
             .features
             .text_target_timeout_ms(&self.declared.text_target)
             .unwrap_or(0);
-        Duration::from_millis(read).saturating_add(self.press_time())
+        Duration::from_millis(read).saturating_add(self.press_time(handling))
     }
+}
+
+/// A frame a page was recognised on, and the package whose wait saw it: another package has pages of
+/// its own.
+struct Recognised {
+    package: String,
+    digest: ColorDigest,
 }
 
 /// An offered frame, as the next one is compared with it.
@@ -144,23 +191,32 @@ struct Watched {
 struct Screen {
     scene: Scene,
     digest: ColorDigest,
+    /// When the run took it.
+    seen: Instant,
 }
 
 impl Screen {
-    fn of(scene: Scene) -> Answer<Self> {
+    fn of(scene: Scene, seen: Instant) -> Answer<Self> {
         let digest = whole_screen_digest(&scene).map_err(ContainedTaskRunError::Task)?;
-        Ok(Self { scene, digest })
+        Ok(Self {
+            scene,
+            digest,
+            seen,
+        })
     }
 
     fn changed_from(&self, earlier: &Self) -> Answer<bool> {
         moved(&earlier.digest, &self.digest)
     }
+}
 
-    /// Whether it changed since `read`, the frame whose text was read, by the tighter bound a press
-    /// asks for ([`judged_screen_moved`]).
-    fn changed_since_read(&self, read: &Self) -> Answer<bool> {
-        judged_screen_moved(&read.digest, &self.digest).map_err(ContainedTaskRunError::Task)
-    }
+/// A screen that stands still.
+struct Shown {
+    screen: Screen,
+    /// The page of it only the feature package knows, if any.
+    page: Option<String>,
+    /// Since when it is unchanged.
+    since: Instant,
 }
 
 /// What one look at the screen gave.
@@ -174,16 +230,73 @@ enum Look {
     Unusable(Box<ContainedTaskRunError<RequestFailure>>),
 }
 
-/// What was read of a screen last, and how much was tried on it since.
-struct Judged {
+/// One read of a screen: what it said, and how much of that was tried since.
+struct Read<'a> {
+    /// The frame that was read.
+    frame: ColorDigest,
     texts: Vec<OcrTextEvidence>,
-    /// The page of it only the feature package knows, if any.
-    page: Option<String>,
+    /// What to try by it, in order; not empty.
+    gestures: Vec<Gesture<'a>>,
     /// How many of its gestures, from the first, changed nothing.
     tried: usize,
-    /// Whether it was read again for a frame that changed a little since it was read; once for each
+    /// Whether the press before it changed the screen, as far as this read tells.
+    last_press_changed: Option<bool>,
+}
+
+/// The reads of the screen that stands now.
+struct Reads<'a> {
+    last: Read<'a>,
+    /// The one before it.
+    before: Option<Read<'a>>,
+    /// Whether a frame that changed a little since a read had the text read again; once for each
     /// press.
     again: bool,
+    /// Since when the screen stands if its next read says that it is another one: a press or a small
+    /// change lies between that read and the last. None where only a wait for the same screen does.
+    stands: Option<Instant>,
+}
+
+impl Reads<'_> {
+    /// `now`, a frame of the screen that changed a little, is read before anything is pressed on it.
+    fn read_again(&mut self, shown: &mut Shown, now: Screen) -> Step {
+        self.again = true;
+        self.stands = Some(now.seen);
+        shown.screen = now;
+        Step::Read
+    }
+}
+
+/// What a look at the screen says beside its reads.
+enum Told {
+    /// It ends the handling.
+    Done(SharedInterruptVerdict),
+    /// Another screen, or a page.
+    Changed,
+    /// The frame read last.
+    Last(Screen),
+    /// Not that one, but the frame read before it: the screen goes to and fro between two looks.
+    Before(Screen),
+    /// The same screen, a little changed since it was read, and not read again for that yet.
+    Little(Screen),
+}
+
+/// What comes after a read.
+enum Step {
+    Done(SharedInterruptVerdict),
+    /// The screen is another one, or shows a page.
+    Changed,
+    /// The screen is read again first.
+    Read,
+    Press(Press),
+}
+
+/// A press that every look and read before it allows.
+struct Press {
+    /// Its gesture, of the last read's.
+    index: usize,
+    tap: InputAction,
+    /// The outcome of the read of what is in front where it said nothing.
+    unread: Option<Outcome>,
 }
 
 /// One handling: from the frame that starts it to its answer.
@@ -194,6 +307,8 @@ struct Handling<'a> {
     /// The package's own pages as ids of `pages.json`.
     own: BTreeSet<String>,
     started: Instant,
+    /// The time a press keeps on the run's device beside `after_press_ms`.
+    press_reserve: Duration,
     presses: u32,
     /// Whether the handling's last press changed the screen; none before its first.
     last_press_changed: Option<bool>,
@@ -250,6 +365,12 @@ enum Gesture<'a> {
 }
 
 impl Gesture<'_> {
+    /// Whether it is pressed only once the screen stood for the whole of `settle_ms` (item 28): a
+    /// button's own word says that the screen is there, a place says nothing.
+    const fn waits(&self) -> bool {
+        matches!(self, Self::Position(_))
+    }
+
     const fn by(&self) -> UnknownScreenGesture {
         match self {
             Self::CloseWord(_) => UnknownScreenGesture::CloseWord,
@@ -290,8 +411,8 @@ impl Gesture<'_> {
 enum Next {
     /// The handling's answer.
     Done(SharedInterruptVerdict),
-    /// A screen that is still again, and the page of it only the feature package knows, if any.
-    Screen(Screen, Option<String>),
+    /// A screen that is still again.
+    Screen(Box<Shown>),
 }
 
 /// What one read of the instance's device says is in front (the coordinator's rulings of 12-25 on
@@ -311,6 +432,12 @@ fn milliseconds(value: u32) -> Duration {
 
 fn moved(earlier: &ColorDigest, later: &ColorDigest) -> Answer<bool> {
     whole_screen_moved(earlier, later).map_err(ContainedTaskRunError::Task)
+}
+
+/// Whether `later` changed since `earlier` by the tighter bound a press asks for
+/// ([`judged_screen_moved`]).
+fn judged_moved(earlier: &ColorDigest, later: &ColorDigest) -> Answer<bool> {
+    judged_screen_moved(earlier, later).map_err(ContainedTaskRunError::Task)
 }
 
 /// Whether a capture failed by a frame the run cannot use ([`Look::Unusable`]): the failures a
@@ -404,7 +531,8 @@ impl RuntimeContainedTask<'_> {
 
     /// Whether the frame starts a handling, and the handling: it does when it shows the same screen
     /// as the frame offered right before it, which the run did not leave already, and no page is on
-    /// it.
+    /// it. A page is looked for once on the frames that show one screen (item 29); while one is on
+    /// the frames, a screen without a page does not stand yet (item 28).
     fn watch_screen(
         &mut self,
         interrupts: &mut RunInterrupts,
@@ -434,6 +562,11 @@ impl RuntimeContainedTask<'_> {
             since: since.unwrap_or(started),
             moment,
         });
+        let package = frame.package.package_label();
+        if run.recognised_before(package, &digest)? {
+            run.stands_from(started);
+            return Ok(SharedInterruptVerdict::NotHandled);
+        }
         let Some(since) = since else {
             return Ok(SharedInterruptVerdict::NotHandled);
         };
@@ -449,6 +582,7 @@ impl RuntimeContainedTask<'_> {
                 .map(|page| canonical_page_anchor(frame.game, page))
                 .collect(),
             started,
+            press_reserve: self.press_reserve()?,
             presses: 0,
             last_press_changed: None,
         };
@@ -456,11 +590,19 @@ impl RuntimeContainedTask<'_> {
         // come again on the next frames, as often as `max_ms` has room for a whole one.
         let mut least = Duration::ZERO;
         let verdict = match handling.page_on(interrupts, frame.scene) {
-            Ok(Some(_)) => return Ok(SharedInterruptVerdict::NotHandled),
+            Ok(Some(_)) => {
+                run.recognised = Some(Recognised {
+                    package: package.to_owned(),
+                    digest,
+                });
+                run.stands_from(started);
+                return Ok(SharedInterruptVerdict::NotHandled);
+            }
             Ok(None) => {
                 let screen = Screen {
                     scene: frame.scene.clone(),
                     digest,
+                    seen: started,
                 };
                 self.handle_screen(interrupts, run, &mut handling, screen, since)?
             }
@@ -485,7 +627,6 @@ impl RuntimeContainedTask<'_> {
         since: Instant,
     ) -> Answer<SharedInterruptVerdict> {
         let declared = Arc::clone(&run.declared);
-        let press_time = run.press_time();
         let read_time = run.read_time(handling);
 
         // The screen stays unchanged for the whole of `settle_ms` before anything is done.
@@ -515,16 +656,19 @@ impl RuntimeContainedTask<'_> {
             }
         }
 
-        // The page on the screen that only the feature package knows, after a press.
-        let mut listed: Option<String> = None;
-        let mut judged: Option<Judged> = None;
+        let mut shown = Shown {
+            screen,
+            page: None,
+            since,
+        };
+        let mut reads: Option<Reads<'_>> = None;
         loop {
             if let Some(stop) = self.limit_reached(run, handling, read_time) {
-                return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
+                return self.leave_screen(run, handling, Some(&shown.screen.digest), stop, None);
             }
             let reading = handling
                 .features
-                .read_unknown_screen(&screen.scene, &declared.text_target);
+                .read_unknown_screen(&shown.screen.scene, &declared.text_target);
             self.diagnostic_guard(
                 Some(declared.text_target.as_str()),
                 Some(&reading.evaluation),
@@ -534,7 +678,7 @@ impl RuntimeContainedTask<'_> {
             let sight = reading.sight();
             let verdict = unknown_screen_verdict(&declared, &sight);
             let positions = declared.positions.iter().map(Gesture::Position);
-            let gestures: Vec<Gesture<'_>> = match (verdict, &listed) {
+            let gestures: Vec<Gesture<'_>> = match (verdict, &shown.page) {
                 (UnknownScreenVerdict::Press(button), None) => {
                     std::iter::once(Gesture::CloseWord(button))
                         .chain(positions)
@@ -550,7 +694,13 @@ impl RuntimeContainedTask<'_> {
                 // What such a page asks, the page's own package answers.
                 (UnknownScreenVerdict::Choice { .. }, Some(_)) => {
                     let stop = UnknownScreenStop::ChoiceShown;
-                    return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
+                    return self.leave_screen(
+                        run,
+                        handling,
+                        Some(&shown.screen.digest),
+                        stop,
+                        None,
+                    );
                 }
                 (
                     UnknownScreenVerdict::Choice {
@@ -562,7 +712,13 @@ impl RuntimeContainedTask<'_> {
                     // What another application asks is no question of the game's.
                     if matches!(self.front()?, Front::Other) {
                         let stop = UnknownScreenStop::OtherApplication;
-                        return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
+                        return self.leave_screen(
+                            run,
+                            handling,
+                            Some(&shown.screen.digest),
+                            stop,
+                            None,
+                        );
                     }
                     return Err(interrupt_failure(
                         RuntimeHostError::request(
@@ -586,144 +742,326 @@ impl RuntimeContainedTask<'_> {
                         UnknownScreenUnread::Uncertain => UnknownScreenStop::WordUncertain,
                     };
                     let cause = reading.cause();
+                    let digest = &shown.screen.digest;
                     if reading.timed_out() {
-                        return self.leave_for_now(run, handling, &screen.digest, stop, cause);
+                        return self.leave_for_now(run, handling, digest, stop, cause);
                     }
-                    return self.leave_screen(run, handling, Some(&screen.digest), stop, cause);
+                    return self.leave_screen(run, handling, Some(digest), stop, cause);
                 }
                 (UnknownScreenVerdict::Recognised, _) => {
                     return Ok(SharedInterruptVerdict::Handled);
                 }
             };
-            let texts = match sight {
-                UnknownScreenSight::Text { blocks, .. } => blocks,
-                UnknownScreenSight::Page(_) | UnknownScreenSight::Unread(_) => Vec::new(),
+            let (texts, minimum_confidence) = match sight {
+                UnknownScreenSight::Text {
+                    blocks,
+                    minimum_confidence,
+                } => (blocks, minimum_confidence),
+                // Neither has a gesture.
+                UnknownScreenSight::Page(_) | UnknownScreenSight::Unread(_) => (Vec::new(), 0.0),
             };
-            let mut current = match judged.take() {
-                Some(known)
-                    if known.page == listed
-                        && unknown_screen_reads_same(&declared, &known.texts, &texts) =>
-                {
-                    Judged { texts, ..known }
-                }
-                earlier => {
-                    // A frame too little changed to tell, and another text on it: the press before
-                    // it did change the screen, which is tried from its first gesture.
-                    if earlier.is_some_and(|earlier| earlier.tried > 0) {
-                        handling.last_press_changed = Some(true);
+            let mut last = Read {
+                frame: shown.screen.digest.clone(),
+                texts,
+                gestures,
+                tried: 0,
+                last_press_changed: handling.last_press_changed,
+            };
+            let mut read = match reads.take() {
+                None => Reads {
+                    last,
+                    before: None,
+                    again: false,
+                    stands: None,
+                },
+                Some(earlier) => {
+                    let before = earlier.last;
+                    if unknown_screen_reads_same(
+                        &declared,
+                        minimum_confidence,
+                        &before.texts,
+                        &last.texts,
+                    ) {
+                        last.tried = before.tried;
+                    } else {
+                        // A frame too little changed to tell, and another text on it: another
+                        // screen, tried from its first gesture. The press before it, if it was read
+                        // before that press, did change the screen.
+                        if before.tried > 0 {
+                            handling.last_press_changed = Some(true);
+                            last.last_press_changed = Some(true);
+                        }
+                        if let Some(stands) = earlier.stands {
+                            shown.since = stands;
+                        }
                     }
-                    Judged {
-                        texts,
-                        page: listed.clone(),
-                        tried: 0,
-                        again: false,
+                    Reads {
+                        last,
+                        before: Some(before),
+                        again: earlier.again,
+                        stands: None,
                     }
                 }
             };
 
-            let Some((index, gesture)) = gestures
-                .iter()
-                .enumerate()
-                .skip(current.tried)
-                .find(|(_, gesture)| self.screen_tap(gesture.place()).is_some())
-            else {
-                let stop = if current.tried > 0 {
-                    UnknownScreenStop::NoGestureLeft
-                } else {
-                    UnknownScreenStop::PositionUnplaced
-                };
-                return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
-            };
-            if let Some(stop) = self.limit_reached(run, handling, press_time) {
-                return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
-            }
-            let unread = match self.front()? {
-                Front::Assigned => None,
-                Front::Unread(outcome) => Some(outcome),
-                Front::Other => {
-                    let stop = UnknownScreenStop::OtherApplication;
-                    return self.leave_screen(run, handling, Some(&screen.digest), stop, None);
+            let press = match self.next_step(interrupts, run, handling, &mut shown, &mut read)? {
+                Step::Done(verdict) => return Ok(verdict),
+                Step::Read => {
+                    reads = Some(read);
+                    continue;
                 }
-            };
-            // The frame the press is decided on, taken last: the screen that was read, and no page
-            // on it but the one it was read with.
-            let same = match self.look(handling, &declared)? {
-                Look::Unusable(refused) => return self.turned_away(run, handling, &refused),
-                Look::NoPicture => None,
-                Look::Screen(now) => {
-                    let as_read = match handling.page_on(interrupts, &now.scene) {
-                        Ok(None) => listed.is_none(),
-                        Ok(Some(known)) => {
-                            known.features_only && listed.as_ref() == Some(&known.page)
-                        }
-                        Err(refused) => {
-                            return self.leave_unjudged(run, handling, &now.digest, &refused);
-                        }
-                    };
-                    (as_read && !now.changed_from(&screen)?).then_some(now)
-                }
-            };
-            let Some(now) = same else {
-                if handling.presses == 0 {
+                // Before any press the wait has it back; after one the next screen is this
+                // handling's.
+                Step::Changed if handling.presses == 0 => {
                     return Ok(SharedInterruptVerdict::Handled);
                 }
-                match self.next_screen(interrupts, run, handling)? {
+                Step::Changed => match self.next_screen(interrupts, run, handling)? {
                     Next::Done(verdict) => return Ok(verdict),
-                    Next::Screen(next, page) => {
-                        screen = next;
-                        listed = page;
+                    Next::Screen(next) => {
+                        shown = *next;
                         continue;
                     }
-                }
+                },
+                Step::Press(press) => press,
             };
-            // What a small change brought is read before anything is pressed on it.
-            if !current.again && now.changed_since_read(&screen)? {
-                current.again = true;
-                judged = Some(current);
-                screen = now;
-                continue;
-            }
-            screen = now;
-            let Some(tap) = self.screen_tap(gesture.place()) else {
-                // The display's map changed with the last frame.
-                current.tried = index + 1;
-                judged = Some(current);
-                continue;
-            };
-            let input = match self.send_screen_tap(tap) {
+            let input = match self.send_screen_tap(press.tap) {
                 Ok(input) => input,
                 Err(refused) if refused_by_gate(&refused) => {
                     let (stop, cause) = (
                         UnknownScreenStop::PressRefused,
                         Some(refused.error.outcome()),
                     );
-                    return self.leave_screen(run, handling, Some(&screen.digest), stop, cause);
+                    let digest = Some(&shown.screen.digest);
+                    return self.leave_screen(run, handling, digest, stop, cause);
                 }
                 Err(failure) => return Err(operation_failure(failure)),
             };
             run.presses = run.presses.saturating_add(1);
             handling.presses = handling.presses.saturating_add(1);
-            self.record_press(run, handling, gesture, unread, input)?;
+            let gesture = &read.last.gestures[press.index];
+            self.record_press(run, handling, gesture, press.unread, input)?;
             self.wait_on_screen(milliseconds(declared.after_press_ms))?;
             match self.next_screen(interrupts, run, handling)? {
                 Next::Done(verdict) => return Ok(verdict),
-                Next::Screen(next, page) => {
-                    let another = next.changed_from(&screen)? || page != listed;
+                Next::Screen(next) => {
+                    let next = *next;
+                    let another =
+                        next.screen.changed_from(&shown.screen)? || next.page != shown.page;
                     handling.last_press_changed = Some(another);
-                    judged = if another {
-                        None
+                    if another {
+                        shown = next;
                     } else {
-                        Some(Judged {
-                            tried: index + 1,
+                        // The press did not break the time the screen stands, unless its next read
+                        // says that it is another one.
+                        reads = Some(Reads {
+                            last: Read {
+                                tried: press.index + 1,
+                                ..read.last
+                            },
+                            before: None,
                             again: false,
-                            ..current
-                        })
-                    };
-                    screen = next;
-                    listed = page;
+                            stands: Some(next.since),
+                        });
+                        shown = Shown {
+                            since: shown.since,
+                            ..next
+                        };
+                    }
                 }
             }
         }
+    }
+
+    /// What comes after the last of `reads`: the next of its gestures that lies on this display is
+    /// pressed once the screen stood long enough for it, another application is not in front, and a
+    /// last look shows the screen that was read; else what that look asks for.
+    fn next_step(
+        &mut self,
+        interrupts: &RunInterrupts,
+        run: &mut RunUnknownScreen,
+        handling: &mut Handling<'_>,
+        shown: &mut Shown,
+        reads: &mut Reads<'_>,
+    ) -> Answer<Step> {
+        let Some(mut index) = self.next_gesture(&reads.last) else {
+            let stop = if reads.last.tried > 0 {
+                UnknownScreenStop::NoGestureLeft
+            } else {
+                UnknownScreenStop::PositionUnplaced
+            };
+            return self
+                .leave_screen(run, handling, Some(&shown.screen.digest), stop, None)
+                .map(Step::Done);
+        };
+        if reads.last.gestures[index].waits() && !self.settle_left(run, shown.since).is_zero() {
+            return self.settle_screen(interrupts, run, handling, shown, reads);
+        }
+        if let Some(stop) = self.limit_reached(run, handling, run.press_time(handling)) {
+            return self
+                .leave_screen(run, handling, Some(&shown.screen.digest), stop, None)
+                .map(Step::Done);
+        }
+        let unread = match self.front()? {
+            Front::Assigned => None,
+            Front::Unread(outcome) => Some(outcome),
+            Front::Other => {
+                let stop = UnknownScreenStop::OtherApplication;
+                return self
+                    .leave_screen(run, handling, Some(&shown.screen.digest), stop, None)
+                    .map(Step::Done);
+            }
+        };
+        // The frame the press is decided on, taken last: the screen that was read, and no page on it
+        // but the one it was read with.
+        let declared = Arc::clone(&run.declared);
+        let look = self.look(handling, &declared)?;
+        let mut now = match self.tell(interrupts, run, handling, shown, reads, look)? {
+            Told::Done(verdict) => return Ok(Step::Done(verdict)),
+            Told::Changed => return Ok(Step::Changed),
+            // What a small change brought is read before anything is pressed on it.
+            Told::Little(now) => return Ok(reads.read_again(shown, now)),
+            Told::Last(now) => now,
+            Told::Before(now) => {
+                // What was read of the frame it shows now is what stands on it.
+                if let Some(before) = &mut reads.before {
+                    std::mem::swap(&mut reads.last, before);
+                }
+                handling.last_press_changed = reads.last.last_press_changed;
+                let stood = self.settle_left(run, shown.since).is_zero();
+                let own = self
+                    .next_gesture(&reads.last)
+                    .filter(|own| stood || !reads.last.gestures[*own].waits());
+                let Some(own) = own else {
+                    shown.screen = now;
+                    return Ok(Step::Read);
+                };
+                index = own;
+                now
+            }
+        };
+        if self.monotonic_now().saturating_duration_since(now.seen) > LAST_LOOK_MAX {
+            now = match self.look(handling, &declared)? {
+                Look::Screen(later) if !judged_moved(&now.digest, &later.digest)? => later,
+                look => {
+                    return Ok(
+                        match self.tell(interrupts, run, handling, shown, reads, look)? {
+                            Told::Done(verdict) => Step::Done(verdict),
+                            Told::Changed => Step::Changed,
+                            Told::Last(later) | Told::Before(later) | Told::Little(later) => {
+                                reads.read_again(shown, later)
+                            }
+                        },
+                    );
+                }
+            };
+        }
+        shown.screen = now;
+        let Some(tap) = self.screen_tap(reads.last.gestures[index].place()) else {
+            // The display's map changed with the last frame.
+            reads.last.tried = index + 1;
+            return Ok(Step::Read);
+        };
+        Ok(Step::Press(Press { index, tap, unread }))
+    }
+
+    /// The first gesture of `read` not tried yet that lies on this display.
+    fn next_gesture(&self, read: &Read<'_>) -> Option<usize> {
+        (read.tried..read.gestures.len())
+            .find(|index| self.screen_tap(read.gestures[*index].place()).is_some())
+    }
+
+    /// What is left of `settle_ms` for a screen unchanged since `since`.
+    fn settle_left(&mut self, run: &RunUnknownScreen, since: Instant) -> Duration {
+        let still = self.monotonic_now().saturating_duration_since(since);
+        milliseconds(run.declared.settle_ms).saturating_sub(still)
+    }
+
+    /// Waits until the screen stood for the whole of `settle_ms`, looked at every [`LOOK_INTERVAL`],
+    /// and has it read again; or what a look asks for before.
+    fn settle_screen(
+        &mut self,
+        interrupts: &RunInterrupts,
+        run: &mut RunUnknownScreen,
+        handling: &Handling<'_>,
+        shown: &mut Shown,
+        reads: &mut Reads<'_>,
+    ) -> Answer<Step> {
+        let declared = Arc::clone(&run.declared);
+        loop {
+            let left = self.settle_left(run, shown.since);
+            if left.is_zero() {
+                return Ok(Step::Read);
+            }
+            let need = left.saturating_add(run.read_time(handling));
+            if let Some(stop) = self.limit_reached(run, handling, need) {
+                return self
+                    .leave_screen(run, handling, Some(&shown.screen.digest), stop, None)
+                    .map(Step::Done);
+            }
+            self.wait_on_screen(left.min(LOOK_INTERVAL))?;
+            let look = self.look(handling, &declared)?;
+            match self.tell(interrupts, run, handling, shown, reads, look)? {
+                Told::Done(verdict) => return Ok(Step::Done(verdict)),
+                Told::Changed => return Ok(Step::Changed),
+                Told::Little(now) => return Ok(reads.read_again(shown, now)),
+                Told::Last(now) | Told::Before(now) => shown.screen = now,
+            }
+        }
+    }
+
+    /// What `look` shows beside the screen `shown` and its `reads`: the same screen while no page is
+    /// on it but the one it was read with and its frame did not change since the look before; then,
+    /// by the tighter bound a press asks for, which of the frames read it still shows. One that shows
+    /// none of them after a second read for a small change is of a screen that moves (item 27): it is
+    /// left, with nothing pressed and nothing more read; a page only the feature package knows is
+    /// handed back as one that came, as [`Self::next_screen`] does.
+    fn tell(
+        &mut self,
+        interrupts: &RunInterrupts,
+        run: &mut RunUnknownScreen,
+        handling: &Handling<'_>,
+        shown: &Shown,
+        reads: &Reads<'_>,
+        look: Look,
+    ) -> Answer<Told> {
+        let now = match look {
+            Look::Screen(now) => now,
+            Look::NoPicture => return Ok(Told::Changed),
+            Look::Unusable(refused) => {
+                return self.turned_away(run, handling, &refused).map(Told::Done);
+            }
+        };
+        let as_read = match handling.page_on(interrupts, &now.scene) {
+            Ok(None) => shown.page.is_none(),
+            Ok(Some(known)) => known.features_only && shown.page.as_ref() == Some(&known.page),
+            Err(refused) => {
+                return self
+                    .leave_unjudged(run, handling, &now.digest, &refused)
+                    .map(Told::Done);
+            }
+        };
+        if !as_read || now.changed_from(&shown.screen)? {
+            return Ok(Told::Changed);
+        }
+        if !judged_moved(&reads.last.frame, &now.digest)? {
+            return Ok(Told::Last(now));
+        }
+        if !reads.again {
+            return Ok(Told::Little(now));
+        }
+        if let Some(before) = &reads.before
+            && !judged_moved(&before.frame, &now.digest)?
+        {
+            return Ok(Told::Before(now));
+        }
+        if let Some(page) = &shown.page {
+            return self.cleared(handling, page.clone()).map(Told::Done);
+        }
+        let read = std::iter::once(&reads.last).chain(&reads.before);
+        run.tried.extend(read.map(|read| read.frame.clone()));
+        let stop = UnknownScreenStop::ScreenMoving;
+        self.leave_screen(run, handling, Some(&now.digest), stop, None)
+            .map(Told::Done)
     }
 
     /// The next screen that is still, looked for every [`LOOK_INTERVAL`] after a press or a change;
@@ -737,10 +1075,10 @@ impl RuntimeContainedTask<'_> {
         handling: &Handling<'_>,
     ) -> Answer<Next> {
         let declared = Arc::clone(&run.declared);
-        let mut earlier: Option<(Screen, Option<String>)> = None;
+        let mut earlier: Option<Shown> = None;
         loop {
             if let Some(stop) = self.time_limit(run, handling, LOOK_INTERVAL) {
-                let digest = earlier.as_ref().map(|(screen, _)| &screen.digest);
+                let digest = earlier.as_ref().map(|earlier| &earlier.screen.digest);
                 return self
                     .leave_screen(run, handling, digest, stop, None)
                     .map(Next::Done);
@@ -762,21 +1100,49 @@ impl RuntimeContainedTask<'_> {
                                 .map(Next::Done);
                         }
                     };
-                    if let Some((earlier, earlier_page)) = &earlier {
-                        if !screen.changed_from(earlier)? {
-                            return Ok(Next::Screen(screen, page));
+                    if let Some(earlier) = &earlier {
+                        if !screen.changed_from(&earlier.screen)? {
+                            // It stands since the first look, unless a page came or went.
+                            let since = if page == earlier.page {
+                                earlier.since
+                            } else {
+                                screen.seen
+                            };
+                            return Ok(Next::Screen(Box::new(Shown {
+                                screen,
+                                page,
+                                since,
+                            })));
                         }
-                        if page.is_some() && page == *earlier_page {
+                        if page.is_some() && page == earlier.page {
                             return self
                                 .cleared(handling, page.unwrap_or_default())
                                 .map(Next::Done);
                         }
                     }
-                    earlier = Some((screen, page));
+                    earlier = Some(Shown {
+                        since: screen.seen,
+                        screen,
+                        page,
+                    });
                 }
             }
             self.wait_on_screen(LOOK_INTERVAL)?;
         }
+    }
+
+    /// The time a press keeps on the run's device beside `after_press_ms` (item 30).
+    fn press_reserve(&self) -> Answer<Duration> {
+        let resolved = self
+            .host
+            .resolve_instance(self.instance_alias)
+            .map_err(operation_failure)?;
+        let reserve = if resolved.handset_system() == Some(DeviceSystem::Ios) {
+            UNKNOWN_SCREEN_PRESS_RESERVE_MS
+        } else {
+            UNKNOWN_SCREEN_LOOKS_RESERVE_MS
+        };
+        Ok(milliseconds(reserve))
     }
 
     /// What is in front of the run's device now, asked for the frame the run took last.
@@ -847,12 +1213,13 @@ impl RuntimeContainedTask<'_> {
             Err(refused) if unusable(&refused) => return Ok(Look::Unusable(Box::new(refused))),
             Err(error) => return Err(error),
         };
+        let seen = self.monotonic_now();
         // An entry check's last frame is the navigation's first locate's (M-373 §5.2 item 1), and
         // this one is later than the frame the check offered.
         if self.retain_entry_scene {
             self.entry_scene = Some(scene.clone());
         }
-        Screen::of(scene).map(Look::Screen)
+        Screen::of(scene, seen).map(Look::Screen)
     }
 
     /// A wait of `wait` on the Runtime's clock, the run's stop, deadline and pause checked at least

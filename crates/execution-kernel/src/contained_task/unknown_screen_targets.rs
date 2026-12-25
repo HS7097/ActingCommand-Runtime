@@ -48,6 +48,12 @@ impl PreparedContainedTask {
                 .collect(),
         })
     }
+
+    /// The time one run of this package may take, in milliseconds: its control's `timeout_ms`, or
+    /// the default of a control without one.
+    pub(crate) fn task_timeout_ms(&self) -> u64 {
+        self.control.task_timeout().milliseconds
+    }
 }
 
 /// The kind of `target` as `unknown_screen` reads it.

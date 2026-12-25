@@ -276,7 +276,10 @@ itself; without the member every run is as before.
   and the screen stays unchanged for `settle_ms`, by the frame-change measure
   ([color-digest.md](color-digest.md)). The Runtime waits that time out itself, so a step's own
   limit may be shorter; the wait's clock stands still for the time a handling took that hands the
-  screen back to it, the task's does not. A page that is only recognised on two frames or more
+  screen back to it, the task's does not. A frame a page was recognised on is remembered: the later
+  frames within 500 milli of it are handed back with no page looked for again, one farther from it is
+  looked at anew, and a screen without a page stands from the page's last frame at the earliest. A
+  page that is only recognised on two frames or more
   (`target_consensus`) cannot be judged on the one frame looked at here: a package or a feature
   package with such pages always leaves the screen. An offline trial of a stored frame knows
   the feature package's pages alone; a run also knows the running package's own pages, its loading
@@ -284,17 +287,26 @@ itself; without the member every run is as before.
 - **What.** The whole screen is read by `text_target`. A box is a word only when its whole
   normalized text equals it. One close word and no choice word: it is pressed in the middle of its
   box, where it was seen. None of the words: the `positions` are pressed in their order, each placed
-  on the display as an input's box is. A choice word, even alone, or more than one close word, the
-  same one twice included, or one box whose whole text is two or more of the words in a row and
-  nothing else, as two buttons side by side may be read: nothing is pressed and the run ends with
+  on the display as an input's box is, and each only once the screen itself stood unchanged for the
+  whole of `settle_ms`, one a press brought as well as the first; its text is read again after that
+  wait. (One close word is pressed as soon as two looks a second apart show the screen unchanged.) A
+  choice word, even alone, or more than one close word, the same one twice included, or one box
+  whose whole text is two or more of the words in a row and nothing else, as two buttons side by
+  side may be read: nothing is pressed and the run ends with
   `contained_task_unknown_screen_choice`, which the ladder takes by its class; where what is in front,
   read once first, is another application, the screen is left instead. A word pressed in vain is
   followed by the positions.
 - **Before a press** what is in front of the device is read once: another application, and the screen
   is left; no answer, and the press is asked for. Then one more frame shows the screen that was read
   and no page: a page that came is never pressed on, and a frame changed by more than 500 milli since
-  the read, though not by the 1500 of a change, has its text read once more. The input is the run's
-  own, on that frame, and names no step. On an emulator and an Android handset no input asks what is
+  the read, though not by the 1500 of a change, has its text read once more. A later look that still
+  differs by more than 500 milli from the frame read last is compared with the one read before it
+  too. Within 500 of that one, the screen goes to and fro between two looks, and what was read of the
+  one it shows is what is pressed. Farther than 500 from both, the screen moves: it is left
+  (`screen_moving`), nothing pressed and nothing more read. Where telling whether a page is on the
+  last frame took more than a second, one more frame is taken: within 500 milli of it the press is
+  made, else the screen is read again. The input is the run's own, on the frame taken last, and names
+  no step. On an emulator and an Android handset no input asks what is
   in front ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"), so that one
   read is all that keeps a press out of another application. An iOS handset's coordinate input asks
   again before it is sent ([device-binding.md](device-binding.md), "An iOS handset"): a press it
@@ -305,18 +317,19 @@ itself; without the member every run is as before.
   a frame too little to tell. An unchanged frame that reads the same: the press did nothing, and the
   next thing is tried. It reads the same when the declared words on it are exactly the same ones,
   each as often, and the other texts are the same but for their numbers and the separators of a time
-  or a date (`:`, `/`, `.` and `-`, in half or full width; a text of nothing else is not compared),
-  each word and each text with its box's middle at most 8 pixels from where it was. So a countdown
-  or a box a detector draws a pixel apart is no new screen, and a button more, less, with another
-  word or farther away is one. Anything else: a new screen, from the first thing. A page only the
-  feature package knows is pressed by its one close word, never at a position; one without a word is
+  or a date (`:`, `/`, `.` and `-`, in half or full width; a text of nothing else is not compared, nor
+  is one read below the target's `minimum_confidence`), each word and each text with its box's middle
+  at most 8 pixels from where it was. So a countdown, a speck read as a text once, or a box a detector
+  draws a pixel apart is no new screen, and a button more, less, with another word or farther away is
+  one. Anything else: a new screen, from the first thing. A page only the feature package knows is
+  pressed by its one close word, never at a position; one without a word, or that goes on moving, is
   handed back to the wait as a page that came, and one that asks something, cannot be read, whose
   word did nothing or that a limit comes on is left, with that as the reason.
-- **When it stops.** Everything was tried; `max_presses` or `max_ms` of the run is used up, after
-  which the run handles no such screen any more; the run's own time is too short for the next step
-  (a press keeps 23000 ms beside `after_press_ms` on every device, for the reads of what is in front,
-  two on an iOS handset, and three looks); the text could not be read whole (its time ran out, no
-  model, boxes dropped, or a `text_target` the tools refuse), or a box below the target's
+- **When it stops.** Everything was tried; the screen moves; `max_presses` or `max_ms` of the run is
+  used up, after which the run handles no such screen any more; the run's own time is too short for
+  the next step (a press keeps, beside `after_press_ms`, 3000 ms for its three looks, and on an iOS
+  handset 23000, with two reads of what is in front); the text could not be read whole (its time ran
+  out, no model, boxes dropped, or a `text_target` the tools refuse), or a box below the target's
   `minimum_confidence` equals a word or is several in a row; whether a page is on the screen could
   not be judged; no position lies on this display. The screen is left and not tried again in the
   run, but where only a read's time ran out, its wait for a model another instance holds included: a
@@ -335,4 +348,4 @@ itself; without the member every run is as before.
   (`unknown_screen_stop`). The texts read stand in the run's diagnostics alone, phase
   `unknown_screen`. None of these codes accumulates toward a pause.
 
-`icon_targets`, `back_key` and a screen that never stands still are not used yet.
+`icon_targets` and `back_key` are not used yet, and a screen that never stands still is only left.

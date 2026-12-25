@@ -511,6 +511,10 @@ crate::outcome_vocabulary! {
         /// A word of `unknown_screen` normalizes to nothing (blank, or with a control character), so
         /// no text on a screen could equal it, at the word (the tools).
         UnknownScreenWordBlank => "unknown_screen_word_blank",
+        /// A word of `unknown_screen` is, once normalized, two or more of its words of either list in
+        /// a row and nothing else: a text that equals it is read as that many buttons in one box, so
+        /// no button of it would ever be pressed, at the word (the tools).
+        UnknownScreenWordJoined => "unknown_screen_word_joined",
         /// Two of `unknown_screen`'s `positions` have the same `id`, at the later's `id`.
         UnknownScreenPositionDuplicate => "unknown_screen_position_duplicate",
         /// The box of one of `unknown_screen`'s `positions` has no size or does not lie within the
@@ -543,8 +547,8 @@ crate::outcome_vocabulary! {
         UnknownScreenIconNotTemplate => "unknown_screen_icon_not_template",
         /// `unknown_screen`'s `max_ms` is less than one press takes from the start (its `settle_ms`,
         /// the `timeout_ms` of a feature package's target `text_target` names, its `after_press_ms`
-        /// and the time a press keeps for its looks and for reading what is in front), so no run
-        /// would ever press, at `max_ms` (the tools).
+        /// and the time a press on an iOS handset keeps for its looks and for reading what is in
+        /// front), so a run there would never press, at `max_ms` (the tools).
         UnknownScreenMaxMsShort => "unknown_screen_max_ms_short",
     }
 }

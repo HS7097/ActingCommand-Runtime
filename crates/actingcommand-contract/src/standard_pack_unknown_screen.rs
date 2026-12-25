@@ -3,11 +3,11 @@
 //! The optional member `unknown_screen` of a game root's `interrupts.json`
 //! ([`STANDARD_PACK_INTERRUPTS_FILE`]; the owner's direction of 12-25; the coordinator's rulings of
 //! 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21, of 12-26 on the review of its loop,
-//! and of 12-26 on the unknown screen, item 22): what a run on its way to the home page may do on a
-//! screen no page of the game is recognised on. The words that close such a screen, the words that
-//! say it asks something, the places to press when it shows neither, and the run's limits, all the
-//! game's own declaration: the Runtime names no word, place or limit and has no default for any of
-//! them. A root without the member declares nothing.
+//! and of 12-26 on the unknown screen, items 22, 30 and 39): what a run on its way to the home page
+//! may do on a screen no page of the game is recognised on. The words that close such a screen, the
+//! words that say it asks something, the places to press when it shows neither, and the run's
+//! limits, all the game's own declaration: the Runtime names no word, place or limit and has no
+//! default for any of them. A root without the member declares nothing.
 //!
 //! Two pure steps. [`check_standard_pack_unknown_screen`] holds the member to its own bounds, the
 //! words of each list written once and in one list only, and the positions' ids and boxes; the one
@@ -15,7 +15,8 @@
 //! member that breaks a rule refuses the game root as any other member of the file does.
 //! [`check_standard_pack_unknown_screen_references`] holds an accepted member to what the tools
 //! read of every feature package of `pages.json` ([`UnknownScreenPackage`]). The words equal only
-//! once normalized are the tools' to refuse: the normalization is the recognition pack's.
+//! once normalized, and a word that is others in a row once normalized (item 39 of the last), are the
+//! tools' to refuse: the normalization is the recognition pack's.
 //!
 //! What a run does by it is `contracts/contained-page-observation.md`'s, "A screen no page is
 //! recognised on" (since 0.12.186; `icon_targets` and `back_key` are read and not used yet).
@@ -58,11 +59,15 @@ pub const MAX_UNKNOWN_SCREEN_TEXT_TIMEOUT_MS: u64 = 10_000;
 /// as one box. A larger factor takes in two buttons side by side: their one text is neither's word,
 /// and a screen that asks something would read as one without a word.
 pub const MAX_UNKNOWN_SCREEN_TEXT_GAP_FACTOR: u32 = 2;
-/// The time a run keeps for one press beside `after_press_ms`, in milliseconds: the reads of what is
-/// in front of the device, the run's own and, on an iOS handset, its input's (up to 10 s each
-/// there), and three looks at the screen, the one before the press and the two that tell whether it
-/// is still again (1 s each). It is the same for every device.
+/// The time a run on an iOS handset keeps for one press beside `after_press_ms`, in milliseconds: two
+/// reads of what is in front of the device, the run's own and its input's (up to 10 s each there),
+/// and [`UNKNOWN_SCREEN_LOOKS_RESERVE_MS`]. The tools hold a game root to it, since a root does not
+/// know its device.
 pub const UNKNOWN_SCREEN_PRESS_RESERVE_MS: u32 = 23_000;
+/// The time a run on every other device keeps for one press beside `after_press_ms`, in milliseconds
+/// (the coordinator's rulings of 12-26 on the unknown screen, item 30): three looks at the screen,
+/// the one before the press and the two that tell whether it is still again.
+pub const UNKNOWN_SCREEN_LOOKS_RESERVE_MS: u32 = 3_000;
 
 /// The JSON pointer of the member.
 const MEMBER: &str = "/unknown_screen";
@@ -279,8 +284,8 @@ pub fn check_standard_pack_unknown_screen(
 ///   template target;
 /// - `unknown_screen_position_outside`: a position's box does not lie within the package's base;
 /// - `unknown_screen_max_ms_short`: `max_ms` is less than `settle_ms`, that OCR target's
-///   `timeout_ms`, `after_press_ms` and [`UNKNOWN_SCREEN_PRESS_RESERVE_MS`] together, so no run could
-///   ever press once.
+///   `timeout_ms`, `after_press_ms` and [`UNKNOWN_SCREEN_PRESS_RESERVE_MS`] together
+///   ([`unknown_screen_first_press_ms`]), so a run on an iOS handset could never press once.
 pub fn check_standard_pack_unknown_screen_references(
     declared: &StandardPackUnknownScreen,
     features: &[UnknownScreenPackage],
@@ -318,30 +323,40 @@ pub fn check_standard_pack_unknown_screen_references(
         );
     }
     held_to_each(&mut issues, features, "max_ms", |package| {
-        match package.targets.get(&declared.text_target) {
-            Some(UnknownScreenTarget::Text { timeout_ms, .. })
-                if u64::from(declared.max_ms) < first_press_ms(declared, *timeout_ms) =>
-            {
-                vec![StandardPackProblem::UnknownScreenMaxMsShort]
-            }
-            _ => Vec::new(),
+        let short = unknown_screen_first_press_ms(declared, package)
+            .is_some_and(|needed| u64::from(declared.max_ms) < needed);
+        if short {
+            vec![StandardPackProblem::UnknownScreenMaxMsShort]
+        } else {
+            Vec::new()
         }
     });
     issues
 }
 
-/// The time a run needs, by `declared`, from the frame that starts it on a screen to the end of its
-/// first press there, in milliseconds: the screen stays unchanged, is read once by a target of
-/// `text_timeout_ms`, is pressed and is looked at again.
-fn first_press_ms(declared: &StandardPackUnknownScreen, text_timeout_ms: u64) -> u64 {
-    [
+/// The time a run on any device needs, by `declared` and the feature package `package` of its
+/// server, from the frame that starts it on a screen to the end of its first press there, in
+/// milliseconds: the screen stays unchanged, is read once by the target `text_target` names, is
+/// pressed and is looked at again ([`UNKNOWN_SCREEN_PRESS_RESERVE_MS`]). None where the package has no
+/// OCR target of that id.
+pub fn unknown_screen_first_press_ms(
+    declared: &StandardPackUnknownScreen,
+    package: &UnknownScreenPackage,
+) -> Option<u64> {
+    let Some(UnknownScreenTarget::Text { timeout_ms, .. }) =
+        package.targets.get(&declared.text_target)
+    else {
+        return None;
+    };
+    let needed = [
         declared.settle_ms,
         declared.after_press_ms,
         UNKNOWN_SCREEN_PRESS_RESERVE_MS,
     ]
     .into_iter()
     .map(u64::from)
-    .fold(text_timeout_ms, u64::saturating_add)
+    .fold(*timeout_ms, u64::saturating_add);
+    Some(needed)
 }
 
 /// Adds to `issues` what `problems` finds of the member at `at` in each of `features`, each problem

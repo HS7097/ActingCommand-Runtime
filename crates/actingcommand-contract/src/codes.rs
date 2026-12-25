@@ -594,6 +594,14 @@ crate::outcome_codes! {
         // dispatched. `standard-pack check` and `package bundle --schedule` warn, the workbench
         // records it once per server at activation.
         StandardPackActivityProfileMissing => "standard_pack_activity_profile_missing": warning / declaration_error,
+        // The coordinator's rulings of 12-26 on the unknown screen, item 30 (since 0.12.186): a
+        // package of a game root whose `interrupts.json` writes `unknown_screen` leads to the home
+        // page by its place there (its server's `startup` or `return_home` package in `bundle.json`,
+        // or a step of the recovery chain of `navigation.json`), and its control's `timeout_ms` is
+        // shorter than one press on a screen no page is recognised on may take on an iOS handset
+        // (keys `game`, `package_id`, `server`, `timeout_ms`, `required_ms` that time). A warning of
+        // `standard-pack check` alone: the root is checked as before.
+        StandardPackUnknownScreenTimeShort => "standard_pack_unknown_screen_time_short": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare

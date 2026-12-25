@@ -13,6 +13,8 @@
 //! application and a popup after its title is pressed ([`game`]).
 //! The words are made up. The page list holds `home`, `listed`, `shelf`, `asking` and `faint`; the
 //! startup package knows `title`, `home` and `other`, and presses `title` once.
+//!
+//! The gates of items 27 to 32 are `gate_unknown_screen_s3a`'s, over the same fixture.
 
 use super::gate_398_rd1b::resolved_handset;
 use super::gate_479_f3a::bound_ios;
@@ -27,8 +29,13 @@ use actingcommand_contract::{
     ActionId, FrameId, InputIntentProvenance, RecoveryLadderOutcome, RecoveryRung,
     RecoveryRungOutcome, RuntimeLifecyclePhase, TaskEntryRecoveryRole,
 };
-use actingcommand_recognition_pack::{OcrProviderDetection, OcrProviderTextBlock, PackRect};
+use actingcommand_recognition_pack::{
+    OcrProviderBlocks, OcrProviderDetection, OcrProviderTextBlock, PackRect,
+};
 use serde_json::{Value, json};
+
+#[path = "gate_unknown_screen_s3a.rs"]
+mod gate_unknown_screen_s3a;
 
 const ALIAS: &str = "neutral.instance";
 const GAME: &str = "neutral";
@@ -133,6 +140,15 @@ const STEP: InputAction = InputAction::Tap { x: 1, y: 0 };
 
 type Text = (&'static str, PackRect, f32);
 
+/// What a test writes on a screen of its own, by the screen's colour and how many whole screens were
+/// read before; none for every other screen, which reads as [`reading`] says.
+type OwnTexts = Box<dyn Fn(Colour, usize) -> Option<Vec<Text>> + Send>;
+/// What a test does inside a read of a page's own text, by how many whole screens were read before.
+type PageHook = Box<dyn FnMut(usize) + Send>;
+
+/// What a page's own text says ([`Game::page_text`]).
+const PAGE_WORD: &str = "page-word";
+
 enum Reading {
     Texts(Vec<Text>),
     /// These, and more boxes than the model reads.
@@ -192,10 +208,15 @@ fn reading(colour: Colour, width: u32, earlier: usize) -> Reading {
     }
 }
 
-/// The fake OCR provider: it reads a whole frame by its first pixel and counts its reads.
+/// The fake OCR provider: it reads a whole frame by its first pixel and counts its reads, and it
+/// counts the reads of a page's own text apart, each [`PAGE_WORD`].
 #[derive(Default)]
 struct Reader {
     reads: AtomicUsize,
+    page_reads: AtomicUsize,
+    own: std::sync::Mutex<Option<OwnTexts>>,
+    /// Runs inside each read of a page's own text.
+    on_page: std::sync::Mutex<Option<PageHook>>,
     /// How many of the next reads run out of their time, whatever the screen.
     late: AtomicUsize,
     /// Runs inside the next read, taken once.
@@ -211,6 +232,11 @@ impl std::fmt::Debug for Reader {
 impl Reader {
     fn reads(&self) -> usize {
         self.reads.load(Ordering::Acquire)
+    }
+
+    /// How often a page was looked for by its own text.
+    fn page_reads(&self) -> usize {
+        self.page_reads.load(Ordering::Acquire)
     }
 }
 
@@ -235,6 +261,23 @@ impl VisionProvider for Reader {
         &self,
         request: OcrProviderRequest<'_>,
     ) -> Result<OcrProviderResult, VisionProviderError> {
+        if matches!(request.blocks, OcrProviderBlocks::Implicit) {
+            self.page_reads.fetch_add(1, Ordering::AcqRel);
+            if let Some(hook) = self.on_page.lock().expect("page hook").as_mut() {
+                hook(self.reads());
+            }
+            return Ok(OcrProviderResult {
+                ppocr_diagnostics: Vec::new(),
+                text: PAGE_WORD.to_owned(),
+                blocks: vec![OcrProviderTextBlock {
+                    text: PAGE_WORD.to_owned(),
+                    rect: request.region,
+                    confidence: Some(0.9),
+                }],
+                confidence: Some(0.9),
+                detection: None,
+            });
+        }
         let earlier = self.reads.fetch_add(1, Ordering::AcqRel);
         if let Some(hook) = self.on_read.lock().expect("read hook").take() {
             hook();
@@ -247,10 +290,12 @@ impl VisionProvider for Reader {
                 left.checked_sub(1)
             })
             .is_ok();
-        let read = if late {
-            Reading::TimedOut
-        } else {
-            reading(colour, request.frame.width, earlier)
+        let own = self.own.lock().expect("own texts");
+        let own = own.as_ref().and_then(|texts| texts(colour, earlier));
+        let read = match own {
+            _ if late => Reading::TimedOut,
+            Some(texts) => Reading::Texts(texts),
+            None => reading(colour, request.frame.width, earlier),
         };
         let (texts, detection) = match read {
             Reading::Texts(texts) => (texts, None),
@@ -532,8 +577,10 @@ fn two_steps(linear: bool) -> Package {
 }
 
 /// The feature package: the pages of `pages.json`, the target that reads the whole screen, and one
-/// that reads it merging boxes of a line farther apart than the tools take, `unknown/wide`.
-fn features(base: (u32, u32)) -> Package {
+/// that reads it merging boxes of a line farther apart than the tools take, `unknown/wide`. With
+/// `page_text` its page `shelf` is told by a text of its own as well, which every look for the
+/// package's pages reads once.
+fn features(base: (u32, u32), page_text: bool) -> Package {
     let see = |page: &str| {
         let mut operation = press(page, "home");
         operation["id"] = json!(format!("see_{page}"));
@@ -561,6 +608,33 @@ fn features(base: (u32, u32)) -> Package {
         }),
     );
     package.base = base;
+    if page_text {
+        let mut rules = package
+            .pages
+            .iter()
+            .map(|page| {
+                (
+                    (*page).to_owned(),
+                    json!({"required": [format!("first_{page}")]}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
+        rules.insert(
+            "shelf".to_owned(),
+            json!({"required": ["first_shelf", "page/word"]}),
+        );
+        package.members["page_rules"] = Value::Object(rules);
+        package.members["ocr_targets"]
+            .as_array_mut()
+            .expect("the text targets")
+            .push(json!({
+                "id": "page/word",
+                "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 2, "height": 2}},
+                "languages": ["en"], "timeout_ms": 1000, "match_mode": "exact",
+                "expected": [PAGE_WORD], "case_sensitive": false, "minimum_confidence": 0.5,
+                "model_ref": "neutral-ocr-model", "model_sha256": MODEL_SHA256
+            }));
+    }
     package
 }
 
@@ -608,6 +682,8 @@ struct Game {
     edges: Vec<(&'static str, &'static str, &'static str)>,
     /// Whether the game's frames are brought to its base by their height.
     by_height: bool,
+    /// Whether the feature package's page `shelf` has a text of its own ([`features`]).
+    page_text: bool,
 }
 
 impl Game {
@@ -620,6 +696,7 @@ impl Game {
             chain: Vec::new(),
             edges: Vec::new(),
             by_height: false,
+            page_text: false,
         }
     }
 
@@ -633,7 +710,7 @@ impl Game {
         let game = root.join(GAME);
         fs::create_dir_all(&game).expect("game root");
         let size = self.packs.first().map_or(BASE, |pack| pack.base);
-        let packs = std::iter::once(features(size))
+        let packs = std::iter::once(features(size, self.page_text))
             .chain(self.packs.iter().cloned())
             .collect::<Vec<_>>();
         for pack in &packs {
@@ -730,6 +807,7 @@ struct Bench {
     packages: PathBuf,
     state: Arc<FakeState>,
     reader: Arc<Reader>,
+    clock: Arc<ManualRuntimeClock>,
     host: RuntimeHost,
 }
 
@@ -755,8 +833,9 @@ fn bench_on(game: &Game, size: (u32, u32), handset: bool) -> Bench {
     let instance = instance_id();
     let mut provider =
         FakeProvider::one(ALIAS, instance, Arc::clone(&state)).with_vision_provider(reader.clone());
+    let clock = manual_clock();
     let mut host_config = config(&temp)
-        .with_runtime_clock(manual_clock())
+        .with_runtime_clock(clock.clone())
         .with_standard_packs_root(Some(packages.clone()));
     if handset {
         state.observed_open.store(true, Ordering::Release);
@@ -775,6 +854,7 @@ fn bench_on(game: &Game, size: (u32, u32), handset: bool) -> Bench {
         packages,
         state,
         reader,
+        clock,
         host,
     }
 }
@@ -1513,8 +1593,8 @@ fn us2_a_screen_that_changed_since_its_read_is_judged_again() {
 
 /// Gate 12: the presses, the time on such screens and the run's own time each end the handling
 /// before a step they have no room for: a read and a press take up to 1000 ms, the 2000 ms after the
-/// press and the 23000 ms a press keeps here, which 30000 ms hold once after the 3000 ms the screen
-/// settles.
+/// press and the 3000 ms a press keeps on an emulator, which 10000 ms hold once after the 3000 ms the
+/// screen settles.
 #[test]
 fn us2_each_limit_leaves_the_screen() {
     let short = Package {
@@ -1529,7 +1609,7 @@ fn us2_each_limit_leaves_the_screen() {
             vec![STEP, BLANK],
         ),
         (
-            member_with(&[("max_ms", json!(30_000)), ("after_press_ms", json!(2_000))]),
+            member_with(&[("max_ms", json!(10_000)), ("after_press_ms", json!(2_000))]),
             startup(),
             vec!["pressed 1/8 position blank", "left time_used after 1"],
             vec![STEP, BLANK],
@@ -2349,7 +2429,7 @@ fn us2_a_listed_page_its_word_does_not_close_is_left_and_says_why() {
             vec![STEP, CLOSE_A],
         ),
         (
-            member_with(&[("max_ms", json!(30_000)), ("after_press_ms", json!(2_000))]),
+            member_with(&[("max_ms", json!(10_000)), ("after_press_ms", json!(2_000))]),
             vec!["pressed 1/8 close_word close-a", "left time_used after 1"],
             vec![STEP, CLOSE_A],
         ),

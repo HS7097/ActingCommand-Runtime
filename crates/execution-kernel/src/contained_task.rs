@@ -226,7 +226,7 @@ mod unknown_screen;
 pub use unknown_screen::{
     UnknownScreenButton, UnknownScreenReading, UnknownScreenSight, UnknownScreenUnread,
     UnknownScreenVerdict, judged_screen_moved, unknown_screen_reads_same, unknown_screen_verdict,
-    whole_screen_digest, whole_screen_moved,
+    unknown_screen_word_is_joined, whole_screen_digest, whole_screen_moved,
 };
 // The coordinator's rulings of 12-25 on the unknown screen, items 3, 12, 14 and 15: the judgement.
 #[cfg(test)]
