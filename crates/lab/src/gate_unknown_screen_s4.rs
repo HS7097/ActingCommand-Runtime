@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-25 on the unknown screen, items 3, 15, 19 and 20
-//! (contracts/contained-page-observation.md, "The offline trial"): what `unknown-screen probe` says
-//! of one saved frame.
+//! The coordinator's rulings of 12-25 on the unknown screen, items 3, 15, 19 and 20, and of 12-26,
+//! items 22 and 23 (contracts/contained-page-observation.md, "The offline trial"): what
+//! `unknown-screen probe` says of one saved frame.
 //!
 //! A synthetic `neutral` game whose feature package knows the pages `home`, `listed` and `shelf`. A
 //! frame is one colour; its first pixel tells the page, or the texts the fake OCR provider reads.
@@ -56,6 +56,8 @@ const PLAIN: Colour = [120, 40, 200];
 const TWO_BUTTONS: Colour = [200, 200, 40];
 const CHOICE: Colour = [40, 40, 120];
 const SAME_TWICE: Colour = [120, 200, 200];
+/// `close-a` and `choice-a` side by side, read as one box, and the sentence.
+const IN_A_ROW: Colour = [160, 160, 240];
 /// `close-a` below the target's floor.
 const UNSURE: Colour = [200, 80, 160];
 /// The read's time runs out.
@@ -104,6 +106,7 @@ fn reading(colour: Colour, width: u32) -> Reading {
         TWO_BUTTONS => Reading::Texts(vec![close_a, close_b]),
         CHOICE => Reading::Texts(vec![("choice-a", first, 0.9)]),
         SAME_TWICE => Reading::Texts(vec![close_a, ("close-a", second, 0.9)]),
+        IN_A_ROW => Reading::Texts(vec![("close-a choice-a", first, 0.9), sentence]),
         UNSURE => Reading::Texts(vec![("close-a", first, 0.3)]),
         LATE => Reading::TimedOut,
         DROPPED => Reading::Dropped(vec![close_a]),
@@ -234,9 +237,21 @@ fn write_json(path: &Path, value: &Value) {
     .expect("fixture file");
 }
 
-/// Writes the feature package of the server, its pages told by the first pixel, with the target
-/// that reads the whole frame, as a source package directory.
-fn write_features(directory: &Path, (width, height): (u32, u32)) {
+/// The target that reads the whole frame block by block.
+fn text_target() -> Value {
+    json!({
+        "id": "unknown/text", "region": {"mode": "full_frame"}, "languages": ["en"],
+        "timeout_ms": 1000, "match_mode": "exact", "expected": ["close-a"],
+        "case_sensitive": false, "minimum_confidence": FLOOR,
+        "model_ref": "neutral-ocr-model", "model_sha256": MODEL_SHA256,
+        "locate": {"normalize": "identity_v1", "blocks": "detect",
+                   "line_merge": {"gap_factor": 1}}
+    })
+}
+
+/// Writes the feature package of the server, its pages told by the first pixel, with the OCR target
+/// `text_target`, as a source package directory.
+fn write_features(directory: &Path, (width, height): (u32, u32), text_target: &Value) {
     let space = json!({"width": width, "height": height});
     let pages = [("home", HOME), ("listed", LISTED), ("shelf", SHELF)];
     let see = |page: &str| {
@@ -288,14 +303,7 @@ fn write_features(directory: &Path, (width, height): (u32, u32)) {
                     "expected": colour
                 }))
                 .collect::<Vec<_>>(),
-            "ocr_targets": [{
-                "id": "unknown/text", "region": {"mode": "full_frame"}, "languages": ["en"],
-                "timeout_ms": 1000, "match_mode": "exact", "expected": ["close-a"],
-                "case_sensitive": false, "minimum_confidence": FLOOR,
-                "model_ref": "neutral-ocr-model", "model_sha256": MODEL_SHA256,
-                "locate": {"normalize": "identity_v1", "blocks": "detect",
-                           "line_merge": {"gap_factor": 1}}
-            }],
+            "ocr_targets": [text_target],
             "page_rules": pages
                 .iter()
                 .map(|(page, _)| {
@@ -322,7 +330,7 @@ impl Bench {
     fn of(interrupts: Option<Option<Value>>, base: (u32, u32), reader: Reader) -> Self {
         let temp = TempDir::new().expect("tempdir");
         let root = temp.path().join("packages").join(GAME);
-        write_features(&root.join(FEATURES), base);
+        write_features(&root.join(FEATURES), base, &text_target());
         write_json(
             &root.join("bundle.json"),
             &json!({
@@ -372,6 +380,13 @@ impl Bench {
 
     fn new() -> Self {
         Self::of(Some(Some(member())), BASE, Reader::default())
+    }
+
+    /// [`Self::new`] with `target` in the place of the feature package's text target.
+    fn reading_by(target: &Value) -> Self {
+        let bench = Self::new();
+        write_features(&bench.root.join(FEATURES), BASE, target);
+        bench
     }
 
     fn reads(&self) -> usize {
@@ -560,6 +575,26 @@ fn us4_a_screen_that_asks_something_gives_no_place_to_press() {
     }
 }
 
+/// Two declared words read as one box, as buttons side by side may be, ask something: each word is
+/// counted, the box is of the class of a choice word, and there is no place to press.
+#[test]
+fn us4_two_declared_words_read_as_one_box_ask_something() {
+    let answer = Bench::new().probe(IN_A_ROW);
+    assert_eq!(answer.verdict, ScreenVerdict::Choice);
+    assert!(answer.reading.contains("in a row"), "{}", answer.reading);
+    let choice = answer.choice.as_ref().expect("what it asks");
+    assert_eq!((choice.close_words, choice.choice_words), (1, 1));
+    assert_eq!(choice.words, ["close-achoice-a"]);
+    assert_eq!(
+        classes(&answer),
+        [
+            (SENTENCE, TextClass::Plain),
+            ("close-a choice-a", TextClass::ChoiceWord)
+        ]
+    );
+    assert_eq!((&answer.press, &answer.positions), (&None, &None));
+}
+
 /// None of the words: the positions in the declaration's order, each with the pixel pressed. On a
 /// display that moves declared boxes a position goes with its anchor, one that leaves the display
 /// has no pixel, and a word is pressed where it was seen, by the scale alone.
@@ -721,6 +756,45 @@ fn us4_a_text_not_read_whole_tells_its_own_cause() {
     }
 }
 
+/// A text target that merges the boxes of a line within a gap factor of 3, one that reads a part of
+/// the frame and one that locates no box, each of which the tools refuse, read nothing here as in a
+/// run: unread with the cause and no place to press, though a button is on the screen, and the
+/// provider is not asked.
+#[test]
+fn us4_a_text_target_the_tools_refuse_reads_nothing() {
+    let (mut wide, mut part, mut whole) = (text_target(), text_target(), text_target());
+    wide["locate"]["line_merge"]["gap_factor"] = json!(3);
+    part["region"] =
+        json!({"mode": "rect", "rect": {"x": 0, "y": 0, "width": 8, "height": BASE.1}});
+    whole
+        .as_object_mut()
+        .expect("the target's members")
+        .remove("locate");
+    for (case, target) in [
+        ("merges too far apart", wide),
+        ("reads a part of the frame", part),
+        ("locates no box", whole),
+    ] {
+        let bench = Bench::reading_by(&target);
+        let answer = bench.probe(POPUP);
+        assert_eq!(answer.verdict, ScreenVerdict::Unread, "{case}");
+        assert_eq!((&answer.press, &answer.positions), (&None, &None), "{case}");
+        let unread = answer.unread.as_ref().expect("why");
+        assert_eq!(
+            (unread.why, unread.provider),
+            (UnreadWhy::Failed, None),
+            "{case}"
+        );
+        let cause = serde_json::to_value(&unread.cause).expect("the cause");
+        assert_eq!(
+            cause["code"], "recognition_pack_target_unsupported",
+            "{case}: {cause}"
+        );
+        assert!(classes(&answer).is_empty(), "{case}");
+        assert_eq!(bench.reads(), 0, "{case}");
+    }
+}
+
 /// What the root or this machine lacks is refused by name, nothing read: a root without the member,
 /// with or without `interrupts.json`; a server no feature package reads; no OCR model at all.
 #[test]
@@ -756,7 +830,15 @@ fn us4_what_a_trial_lacks_is_refused_by_name() {
 #[test]
 fn us4_the_verdict_is_the_pure_functions_own() {
     let bench = Bench::new();
-    for colour in [POPUP, PLAIN, TWO_BUTTONS, CHOICE, SAME_TWICE, UNSURE] {
+    for colour in [
+        POPUP,
+        PLAIN,
+        TWO_BUTTONS,
+        CHOICE,
+        SAME_TWICE,
+        IN_A_ROW,
+        UNSURE,
+    ] {
         let Reading::Texts(texts) = reading(colour, BASE.0) else {
             panic!("{colour:?} is read whole");
         };

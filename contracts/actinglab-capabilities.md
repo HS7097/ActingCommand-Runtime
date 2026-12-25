@@ -153,7 +153,7 @@ by the display adapter's own placement, its anchor and whether it fits; with `--
 frame with the boxes drawn on it to that file. Every option is given once; the line is parsed by
 its read list.
 
-The offline trial of an unknown screen (0.12.185;
+The offline trial of an unknown screen (0.12.186;
 [contained-page-observation.md](contained-page-observation.md), "The offline trial"):
 `unknown-screen probe --scene <png> --root <game root> --server <server>
 [--template-allowance-milli <n>] [--template-variants <name>[,<name>...]] [--factor-milli <n>]

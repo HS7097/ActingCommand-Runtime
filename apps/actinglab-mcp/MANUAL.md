@@ -918,18 +918,21 @@ naming this file.
   anchor too. The answer holds ids, words and rectangles, no pixel and no text read from the
   frame. With `out` (an absolute path) it writes the frame with every box drawn on it to that
   file, and nothing else.
-- **A screen no page is recognised on** (0.12.185; `contracts/contained-page-observation.md`, "The
+- **A screen no page is recognised on** (0.12.186; `contracts/contained-page-observation.md`, "The
   offline trial"). `ac_unknown_screen_probe` (`scene`, `root`, a game root, `server`; the template
   options; the rule `factor_milli`, `anchor_area` and the four insets, as `ac_layout_probe` takes
   it), through a child, offline and reading only: what a run on its way home would make of that
   saved frame by the root's `unknown_screen`. `verdict` is `recognised` (a page of the server's
   feature package is on it, `pages`; its text is not read), `press` (the word, its box, the device
   pixel), `positions` (each with its device pixel, null where a run passes it over), `choice` (it
-  asks something: nothing is pressed) or `unread` (with its cause: never the same as no button);
-  `reading` says it in a sentence. `texts` lists every box read, from the top of the screen down,
-  with its `class`; an answer over 16 KiB is cut from the end of `texts` (`texts_truncated`,
-  `texts_total`). It holds the screen's whole text, a player's name among it perhaps: keep it on
-  this machine. It is never written to the export directory.
+  asks something, by one box that is several declared words in a row too: nothing is pressed) or
+  `unread` (with its cause, a `text_target` that does not read the whole frame block by block among
+  them: never the same as no button); `reading` says it in a sentence. The trial knows the feature
+  package's pages alone; a run also knows the pages and loading pages of the package it runs, so on a
+  frame the trial would press a run may find a page and press nothing. `texts` lists every box read,
+  from the top of the screen down, with its `class`; an answer over 16 KiB is cut from the end of
+  `texts` (`texts_truncated`, `texts_total`). It holds the screen's whole text, a player's name among
+  it perhaps: keep it on this machine. It is never written to the export directory.
 - **A select the package fixes** (Workflow #463 SEL-F, 0.12.83; `contracts/lab-recording.md`,
   "A select the package fixes" and "Converting a package from its own files"). A recording's
   select step declares its wanted item either `wanted: {name, default}` (a package variable) or

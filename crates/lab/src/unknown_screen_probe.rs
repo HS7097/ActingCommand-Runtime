@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The offline trial of a game root's `unknown_screen` (since 0.12.185; the coordinator's rulings of
-//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21;
+//! The offline trial of a game root's `unknown_screen` (since 0.12.186; the coordinator's rulings of
+//! 12-25 on the unknown screen, items 15, 16, 19, 20 and 21, and of 12-26, items 22 and 23;
 //! `contracts/contained-page-observation.md`, "The offline trial"): `unknown-screen probe` (MCP
 //! `ac_unknown_screen_probe`). Given one saved frame, a game root and one of its servers, it says what
 //! a run on its way to the home page would make of that frame: which boxes of text it reads there,
@@ -16,7 +16,10 @@
 //!   (`matching_pages_on_scene`) and, where none matches, its whole text is read once by
 //!   `text_target` (`read_unknown_screen`); [`unknown_screen_verdict`], the pure function the
 //!   Runtime calls, judges it. A box's [`TextClass`] is that function's verdict on the box alone, so
-//!   no second rule of what a button is stands here.
+//!   no second rule of what a button is stands here. Only the feature package's pages are looked
+//!   for: a run also knows the pages and loading pages of the package it runs, so a frame pressed
+//!   here may be a page to a run. A text target the tools refuse for what it leaves out or merges is
+//!   no refusal of the trial: its read answers that nothing was read, as it does in a run.
 //! - **Where a press lands.** A box seen on the frame goes where it was seen, a declared position is
 //!   placed as an input's box is, with its anchor, both by the display adapter's own functions, as
 //!   the host's press takes them.
@@ -59,10 +62,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 /// The readings of the verdicts on a frame no page is recognised on.
-const PRESS_READING: &str = "the text of one box is a close word and no other box is a declared word: a run presses the middle of it, and tries the positions only if the screen stays the same";
-const POSITIONS_READING: &str = "the text of no box is a declared word: a run tries the positions in this order and passes over one with no device point";
-const CHOICE_READING: &str = "a choice word, or more than one close word: the screen asks something, and a run presses nothing and ends";
-const UNREAD_READING: &str = "the text does not tell the screen's buttons: a run presses nothing and goes on as without unknown_screen";
+const PRESS_READING: &str = "the text of one box is a close word, and no other box is a declared word or several in a row: a run presses the middle of it, and tries the positions only if the screen stays the same";
+const POSITIONS_READING: &str = "the text of no box is a declared word or several in a row: a run tries the positions in this order and passes over one with no device point";
+const CHOICE_READING: &str = "a choice word, more than one close word, or one box that is several declared words in a row, as buttons side by side may be read: the screen asks something, and a run presses nothing and ends";
+const UNREAD_READING: &str = "the text does not tell the screen's buttons (unread says why: it was not read, or not whole, or by a text_target that does not read the whole frame block by block, or a box that may be a button was read below its minimum_confidence): a run presses nothing and goes on as without unknown_screen";
 
 /// What `unknown-screen probe` is given: the saved frame, a PNG; the game root, a directory named as
 /// its game; the server whose feature package reads the frame; and what the frame's instance has of
@@ -100,11 +103,13 @@ pub enum ScreenVerdict {
 pub enum TextClass {
     /// Its whole text is a close word.
     CloseWord,
-    /// Its whole text is a choice word.
+    /// It asks something: its whole text is a choice word, or two or more declared words of either
+    /// list in a row, several buttons read as one box.
     ChoiceWord,
-    /// Its whole text is a declared word, read below the target's `minimum_confidence`.
+    /// Its whole text is a declared word, or two or more in a row, read below the target's
+    /// `minimum_confidence`.
     LowConfidence,
-    /// No declared word, whatever its confidence.
+    /// Neither, whatever its confidence.
     Plain,
 }
 
@@ -112,11 +117,13 @@ pub enum TextClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnreadWhy {
-    /// The read failed.
+    /// The read failed, or `text_target` is not fit to read the screen: it does not read the whole
+    /// frame block by block, or merges the boxes of a line too far apart.
     Failed,
     /// The read may have left boxes out.
     Incomplete,
-    /// A box below the target's `minimum_confidence` equals a declared word.
+    /// A box below the target's `minimum_confidence` equals a declared word, or is two or more in a
+    /// row.
     Uncertain,
 }
 
@@ -147,8 +154,9 @@ pub struct ScreenPosition {
     pub device: Option<ScreenPoint>,
 }
 
-/// What a screen that asks something shows: how many boxes are a close word and how many a choice
-/// word, and each of them as read, normalized, in the order on the screen.
+/// What a screen that asks something shows: how many close words and how many choice words its boxes
+/// are, a box of several in a row counted once for each of them, and each such box as read,
+/// normalized, in the order on the screen (a box of several is one of `words`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScreenChoice {
     pub close_words: u32,
@@ -156,8 +164,8 @@ pub struct ScreenChoice {
     pub words: Vec<String>,
 }
 
-/// Why nothing is known of the buttons: the read's outcome where it failed or left boxes out, the
-/// provider's own word for its failure and the error's text.
+/// Why nothing is known of the buttons: the read's outcome where it failed, was refused for its
+/// target or left boxes out, the provider's own word for its failure and the error's text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScreenUnread {
     pub why: UnreadWhy,
@@ -168,7 +176,8 @@ pub struct ScreenUnread {
 
 /// The one read of the frame's whole text: the target it was read by, with its
 /// `minimum_confidence` and its own time limit; how many boxes the detector found, how many of them
-/// its model reads and whether some were dropped (`None` where the provider keeps no count); how
+/// its model reads and whether some were dropped (`None` where the provider keeps no count, or was
+/// not asked since the target is not fit to read the screen); how
 /// long the read took, the loading of a model not loaded before it included, and the inference alone
 /// (`None` where the provider keeps no account).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -239,7 +248,8 @@ pub struct UnknownScreenProbeResponse {
 /// The trial of the frame `request` names (see the module header), its text read by `ocr`, the
 /// offline tools' provider. Without a usable OCR model it is refused `lab_ocr_unavailable` before
 /// the feature package is admitted or the frame read; what the root or the package lacks is refused
-/// by `read_unknown_screen_root` and `UnknownScreenRoot::admit`; a frame the gate does not take is
+/// by `read_unknown_screen_root` and `UnknownScreenRoot::admit`, but a text target that is not fit to
+/// read the screen is answered `unread`; a frame the gate does not take is
 /// `lab_scene_size_unsupported`; pages that could not be judged are refused with the evaluation's
 /// own code.
 pub fn probe_unknown_screen(

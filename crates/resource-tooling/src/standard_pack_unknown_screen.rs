@@ -231,7 +231,11 @@ impl UnknownScreenRoot {
     /// The server's feature package, its recognition reading by `vision_provider`, held to the
     /// targets the member names (`standard_pack_root_invalid`) and to its part as a run's admission
     /// holds it: a `recognize_only` package of the game and the server whose pages are exactly the
-    /// listed pages (`package_bundle_navigation_package_invalid`, `features`, with the problem).
+    /// listed pages (`package_bundle_navigation_package_invalid`, `features`, with the problem). The
+    /// coordinator's rulings of 12-26 on the unknown screen, item 22: a `text_target` that is an OCR
+    /// target but does not read the whole frame, not block by block, or merges the boxes of a line
+    /// too far apart is not refused here. A run reads nothing by it
+    /// ([`PreparedContainedTask::read_unknown_screen`]), and the trial's read answers the same.
     pub fn admit(
         &self,
         vision_provider: Arc<dyn VisionProvider>,
@@ -246,7 +250,15 @@ impl UnknownScreenRoot {
         )
         .map_err(|error| unfit(NavigationProblem::AdmissionFailed, Some(error.outcome())))?;
         let issues = check_standard_pack_unknown_screen_references(&self.declared, &[targets]);
-        if let Some(issue) = issues.first() {
+        let refused = issues.iter().find(|issue| {
+            !matches!(
+                issue.problem,
+                StandardPackProblem::UnknownScreenTextNotFullFrame
+                    | StandardPackProblem::UnknownScreenTextNotDetected
+                    | StandardPackProblem::UnknownScreenTextMergeWide
+            )
+        });
+        if let Some(issue) = refused {
             return Err(root_invalid(&self.game, &self.interrupts, issue));
         }
         let bundle = ExternallyVerifiedBundle::load_path(

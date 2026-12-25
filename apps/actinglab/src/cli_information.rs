@@ -312,7 +312,7 @@ pub(super) fn help_data() -> Value {
     help["command_options"]["unknown-screen probe"] = json!([
         "--scene <png> (one saved frame)",
         "--root <game root> (a directory named as its game, with bundle.json, pages.json and interrupts.json)",
-        "--server <server> (global: the server whose feature package reads the frame)",
+        "--server <server> (global: the server whose feature package reads the frame; its pages alone are looked for, and a run also knows the pages and loading pages of the package it runs, so a frame that is pressed here may be a page to a run, which then presses nothing)",
         allowance,
         variants,
         factor,
