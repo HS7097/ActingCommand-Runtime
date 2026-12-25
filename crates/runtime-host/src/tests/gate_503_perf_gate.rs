@@ -51,11 +51,11 @@ const RISE_AT: u64 = POLICY_NOW_UNIX_MS - 200_000;
 /// Twelve samples scored 960, two a level (the controller's own hysteresis): the last, at
 /// `RISE_AT + 22 000`, raises the level to ShutdownRequested.
 const RISE_SAMPLES: u64 = 12;
-const TICK_MS: u64 = 2_000;
+pub(super) const TICK_MS: u64 = 2_000;
 
 /// The incident's host samples: taken at the time the monitor asks for, their process metrics
 /// unreadable, so the third-party pressure stays unknown.
-struct UnreadableProcesses;
+pub(super) struct UnreadableProcesses;
 
 impl HostSampler for UnreadableProcesses {
     fn sample(
@@ -148,7 +148,10 @@ fn directive(host: &RuntimeHost) -> PerformanceControlDirective {
     directive_of(host, OTHER)
 }
 
-fn directive_of(host: &RuntimeHost, instance_alias: &str) -> PerformanceControlDirective {
+pub(super) fn directive_of(
+    host: &RuntimeHost,
+    instance_alias: &str,
+) -> PerformanceControlDirective {
     host.performance_control_directive(instance_alias)
         .expect("the instance's directive")
 }
@@ -297,7 +300,7 @@ fn perf_gate_7_a_key_held_at_the_start_gate_keeps_no_level_up_and_the_other_is_l
 // ---- #503 PERF-GATE-T (0.12.134; the coordinator's rulings of 12-05, 13).
 
 /// The emulator instance of the wiring host: its ADB endpoint bound, no handset.
-const EMULATOR: &str = "perf.instance.emulator";
+pub(super) const EMULATOR: &str = "perf.instance.emulator";
 /// The bound handset of the wiring host.
 const HANDSET: &str = "perf.instance.handset";
 /// The handset's neutral fake serial, distinct from the other test modules' so the process-wide
@@ -306,7 +309,7 @@ const HANDSET_SERIAL: &str = "TESTSERIAL0503";
 /// The incident's swipe on an emulator, in microseconds: the gesture's own declared span.
 const SWIPE_US: u64 = 1_044_781;
 /// The incident's slow tap on an emulator: 960 against the 100 ms target.
-const SLOW_TAP_US: u64 = 1_041_466;
+pub(super) const SLOW_TAP_US: u64 = 1_041_466;
 /// The incident's tap on a handset: 794 against the 100 ms target, were it scored.
 const HANDSET_TAP_US: u64 = 1_258_038;
 /// A slow acquisition: 6 184 against the 250 ms target, on an instance whose frames score.
@@ -419,7 +422,7 @@ fn perf_gate_10_an_admitted_dispatch_without_a_lease_keeps_the_level_only_while_
 /// A host of EMULATOR (its ADB endpoint bound, no handset) and HANDSET (a bound handset) on the
 /// Runtime's manual clock `clock`, which stamps every record, the performance monitor on with its
 /// loop held; with each instance's registered identifier.
-fn wiring_host(
+pub(super) fn wiring_host(
     root: &TempDir,
     clock: &Arc<ManualRuntimeClock>,
 ) -> (RuntimeHost, InstanceId, InstanceId) {
@@ -462,7 +465,7 @@ fn record_links(ids: &IdentifierIssuer, instance: InstanceId) -> EventLinksDraft
 
 /// One `input.committed` of `instance` through the host's own append: `action`, its backend
 /// response `touch_response_us`.
-fn append_input(
+pub(super) fn append_input(
     host: &RuntimeHost,
     ids: &IdentifierIssuer,
     instance: InstanceId,
@@ -516,7 +519,7 @@ fn append_frame(
 }
 
 /// Moves the Runtime's manual clock `ms` on; answers its time, the next record's.
-fn later(clock: &ManualRuntimeClock, ms: u64) -> u64 {
+pub(super) fn later(clock: &ManualRuntimeClock, ms: u64) -> u64 {
     clock.advance(ms);
     clock.sample().expect("the manual clock").unix_ms
 }
