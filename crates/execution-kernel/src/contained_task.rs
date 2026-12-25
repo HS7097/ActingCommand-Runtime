@@ -220,6 +220,16 @@ mod calibration_marks;
 pub use calibration_marks::{CalibrationDecision, CalibrationImage, CalibrationProbe};
 // What the tools read of a feature package's targets that a game root's `unknown_screen` names.
 mod unknown_screen_targets;
+// The owner's direction of 12-25 (0.12.185): what one frame no page is recognised on shows, judged
+// by the game root's `unknown_screen`; pure, for the Runtime's own handling and an offline trial.
+mod unknown_screen;
+pub use unknown_screen::{
+    UnknownScreenButton, UnknownScreenReading, UnknownScreenSight, UnknownScreenUnread,
+    UnknownScreenVerdict, unknown_screen_verdict, whole_screen_digest, whole_screen_moved,
+};
+// The coordinator's rulings of 12-25 on the unknown screen, items 3, 12, 14 and 15: the judgement.
+#[cfg(test)]
+mod gate_unknown_screen_s2;
 // Workflow #386 SR-1.
 mod sample_retry;
 // #411 A43b: a wait on a still screen it cannot recognise is counted unpaced.
@@ -2710,6 +2720,10 @@ pub enum ContainedTaskGuardEvaluation {
     /// ACT-4 (Workflow #407, register §1.254): a target of an operation's `expect_after`
     /// (`target_present`, `target_gone`) was evaluated on a frame of its step.
     ExpectAfter,
+    /// The owner's direction of 12-25 (0.12.185): the whole-screen OCR target a game root's
+    /// `unknown_screen` names was evaluated by the host on a screen no page is recognised on. The
+    /// kernel records none.
+    UnknownScreen,
 }
 
 impl ContainedTaskGuardEvaluation {
@@ -2721,6 +2735,7 @@ impl ContainedTaskGuardEvaluation {
             Self::When => "when",
             Self::AgreementSample => actingcommand_contract::TASK_DIAGNOSTIC_PHASE_AGREEMENT_SAMPLE,
             Self::ExpectAfter => "expect_after",
+            Self::UnknownScreen => "unknown_screen",
         }
     }
 
@@ -2745,7 +2760,8 @@ impl ContainedTaskGuardEvaluation {
             | Self::Evaluated
             | Self::When
             | Self::AgreementSample
-            | Self::ExpectAfter => None,
+            | Self::ExpectAfter
+            | Self::UnknownScreen => None,
             Self::TrustedCoordinate => Some(ExecutionKernelCode::ContainedTaskGuardSkipped.code()),
             Self::PageMismatch => Some(ExecutionKernelCode::ContainedTaskGuardPageMismatch.code()),
         }
@@ -2872,6 +2888,13 @@ pub struct SharedInterruptFrame<'a> {
     pub scene: &'a Scene,
     pub game: &'a str,
     pub own_pages: &'a [&'a str],
+    /// Since 0.12.185 (the coordinator's rulings of 12-25 on the unknown screen): the package
+    /// itself, a run's or a layer's, whose every page a runtime may look for on the frame: a wait
+    /// awaits a page or two, and the screen may show another page of the same package.
+    pub package: &'a PreparedContainedTask,
+    /// Since 0.12.185: the frame is a transition frame of the wait (its loading pages held under
+    /// `execution.loading.mode` `on`), offered before the wait goes on over it.
+    pub transition: bool,
 }
 
 /// Workflow #386 SR-1 (scheduling model v1.4.2 §2.1 item 4; performance model §5.6): what the
@@ -5452,12 +5475,33 @@ impl PreparedContainedTask {
         runtime: &mut R,
         scene: &Scene,
     ) -> Result<Option<Duration>, ContainedTaskRunError<R::Error>> {
+        self.offer_interrupt_frame(runtime, scene, false)
+    }
+
+    /// [`Self::offer_shared_interrupt`] of a transition frame of a wait (its loading pages held
+    /// under `on`), which says so ([`SharedInterruptFrame::transition`]).
+    fn offer_transition_interrupt<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        scene: &Scene,
+    ) -> Result<Option<Duration>, ContainedTaskRunError<R::Error>> {
+        self.offer_interrupt_frame(runtime, scene, true)
+    }
+
+    fn offer_interrupt_frame<R: ContainedTaskRuntime>(
+        &self,
+        runtime: &mut R,
+        scene: &Scene,
+        transition: bool,
+    ) -> Result<Option<Duration>, ContainedTaskRunError<R::Error>> {
         let own_pages = self.detector.page_ids().collect::<Vec<_>>();
         let started = runtime.monotonic_now();
         match runtime.shared_interrupt(SharedInterruptFrame {
             scene,
             game: &self.control.game,
             own_pages: &own_pages,
+            package: self,
+            transition,
         })? {
             SharedInterruptVerdict::NotHandled => Ok(None),
             SharedInterruptVerdict::Handled => Ok(Some(elapsed_since(runtime, started))),
@@ -5480,6 +5524,8 @@ impl PreparedContainedTask {
             scene,
             game: &self.control.game,
             own_pages: &own_pages,
+            package: self,
+            transition: false,
         })
     }
 
@@ -8381,7 +8427,7 @@ impl PreparedContainedTask {
                 // one pauses the wait and spends nothing. Otherwise the frame spends the
                 // allowance and pauses the wait, or ends it once the allowance is spent; it is
                 // never still.
-                match self.offer_shared_interrupt(runtime, &scene)? {
+                match self.offer_transition_interrupt(runtime, &scene)? {
                     Some(paused) => {
                         let paused = pace.budget_span(paused);
                         started += paused;
@@ -9605,7 +9651,7 @@ impl PreparedContainedTask {
                         Ok(observation) => &observation.scene,
                         Err(scene) => scene,
                     };
-                    let paused = match self.offer_shared_interrupt(runtime, scene)? {
+                    let paused = match self.offer_transition_interrupt(runtime, scene)? {
                         Some(paused) => Some(paused),
                         None => match loading.frame(runtime, game, at(true))? {
                             Charge::Spent(limit) => {

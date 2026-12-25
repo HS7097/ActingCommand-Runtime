@@ -2,10 +2,10 @@
 
 //! The coordinator's rulings of 12-25 on the unknown screen, items 1 and 20
 //! (contracts/package-reference.md, "Standard package root", `unknown_screen`): the Runtime reads
-//! the member with the root's `interrupts.json` and uses it nowhere in this revision. A game root
-//! that writes it registers, prepares its runs and records them as the same root without it: a run
-//! whose first screen is a shared interrupt page, which its handler closes, and one whose first
-//! screen no page is recognised on.
+//! the member with the root's `interrupts.json`, and only a run on its way to the home page uses it
+//! (`gate_unknown_screen_s2`). A game root that writes it registers, prepares the runs of any other
+//! package and records them as the same root without it: a run whose first screen is a shared
+//! interrupt page, which its handler closes, and one whose first screen no page is recognised on.
 //!
 //! The fixtures are NAV-6's (`gate_373_nav6`): the synthetic `neutral` game, whose overlay page
 //! `notice` its handler `close_notice` closes to the run's page `away`. No clock is read here.
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 const HOME_BLUE: [u8; 3] = [0, 0, 255];
 
 /// NAV-6's game root whose `notice` is closed by its handler; with `member`, its `interrupts.json`
-/// writes `unknown_screen` too, whose target no feature package has: nothing of the Runtime looks.
+/// writes `unknown_screen` too, whose target no feature package has: nothing of these runs looks.
 fn notice_root(base: &Path, member: bool) -> GameRoot {
     let mut root = GameRoot::new(base);
     root.features()

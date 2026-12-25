@@ -4922,13 +4922,41 @@ tests = [
 ]
 incident = ["#463 INT-1"]
 
-# The member unknown_screen of a game root's interrupts.json (0.12.185; the coordinator's rulings of 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21; contracts/package-reference.md, "Standard package root", unknown_screen; contracts/component-interfaces.md, the package row 57), the Runtime, which reads the member and uses it nowhere: on NAV-6's neutral fixtures a game root that writes it registers and runs as the same root without it, a run whose first screen is a shared interrupt page its handler closes and one whose first screen no page is recognised on, their records (type, severity and each task fact) and their inputs equal (1). gate_373_nav6's comparison of two runs' records is made visible to this gate (pub(super)), unchanged
+# The member unknown_screen of a game root's interrupts.json (0.12.185; the coordinator's rulings of 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21; contracts/package-reference.md, "Standard package root", unknown_screen; contracts/component-interfaces.md, the package row 57), the Runtime, which reads the member and uses it only in a run on its way to the home page: on NAV-6's neutral fixtures, whose runs are none, a game root that writes it registers and runs as the same root without it, a run whose first screen is a shared interrupt page its handler closes and one whose first screen no page is recognised on, their records (type, severity and each task fact) and their inputs equal (1). gate_373_nav6's comparison of two runs' records is made visible to this gate (pub(super)), unchanged
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s1::us1_a_root_that_writes_the_member_runs_as_the_same_root_without_it",
 ]
 incident = ["unknown screen S1"]
+
+# A screen no page is recognised on, on a run's way to the home page (0.12.185; the coordinator's rulings of 12-25 on the unknown screen, items 2 to 6, 10 to 15 and 17 to 19; contracts/contained-page-observation.md, "A screen no page is recognised on"), on a synthetic neutral game, a fake device, a fake OCR provider and the manual Runtime clock. One close word is pressed once in the middle of its box, though the step's own limit is shorter than settle_ms, and the run succeeds; each input's intent names the frame right before it, pinned as pre_input, and the screen's other text is in no record (1, 15); two screens in a row, one word each (2); screens without a word tried at the positions in their order, a changed screen from the first again (3); two close words, a lone choice word and one word twice press nothing and end the run contained_task_unknown_screen_choice with its counts (4), whose class starts the ladder of a scheduled run (4); a screen nothing moves is left once and the run fails with the code it has without the member (5); a screen that moves on every frame and one that passes before settle_ms are neither read nor pressed (6); a main package's step, a declared prerequisite's, an own page not waited for and a listed page: nothing done (7, 9); the registry's return-home package, the request's own recovery package, a recovery chain step, a scheduled startup package and both rungs of a ladder act (8); a read whose time ran out, one that dropped boxes and a word below the floor leave the screen and the run goes on (10); a screen changed since its read is judged again (11); the presses, the time and the run's own time each end it (12); over a root without the member, and off the way home over one with it, two hosts' whole ledgers are the same record by record, by gate_live_view_s2's normalisation (13); on a translated display the word is pressed where it was seen and a position moves by its anchor (14); the startup package of two steps, page graph and linear_steps, scheduled: the step is confirmed, no ladder, no block (16); a screen that returns after every restart: without the member the same failure, ladder and block as without interrupts.json, with it the first run passes (17); the press, the step's input and a client's input told apart by their run and step (18); a listed page after a press is pressed by its one word, handed back without one (19); another application in front: nothing pressed; the read of it failed: pressed, that outcome beside the record (20). gate_live_view_s2's normalisation of a ledger is made one function visible to this gate, unchanged
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_one_close_word_is_pressed_once_and_the_run_reaches_home",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_two_screens_in_a_row_are_closed_by_their_own_words",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_screens_without_a_word_are_tried_at_the_positions_in_their_order",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_screen_that_asks_something_ends_the_run_with_nothing_pressed",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_screen_nothing_moves_is_left_and_the_run_fails_as_without_the_member",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_screen_that_moves_or_passes_is_neither_read_nor_pressed",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_nothing_is_done_off_the_way_home_or_on_a_page",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_the_layers_that_lead_home_act",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_text_not_read_whole_leaves_the_screen_and_the_run_goes_on",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_screen_that_changed_since_its_read_is_judged_again",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_each_limit_leaves_the_screen",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_without_the_member_and_off_the_way_home_the_ledger_is_the_same",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_on_a_translated_display_a_word_stays_where_it_was_seen_and_a_position_moves",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_the_press_is_no_steps_input",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_listed_page_after_a_press_is_pressed_by_its_word_alone",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_what_is_in_front_is_read_before_a_press",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_scheduled_startup_package_passes_the_screen_after_its_press",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_screen_that_returns_after_every_restart_is_passed_by_the_first_run",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_a_screen_that_asks_something_starts_the_ladder_by_its_class",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::us2_both_rungs_of_a_ladder_act",
+    "actingcommand-execution-kernel::lib::contained_task::gate_unknown_screen_s2::us2_the_judgement_presses_one_close_word_and_nothing_else",
+]
+incident = ["unknown screen S2"]
 
 # Workflow #453 S5b fix round 1 (0.12.73; register §1.474; brief rd-1118/brief-453-s5b-fix1.md, item 4): on gate_rl1b's workbench bench (composer mode, game A bound to one instance, a manual Runtime clock), game A holding two packages is composed with rule R1 and then with R1 and R2 at a higher catalog version: each time check-config's preview of the same root and instance (catalog version 1) gives the rules digest of the active generation's composition record (policy/catalogs/generations/<hex>/standard-packs.json, by the contract crate's layout constants), the two digests differing; two rules each naming a held package are then added and nothing else: the preview's digest does not move, and the workbench, reading the changed file again, activates no generation (two catalog.activated in all)
 [[gate]]

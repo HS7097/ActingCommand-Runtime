@@ -588,7 +588,11 @@ fn gate_layer(
     // Workflow #373 NAV-5 (§5.2 item 1): the run's own recheck's last frame is the first
     // locate's.
     runtime.retain_entry_scene = layer == 0 && runtime.navigates();
+    // The coordinator's rulings of 12-25 on the unknown screen, item 4: a dialog often comes only
+    // once the home page is reached, so the recheck after a return home is on the way there too.
+    let way_home = std::mem::replace(&mut runtime.way_home, return_home.is_some());
     let waited = package.await_gate_entry(runtime, budget, origin, layer, return_home);
+    runtime.way_home = way_home;
     runtime.retain_entry_scene = false;
     let waited = waited.map_err(|error| fail_recognition(runtime, gate, false, error))?;
     runtime

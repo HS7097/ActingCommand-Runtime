@@ -82,8 +82,9 @@ impl HostShared {
     /// The end of a `ForegroundView` whose query failed with `error`: Failed
     /// `application_foreground_unknown` of this request alone, nothing recorded or invalidated; an
     /// adb child or pipe left unconfirmed is settled first (the instance fenced, the request
-    /// failing with the fence; the Runtime halted only where no fence may take it).
-    fn foreground_read_failed(
+    /// failing with the fence; the Runtime halted only where no fence may take it). Since 0.12.185
+    /// the read before a press on a screen no page is recognised on settles such a child here too.
+    pub(super) fn foreground_read_failed(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         instance_id: InstanceId,

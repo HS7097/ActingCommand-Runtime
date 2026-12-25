@@ -2402,6 +2402,17 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// first locate takes the check's last frame (`entry_scene`) instead of a new one.
     pub(super) retain_entry_scene: bool,
     pub(super) entry_scene: Option<Scene>,
+    /// The coordinator's rulings of 12-25 on the unknown screen, item 4 (since 0.12.185): whether
+    /// the layer or the recheck running now leads to the home page by its place in the run: a
+    /// request's own home recovery package, a recovery chain step, the recheck of an entry after a
+    /// return home. Set on entering it, put back on leaving.
+    pub(super) way_home: bool,
+    /// The `package_id` of the run's own package, which a run the host starts itself takes to the
+    /// home page whether or not the game's bundle registers it (the same item).
+    own_package_label: String,
+    /// How many effects the run sent to its instance so far: its committed inputs and its
+    /// application effects, every layer's. A frame after one is compared with no frame before it.
+    effects_sent: u32,
     sampling_run_seed: Option<u64>,
     used_action_seeds: BTreeSet<u64>,
     /// ACT-2: how many gaps the run has drawn.
@@ -2460,6 +2471,35 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// was stopped, its tree was not confirmed empty, its file did not pass its check), which the
     /// run's failed or cancelled terminal carries.
     external_terminal_result: Option<Box<actingcommand_contract::ExternalStepResult>>,
+}
+
+/// Since 0.12.185: where a run's captures and effects stood when it took a frame, so that two
+/// frames offered one after the other are told from two with something in between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ScreenMoment {
+    /// The frames the run took so far, every layer's.
+    frames: u32,
+    effects: u32,
+}
+
+impl ScreenMoment {
+    /// Whether the frame of this moment came right after the frame of `earlier`: no effect of the
+    /// run in between, and at most `observation` frames on (the frames one observation takes).
+    pub(super) fn follows(self, earlier: Self, observation: u32) -> bool {
+        self.effects == earlier.effects && self.frames.saturating_sub(earlier.frames) <= observation
+    }
+}
+
+/// Since 0.12.185: where a tap no package declares goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScreenPlace {
+    /// A box seen on the frame as it was read (the scale frame).
+    Seen(actingcommand_display_adapter::Rect),
+    /// A box in base pixels, with the anchor it moves with when it declares one.
+    Declared(
+        actingcommand_display_adapter::Rect,
+        Option<actingcommand_display_adapter::Anchor>,
+    ),
 }
 
 pub(super) struct EntryRecoveryRuntime<'a, 'host> {
@@ -3302,6 +3342,32 @@ impl RuntimeContainedTask<'_> {
         Ok(Instant::now()
             .checked_add(left)
             .map_or(deadline, |kernel| deadline.min(kernel)))
+    }
+
+    /// The gates a request the kernel did not make meets before it is asked of the run's exit
+    /// (which reads the run's stop and its key again): an external step's proxy request, and since
+    /// 0.12.185 a look at or a press on a screen no page is recognised on. Once the run's stop, its
+    /// deadline, a pause or a key no longer its own came, or its instance is fenced, nothing more is
+    /// asked: no capture, no input.
+    pub(super) fn exit_gates(&self) -> Result<(), RequestFailure> {
+        self.ensure_active()?;
+        let instance_id = self.control.instance_id;
+        if self
+            .host
+            .resource_fenced(instance_id)
+            .map_err(RequestFailure::poison_without_terminal)?
+        {
+            return Err(RequestFailure::fence_without_terminal(
+                super::resource_fence::resource_fence_error(
+                    instance_id,
+                    RuntimeErrorCode::BackendOperationFailed,
+                ),
+            ));
+        }
+        match self.host.external_key_lost(self.token) {
+            Some(lost) => Err(lost),
+            None => Ok(()),
+        }
     }
 
     /// #385 P-k2 (register §1.108 PK2-4; PERF v1.4.2 §5.3, §5.6): the kernel's wait `wait`, cut
@@ -6078,29 +6144,10 @@ struct ProxyRun<'r, 'a> {
 }
 
 impl ProxyRun<'_, '_> {
-    /// The gates a request meets before it is asked of the run's exit (which reads its stop and
-    /// its key again). Once the run's stop, its deadline, a pause or a key no longer its own came,
-    /// or its instance is fenced, nothing more is asked: no capture, no input.
+    /// The gates a request meets before it is asked of the run's exit
+    /// ([`RuntimeContainedTask::exit_gates`]).
     fn gates(&self) -> Result<(), RequestFailure> {
-        self.run.ensure_active()?;
-        let instance_id = self.run.control.instance_id;
-        if self
-            .run
-            .host
-            .resource_fenced(instance_id)
-            .map_err(RequestFailure::poison_without_terminal)?
-        {
-            return Err(RequestFailure::fence_without_terminal(
-                super::resource_fence::resource_fence_error(
-                    instance_id,
-                    RuntimeErrorCode::BackendOperationFailed,
-                ),
-            ));
-        }
-        match self.run.host.external_key_lost(self.run.token) {
-            Some(lost) => Err(lost),
-            None => Ok(()),
-        }
+        self.run.exit_gates()
     }
 }
 
@@ -7030,6 +7077,7 @@ impl RuntimeContainedTask<'_> {
             self.ensure_active()?;
             if let RuntimeResult::InputCommitted { action_id } = success.result {
                 self.post_input_action_id = Some(action_id);
+                self.effects_sent = self.effects_sent.saturating_add(1);
                 self.pending_input_floor = Some(Instant::now());
                 self.diagnostic_physical = Some(action_id);
                 // Since 0.12.181 (the coordinator's ruling of 12-19): the step's last committed
@@ -7108,8 +7156,152 @@ impl RuntimeContainedTask<'_> {
             )
             .map_err(RequestFailure::poison_without_terminal)?;
         controlled?;
+        self.effects_sent = self.effects_sent.saturating_add(1);
         self.ensure_active()?;
         Ok(ApplicationEffectSupport::Performed)
+    }
+
+    /// The coordinator's rulings of 12-25 on the unknown screen, item 4: whether `package`, whose
+    /// wait saw the frame, is on its way to the home page: a package the bundle registers as its
+    /// server's startup or return-home package (`registered`), whoever started the run; the run's
+    /// own package in a run the host starts itself; and a layer or a recheck the run marked
+    /// ([`Self::way_home`]). Never in a simulated run, whose inputs are its effects alone.
+    pub(super) fn on_the_way_home(
+        &self,
+        package: &PreparedContainedTask,
+        registered: &BTreeSet<String>,
+    ) -> bool {
+        self.execution_provenance == ExecutionBackendProvenance::PhysicalDevice
+            && (self.way_home
+                || registered.contains(package.package_label())
+                || (self.control.is_host_package()
+                    && package.package_label() == self.own_package_label))
+    }
+
+    /// Where the run's captures and effects stand now ([`ScreenMoment`]).
+    pub(super) fn screen_moment(&self) -> ScreenMoment {
+        ScreenMoment {
+            frames: self.frames_retained,
+            effects: self.effects_sent,
+        }
+    }
+
+    /// The Runtime-clock time the run has left: before its host deadline, the end of its admitted
+    /// runtime budget and the deadline of the task running now (a layer's own), whichever comes
+    /// first; none without any. The kernel compares the last on its budget clock, on which a paced
+    /// run has the time its pacing added besides.
+    pub(super) fn time_left(&mut self) -> Option<Duration> {
+        let run = self.run_time_left();
+        let now = self.monotonic_now();
+        let paced = self.pacing.reduction.unwrap_or(Duration::ZERO);
+        let task = self
+            .task_timing
+            .context()
+            .map(|context| (context.deadline() + paced).saturating_duration_since(now));
+        match (run, task) {
+            (Some(run), Some(task)) => Some(run.min(task)),
+            (run, task) => run.or(task),
+        }
+    }
+
+    /// The frame the run took last, as its inputs name it; none before the first.
+    pub(super) fn last_frame_reference(
+        &self,
+    ) -> Option<actingcommand_contract::InputFrameReference> {
+        self.geometry_frame
+            .as_ref()
+            .map(|frame| actingcommand_contract::InputFrameReference {
+                frame_id: frame.frame_id,
+                width: frame.extent.width(),
+                height: frame.extent.height(),
+            })
+    }
+
+    /// The coordinator's rulings of 12-25 on the unknown screen, item 19: the tap in the middle of
+    /// `place` as it leaves for the device under the run's display map, in the device's own
+    /// pixels; none where the map cannot place it (a declared place that falls outside the frame,
+    /// a display with no map). A place seen on the frame goes where it was seen; a declared one is
+    /// placed as an input's box is, with its anchor.
+    pub(super) fn screen_tap(&self, place: ScreenPlace) -> Option<InputAction> {
+        let map = self.geometry_map.as_ref()?;
+        let frame = self.geometry_frame.as_ref()?;
+        let coordinate = |value: i64| i32::try_from(value).ok();
+        match place {
+            ScreenPlace::Seen(seen) => {
+                let middle = map.device_point(actingcommand_display_adapter::Point::new(
+                    seen.x + seen.width / 2,
+                    seen.y + seen.height / 2,
+                ));
+                let tap = InputAction::Tap {
+                    x: coordinate(middle.x)?,
+                    y: coordinate(middle.y)?,
+                };
+                map.admit_input(&tap).ok()?;
+                map.current_for(frame.extent).ok()?;
+                Some(tap)
+            }
+            ScreenPlace::Declared(declared, anchor) => {
+                let tap = InputAction::Tap {
+                    x: coordinate(declared.x + declared.width / 2)?,
+                    y: coordinate(declared.y + declared.height / 2)?,
+                };
+                map.send_input_anchored(&tap, &[declared], &[anchor], Some(frame.extent))
+                    .ok()
+            }
+        }
+    }
+
+    /// The coordinator's rulings of 12-25 on the unknown screen, items 17 and 18: `tap`, in the
+    /// device's own pixels, sent as the run's input on the frame taken last, and the action its
+    /// `input.committed` names. The frame is pinned as one before an input. The input is no step's:
+    /// its intent names none (a step that sent nothing, an application effect's, leaves its action
+    /// to be taken), and the span a step names as its own last input's stays the step's.
+    pub(super) fn send_screen_tap(
+        &mut self,
+        tap: InputAction,
+    ) -> Result<Option<ActionId>, RequestFailure> {
+        self.exit_gates()?;
+        let frame = match self.last_frame_reference() {
+            Some(reference) => self.resolve_input_frame(reference)?,
+            None => None,
+        };
+        self.capture_evidence
+            .pin_last(PinnedFrameReason::PreInput)?;
+        self.input_step_action_id = None;
+        let step_span = self.step_touch_response_us;
+        let sent = self.send_input_mapped(tap, frame, false);
+        self.step_touch_response_us = step_span;
+        sent.map(|()| self.post_input_action_id)
+    }
+
+    /// The coordinator's rulings of 12-25 on the unknown screen, items 11 and 17: `outcome`, what
+    /// the run did about a screen no page is recognised on, as a `navigation_warning` of the run,
+    /// linked to the action of the press it explains (`input`).
+    pub(super) fn record_screen_note(
+        &self,
+        outcome: Outcome,
+        input: Option<ActionId>,
+    ) -> Result<(), RequestFailure> {
+        let links = self
+            .host
+            .events
+            .request_links(
+                self.request,
+                Some(self.token.instance_id()),
+                Some(self.token.lease_id()),
+                input,
+            )
+            .with_task_id(self.task_id)
+            .with_run_id(self.run_id);
+        self.append_task(
+            EventSeverity::Info,
+            links,
+            TaskPayloadDraft::semantic(
+                TaskSemanticFact::NavigationWarning { outcome },
+                AuditInput::new(),
+            ),
+            ContractLocation::RunContainedTask,
+        )
     }
 
     /// Workflow #463 KP-1 (`contracts/linear-steps.md`, "Key steps"): whether the run's instance
@@ -11860,6 +12052,9 @@ impl HostShared {
             entry_preflight_recorded: false,
             retain_entry_scene: false,
             entry_scene: None,
+            way_home: false,
+            own_package_label: prepared.package_label().to_owned(),
+            effects_sent: 0,
             sampling_run_seed,
             used_action_seeds: BTreeSet::new(),
             action_gap_draws: 0,
@@ -13490,12 +13685,20 @@ impl HostShared {
                     )
                     .map_err(ContainedTaskRunError::Boundary)?;
             }
-            let mut recovery_runtime = EntryRecoveryRuntime { inner: runtime };
-            if configured.is_some() {
+            // The coordinator's rulings of 12-25 on the unknown screen, item 4: a request's own
+            // recovery package leads to the home page whether or not the bundle registers it; the
+            // registry's return-home package is registered.
+            let way_home = std::mem::replace(&mut runtime.way_home, configured.is_none());
+            let mut recovery_runtime = EntryRecoveryRuntime {
+                inner: &mut *runtime,
+            };
+            let execution = if configured.is_some() {
                 recovery.run_as_prerequisite(&mut recovery_runtime)
             } else {
                 recovery.run_entry_recovery(&mut recovery_runtime)
-            }
+            };
+            runtime.way_home = way_home;
+            execution
         };
         if let Err(ContainedTaskRunError::Task(error)) = &recovery_execution {
             runtime

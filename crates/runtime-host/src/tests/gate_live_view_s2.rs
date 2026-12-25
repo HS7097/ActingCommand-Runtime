@@ -26,7 +26,8 @@
 // - s2_g10: another application's session on the same device takes a frame: it reaches the view.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock.
 // The helpers marked `pub(super)` serve the S3 gate too (`gate_live_view_s3`), so both gates open,
-// read and compare views and ledgers the same way.
+// read and compare views and ledgers the same way; `gate_unknown_screen_s2` compares two hosts'
+// ledgers by the same normalisation (`normalised_ledger`).
 
 use super::*;
 use actingcommand_contract::{
@@ -521,6 +522,33 @@ pub(super) struct RunTrace {
     pub(super) opened_source: Option<LiveViewSource>,
 }
 
+/// Every record of `host`'s whole ledger, whole and normalised ([`Normaliser`]), its temporary root
+/// `root`, but the frame cleaner's retention records, which it writes on its own time.
+pub(super) fn normalised_ledger(host: &RuntimeHost, root: &TempDir) -> Vec<Value> {
+    let mut normaliser = Normaliser {
+        roots: root_texts(root),
+        seen: BTreeMap::new(),
+    };
+    let records = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the whole ledger")
+        .iter()
+        .filter(|event| event.payload().artifact_retention().is_none())
+        .map(|event| {
+            let machine: &[&str] = if event.event_type() == EventType::PerformanceSummary {
+                &MACHINE_SAMPLES
+            } else {
+                &[]
+            };
+            let mut record = serde_json::to_value(event).expect("a record encodes");
+            normaliser.value(&mut record, machine);
+            record
+        })
+        .collect::<Vec<_>>();
+    assert!(!records.is_empty(), "the host recorded");
+    records
+}
+
 /// The neutral task run once on a fresh host of the fake device `state` after an observation,
 /// with a view open around it (opened before the run; renewed, read and closed after it) or
 /// without. With the view, no record names any of its four requests.
@@ -590,27 +618,7 @@ pub(super) fn traced_run_on(state: Arc<FakeState>, with_view: bool) -> RunTrace 
             request.operation().kind()
         );
     }
-    let mut normaliser = Normaliser {
-        roots: root_texts(&root),
-        seen: BTreeMap::new(),
-    };
-    let records = host
-        .query_persisted_events_for_test(EventQuery::default())
-        .expect("the whole ledger")
-        .iter()
-        .filter(|event| event.payload().artifact_retention().is_none())
-        .map(|event| {
-            let machine: &[&str] = if event.event_type() == EventType::PerformanceSummary {
-                &MACHINE_SAMPLES
-            } else {
-                &[]
-            };
-            let mut record = serde_json::to_value(event).expect("a record encodes");
-            normaliser.value(&mut record, machine);
-            record
-        })
-        .collect::<Vec<_>>();
-    assert!(!records.is_empty(), "the host recorded");
+    let records = normalised_ledger(&host, &root);
     host.close().expect("close host");
     RunTrace {
         records,

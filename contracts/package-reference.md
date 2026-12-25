@@ -1111,12 +1111,13 @@ data files beside its package directories, one directory per game below the conf
     word joins `package` revision 44: a Runtime before 0.12.153 refuses the word (`malformed`).
   - **`unknown_screen`** (since 0.12.185; optional, a member of the file beside `interrupts`; the
     owner's direction of 12-25, the coordinator's rulings of 12-25 on the unknown screen): what a
-    run on its way to the home page may do by itself on a screen no page is recognised on. **The
-    Runtime of this revision reads the member with the file and uses it nowhere**: no run changes by
-    it. A later slice reads the screen whole, presses the one button whose text is a close word,
-    tries the declared places when it shows none of the words, and ends the run without a press
-    where a choice word shows. Every member is required (the two lists that may be empty are written
-    empty), and nothing has a default:
+    run on its way to the home page may do by itself on a screen no page is recognised on: it reads
+    the screen whole, presses the one button whose text is a close word, tries the declared places
+    where the screen shows none of the words, and ends without a press where a choice word shows
+    ([contained-page-observation.md](contained-page-observation.md), "A screen no page is
+    recognised on"). `icon_targets` and `back_key` are held to their rules and **not used yet**.
+    Every member is required (the two lists that may be empty are written empty), and nothing has a
+    default:
 
     | Member | Bound | What it is |
     |---|---|---|

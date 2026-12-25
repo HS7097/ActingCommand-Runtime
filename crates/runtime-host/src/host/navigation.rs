@@ -236,9 +236,10 @@ fn check_steps(
     Ok(())
 }
 
-/// A capture or cancellation failure of the navigation's own waits, classified as the kernel
-/// classifies the runtime's errors.
-fn operation_failure(failure: RequestFailure) -> ContainedTaskRunError<RequestFailure> {
+/// A capture or cancellation failure of the navigation's own waits (since 0.12.185: and of the
+/// handling of a screen no page is recognised on), classified as the kernel classifies the
+/// runtime's errors.
+pub(super) fn operation_failure(failure: RequestFailure) -> ContainedTaskRunError<RequestFailure> {
     if failure.error.is_fatal() {
         ContainedTaskRunError::Boundary(failure)
     } else {
@@ -874,6 +875,12 @@ impl RuntimeContainedTask<'_> {
         }
         self.begin_layer(executed_before).ok_or_else(step_limit)?;
         let previous_timing = self.task_timing.context();
+        // The coordinator's rulings of 12-25 on the unknown screen, item 4: a recovery chain step
+        // leads home, whichever package it is; an edge's package does not.
+        let way_home = std::mem::replace(
+            &mut self.way_home,
+            matches!(role, Some(TaskEntryRecoveryRole::RecoveryChain)),
+        );
         let execution = {
             let mut layer_runtime = EntryRecoveryRuntime { inner: self };
             if host_layer {
@@ -882,6 +889,7 @@ impl RuntimeContainedTask<'_> {
                 package.run_as_prerequisite(&mut layer_runtime)
             }
         };
+        self.way_home = way_home;
         if let Err(ContainedTaskRunError::Task(error)) = &execution {
             self.task_timing
                 .task_failure(error.timing(), error.timing_check_position());
@@ -950,7 +958,12 @@ impl RuntimeContainedTask<'_> {
             .navigation_entry_pages()
             .ok_or_else(entry_pages_missing)?;
         let budget = Duration::from_millis(prepared.effective_timing().step_timeout.milliseconds);
-        let waited = prepared.await_navigation_entry(self, budget, TaskTimingBudgetOrigin::Task)?;
+        // The coordinator's rulings of 12-25 on the unknown screen, item 4: a dialog often comes
+        // only once the page the way led to is reached.
+        let way_home = std::mem::replace(&mut self.way_home, true);
+        let waited = prepared.await_navigation_entry(self, budget, TaskTimingBudgetOrigin::Task);
+        self.way_home = way_home;
+        let waited = waited?;
         self.record_entry_fact(TaskSemanticFact::EntryRecognition {
             phase: TaskEntryRecognitionPhase::PostRecovery,
             required_pages,

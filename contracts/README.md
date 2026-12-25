@@ -378,7 +378,11 @@ and never as `check_failed`; an error of that check stays `check_failed`, and a 
 names a handler, or two pages at once, stay `interrupt_shown` (#463 U1). Such an entry acts for
 the runs of every server ([package-reference.md](package-reference.md), "An entry without
 handlers").
-Without `interrupts.json` for the game nothing is read and nothing changes.
+Without `interrupts.json` for the game nothing is read and nothing changes. A frame of
+a wait on which none of these pages matches, on a run's way to the home page, goes on to
+the file's `unknown_screen` where it is written
+([contained-page-observation.md](contained-page-observation.md), "A screen no page is
+recognised on").
 
 Entry page sets (Workflow #373 NAV-3b). In operation `0.9` a page-graph task
 (`navigable_route`, `in_page_guard`, `recognize_only`) may declare `entry_page` as
