@@ -22,8 +22,9 @@
 //!   of it pressed; a text that could not be read whole leaves the screen as it is; without any
 //!   declared word the declared positions are tried in their order, each only once the screen itself
 //!   stood for the whole of `settle_ms`, the first screen and every later one alike (item 28), its
-//!   text read again after that wait. The declaration's icons and its back key are not used in this
-//!   revision.
+//!   text read again after that wait, and none while its other look, read before, has a button: that
+//!   look is waited for, and its button pressed (item 44). The declaration's icons and its back key
+//!   are not used in this revision.
 //! - **Each press** follows one read of what is in front (another application: the screen is left;
 //!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
 //!   page: a page that came is never pressed on, and a frame that changed a little since the read
@@ -52,12 +53,14 @@
 //! - **The end.** Nothing left to try, a screen that moves, or a limit: the screen is left and not
 //!   tried again in this run, but for a read that only ran out of its time, a screen that moved and
 //!   one read as two buttons (items 40 and 42), which a later frame may bring again while the run has
-//!   the time for it. One read as two buttons then stands only while each look is as near to the one
-//!   before it as a press asks for: a dialog that took the place of another passes, a screen that goes
-//!   on between two looks is not read again. The time a press keeps is the device's (item 30): an iOS
-//!   handset's two reads of what is in front take longer. A frame the run cannot use after a press ends
-//!   the run, whatever is in front. Every press and every end is a `navigation_warning` of the run; the
-//!   texts of the screen go to its diagnostics alone.
+//!   the time for it. Either of the last two is unsteady from then on (item 43): it stands only while
+//!   each look is as near to the one before it as a press asks for, its time starts with the frame that
+//!   starts the handling, not with the wait's before it, and starts again after a press on it. So a
+//!   dialog that took the place of another passes, and a screen that goes on moving, or between two
+//!   looks, is not read again. The time a press keeps is the device's (item 30): an iOS handset's two
+//!   reads of what is in front take longer. A frame the run cannot use after a press ends the run,
+//!   whatever is in front. Every press and every end is a `navigation_warning` of the run; the texts of
+//!   the screen go to its diagnostics alone.
 
 use super::contained_task::{
     RuntimeContainedTask, ScreenMoment, ScreenPlace, orientation_refusal, saw_no_picture,
@@ -106,8 +109,9 @@ pub(super) struct RunUnknownScreen {
     /// time, a screen that moved and one read as two buttons,
     /// [`RuntimeContainedTask::leave_for_now`]).
     tried: Vec<ColorDigest>,
-    /// Both looks of each screen the run left as two buttons (item 42).
-    two_buttons: Vec<ColorDigest>,
+    /// The looks of the unsteady screens: those the run left as one that moves, and those it read as
+    /// two buttons (items 42 and 43), with what they went on to ([`Self::changed`]).
+    unsteady: Vec<ColorDigest>,
     /// The presses of the run, those that changed nothing counted.
     presses: u32,
     /// The time the run's handlings took so far, their waits and reads included.
@@ -127,7 +131,7 @@ impl RunUnknownScreen {
             watched: None,
             recognised: None,
             tried: Vec::new(),
-            two_buttons: Vec::new(),
+            unsteady: Vec::new(),
             presses: 0,
             spent: Duration::ZERO,
             over: false,
@@ -139,11 +143,34 @@ impl RunUnknownScreen {
         shows_one_of(&self.tried, digest)
     }
 
+    /// Whether the frame of `digest` shows an unsteady screen.
+    fn is_unsteady(&self, digest: &ColorDigest) -> Answer<bool> {
+        shows_one_of(&self.unsteady, digest)
+    }
+
     /// Whether the frame of `digest` breaks the time a screen stands that showed `earlier` right
-    /// before it, though it is no change: the run left the screen as two buttons, and such a one
-    /// stands by the bound a press asks for alone (item 42). Every other stands by the change.
+    /// before it, though it is no change: an unsteady screen stands by the bound a press asks for
+    /// alone (items 42 and 43). Every other stands by the change.
     fn starts_anew(&self, earlier: &ColorDigest, digest: &ColorDigest) -> Answer<bool> {
-        Ok(shows_one_of(&self.two_buttons, digest)? && judged_moved(earlier, digest)?)
+        Ok(self.is_unsteady(digest)? && judged_moved(earlier, digest)?)
+    }
+
+    /// Whether `later`, the frame looked at after `earlier`, shows another screen. Where it shows the
+    /// same one and that is unsteady, it stays so however far it moves on, a little at a time.
+    fn changed(&mut self, earlier: &ColorDigest, later: &ColorDigest) -> Answer<bool> {
+        if moved(earlier, later)? {
+            return Ok(true);
+        }
+        if self.is_unsteady(earlier)? && !self.is_unsteady(later)? {
+            self.unsteady.push(later.clone());
+        }
+        Ok(false)
+    }
+
+    /// Keeps the looks `reads` were made of as an unsteady screen's.
+    fn keep_looks(&mut self, reads: &Reads<'_>) {
+        let looks = std::iter::once(&reads.last).chain(&reads.before);
+        self.unsteady.extend(looks.map(|read| read.frame.clone()));
     }
 
     /// Whether a page was recognised on a frame that the one of `digest`, offered by a wait of the
@@ -216,10 +243,6 @@ impl Screen {
             digest,
             seen,
         })
-    }
-
-    fn changed_from(&self, earlier: &Self) -> Answer<bool> {
-        moved(&earlier.digest, &self.digest)
     }
 }
 
@@ -301,6 +324,12 @@ impl Reads<'_> {
             .button()
             .zip(before)
             .is_some_and(|(last, before)| !unknown_screen_same_button(last, before))
+    }
+
+    /// Whether the look read last has no declared word and the other one has a button (item 44): no
+    /// position is pressed on the look without it, the button is waited for.
+    fn button_elsewhere(&self) -> bool {
+        self.last.button().is_none() && self.before.as_ref().and_then(Read::button).is_some()
     }
 
     /// The screen shows its other look again: the read of that look and the last one change places.
@@ -622,9 +651,9 @@ impl RuntimeContainedTask<'_> {
         let moment = self.screen_moment();
         let observation = u32::try_from(frame.package.target_sample_frames()).unwrap_or(u32::MAX);
         let mut since = None;
-        if let Some(watched) = &run.watched
+        if let Some(watched) = run.watched.take()
             && moment.follows(watched.moment, observation)
-            && !moved(&watched.digest, &digest)?
+            && !run.changed(&watched.digest, &digest)?
             && !run.starts_anew(&watched.digest, &digest)?
         {
             since = Some(watched.since);
@@ -709,10 +738,14 @@ impl RuntimeContainedTask<'_> {
         let mut reads: Option<Reads<'_>> = None;
         loop {
             // The screen that starts the handling stands for the whole of `settle_ms` before anything
-            // is done, and so does one the run left as two buttons that a press brought back.
-            let first = handling.presses == 0;
-            if reads.is_none() && (first || shows_one_of(&run.two_buttons, &shown.screen.digest)?) {
-                if !first {
+            // is done. So does an unsteady one, whether it was not read yet or only before the last
+            // press, and its time starts with the frame it shows here: nobody looked at it between
+            // the frames of the wait before (item 43).
+            let unsteady = run.is_unsteady(&shown.screen.digest)?;
+            if reads.as_ref().is_none_or(|reads| reads.pressed)
+                && (unsteady || handling.presses == 0)
+            {
+                if unsteady {
                     shown.since = shown.screen.seen;
                 }
                 match self.stand(interrupts, run, handling, &mut shown)? {
@@ -721,6 +754,8 @@ impl RuntimeContainedTask<'_> {
                         Next::Done(verdict) => return Ok(verdict),
                         Next::Screen(next) => {
                             shown = *next;
+                            // What was read before the press is of the screen that went.
+                            reads = None;
                             continue;
                         }
                     },
@@ -877,6 +912,10 @@ impl RuntimeContainedTask<'_> {
                     }
                 }
             };
+            // Two buttons from here on, whatever the next look shows (item 42).
+            if read.buttons_differ() {
+                run.keep_looks(&read);
+            }
 
             let press = match self.next_step(interrupts, run, handling, &mut shown, &mut read)? {
                 Step::Done(verdict) => return Ok(verdict),
@@ -914,8 +953,8 @@ impl RuntimeContainedTask<'_> {
                 Next::Done(verdict) => return Ok(verdict),
                 Next::Screen(next) => {
                     let next = *next;
-                    let another =
-                        next.screen.changed_from(&shown.screen)? || next.page != shown.page;
+                    let another = run.changed(&shown.screen.digest, &next.screen.digest)?
+                        || next.page != shown.page;
                     handling.last_press_changed = Some(another);
                     if another {
                         shown = next;
@@ -956,10 +995,11 @@ impl RuntimeContainedTask<'_> {
         self.next_screen(interrupts, run, handling)
     }
 
-    /// Waits until the screen `shown`, not read yet, stood for the whole of `settle_ms`, looked at
-    /// every [`LOOK_INTERVAL`]: [`Step::Read`], or what a look asks for before. A look that shows a
-    /// change, or a page but the one it was found with, ends it; one that only starts the time anew
-    /// ([`RunUnknownScreen::starts_anew`]) does not, and `max_ms` bounds how often one may.
+    /// Waits until the screen `shown`, not read since it came or was pressed, stood for the whole of
+    /// `settle_ms`, looked at every [`LOOK_INTERVAL`]: [`Step::Read`], or what a look asks for before.
+    /// A look that shows a change, or a page but the one it was found with, ends it; one that only
+    /// starts the time anew ([`RunUnknownScreen::starts_anew`]) does not, and `max_ms` bounds how often
+    /// one may.
     fn stand(
         &mut self,
         interrupts: &RunInterrupts,
@@ -987,7 +1027,7 @@ impl RuntimeContainedTask<'_> {
                     return self.turned_away(run, handling, &refused).map(Step::Done);
                 }
             };
-            if next.changed_from(&shown.screen)? {
+            if run.changed(&shown.screen.digest, &next.digest)? {
                 return Ok(Step::Changed);
             }
             match self.as_found(interrupts, run, handling, shown, &next)? {
@@ -1035,6 +1075,9 @@ impl RuntimeContainedTask<'_> {
         shown: &mut Shown,
         reads: &mut Reads<'_>,
     ) -> Answer<Step> {
+        if reads.button_elsewhere() {
+            return self.settle_screen(interrupts, run, handling, shown, reads);
+        }
         let Some(mut index) = self.next_gesture(&reads.last) else {
             let stop = if reads.last.tried > 0 {
                 UnknownScreenStop::NoGestureLeft
@@ -1072,8 +1115,6 @@ impl RuntimeContainedTask<'_> {
         if let Told::Last(now) | Told::Before(now) = &told
             && reads.buttons_differ()
         {
-            let looks = std::iter::once(&reads.last).chain(&reads.before);
-            run.two_buttons.extend(looks.map(|read| read.frame.clone()));
             let stop = UnknownScreenStop::ButtonsDiffer;
             return self
                 .leave_for_now(run, handling, &now.digest, stop, None)
@@ -1087,9 +1128,14 @@ impl RuntimeContainedTask<'_> {
             Told::Last(now) => now,
             Told::Before(now) => {
                 // What was read of the frame it shows now is what stands on it; read once more
-                // first where that read is not the one right before the last.
+                // first where that read is not the one right before the last. Where it has no word
+                // and the look that went has a button, that one is waited for again.
                 let right_before = reads.turn();
                 handling.last_press_changed = reads.last.last_press_changed;
+                if reads.button_elsewhere() {
+                    shown.screen = now;
+                    return self.settle_screen(interrupts, run, handling, shown, reads);
+                }
                 let stood = self.settle_left(run, shown.since).is_zero();
                 let own = self
                     .next_gesture(&reads.last)
@@ -1152,7 +1198,9 @@ impl RuntimeContainedTask<'_> {
     }
 
     /// Waits until the screen stood for the whole of `settle_ms`, looked at every [`LOOK_INTERVAL`],
-    /// and has it read again; or what a look asks for before.
+    /// and has it read again; or what a look asks for before. Where its button is on the other look
+    /// ([`Reads::button_elsewhere`]), it waits for that look instead, however long the screen stood,
+    /// and has it read as soon as it is back; the limits alone end that wait.
     fn settle_screen(
         &mut self,
         interrupts: &RunInterrupts,
@@ -1162,8 +1210,13 @@ impl RuntimeContainedTask<'_> {
         reads: &mut Reads<'_>,
     ) -> Answer<Step> {
         let declared = Arc::clone(&run.declared);
+        let elsewhere = reads.button_elsewhere();
         loop {
-            let left = self.settle_left(run, shown.since);
+            let left = if elsewhere {
+                LOOK_INTERVAL
+            } else {
+                self.settle_left(run, shown.since)
+            };
             if left.is_zero() {
                 return Ok(Step::Read);
             }
@@ -1179,6 +1232,10 @@ impl RuntimeContainedTask<'_> {
                 Told::Done(verdict) => return Ok(Step::Done(verdict)),
                 Told::Changed => return Ok(Step::Changed),
                 Told::Little(now) => return Ok(reads.read_again(shown, now)),
+                Told::Before(now) if elsewhere => {
+                    shown.screen = now;
+                    return Ok(Step::Read);
+                }
                 Told::Last(now) | Told::Before(now) => shown.screen = now,
             }
         }
@@ -1189,8 +1246,8 @@ impl RuntimeContainedTask<'_> {
     /// by the tighter bound a press asks for, which of the frames read it still shows. One that shows
     /// none of them after a second read for a small change is of a screen that moves (item 27): it is
     /// left, with nothing pressed and nothing more read, and may come again once it stands still (item
-    /// 40); a page only the feature package knows is handed back as one that came, as
-    /// [`Self::next_screen`] does.
+    /// 40), as an unsteady one does (item 43); a page only the feature package knows is handed back as
+    /// one that came, as [`Self::next_screen`] does.
     fn tell(
         &mut self,
         interrupts: &RunInterrupts,
@@ -1212,7 +1269,7 @@ impl RuntimeContainedTask<'_> {
             Found::Other => return Ok(Told::Changed),
             Found::Done(verdict) => return Ok(Told::Done(verdict)),
         }
-        if now.changed_from(&shown.screen)? {
+        if run.changed(&shown.screen.digest, &now.digest)? {
             return Ok(Told::Changed);
         }
         if !judged_moved(&reads.last.frame, &now.digest)? {
@@ -1229,6 +1286,8 @@ impl RuntimeContainedTask<'_> {
         if let Some(page) = &shown.page {
             return self.cleared(handling, page.clone()).map(Told::Done);
         }
+        run.keep_looks(reads);
+        run.unsteady.push(now.digest.clone());
         let stop = UnknownScreenStop::ScreenMoving;
         self.leave_for_now(run, handling, &now.digest, stop, None)
             .map(Told::Done)
@@ -1271,7 +1330,7 @@ impl RuntimeContainedTask<'_> {
                         }
                     };
                     if let Some(earlier) = &earlier {
-                        if !screen.changed_from(&earlier.screen)? {
+                        if !run.changed(&earlier.screen.digest, &screen.digest)? {
                             // It stands since the first look, unless a page came or went.
                             let since = if page == earlier.page {
                                 earlier.since

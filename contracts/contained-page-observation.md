@@ -304,14 +304,17 @@ itself; without the member every run is as before.
   differs by more than 500 milli from the frame read last is compared with the frame of the screen's
   other look read before it too. Within 500 of that one, the screen goes to and fro between two
   looks, and what was read of the one it shows is what is pressed, after one more read of it where it
-  was not read right before the last. Farther than 500 from both, the screen moves: it is left
-  (`screen_moving`), nothing pressed and nothing more read. Where both looks were read with exactly
-  one close word, not the same word or its box's middle more than 8 pixels away, the two reads
-  together show two buttons: the screen is left (`buttons_differ`) with nothing pressed, whichever of
-  the two looks the last frame shows. Where telling whether a page is on the last frame took more
-  than a second, one more frame is taken. Within 500 milli of the last frame and of the one that was
-  read, the press is made on it, or the screen is left where the time a press keeps is gone by then;
-  farther from either, the screen is read again. No page is looked for on that one more frame before
+  was not read right before the last. Where the look it shows has none of the words and the other was
+  read with exactly one close word, no position is pressed, however long the screen stood: the other
+  look is waited for, and once it is back its text is read again and its button pressed; where it does
+  not come back, the screen is left when `max_ms` is used up (`time_used`), or the run's own time.
+  Farther than 500 from both, the screen moves: it is left (`screen_moving`), nothing pressed and
+  nothing more read. Where both looks were read with exactly one close word, not the same word or its
+  box's middle more than 8 pixels away, the two reads together show two buttons: the screen is left
+  (`buttons_differ`) with nothing pressed, whichever of the two looks the last frame shows. Where
+  telling whether a page is on the last frame took more than a second, one more frame is taken. Within
+  500 milli of the last frame and of the one that was read, the press is made on it, or the screen is
+  left where the time a press keeps is gone by then; farther from either, the screen is read again. No page is looked for on that one more frame before
   the press: it is compared with those two frames alone. The input is the run's own, on the frame
   taken last, and names no step. On an emulator and an Android handset no input asks what is in front
   ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"), so that one read is
@@ -342,13 +345,18 @@ itself; without the member every run is as before.
   screen is left and not tried again in the run, but where only a read's time ran out, its wait for a
   model another instance holds included, the screen moved, or its two looks showed two buttons: a
   later frame may bring it again, to stand for the whole of `settle_ms` and be read anew, while the
-  run has the time for that, within `max_ms`. One that showed two buttons stands from then on only
-  while each look at it, the wait's frames included, differs by at most 500 milli from the one before
-  it, not by the 1500 of a change: a farther one starts the time anew, with nothing read and nothing
-  pressed. So a dialog that took the place of another is dealt with once it stands, by what is read
-  of it then alone, and a screen that goes on between its two looks is not pressed. The run goes on
-  as without the member, and the time the handling took counts in the wait it interrupted, which may
-  end with it.
+  run has the time for that, within `max_ms`. One that moved, or that was read as two buttons,
+  whatever the look after those reads showed, stands from then on only while each look at it, the
+  wait's frames included, differs by at most 500 milli from the one before it, not by the 1500 of a
+  change: a farther one starts the time anew, with nothing read and nothing pressed. It is the same
+  screen as long as no look differs from the one before it by a change, however far it moves from where
+  it was left. Its time counts from the frame that starts the handling: what lay between the wait's
+  frames before that, which nobody saw, is no part of it. It counts anew after a press on such a
+  screen, before anything is read again. (Once it stood and was read, a small change before the press
+  is dealt with as on every other screen.) So a dialog that took the place of another is dealt with
+  once it stands, by what is read of it then alone, and a screen that goes on moving, or between its
+  two looks, is not pressed as far as looks a second apart tell. The run goes on as without the member,
+  and the time the handling took counts in the wait it interrupted, which may end with it.
 - **A frame the run cannot use** (of the other orientation than its package's, or of a display not
   calibrated yet): before any press nothing is done, and the wait goes on by its own rules. After
   one, whatever is in front, the screen is left and the run ends with `contained_task_page_unknown`,

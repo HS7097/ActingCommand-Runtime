@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-26 on the unknown screen, items 27 to 32, 40 and 42
+//! The coordinator's rulings of 12-26 on the unknown screen, items 27 to 32, 40 and 42 to 44
 //! (contracts/contained-page-observation.md, "A screen no page is recognised on"): what holds the
 //! run's handling of such a screen back further. The fixture, its screens, words and packages are
 //! `gate_unknown_screen_s2`'s: the manual Runtime clock moves on by the waits of a run alone, and by
@@ -20,6 +20,8 @@ const PLAIN_SHADE: Colour = [120, 40, 208];
 
 /// Two looks of one screen: `close-a` at its box on the one, `close-b` at its own on the other.
 const BY_TURNS: [Colour; 2] = [POPUP, POPUP_NEXT];
+/// A third look beside them, one step of 8 from the second and two from the first.
+const THIRD_LOOK: Colour = [208, 128, 40];
 
 // The first pixels of three frames alike in every other pixel, of 16 by 9 in all: 48 steps of 8 from
 // the first to the second, 45 more to the third, so 333 milli, 312, and 645 from the first to the
@@ -84,6 +86,14 @@ fn two_buttons(word: &'static str, far: i32) -> Bench {
             _ => None,
         }));
     bench
+}
+
+/// A bench of the startup package, a step of which waits for 30 s, over a member of 20 s for all such
+/// screens of a run.
+fn waiting_bench() -> Bench {
+    let mut game = Game::declaring(member_with(&[("max_ms", json!(20_000))]));
+    game.packs = vec![startup().patient()];
+    bench(&game)
 }
 
 /// How many frames the run took before each of its inputs, since the input before it, and after the
@@ -320,6 +330,194 @@ fn us3_two_buttons_a_press_brings_back_are_not_pressed() {
     bench.close();
 }
 
+/// Items 42 and 43: the two buttons go on by turns of 1600 ms on the clock, whenever they are looked
+/// at. The step's waits grow to 3200 ms, two turns: its frames before and after that wait show one
+/// look, and the other one was there between them, unseen. That wait is no part of the time the
+/// screen stands: the handling looks for itself, each second, and finds no 3000 ms of one look until
+/// `max_ms` is used. The text is not read again and nothing is pressed.
+#[test]
+fn us3_two_buttons_that_go_on_by_the_clock_are_never_pressed() {
+    const TURN_MS: u64 = 1_600;
+    let bench = waiting_bench();
+    let clock = Arc::clone(&bench.clock);
+    let origin = std::sync::OnceLock::<u64>::new();
+    paint(&bench.state, move |inputs| match inputs {
+        0 => TITLE,
+        1 => {
+            // The first frame is 1000 ms into the first look's turn.
+            let now = clock.monotonic_ms();
+            let shown_ms = now - *origin.get_or_init(|| now) + 1_000;
+            BY_TURNS[usize::from(shown_ms / TURN_MS % 2 == 1)]
+        }
+        _ => HOME,
+    });
+    // The first read takes one turn, so that the look after it shows the other button.
+    let clock = Arc::clone(&bench.clock);
+    bench.on_read(move |_| clock.advance(TURN_MS));
+    let run = bench.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        ["left buttons_differ after 0", "left time_used after 0"]
+    );
+    assert_eq!(bench.inputs(), [STEP]);
+    assert_eq!(bench.reader.reads(), 2);
+    bench.close();
+}
+
+/// Items 42 and 43, after a press on such a screen itself: left as two buttons, it stands on its
+/// second look, whose button is pressed and does nothing, and the first look is there instead. That
+/// one stands for the whole of `settle_ms` too before it is read: it is pressed after the two frames
+/// that show it still, three looks and the last. Where the looks go on by turns, three frames each, it
+/// never stands, and nothing more is read or pressed.
+#[test]
+fn us3_the_other_look_after_a_press_stands_before_it_is_pressed() {
+    let (left, first) = (
+        "left buttons_differ after 0",
+        "pressed 1/8 close_word close-b",
+    );
+    for (stays, notes, inputs, reads) in [
+        (
+            true,
+            vec![
+                left,
+                first,
+                "pressed 2/8 close_word close-a changed",
+                "cleared home after 2",
+            ],
+            vec![STEP, CLOSE_B, CLOSE_A],
+            4,
+        ),
+        (
+            false,
+            vec![left, first, "left time_used after 1"],
+            vec![STEP, CLOSE_B],
+            3,
+        ),
+    ] {
+        let bench = waiting_bench();
+        let (before, after) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        paint(&bench.state, move |inputs| match inputs {
+            0 => TITLE,
+            1 => match before.fetch_add(1, Ordering::AcqRel) {
+                frame @ 0..7 => BY_TURNS[frame % 2],
+                _ => POPUP_NEXT,
+            },
+            2 if stays => POPUP,
+            2 => BY_TURNS[after.fetch_add(1, Ordering::AcqRel) / 3 % 2],
+            _ => HOME,
+        });
+        let run = bench.run(STARTUP);
+        assert_eq!(run.succeeded(), stays, "{stays}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{stays}");
+        assert_eq!(bench.inputs(), inputs, "{stays}");
+        assert_eq!(bench.reader.reads(), reads, "{stays}");
+        if stays {
+            assert_eq!(frames_between_inputs(&run.events)[2], 6);
+        }
+        bench.close();
+    }
+}
+
+/// Item 43: such a screen was pressed in vain and is waited for, and another screen comes, with the
+/// same button at the same place. What was read before the press is of the screen that went: the new
+/// one is tried from its button on, not from the first position.
+#[test]
+fn us3_a_screen_that_comes_during_the_wait_after_a_press_is_tried_anew() {
+    let bench = waiting_bench();
+    let (before, after) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    paint(&bench.state, move |inputs| match inputs {
+        0 => TITLE,
+        1 => match before.fetch_add(1, Ordering::AcqRel) {
+            frame @ 0..7 => BY_TURNS[frame % 2],
+            _ => POPUP_NEXT,
+        },
+        2 => match after.fetch_add(1, Ordering::AcqRel) {
+            0 | 1 => POPUP_NEXT,
+            _ => SECOND,
+        },
+        _ => HOME,
+    });
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(bench.inputs(), [STEP, CLOSE_B, CLOSE_B]);
+    assert_eq!(bench.reader.reads(), 4);
+    assert_eq!(frames_between_inputs(&run.events)[2], 6);
+    bench.close();
+}
+
+/// Items 42 and 43: two looks were read with a button each, and the look after them shows neither: a
+/// third one, a little farther on, and the screen is left as one that moves; or another screen, and
+/// the wait has it back with nothing recorded. The two buttons then go on by turns, two frames each.
+/// They are two buttons since both were read: the screen never stands by the bound a press asks for
+/// until `max_ms` is used, its text is not read again and nothing is pressed.
+#[test]
+fn us3_two_buttons_and_a_third_look_are_never_pressed() {
+    for (third, notes) in [
+        (
+            THIRD_LOOK,
+            vec!["left screen_moving after 0", "left time_used after 0"],
+        ),
+        (SECOND, vec!["left time_used after 0"]),
+    ] {
+        let bench = waiting_bench();
+        let frames = AtomicUsize::new(0);
+        paint(&bench.state, move |inputs| match inputs {
+            0 => TITLE,
+            1 => match frames.fetch_add(1, Ordering::AcqRel) {
+                0..=4 => POPUP,
+                5 => POPUP_NEXT,
+                6 => third,
+                frame => BY_TURNS[(frame - 5) / 2 % 2],
+            },
+            _ => HOME,
+        });
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{third:?}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{third:?}");
+        assert_eq!(bench.inputs(), [STEP], "{third:?}");
+        assert_eq!(bench.reader.reads(), 2, "{third:?}");
+        bench.close();
+    }
+}
+
+/// Item 43: a screen left as one that moves goes on moving a little at a time, farther and farther
+/// from where it was left, while the step waits for 30 s: on every frame, on which it never stands for
+/// a second frame of the step's; or on every other one, on which the step's frames start a handling,
+/// whose looks a second apart start the time anew every other time until `max_ms` is used. With its
+/// one button or without a word, its text is not read again and nothing is pressed.
+#[test]
+fn us3_a_screen_that_goes_on_moving_is_not_read_again() {
+    for shade in [CLOSING, ONE_NOTICE] {
+        for (each, notes) in [
+            (1, vec!["left screen_moving after 0"]),
+            (
+                2,
+                vec!["left screen_moving after 0", "left time_used after 0"],
+            ),
+        ] {
+            let bench = waiting_bench();
+            *bench.reader.own.lock().expect("own texts") = Some(Box::new(moving_texts));
+            let frames = AtomicUsize::new(0);
+            paint(&bench.state, move |inputs| match inputs {
+                0 => TITLE,
+                // The first handling takes seven frames.
+                1 => match frames.fetch_add(1, Ordering::AcqRel) {
+                    frame @ 0..7 => drift(frame, shade),
+                    frame => drift(7 + (frame - 7) / each, shade),
+                },
+                _ => HOME,
+            });
+            let run = bench.run(STARTUP);
+            assert!(!run.succeeded(), "{shade}, {each}: {:?}", run.receipt);
+            assert_eq!(run.said(), notes, "{shade}, {each}");
+            assert_eq!(bench.inputs(), [STEP], "{shade}, {each}");
+            assert_eq!(bench.reader.reads(), 2, "{shade}, {each}");
+            bench.close();
+        }
+    }
+}
+
 /// Items 27 and 28: a press brings a screen without a word that goes to and fro between two looks. Its
 /// first position is pressed once it stood for the whole of `settle_ms`. The read after 3000 ms is of
 /// another look than the read before it, and the last look shows that one again. The read after 4000
@@ -351,10 +549,10 @@ fn us3_a_screen_between_two_looks_is_pressed_once_it_stood() {
     }
 }
 
-/// Item 27: one look of a screen has no word, the other a button. The first is read, the second, and
-/// the first once more, on which a position would be pressed once it stood for `settle_ms`. Meanwhile
-/// the second look comes back to stay: what was read of it is not forgotten, the screen is none that
-/// moves, and its button is pressed.
+/// Items 27 and 44: one look of a screen has no word, the other a button. The first is read, then the
+/// second, and the last look shows the first again: no position is pressed on it, the second is
+/// waited for. That one comes back to stay at the next look: what was read of it is not forgotten, the
+/// screen is none that moves, and it is read once more and its button pressed.
 #[test]
 fn us3_a_look_with_a_button_is_pressed_when_it_comes_back() {
     let bench = bench(&Game::declaring(member()));
@@ -372,9 +570,38 @@ fn us3_a_look_with_a_button_is_pressed_when_it_comes_back() {
         ["pressed 1/8 close_word close-b", "cleared home after 1"]
     );
     assert_eq!(bench.inputs(), [STEP, CLOSE_B]);
-    assert_eq!(bench.reader.reads(), 4);
-    assert_eq!(frames_between_inputs(&run.events)[1], 11);
+    assert_eq!(bench.reader.reads(), 3);
+    assert_eq!(frames_between_inputs(&run.events)[1], 9);
     bench.close();
+}
+
+/// Item 44: the same two looks, the one without a word there again after both were read, and longer
+/// than `settle_ms`. No position is pressed on it. After six looks the button is back: it is read and
+/// pressed, once. Where it does not come back, the screen is left once `max_ms` is used; and so where
+/// it is back on every other frame, read once a second and gone again at the look after each read.
+#[test]
+fn us3_no_position_is_pressed_while_the_other_look_has_a_button() {
+    let every_other = [PLAIN, PLAIN_NEXT].repeat(20);
+    for (after, notes, inputs, reads) in [
+        (
+            vec![PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN_NEXT],
+            vec!["pressed 1/8 close_word close-b", "cleared home after 1"],
+            vec![STEP, CLOSE_B],
+            3,
+        ),
+        (vec![PLAIN], vec!["left time_used after 0"], vec![STEP], 2),
+        (every_other, vec!["left time_used after 0"], vec![STEP], 14),
+    ] {
+        let bench = waiting_bench();
+        let looks = [vec![PLAIN; 5], vec![PLAIN_NEXT], after].concat();
+        bench.show(vec![vec![TITLE], looks, vec![HOME]]);
+        let run = bench.run(STARTUP);
+        assert_eq!(run.succeeded(), reads == 3, "{reads}: {:?}", run.receipt);
+        assert_eq!(run.said(), notes, "{reads}");
+        assert_eq!(bench.inputs(), inputs, "{reads}");
+        assert_eq!(bench.reader.reads(), reads, "{reads}");
+        bench.close();
+    }
 }
 
 /// Item 40: a screen moves while its text is read twice, is left, and stands still from then on, while
