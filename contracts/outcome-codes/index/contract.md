@@ -927,7 +927,7 @@ column means. 962 codes.
 | `standard_pack_table_invalid` | error | declaration_error | 0.12.12 | active | settled | written | A standard-pack table was read but failed validation. |
 | `standard_pack_table_unreadable` | error | declaration_error | 0.12.12 | active | settled | written | A standard-pack table or its directory could not be read. |
 | `standard_pack_ui_retired` | warning | declaration_error | 0.12.68 | active | settled | written | The game root still contains the retired ui.json file. |
-| `standard_pack_unknown_screen_time_short` | warning | declaration_error | 0.12.186 | active | pending | written | The package package_id of server in a standard-pack game root leads to the home page (its server's startup or return_home package in bundle.json, or a step of… |
+| `standard_pack_unknown_screen_time_short` | warning | declaration_error | 0.12.187 | active | pending | written | The package package_id of server in a standard-pack game root leads to the home page (its server's startup or return_home package in bundle.json, or a step of… |
 | `state_directory_sync_failed` | error | none | 0.12.0 | active | settled | written | The state directory could not be synchronized. |
 | `state_document_changed` | error | none | 0.12.0 | active | settled | written | The stored state document changed relative to the expected baseline. |
 | `state_root_create_failed` | error | none | 0.12.0 | active | settled | written | The operation could not create the required state-root directory. |

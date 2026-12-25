@@ -2,8 +2,8 @@
 
 //! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen,
 //! items 3, 12, 14, 15 and 20, of 12-26 on the review of its loop, and of 12-26 on the unknown
-//! screen, items 22, 23, 32 and 39 (`contracts/contained-page-observation.md`, "A screen no page is
-//! recognised on"): what one frame shows, as a game root's `unknown_screen` reads it. The
+//! screen, items 22, 23, 32, 39 and 42 (`contracts/contained-page-observation.md`, "A screen no page
+//! is recognised on"): what one frame shows, as a game root's `unknown_screen` reads it. The
 //! judgement ([`unknown_screen_verdict`]) is a pure function of what was read of the frame and of
 //! the declaration: it touches no device, reads no clock and records nothing, so the Runtime's
 //! handling and an offline trial of a stored frame judge alike.
@@ -274,6 +274,13 @@ pub fn unknown_screen_reads_same(
     let (buttons, texts) = read(earlier);
     let (later_buttons, later_texts) = read(later);
     all_met(&buttons, later_buttons) && all_met(&texts, later_texts)
+}
+
+/// Whether the one button of a read and the one of another are the same: the same declared word, its
+/// box's middle at most [`TEXT_JITTER_PX`] away (the coordinator's rulings of 12-26 on the unknown
+/// screen, item 42).
+pub fn unknown_screen_same_button(one: &UnknownScreenButton, other: &UnknownScreenButton) -> bool {
+    one.word == other.word && near(one.rect, other.rect)
 }
 
 /// A text of a screen and its box.

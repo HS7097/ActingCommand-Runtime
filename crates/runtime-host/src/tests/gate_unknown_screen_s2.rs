@@ -14,7 +14,7 @@
 //! The words are made up. The page list holds `home`, `listed`, `shelf`, `asking` and `faint`; the
 //! startup package knows `title`, `home` and `other`, and presses `title` once.
 //!
-//! The gates of items 27 to 32 are `gate_unknown_screen_s3a`'s, over the same fixture.
+//! The gates of items 27 to 32, 40 and 42 are `gate_unknown_screen_s3a`'s, over the same fixture.
 
 use super::gate_398_rd1b::resolved_handset;
 use super::gate_479_f3a::bound_ios;

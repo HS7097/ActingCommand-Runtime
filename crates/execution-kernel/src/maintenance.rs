@@ -95,7 +95,7 @@ pub struct NavigationPackageDescriptor {
     recognition_targets: BTreeMap<String, actingcommand_contract::RealtimeTargetBox>,
     /// Realtime S1: [`PreparedContainedTask::target_sample_frames`].
     target_sample_frames: usize,
-    /// Since 0.12.186 (the coordinator's rulings of 12-26 on the unknown screen, item 30):
+    /// Since 0.12.187 (the coordinator's rulings of 12-26 on the unknown screen, item 30):
     /// [`PreparedContainedTask::task_timeout_ms`].
     task_timeout_ms: u64,
 }

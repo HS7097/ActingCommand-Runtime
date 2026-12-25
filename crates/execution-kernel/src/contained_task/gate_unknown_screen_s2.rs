@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15, of 12-26 on the
-//! review of its loop, and of 12-26 on the unknown screen, items 23, 32 and 39
+//! review of its loop, and of 12-26 on the unknown screen, items 23, 32, 39 and 42
 //! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the judgement of
 //! one frame by a declaration of neutral words, and whether two reads of a screen read the same. No
 //! clock is read here.
 
 use super::unknown_screen::{
     UnknownScreenButton, UnknownScreenSight, UnknownScreenUnread, UnknownScreenVerdict,
-    unknown_screen_reads_same, unknown_screen_verdict, unknown_screen_word_is_joined,
+    unknown_screen_reads_same, unknown_screen_same_button, unknown_screen_verdict,
+    unknown_screen_word_is_joined,
 };
 use actingcommand_contract::{StandardPackUnknownScreen, UnknownScreenPosition};
 use actingcommand_recognition_pack::{OcrTextEvidence, PackRect};
@@ -330,6 +331,27 @@ fn us3_a_text_below_the_floor_is_not_compared() {
                 "{one:?} {other:?}"
             );
         }
+    }
+}
+
+/// Item 42 of the rulings of 12-26 on the unknown screen: two reads' one button is the same by its
+/// declared word and by its box's middle at most 8 pixels away on each axis.
+#[test]
+fn us3_a_button_is_the_same_by_its_word_and_place() {
+    let button = |word: &str, x: i32, y: i32| UnknownScreenButton {
+        word: word.to_owned(),
+        rect: PackRect { y, ..place(x) },
+    };
+    let one = button("close-a", 20, 20);
+    for (other, same) in [
+        (button("close-a", 20, 20), true),
+        (button("close-a", 28, 12), true),
+        (button("close-a", 29, 20), false),
+        (button("close-a", 20, 11), false),
+        (button("Close B", 20, 20), false),
+    ] {
+        assert_eq!(unknown_screen_same_button(&one, &other), same, "{other:?}");
+        assert_eq!(unknown_screen_same_button(&other, &one), same, "{other:?}");
     }
 }
 

@@ -119,7 +119,7 @@
 //! names in every feature package (`standard_pack_unknown_screen`); a problem refuses the root
 //! (`standard_pack_root_invalid`, the first as the refusal's outcome, every one in the message), as
 //! the rest of that file's problems do. The coordinator's rulings of 12-26 on the unknown screen,
-//! item 30 (since 0.12.186): then one `standard_pack_unknown_screen_time_short` warning per startup,
+//! item 30 (since 0.12.187): then one `standard_pack_unknown_screen_time_short` warning per startup,
 //! return-home or recovery chain package whose `timeout_ms` is shorter than one press may take on an
 //! iOS handset; `package bundle` does not give it. A root without the member answers as before.
 //!

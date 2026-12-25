@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The coordinator's rulings of 12-26 on the unknown screen, items 27 to 32
+//! The coordinator's rulings of 12-26 on the unknown screen, items 27 to 32, 40 and 42
 //! (contracts/contained-page-observation.md, "A screen no page is recognised on"): what holds the
 //! run's handling of such a screen back further. The fixture, its screens, words and packages are
 //! `gate_unknown_screen_s2`'s: the manual Runtime clock moves on by the waits of a run alone, and by
@@ -15,6 +15,16 @@ use super::*;
 const SHELF_SHADE: Colour = [255, 0, 247];
 /// No word; what a test writes on it changes from one read to the next.
 const SPECKLED: Colour = [40, 80, 160];
+/// `PLAIN` in another shade, one step of 8 from it: the same sentence, but for what a test writes on
+/// it.
+const PLAIN_SHADE: Colour = [120, 40, 208];
+
+// The first pixels of three frames alike in every other pixel, of 16 by 9 in all: 48 steps of 8 from
+// the first to the second, 45 more to the third, so 333 milli, 312, and 645 from the first to the
+// third.
+const DARK: Colour = [0, 0, 0];
+const GREY: Colour = [128, 128, 128];
+const LIGHT: Colour = [248, 248, 248];
 
 // The screens that move: each frame is one step of 8 on from the frame before it, below the 1500
 // milli of a change and above the 500 a press asks for. The last channel tells what is written.
@@ -43,6 +53,36 @@ fn moving_texts(colour: Colour, earlier: usize) -> Option<Vec<Text>> {
         _ => "close-a",
     };
     Some(vec![(text, rect(4, 2, 6, 3), 0.9)])
+}
+
+/// After `at` inputs the screen goes from the first of `looks` to the second and back, a look a
+/// frame; `title` before the first input, `POPUP` after it until then, and home after one more.
+fn to_and_fro(bench: &Bench, at: usize, looks: [Colour; 2]) {
+    let turns = AtomicUsize::new(0);
+    paint(&bench.state, move |inputs| match inputs {
+        0 => TITLE,
+        _ if inputs < at => POPUP,
+        _ if inputs == at => looks[turns.fetch_add(1, Ordering::AcqRel) % looks.len()],
+        _ => HOME,
+    });
+}
+
+/// On the wide base, a screen that goes to and fro between two looks after the package's press: one
+/// shows `close-a`, the other `word` in a box `far` pixels farther on. A step waits for 30 s.
+fn two_buttons_by_turns(word: &'static str, far: i32) -> Bench {
+    let mut package = startup().patient();
+    package.base = WIDE_BASE;
+    let mut game = Game::declaring(member());
+    game.packs = vec![package];
+    let bench = bench_of(&game, WIDE_BASE);
+    *bench.reader.own.lock().expect("own texts") =
+        Some(Box::new(move |colour: Colour, _: usize| match colour {
+            POPUP => Some(vec![("close-a", rect(20, 40, 20, 10), 0.9)]),
+            POPUP_SHADE => Some(vec![(word, rect(20 + far, 40, 20, 10), 0.9)]),
+            _ => None,
+        }));
+    to_and_fro(&bench, 1, [POPUP, POPUP_SHADE]);
+    bench
 }
 
 /// How many frames the run took before each of its inputs, since the input before it, and after the
@@ -113,28 +153,157 @@ fn us3_a_screen_that_moves_after_a_press_is_read_twice_and_left() {
     bench.close();
 }
 
-/// Item 27: a screen goes to and fro between two looks that read differently, `close-a` at one place
-/// and `close-b` at another. Both are read; the last look shows the first again, and what was read of
-/// that one is pressed, not what was read last.
+/// Item 27: a screen goes to and fro between two looks that show one button, its box at one place in
+/// both or 8 pixels farther on in the second. Both are read; the last look shows the first again, and
+/// what was read of that one is pressed, not what was read last.
 #[test]
 fn us3_a_screen_between_two_looks_is_pressed_by_the_read_of_the_one_it_shows() {
+    for far in [0, 8] {
+        let bench = two_buttons_by_turns("close-a", far);
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{far}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            ["pressed 1/8 close_word close-a", "cleared home after 1"],
+            "{far}"
+        );
+        assert_eq!(
+            bench.inputs(),
+            [STEP, InputAction::Tap { x: 30, y: 45 }],
+            "{far}"
+        );
+        assert_eq!(bench.reader.reads(), 2, "{far}");
+        bench.close();
+    }
+}
+
+/// Item 42: the same, but the second look shows another button: another word at the same place, or the
+/// same word 9 pixels farther on. The last look shows the first again; the two reads make two buttons,
+/// and nothing is pressed. The step goes on waiting on the same two looks, and they are not tried
+/// again.
+#[test]
+fn us3_two_looks_with_a_button_each_are_left() {
+    for (word, far) in [("close-b", 0), ("close-a", 9)] {
+        let bench = two_buttons_by_turns(word, far);
+        let run = bench.run(STARTUP);
+        assert!(!run.succeeded(), "{word}: {:?}", run.receipt);
+        assert_eq!(run.said(), ["left buttons_differ after 0"], "{word}");
+        assert_eq!(bench.inputs(), [STEP], "{word}");
+        assert_eq!(bench.reader.reads(), 2, "{word}");
+        bench.close();
+    }
+}
+
+/// Items 27 and 28: a press brings a screen without a word that goes to and fro between two looks. Its
+/// first position is pressed once it stood for the whole of `settle_ms`. The read after 3000 ms is of
+/// another look than the read before it, and the last look shows that one again. The read after 4000
+/// ms is of the same look as the read before it; the last look shows the other one, read before both,
+/// so it is read once more, and the press goes by the next look.
+#[test]
+fn us3_a_screen_between_two_looks_is_pressed_once_it_stood() {
+    for (settle_ms, reads, frames) in [(3_000, 4, 5), (4_000, 5, 7)] {
+        let bench = bench(&Game::declaring(member_with(&[(
+            "settle_ms",
+            json!(settle_ms),
+        )])));
+        to_and_fro(&bench, 2, [PLAIN, PLAIN_SHADE]);
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{settle_ms}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            [
+                "pressed 1/8 close_word close-a",
+                "pressed 2/8 position blank changed",
+                "cleared home after 2"
+            ],
+            "{settle_ms}"
+        );
+        assert_eq!(bench.inputs(), [STEP, CLOSE_A, BLANK], "{settle_ms}");
+        assert_eq!(bench.reader.reads(), reads, "{settle_ms}");
+        assert_eq!(frames_between_inputs(&run.events)[2], frames, "{settle_ms}");
+        bench.close();
+    }
+}
+
+/// Item 27: one look of a screen has no word, the other a button. The first is read, the second, and
+/// the first once more, on which a position would be pressed once it stood for `settle_ms`. Meanwhile
+/// the second look comes back to stay: what was read of it is not forgotten, the screen is none that
+/// moves, and its button is pressed.
+#[test]
+fn us3_a_look_with_a_button_is_pressed_when_it_comes_back() {
     let bench = bench(&Game::declaring(member()));
-    let turns = AtomicUsize::new(0);
-    paint(&bench.state, move |inputs| match inputs {
-        0 => TITLE,
-        1 if turns.fetch_add(1, Ordering::AcqRel).is_multiple_of(2) => POPUP,
-        1 => POPUP_NEXT,
-        _ => HOME,
-    });
+    *bench.reader.own.lock().expect("own texts") = Some(Box::new(|colour: Colour, _: usize| {
+        (colour == PLAIN_SHADE).then(|| vec![("close-b", rect(2, 5, 4, 2), 0.9)])
+    }));
+    bench.show(vec![
+        vec![TITLE],
+        vec![
+            PLAIN,
+            PLAIN,
+            PLAIN,
+            PLAIN,
+            PLAIN,
+            PLAIN_SHADE,
+            PLAIN,
+            PLAIN_SHADE,
+        ],
+        vec![HOME],
+    ]);
     let run = bench.run(STARTUP);
     assert!(run.succeeded(), "{:?}", run.receipt);
     assert_eq!(
         run.said(),
-        ["pressed 1/8 close_word close-a", "cleared home after 1"]
+        ["pressed 1/8 close_word close-b", "cleared home after 1"]
     );
-    assert_eq!(bench.inputs(), [STEP, CLOSE_A]);
-    assert_eq!(bench.reader.reads(), 2);
+    assert_eq!(bench.inputs(), [STEP, CLOSE_B]);
+    assert_eq!(bench.reader.reads(), 4);
+    assert_eq!(frames_between_inputs(&run.events)[1], 11);
     bench.close();
+}
+
+/// Item 40: a screen moves while its text is read twice, is left, and stands still from then on, while
+/// the step waits for 30 s. The step's later frames bring it again: it stands for the whole of
+/// `settle_ms` anew, three looks after the two frames that start it, is read and its button is
+/// pressed. Where `max_ms` has no room for another handling, 7500 of the 10000 ms after the 2800 of
+/// the first, it is not tried again.
+#[test]
+fn us3_a_screen_that_moved_is_dealt_with_once_it_stands() {
+    let run_within = |max_ms: u64| {
+        let mut game = Game::declaring(member_with(&[("max_ms", json!(max_ms))]));
+        game.packs = vec![startup().patient()];
+        let bench = bench(&game);
+        *bench.reader.own.lock().expect("own texts") = Some(Box::new(moving_texts));
+        let frames = AtomicUsize::new(0);
+        paint(&bench.state, move |inputs| match inputs {
+            0 => TITLE,
+            1 => drift(frames.fetch_add(1, Ordering::AcqRel).min(6), CLOSING),
+            _ => HOME,
+        });
+        let run = bench.run(STARTUP);
+        (bench, run)
+    };
+
+    let (stood, run) = run_within(60_000);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "left screen_moving after 0",
+            "pressed 1/8 close_word close-a",
+            "cleared home after 1"
+        ]
+    );
+    assert_eq!(stood.inputs(), [STEP, CLOSE_A]);
+    assert_eq!(stood.reader.reads(), 3);
+    assert_eq!(frames_between_inputs(&run.events)[1], 13);
+    stood.close();
+
+    let (short, run) = run_within(10_000);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(run.said(), ["left screen_moving after 0"]);
+    assert_eq!(short.inputs(), [STEP]);
+    assert_eq!(short.reader.reads(), 2);
+    short.close();
 }
 
 /// Item 28: a press brings a still screen without a word, and the next page comes before it stood for
@@ -344,6 +513,100 @@ fn us3_a_last_look_made_again_on_the_same_screen_presses() {
         assert_eq!(bench.inputs(), [STEP, CLOSE_A]);
         assert_eq!(bench.reader.reads(), 1, "{took_ms}");
         assert_eq!(frames_between_inputs(&run.events)[1], frames, "{took_ms}");
+        bench.close();
+    }
+}
+
+/// Item 31: two small changes make a greater one. The last look is 333 milli from the frame that was
+/// read, and telling whether a page is on it takes more than a second; the one more frame is 312 from
+/// that look and 645 from the frame that was read, and shows another dialog: it is read, and its own
+/// word pressed. A second is not too long, and no other frame is taken.
+#[test]
+fn us3_two_small_changes_since_the_read_are_read_again() {
+    for (took_ms, word, input, reads) in [
+        (1_000, "close-a", CLOSE_A, 1),
+        (1_001, "close-b", CLOSE_B, 2),
+    ] {
+        let bench = bench(&counted_pages());
+        *bench.reader.own.lock().expect("own texts") =
+            Some(Box::new(|colour: Colour, _: usize| match colour {
+                DARK => Some(vec![("close-a", rect(4, 2, 6, 3), 0.9)]),
+                LIGHT => Some(vec![("close-b", rect(2, 5, 4, 2), 0.9)]),
+                _ => None,
+            }));
+        let looked = slow_look_after_the_read(&bench, took_ms);
+        let reader = Arc::clone(&bench.reader);
+        *bench.state.pixel_script.lock().expect("pixel script") =
+            Some(Arc::new(move |_: usize, inputs: usize| {
+                let first = match inputs {
+                    0 => TITLE,
+                    1 if looked.load(Ordering::Acquire) => LIGHT,
+                    1 if reader.reads() > 0 => GREY,
+                    1 => DARK,
+                    _ => HOME,
+                };
+                (0..BASE.0 as usize * BASE.1 as usize)
+                    .map(|pixel| (pixel, if pixel == 0 { first } else { PLAIN }))
+                    .collect()
+            }));
+        let run = bench.run(STARTUP);
+        assert!(run.succeeded(), "{took_ms}: {:?}", run.receipt);
+        assert_eq!(
+            run.said(),
+            [
+                format!("pressed 1/8 close_word {word}"),
+                "cleared home after 1".to_owned()
+            ]
+        );
+        assert_eq!(bench.inputs(), [STEP, input], "{took_ms}");
+        assert_eq!(bench.reader.reads(), reads, "{took_ms}");
+        bench.close();
+    }
+}
+
+/// Item 31: telling whether a page is on the last look may take the time the press needs, 500 ms after
+/// it and the 3000 it keeps. After more than a second the limits are asked again: of a `max_ms` of
+/// 10000, of which 2800 went before that look, 3700 ms leave just enough and 3701 do not; nor do 6000
+/// of a package of 12 s, on which the screen came 3000 ms before.
+#[test]
+fn us3_a_last_look_that_took_the_time_of_a_press_leaves_the_screen() {
+    for (max_ms, timeout_ms, took_ms, left) in [
+        (10_000, 50_000, 3_700, None),
+        (10_000, 50_000, 3_701, Some("left time_used after 0")),
+        (60_000, 12_000, 1_001, None),
+        (60_000, 12_000, 6_000, Some("left run_time_short after 0")),
+    ] {
+        let mut game = Game::declaring(member_with(&[("max_ms", json!(max_ms))]));
+        game.packs = vec![Package {
+            timeout_ms,
+            ..startup()
+        }];
+        game.page_text = true;
+        let bench = bench(&game);
+        slow_look_after_the_read(&bench, took_ms);
+        bench.show(vec![vec![TITLE], vec![POPUP], vec![HOME]]);
+        let run = bench.run(STARTUP);
+        assert_eq!(
+            run.succeeded(),
+            left.is_none(),
+            "{took_ms}: {:?}",
+            run.receipt
+        );
+        match left {
+            Some(left) => {
+                assert_eq!(run.said(), [left], "{took_ms}");
+                assert_eq!(bench.inputs(), [STEP], "{took_ms}");
+            }
+            None => {
+                assert_eq!(
+                    run.said(),
+                    ["pressed 1/8 close_word close-a", "cleared home after 1"],
+                    "{took_ms}"
+                );
+                assert_eq!(bench.inputs(), [STEP, CLOSE_A], "{took_ms}");
+            }
+        }
+        assert_eq!(bench.reader.reads(), 1, "{took_ms}");
         bench.close();
     }
 }

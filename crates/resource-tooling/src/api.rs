@@ -157,7 +157,7 @@ pub struct StandardPackCheckResponse {
     /// package, OCR target and shared read whose chains differ; then (Workflow #522) one
     /// `package_bundle_anchor_divergent` per package, target or layout and member whose display
     /// anchor differs from the first package's on a common page; then (Workflow #411 B15) one
-    /// `package_bundle_remedy_invalid` per remedy finding; then (since 0.12.186), with the member
+    /// `package_bundle_remedy_invalid` per remedy finding; then (since 0.12.187), with the member
     /// `unknown_screen` of `interrupts.json`, one `standard_pack_unknown_screen_time_short` per
     /// package that leads to the home page and is too short for one press on an iOS handset. With
     /// `schedule.json`, the composition's warnings follow, then (SS-2b) one

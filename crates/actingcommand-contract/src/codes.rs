@@ -594,7 +594,7 @@ crate::outcome_codes! {
         // dispatched. `standard-pack check` and `package bundle --schedule` warn, the workbench
         // records it once per server at activation.
         StandardPackActivityProfileMissing => "standard_pack_activity_profile_missing": warning / declaration_error,
-        // The coordinator's rulings of 12-26 on the unknown screen, item 30 (since 0.12.186): a
+        // The coordinator's rulings of 12-26 on the unknown screen, item 30 (since 0.12.187): a
         // package of a game root whose `interrupts.json` writes `unknown_screen` leads to the home
         // page by its place there (its server's `startup` or `return_home` package in `bundle.json`,
         // or a step of the recovery chain of `navigation.json`), and its control's `timeout_ms` is

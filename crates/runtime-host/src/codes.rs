@@ -4959,8 +4959,8 @@ actingcommand_contract::outcome_vocabulary! {
 
 // ---- The owner's direction of 12-25, a screen no page is recognised on (since 0.12.186; the
 // coordinator's rulings of 12-25 on the unknown screen, items 3, 6, 11, 14 and 15, and of 12-26,
-// items 23 to 25 and 27; contracts/contained-page-observation.md, "A screen no page is recognised
-// on"): begin ----
+// items 23 to 25, 27, 40 and 42; contracts/contained-page-observation.md, "A screen no page is
+// recognised on"): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's codes of what a run on its way to the home page did about a screen no page is
     /// recognised on, by its game root's `unknown_screen`. No existing code fits: the shared
@@ -5031,9 +5031,12 @@ actingcommand_contract::outcome_vocabulary! {
         FrameUnusable => "frame_unusable",
         /// It is a page only the feature package knows, reached by a press, and asks something.
         ChoiceShown => "choice_shown",
-        /// It moves: after its text was read a second time for a small change, a look showed neither
-        /// of the frames that were read.
+        /// It moves (since 0.12.187): after its text was read a second time for a small change, a
+        /// look showed neither of the frames that were read.
         ScreenMoving => "screen_moving",
+        /// It goes to and fro between two looks (since 0.12.187), each read with one close word, not
+        /// the same one at the same place.
+        ButtonsDiffer => "buttons_differ",
     }
 }
 // ---- A screen no page is recognised on: end ----

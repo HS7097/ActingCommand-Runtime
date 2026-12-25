@@ -1123,7 +1123,7 @@ data files beside its package directories, one directory per game below the conf
     | Member | Bound | What it is |
     |---|---|---|
     | `text_target` | 1–128 bytes | the OCR target of every feature package of `pages.json` that reads the whole screen: its region `full_frame`; `locate` with `blocks: "detect"` and a `line_merge` of `"none"` or a `gap_factor` of at most 2 (checked since 0.12.186), since a larger one reads two buttons side by side as one box, whose text is neither's word; its `timeout_ms` at most 10000 (checked since 0.12.186), since the read holds its recognition model from its first box to its last and every other instance's read by that model waits behind it (the time the request's own first load of the model takes is not counted in it) |
-    | `close_words` | 1–32 words of 1–32 characters | the texts of a button that closes the screen or goes back; none of either list is two or more of the words of both in a row, once normalized (checked since 0.12.186): a text that equals it is taken for as many buttons read as one box, and no button of it is ever pressed |
+    | `close_words` | 1–32 words of 1–32 characters | the texts of a button that closes the screen or goes back; none of either list is two or more of the words of both in a row, once normalized (checked since 0.12.187): a text that equals it is taken for as many buttons read as one box, and no button of it is ever pressed |
     | `choice_words` | 0–64 words of 1–32 characters | the texts of a button that answers a question: a screen that shows one is left alone |
     | `icon_targets` | 0–8 ids of 1–128 bytes | template targets of every feature package: icons that close the screen or go back |
     | `positions` | 1–8 of `{id, x, y, width, height, display_anchor?}` | the places to press, in this order, each a box in base pixels within the base (1280x720, and the base of every feature package); `id` written as a page id, each once; `display_anchor` the anchor the box moves with on a display of another shape |
@@ -1152,7 +1152,7 @@ data files beside its package directories, one directory per game below the conf
     `text_target` refused for anything but its time reads nothing in a run of a root placed without
     them either. Either refuses the whole root
     (`standard_pack_root_invalid`). `standard-pack check` alone also warns, once per package,
-    `standard_pack_unknown_screen_time_short` (since 0.12.186): a package that leads to the home page
+    `standard_pack_unknown_screen_time_short` (since 0.12.187): a package that leads to the home page
     (its server's `startup` or `return_home` package, or a step of the `recovery_chain`) whose
     control's `timeout_ms` is less than the sum `max_ms` is held to, `required_ms`, so that on an iOS
     handset it could never press; nothing is refused. A target named here need not stand in any page

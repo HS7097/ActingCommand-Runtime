@@ -28,10 +28,13 @@
 //!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
 //!   page: a page that came is never pressed on, and a frame that changed a little since the read
 //!   has the text read once more. Where a later look still differs so much from the frame read last,
-//!   it is told from the one read before that as well (item 27): it shows that one, between whose
-//!   two looks the screen goes to and fro, and what was read of it is what is pressed; or it shows
-//!   neither, the screen moves, and it is left with nothing pressed. Where telling whether a page is
-//!   on that frame took more than [`LAST_LOOK_MAX`], one more frame is compared with it (item 31).
+//!   it is told from the screen's other look, read before that, as well (item 27). It shows that
+//!   one: the screen goes to and fro between the two, and what was read of the one it shows is what
+//!   is pressed, after one more read of it where it was not read right before the last; but where
+//!   both were read with one button each, not the same one at the same place, the screen is left
+//!   (item 42). Or it shows neither: the screen moves, and it is left with nothing pressed. Where
+//!   telling whether a page is on that frame took more than [`LAST_LOOK_MAX`], one more frame is
+//!   compared with it and with the frame that was read (item 31), and the limits are asked again.
 //!   No input of an emulator or an Android handset asks what is in front (since 0.12.185), so there
 //!   this read is the only one before the press. The press is the run's own input: its stop, its
 //!   deadline, its instance's fence, its key and its display map hold for it, and an iOS handset's
@@ -46,11 +49,12 @@
 //!   its one close word alone, never at a position; without one, or while it moves, the wait has it
 //!   back, and where its word did nothing or a limit came it is left as any screen is.
 //! - **The end.** Nothing left to try, a screen that moves, or a limit: the screen is left and not
-//!   tried again in this run, but for a read that only ran out of its time, which a later frame may
-//!   have again. The time a press keeps is the device's (item 30): an iOS handset's two reads of what
-//!   is in front take longer. A frame the run cannot use after a press ends the run, whatever is in
-//!   front. Every press and every end is a `navigation_warning` of the run; the texts of the screen
-//!   go to its diagnostics alone.
+//!   tried again in this run, but for a read that only ran out of its time and a screen that moved
+//!   (item 40), which a later frame may bring again while the run has the time for it. The time a
+//!   press keeps is the device's (item 30): an iOS handset's two reads of what is in front take
+//!   longer. A frame the run cannot use after a press ends the run, whatever is in front. Every press
+//!   and every end is a `navigation_warning` of the run; the texts of the screen go to its
+//!   diagnostics alone.
 
 use super::contained_task::{
     RuntimeContainedTask, ScreenMoment, ScreenPlace, orientation_refusal, saw_no_picture,
@@ -72,7 +76,7 @@ use actingcommand_execution_kernel::{
     ColorDigest, ContainedTaskError, ContainedTaskGuardEvaluation, Scene, SharedInterruptFrame,
     SharedInterruptVerdict, UnknownScreenButton, UnknownScreenSight, UnknownScreenUnread,
     UnknownScreenVerdict, canonical_page_anchor, judged_screen_moved, unknown_screen_reads_same,
-    unknown_screen_verdict, whole_screen_digest, whole_screen_moved,
+    unknown_screen_same_button, unknown_screen_verdict, whole_screen_digest, whole_screen_moved,
 };
 use actingcommand_recognition_pack::OcrTextEvidence;
 
@@ -96,7 +100,7 @@ pub(super) struct RunUnknownScreen {
     /// The frame a page was recognised on last, handed back to the wait with nothing done.
     recognised: Option<Recognised>,
     /// The screens the run left, each tried once in a run (but for a read that only ran out of its
-    /// time, [`RuntimeContainedTask::leave_for_now`]).
+    /// time and a screen that moved, [`RuntimeContainedTask::leave_for_now`]).
     tried: Vec<ColorDigest>,
     /// The presses of the run, those that changed nothing counted.
     presses: u32,
@@ -232,6 +236,8 @@ enum Look {
 
 /// One read of a screen: what it said, and how much of that was tried since.
 struct Read<'a> {
+    /// Which read of the handling it is, from 1.
+    number: u32,
     /// The frame that was read.
     frame: ColorDigest,
     texts: Vec<OcrTextEvidence>,
@@ -243,11 +249,24 @@ struct Read<'a> {
     last_press_changed: Option<bool>,
 }
 
+impl Read<'_> {
+    /// The screen's one button, pressed already or not; none where no declared word was on it.
+    fn button(&self) -> Option<&UnknownScreenButton> {
+        match self.gestures.first() {
+            Some(Gesture::CloseWord(button)) => Some(button),
+            _ => None,
+        }
+    }
+}
+
 /// The reads of the screen that stands now.
 struct Reads<'a> {
     last: Read<'a>,
-    /// The one before it.
+    /// The last one of another look of the screen, its frame farther from the last read's than a press
+    /// allows; reads of the last one's own look may have come since. None from before the last press.
     before: Option<Read<'a>>,
+    /// Whether the last read was made before the last press.
+    pressed: bool,
     /// Whether a frame that changed a little since a read had the text read again; once for each
     /// press.
     again: bool,
@@ -264,6 +283,28 @@ impl Reads<'_> {
         shown.screen = now;
         Step::Read
     }
+
+    /// Whether both looks of the screen were read with one button each, not the same one at the same
+    /// place (item 42): together two buttons, either of which may have been read without the other.
+    fn buttons_differ(&self) -> bool {
+        let before = self.before.as_ref().and_then(Read::button);
+        self.last
+            .button()
+            .zip(before)
+            .is_some_and(|(last, before)| !unknown_screen_same_button(last, before))
+    }
+
+    /// The screen shows its other look again: the read of that look and the last one change places.
+    /// Answers whether the one it shows was read right before the other: an older read may say what
+    /// is no longer there.
+    fn turn(&mut self) -> bool {
+        let Some(before) = &mut self.before else {
+            return false;
+        };
+        let right_before = before.number.saturating_add(1) == self.last.number;
+        std::mem::swap(&mut self.last, before);
+        right_before
+    }
 }
 
 /// What a look at the screen says beside its reads.
@@ -274,7 +315,8 @@ enum Told {
     Changed,
     /// The frame read last.
     Last(Screen),
-    /// Not that one, but the frame read before it: the screen goes to and fro between two looks.
+    /// Not that one, but the frame of the other look read before it ([`Reads::before`]): the screen
+    /// goes to and fro between the two.
     Before(Screen),
     /// The same screen, a little changed since it was read, and not read again for that yet.
     Little(Screen),
@@ -309,6 +351,8 @@ struct Handling<'a> {
     started: Instant,
     /// The time a press keeps on the run's device beside `after_press_ms`.
     press_reserve: Duration,
+    /// How often it read the screen's text.
+    reads: u32,
     presses: u32,
     /// Whether the handling's last press changed the screen; none before its first.
     last_press_changed: Option<bool>,
@@ -583,6 +627,7 @@ impl RuntimeContainedTask<'_> {
                 .collect(),
             started,
             press_reserve: self.press_reserve()?,
+            reads: 0,
             presses: 0,
             last_press_changed: None,
         };
@@ -760,7 +805,9 @@ impl RuntimeContainedTask<'_> {
                 // Neither has a gesture.
                 UnknownScreenSight::Page(_) | UnknownScreenSight::Unread(_) => (Vec::new(), 0.0),
             };
+            handling.reads = handling.reads.saturating_add(1);
             let mut last = Read {
+                number: handling.reads,
                 frame: shown.screen.digest.clone(),
                 texts,
                 gestures,
@@ -771,23 +818,23 @@ impl RuntimeContainedTask<'_> {
                 None => Reads {
                     last,
                     before: None,
+                    pressed: false,
                     again: false,
                     stands: None,
                 },
                 Some(earlier) => {
-                    let before = earlier.last;
                     if unknown_screen_reads_same(
                         &declared,
                         minimum_confidence,
-                        &before.texts,
+                        &earlier.last.texts,
                         &last.texts,
                     ) {
-                        last.tried = before.tried;
+                        last.tried = earlier.last.tried;
                     } else {
                         // A frame too little changed to tell, and another text on it: another
                         // screen, tried from its first gesture. The press before it, if it was read
                         // before that press, did change the screen.
-                        if before.tried > 0 {
+                        if earlier.last.tried > 0 {
                             handling.last_press_changed = Some(true);
                             last.last_press_changed = Some(true);
                         }
@@ -795,9 +842,16 @@ impl RuntimeContainedTask<'_> {
                             shown.since = stands;
                         }
                     }
+                    // Another read of the look read last leaves what was read of the other one.
+                    let before = if judged_moved(&earlier.last.frame, &last.frame)? {
+                        (!earlier.pressed).then_some(earlier.last)
+                    } else {
+                        earlier.before
+                    };
                     Reads {
                         last,
-                        before: Some(before),
+                        before,
+                        pressed: false,
                         again: earlier.again,
                         stands: None,
                     }
@@ -859,6 +913,7 @@ impl RuntimeContainedTask<'_> {
                                 ..read.last
                             },
                             before: None,
+                            pressed: true,
                             again: false,
                             stands: Some(next.since),
                         });
@@ -922,15 +977,20 @@ impl RuntimeContainedTask<'_> {
             Told::Little(now) => return Ok(reads.read_again(shown, now)),
             Told::Last(now) => now,
             Told::Before(now) => {
-                // What was read of the frame it shows now is what stands on it.
-                if let Some(before) = &mut reads.before {
-                    std::mem::swap(&mut reads.last, before);
+                if reads.buttons_differ() {
+                    let stop = UnknownScreenStop::ButtonsDiffer;
+                    return self
+                        .leave_screen(run, handling, Some(&now.digest), stop, None)
+                        .map(Step::Done);
                 }
+                // What was read of the frame it shows now is what stands on it; read once more
+                // first where that read is not the one right before the last.
+                let right_before = reads.turn();
                 handling.last_press_changed = reads.last.last_press_changed;
                 let stood = self.settle_left(run, shown.since).is_zero();
                 let own = self
                     .next_gesture(&reads.last)
-                    .filter(|own| stood || !reads.last.gestures[*own].waits());
+                    .filter(|own| right_before && (stood || !reads.last.gestures[*own].waits()));
                 let Some(own) = own else {
                     shown.screen = now;
                     return Ok(Step::Read);
@@ -941,7 +1001,13 @@ impl RuntimeContainedTask<'_> {
         };
         if self.monotonic_now().saturating_duration_since(now.seen) > LAST_LOOK_MAX {
             now = match self.look(handling, &declared)? {
-                Look::Screen(later) if !judged_moved(&now.digest, &later.digest)? => later,
+                // As near to the frame that was read: two small changes may make a greater one.
+                Look::Screen(later)
+                    if !judged_moved(&now.digest, &later.digest)?
+                        && !judged_moved(&reads.last.frame, &later.digest)? =>
+                {
+                    later
+                }
                 look => {
                     return Ok(
                         match self.tell(interrupts, run, handling, shown, reads, look)? {
@@ -954,6 +1020,12 @@ impl RuntimeContainedTask<'_> {
                     );
                 }
             };
+            // That look may have taken the time the press needs.
+            if let Some(stop) = self.limit_reached(run, handling, run.press_time(handling)) {
+                return self
+                    .leave_screen(run, handling, Some(&now.digest), stop, None)
+                    .map(Step::Done);
+            }
         }
         shown.screen = now;
         let Some(tap) = self.screen_tap(reads.last.gestures[index].place()) else {
@@ -1013,8 +1085,9 @@ impl RuntimeContainedTask<'_> {
     /// on it but the one it was read with and its frame did not change since the look before; then,
     /// by the tighter bound a press asks for, which of the frames read it still shows. One that shows
     /// none of them after a second read for a small change is of a screen that moves (item 27): it is
-    /// left, with nothing pressed and nothing more read; a page only the feature package knows is
-    /// handed back as one that came, as [`Self::next_screen`] does.
+    /// left, with nothing pressed and nothing more read, and may come again once it stands still (item
+    /// 40); a page only the feature package knows is handed back as one that came, as
+    /// [`Self::next_screen`] does.
     fn tell(
         &mut self,
         interrupts: &RunInterrupts,
@@ -1057,10 +1130,8 @@ impl RuntimeContainedTask<'_> {
         if let Some(page) = &shown.page {
             return self.cleared(handling, page.clone()).map(Told::Done);
         }
-        let read = std::iter::once(&reads.last).chain(&reads.before);
-        run.tried.extend(read.map(|read| read.frame.clone()));
         let stop = UnknownScreenStop::ScreenMoving;
-        self.leave_screen(run, handling, Some(&now.digest), stop, None)
+        self.leave_for_now(run, handling, &now.digest, stop, None)
             .map(Told::Done)
     }
 
@@ -1328,9 +1399,9 @@ impl RuntimeContainedTask<'_> {
         self.leave_screen(run, handling, Some(digest), stop, cause)
     }
 
-    /// [`Self::leave_screen`] for a cause of the moment, a read that ran out of its time: the wait's
-    /// later frames may bring the screen here again, while the run has the time of another handling;
-    /// without it the screen is not tried again.
+    /// [`Self::leave_screen`] for a cause of the moment, a read that ran out of its time or a screen
+    /// that moved: the wait's later frames may bring the screen here again, to stand for `settle_ms`
+    /// anew, while the run has the time of another handling; without it the screen is not tried again.
     fn leave_for_now(
         &mut self,
         run: &mut RunUnknownScreen,
