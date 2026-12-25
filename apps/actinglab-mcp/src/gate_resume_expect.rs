@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Since 0.12.185 (the coordinator's ruling of 12-25; `contracts/scheduling-pause.md`, "Conditional
+//! Since 0.12.186 (the coordinator's ruling of 12-25; `contracts/scheduling-pause.md`, "Conditional
 //! resume"): `ac_resume` hands on the pause it is given, and its schema says where one is read.
 //!
 //! - `resume_expect_ac_resume_hands_on_the_pause_it_is_given`: a pause as `ac_status` shows it, as

@@ -1085,7 +1085,7 @@ naming this file.
   and is lifted. Since HOLD-WAIT it asks no running task to stop: a task still running at the end of
   its time fails it (`scheduling_pause_drain_incomplete`, `count` the runs) and goes on, and the
   row changed nothing; run it again once the task has ended, or pause the instance first.
-- **Lift the pause you read** (0.12.185; `contracts/scheduling-pause.md`, "Conditional resume").
+- **Lift the pause you read** (0.12.186; `contracts/scheduling-pause.md`, "Conditional resume").
   `ac_resume` requires `expect`, the one pause it lifts: hand back, whole, the pause an answer
   showed you. For an instance (`instance` given) that is the `pause` of its row in `ac_status`'s
   `instances`; for the whole Runtime (no `instance`) the block `global_pause`; after your own

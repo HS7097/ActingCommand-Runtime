@@ -2000,7 +2000,7 @@ geometry evidence and input use the existing factor path and ledger vocabulary.
 
 Failure is `display_map_unresolved`, stage `display_calibration`, frame and base sizes,
 with `calibration_undeclared` for missing declarations, features or unusable marks (since
-0.12.185 a `display-calibration.json` that is no declaration, or whose references do not hold,
+0.12.186 a `display-calibration.json` that is no declaration, or whose references do not hold,
 adds its `path` and the `json_pointer` where it breaks; until then these two stood alone);
 `calibration_unmatched` for no qualifying factor; `calibration_misplaced` for a residual
 beyond tolerance; `calibration_unverified` when verification does not hold. No factor

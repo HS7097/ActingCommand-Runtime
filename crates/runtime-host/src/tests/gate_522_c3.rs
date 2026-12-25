@@ -360,7 +360,7 @@ fn c3_refused_measurements_never_send_an_input_or_write_a_factor() {
     }
 }
 
-/// Since 0.12.185 (the coordinator's ruling of 12-25): a game root whose
+/// Since 0.12.186 (the coordinator's ruling of 12-25): a game root whose
 /// `display-calibration.json` is not one (another schema version, refused by its reader) or names a
 /// page `pages.json` does not list (refused by its references' check) ends a run at its first frame
 /// with everything section 15 names, `calibration_undeclared` at `display_calibration` with the

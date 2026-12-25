@@ -843,7 +843,7 @@ reconnect or another epoch, is the uncertain `runtime_scheduling_resume_unconfir
 `runtime_owner_epoch_changed`). The client never falls back to an unconditional resume.
 
 The Lab's `resume` row takes the expectation as `expect` (`actinglab resume --expect`, `ac_resume`,
-which requires it). Since 0.12.185 it is a pause as an answer of the Lab showed it, handed back
+which requires it). Since 0.12.186 it is a pause as an answer of the Lab showed it, handed back
 whole: an instance row's `pause` or the block `global_pause` of `status`, or the answer of `pause`,
 each of which carries the `owner_epoch` beside its `revision` (the Runtime's status and receipt are
 unchanged: the Lab adds the epoch of the Runtime that answered, and leaves it out of the status a

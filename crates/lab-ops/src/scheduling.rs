@@ -175,7 +175,7 @@ impl ExpectationRefused {
     }
 }
 
-/// Since 0.12.185 (`contracts/scheduling-pause.md`, "Conditional resume"; the coordinator's ruling
+/// Since 0.12.186 (`contracts/scheduling-pause.md`, "Conditional resume"; the coordinator's ruling
 /// of 12-25): the pause `given`, the `resume` row's `expect`, names. It is a pause as an answer of
 /// the Lab shows it, handed back whole: `status`'s `instances[].pause` or `global_pause`, or the
 /// answer of `pause`, each of which holds the pause's `revision` and the `owner_epoch` it counts in.

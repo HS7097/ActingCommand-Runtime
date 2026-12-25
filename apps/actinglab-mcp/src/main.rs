@@ -103,7 +103,7 @@ mod gate_434_pp1;
 // (`pg2d_ac_resume_takes_the_parameters_it_took`).
 #[cfg(test)]
 mod gate_480_pg2d;
-// Test-only: since 0.12.185, `ac_resume` hands on the pause it is given and says where one is read
+// Test-only: since 0.12.186, `ac_resume` hands on the pause it is given and says where one is read
 // (`resume_expect_ac_resume_hands_on_the_pause_it_is_given`).
 #[cfg(test)]
 mod gate_resume_expect;

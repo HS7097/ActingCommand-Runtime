@@ -6908,7 +6908,7 @@ tests = [
 ]
 incident = ["#522 C3"]
 
-# Workflow #522, since 0.12.185 (contracts/display-adapter.md section 15; the coordinator's ruling of 12-25): a game root whose display-calibration.json is no declaration (another schema version) or names a page pages.json does not list ends a run at its first frame with calibration_undeclared at display_calibration, the frame's and the base's sizes, the file and the pointer where it breaks, on the receipt and (but for the file, not asserted there) on the run's failure record, one record; DisplayRuleView carries the same as the one cause of its calibration_missing; no input, no fact.
+# Workflow #522, since 0.12.186 (contracts/display-adapter.md section 15; the coordinator's ruling of 12-25): a game root whose display-calibration.json is no declaration (another schema version) or names a page pages.json does not list ends a run at its first frame with calibration_undeclared at display_calibration, the frame's and the base's sizes, the file and the pointer where it breaks, on the receipt and (but for the file, not asserted there) on the run's failure record, one record; DisplayRuleView carries the same as the one cause of its calibration_missing; no input, no fact.
 [[gate]]
 coverage = "Y"
 tests = [

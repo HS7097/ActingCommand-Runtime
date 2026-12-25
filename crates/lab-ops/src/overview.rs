@@ -841,7 +841,7 @@ pub fn set_watchdog_block(block: WatchdogBlock) -> bool {
 /// once by a Lab process the console started (`--via ui`), whose printed status a console of
 /// `runtime-client` 27 or lower may read: its instance rows then leave a pause's deadline
 /// (`expires_at_unix_ms`) out, though the Runtime answers it to the process's connections; since
-/// 0.12.185 its pauses leave their `owner_epoch` out too ([`name_owner_epoch`]).
+/// 0.12.186 its pauses leave their `owner_epoch` out too ([`name_owner_epoch`]).
 static FOR_THE_CONSOLE: OnceLock<()> = OnceLock::new();
 
 /// Says, once, that this process prints its status for the console (`FOR_THE_CONSOLE`).
@@ -1045,7 +1045,7 @@ fn instance_rows(
     Value::Array(rows)
 }
 
-/// Since 0.12.185 (`contracts/scheduling-pause.md`, "Conditional resume"; the coordinator's ruling
+/// Since 0.12.186 (`contracts/scheduling-pause.md`, "Conditional resume"; the coordinator's ruling
 /// of 12-25): the pause block `pause` (`global_pause`, or an instance row's `pause`) names the
 /// `owner_epoch` its `revision` counts in, which the answer gave in `daemon` alone, so that the
 /// block as it stands is what `resume`'s `expect` takes (`scheduling::pause_expectation`). Left out

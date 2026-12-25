@@ -1088,7 +1088,7 @@ fn served(
             reported_pause(&paused, client.runtime_info().owner_epoch())?
         }
         "resume" => {
-            // Since 0.12.185: the pause as an answer of the Lab showed it, handed back whole; a value
+            // Since 0.12.186: the pause as an answer of the Lab showed it, handed back whole; a value
             // that names none is refused before the instance is resolved or anything is lifted.
             let expected = params
                 .get("expect")
@@ -1918,7 +1918,7 @@ fn reported(result: &impl Serialize, code: ActingctlCode) -> Exit {
 /// when the receipt's outcome carries a cause (a pause that stands and is not yet quiet,
 /// `scheduling_pause_standing` with its stage and what is in the way, or one a shutdown or a
 /// resume ended), that outcome as the line's cause, unchanged: facts only. Exit 0 either way.
-/// Since 0.12.185: with `owner_epoch`, the epoch of the Runtime that answered, in which the
+/// Since 0.12.186: with `owner_epoch`, the epoch of the Runtime that answered, in which the
 /// result's `revision` counts, so that the whole answer is what `resume`'s `expect` takes
 /// (`scheduling::pause_expectation`).
 fn reported_pause(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Since 0.12.185 (the coordinator's ruling of 12-25; `contracts/scheduling-pause.md`, "Conditional
+// Since 0.12.186 (the coordinator's ruling of 12-25; `contracts/scheduling-pause.md`, "Conditional
 // resume"): what the Lab answers of a pause, handed back whole as `resume`'s `expect`, lifts that
 // pause and no other. Until then no answer of the Lab held both members the row wants together
 // (`owner_epoch` stood in `daemon` alone), and a pause handed back whole was refused `wrong_type`
