@@ -246,6 +246,9 @@ mod signature_cli;
 mod standard_pack_cli;
 mod state_roots;
 mod unix_time;
+// The coordinator's rulings of 12-25 on the unknown screen: `unknown-screen probe`, the offline trial
+// of a saved frame by a game root's `unknown_screen`.
+mod unknown_screen_cli;
 mod user_config_keys;
 mod user_config_store;
 mod zip_error;
@@ -440,8 +443,9 @@ const OWN_COMMANDS: [&str; 35] = [
 /// Workflow #467 RPT-1: `report` is no group of its own any more; `report export` is the
 /// operation table's row. Workflow #392 DA-L0: `layout`, whose one word is `probe` (Workflow #522
 /// C: and `boxes`). Realtime S5:
-/// `realtime`, whose words are `pause`, `resume` and `step`.
-const OWN_GROUPS: [&str; 12] = [
+/// `realtime`, whose words are `pause`, `resume` and `step`. The coordinator's rulings of 12-25 on
+/// the unknown screen: `unknown-screen`, whose one word is `probe`.
+const OWN_GROUPS: [&str; 13] = [
     "env",
     "lab",
     "package",
@@ -451,6 +455,7 @@ const OWN_GROUPS: [&str; 12] = [
     "resource",
     "standard-pack",
     "layout",
+    "unknown-screen",
     "realtime",
     "runtime",
     "session",
@@ -676,6 +681,10 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
         // Workflow #522 C: and `layout boxes`, whose picture `--dry-run` refuses.
         [group, sub] if group == "layout" => {
             layout_cli::run_layout(sub, &invocation.global, &invocation.args)
+        }
+        // The coordinator's rulings of 12-25 on the unknown screen: `unknown-screen probe`, offline.
+        [group, sub] if group == "unknown-screen" => {
+            unknown_screen_cli::run_unknown_screen(sub, &invocation.global, &invocation.args)
         }
         // Realtime S5: a realtime takeover's pause now, its resume and a step of it.
         [group, sub] if group == "realtime" => {

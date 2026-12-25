@@ -349,3 +349,22 @@ itself; without the member every run is as before.
   `unknown_screen`. None of these codes accumulates toward a pause.
 
 `icon_targets` and `back_key` are not used yet, and a screen that never stands still is only left.
+
+### The offline trial
+
+`actinglab unknown-screen probe` (MCP `ac_unknown_screen_probe`, since 0.12.186) says what a run
+would make of one saved frame, by a game root's `unknown_screen` and the feature package of one
+server: the page recognised on it, on which a run starts nothing and whose text is not read; or its
+verdict, what would be pressed and where on the device, and why, by the Runtime's own judgement,
+with every box of text read and what each is by the declaration. One box that is several declared
+words in a row is of the class `choice_word`, and its screen a choice. A `text_target` that does not
+read the whole frame block by block, or merges the boxes of a line within a `gap_factor` above 2,
+reads nothing, as in a run: the verdict is `unread` with that cause. Every other problem of the
+member the tools refuse that package for is refused here too (`standard_pack_root_invalid`). It sees
+that one frame: whether the screen stands still, what is in front of the device and the limits of a
+run are not in it. It looks for the feature package's pages alone, where a run also knows the pages
+and loading pages of the package it runs: on a frame the trial would press, a run may find a page and
+press nothing. The frame of an instance with a display rule is given with that rule; the root's
+`display-calibration.json` is not read. It reaches no Runtime and no device and writes nothing. Its
+answer holds the screen's whole text, a player's name among it perhaps: it is material of this
+machine, answered to the one who asked and never put into a ledger, a record or a file.

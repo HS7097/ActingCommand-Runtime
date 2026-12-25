@@ -104,8 +104,11 @@ const DO_PARTS: [&str; 6] = [
 /// file, `pools`, whose answer holds an account's numbers. This server serves `pools` in its own
 /// process (`lab_ops::core_ops`, which cuts its answer to the budget); should a child ever answer
 /// it, a success line over the budget is answered as it is, which the call then refuses
-/// `output_budget_exceeded` (`calls::call_result`), and nothing is exported.
-const NEVER_EXPORTED: [&str; 1] = ["pools"];
+/// `output_budget_exceeded` (`calls::call_result`), and nothing is exported. The coordinator's
+/// rulings of 12-25 on the unknown screen, item 16: and `unknown-screen probe`, whose answer holds the
+/// whole text of a screen, a player's name among it perhaps, which goes nowhere but into the answer;
+/// its command cuts it to a line this server sends (`texts_truncated`).
+const NEVER_EXPORTED: [&str; 2] = ["pools", "unknown-screen probe"];
 
 /// What a line written whole to the export keeps inline beside `{req_id, export, overflowed}`.
 #[derive(Debug, Clone, Copy)]
