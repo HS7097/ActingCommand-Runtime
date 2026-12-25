@@ -1,0 +1,8 @@
+{
+  "schema_version": "actingcommand.outcome-codes.release.v2",
+  "release": "0.12.186",
+  "codes": {
+    "actingctl_usage_invalid": {"category": "error", "ladder_class": "none", "review": "settled", "status": "active", "values": {"argument": {"type": "name", "required": false}, "argument_problem": {"type": "vocab:argument_problem", "required": false}, "member": {"type": "name", "required": false}, "range_min": {"type": "integer", "required": false}, "range_max": {"type": "integer", "required": false}, "variable": {"type": "name", "required": false}}}
+  },
+  "locations": {}
+}
