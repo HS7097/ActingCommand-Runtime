@@ -242,7 +242,7 @@ fn backend_on(slot: &Arc<FrameSlot>) -> ScrcpyBackend {
         crop: natural_crop,
         scid: 0,
         forward_port: None,
-        forward_left: None,
+        views_forward: false,
         child: None,
         stream: None,
         control: None,

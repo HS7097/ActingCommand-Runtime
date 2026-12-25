@@ -60,9 +60,10 @@
 //!   is lower (`performance_level`).
 //! - **The answer's source, sizes and backend.** `source` is `stream` when the device has a live
 //!   stream as the view opens, a session's or the managed one, else `work` (the rulings on S3,
-//!   item 6). An original view is sized by the stream's current video size when there is a stream
-//!   (item 7), else by the latest frame any session of the device took since the Runtime started,
-//!   which every session notes with or without a view (the rulings on S2, item 5).
+//!   item 6). An original view is sized by the largest of the stream's current video size, when
+//!   there is a stream (item 7), the display it shows and the latest frame any session of the
+//!   device took since the Runtime started, which every session notes with or without a view (the
+//!   rulings on S2, item 5; `original_size`).
 //!   `capture_backend` is the backend the named application's session uses, read off its latest
 //!   frame as a run's record names it, or, before its first, the one its session's open selects
 //!   (item 4).
@@ -522,6 +523,31 @@ fn device_latest(taps: &[Arc<FrameTapPoint>]) -> Option<LatestFrame> {
         .max_by_key(|latest| latest.number)
 }
 
+/// The picture an original view's slots are made for: the largest of the stream's video (the
+/// rulings on S3, item 7), the display its newest picture shows and the latest frame a session of
+/// the device took (the rulings on S2, item 5); `None` with none of them. A stream crops a display
+/// whose sides are no multiples of its alignment, and a session's frame does not: a view that goes
+/// back from the stream to the tap never outgrows its slots for that (the coordinator's rulings of
+/// 12-25 on the S6 review, S5).
+fn original_size(stream: Option<&LiveStream>, latest: Option<LatestFrame>) -> Option<(u32, u32)> {
+    let sides = |extent: CaptureExtent| (extent.width(), extent.height());
+    let video = stream.and_then(|stream| stream.video_size().ok().flatten());
+    let shown = stream.and_then(|stream| match stream.wait_newer(0, Duration::ZERO) {
+        LiveStreamWait::Picture(picture) => {
+            picture.geometry().map(|geometry| geometry.logical_display)
+        }
+        LiveStreamWait::Unchanged | LiveStreamWait::Ended => None,
+    });
+    [
+        video.map(sides),
+        shown.map(sides),
+        latest.map(|latest| (latest.width, latest.height)),
+    ]
+    .into_iter()
+    .flatten()
+    .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height))
+}
+
 /// The bytes a spare frame of a view of `taps` holds: the largest latest frame among them, so a
 /// frame of any of the device's applications fits; `None` before any took a frame.
 fn spare_bytes(taps: &[Arc<FrameTapPoint>]) -> Option<usize> {
@@ -812,16 +838,10 @@ impl HostShared {
             .map(|followed| followed.stream)
             .or(managed.stream);
         let streaming = streamed.is_some();
-        let stream_size = streamed
-            .and_then(|stream| stream.video_size().ok().flatten())
-            .map(|video| (video.width(), video.height()));
         let bound = match request.edge {
             LiveViewEdge::Scaled { max_edge } => SurfaceBound::LongestEdge(max_edge),
             LiveViewEdge::Original {} => {
-                // The rulings on S3, item 7: the stream's video size while there is a stream,
-                // else the latest frame's (the rulings on S2, item 5).
-                let (width, height) = stream_size
-                    .or_else(|| device_latest(&taps).map(|latest| (latest.width, latest.height)))
+                let (width, height) = original_size(streamed.as_ref(), device_latest(&taps))
                     .ok_or_else(|| {
                         denied(
                             refusal(LiveViewCode::FrameSizeUnknown, operation)
@@ -1130,8 +1150,8 @@ impl HostShared {
 
     /// The shutdown: no view opens any more, every open view ends `runtime_stopping`, and the
     /// writer threads are joined (a writer waiting on a stream wakes within [`WAKE_INTERVAL`]). The
-    /// managed streams (S6) are closed and their keepers joined: an open under way gives up at its
-    /// next step.
+    /// managed streams (S6) begin to close on their keepers' threads; the shutdown joins those at
+    /// its end (`HostShared::finish_display_stop`).
     pub(super) fn stop_live_views(&self) {
         self.begin_display_stop();
         let views = {
@@ -1153,7 +1173,6 @@ impl HostShared {
         for handle in threads {
             let _ = handle.join();
         }
-        self.finish_display_stop();
     }
 
     /// The view `view_id` while it is open and `connection_id` opened it (the rulings on S2, item

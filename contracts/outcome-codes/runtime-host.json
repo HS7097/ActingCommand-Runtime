@@ -26995,9 +26995,23 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.185",
-      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, items 5 and 7): a stream for the live views of the device of the application alias did not open, or stopped by itself: failure_code says why and stage, when known, at which step. It is tried again retry_after_ms later and never before; until then the device's views are paused capture_failed with that time, none of them ends, and the frames the work takes are still shown. Nothing of the work is touched and no application is fenced. A daemon line only, never a record or an answer, and nothing of a frame or the device's address.",
-      "common_causes": "The emulator is not up yet or was stopped, adb does not reach it, the stream's server did not start or ended, or something of the last stream is still not confirmed closed (execution_resource_close_incomplete).",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, items 5 and 7): a stream for the live views of the device of the application alias did not open, or stopped by itself: failure_code says why and stage, when known, at which step. It is tried again retry_after_ms later and never before; until then the device's views are paused capture_failed with that time, none of them ends, and the frames the work takes are still shown. Nothing of the work is touched and no application is fenced. An open that was given none because the emulator had no endpoint just then is no failure and has no line. A daemon line only, never a record or an answer, and nothing of a frame or the device's address.",
+      "common_causes": "The emulator is not up yet or was stopped, adb does not reach it, the stream's server did not start or ended, something of the last stream is still not confirmed closed (execution_resource_close_incomplete), or the system started no thread for it (live_view_stream_keeper_spawn_failed).",
       "handling": "Read failure_code and stage; a single line around an emulator's start or stop needs nothing. When it repeats every retry_after_ms, check that adb reaches the emulator, or take the application out of live_view.display_stream.instances."
+    },
+    "live_view_stream_keeper_spawn_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.185",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-25 on the S6 review, S2): the system did not start the thread that opens and keeps a stream for a device's live views, so no stream was opened. Only the failure_code of a live_view_stream_failed line, which says the application and when the next is tried; never a line, a record or an answer of its own.",
+      "common_causes": "The host has no memory or no thread left for another thread of the Runtime.",
+      "handling": "Nothing for one line: the next try starts a thread again. When it repeats, look at the host's memory and at how many threads the Runtime has."
     },
     "live_view_stream_unconfirmed": {
       "category": "warning",
@@ -27012,8 +27026,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.185",
-      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, item 6): a stream for the live views of the device of the application alias was closed and count of its resources are not confirmed closed: the process on this host that runs its server through adb, or its adb forward. The application is not fenced and its work goes on. They are tried again before the next stream of the application is opened, which is not opened while any remains, and once more at the shutdown. A daemon line only, never a record or an answer; it names no device.",
-      "common_causes": "adb did not answer while the stream was closed, or the process did not end within its bound.",
+      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, item 6): a stream for the live views of the device of the application alias was closed, or did not open, and count of its resources are not confirmed closed: the process on this host that runs its server through adb, its adb forward, or an adb command of its open that was not seen to end. The application is not fenced and its work goes on. The process and the forward are tried again before the next stream of the application is opened, which is not opened while either remains, once when the application is removed, and a last time at the shutdown; a command of an open is counted once and cannot be tried again. A daemon line only, never a record or an answer; it names no device.",
+      "common_causes": "adb did not answer while the stream was opened or closed, or the process did not end within its bound.",
       "handling": "Nothing to do for one line: what was left is tried again. When it repeats, check that adb on this host answers; a left forward holds one local port and nothing else."
     },
     "realtime_not_pressed": {

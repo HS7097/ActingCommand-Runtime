@@ -7565,7 +7565,8 @@ impl RuntimeHost {
         }
         // The console's live view, S2: before the connections end, so every open view ends
         // `runtime_stopping` (not `connection_closed`); its writers are joined, and (S6) the
-        // streams managed for the views closed. It records nothing and cannot fail.
+        // streams managed for the views begin to close, beside every end below. It records nothing
+        // and cannot fail.
         shared.stop_live_views();
         shared.record_lifecycle_result(
             RuntimeLifecycleFailureStage::ShutdownJoin,
@@ -7661,6 +7662,10 @@ impl RuntimeHost {
             &mut failure,
             shared.join_instance_change_admissions(),
         );
+        // The console's live view, S6: the streams managed for the views, which began to close
+        // above, are closed, and what is left of them is tried a last time. It records nothing and
+        // cannot fail.
+        shared.finish_display_stop();
         if let Err(error) = fs::remove_file(&self.info_path)
             && error.kind() != std::io::ErrorKind::NotFound
         {

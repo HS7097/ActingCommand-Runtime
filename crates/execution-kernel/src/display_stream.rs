@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The console's live view, slice S6 (since 0.12.185; the coordinator's rulings of 12-20 on S6;
-//! `contracts/live-view.md`, "The managed stream"): the streams the kernel keeps for the live views
-//! alone, at most one an application, opened through the backend provider.
+//! The console's live view, slice S6 (since 0.12.185; the coordinator's rulings of 12-20 on S6 and
+//! of 12-25 on the S6 review; `contracts/live-view.md`, "The managed stream"): the streams the
+//! kernel keeps for the live views alone, at most one an application, opened through the backend
+//! provider.
 //!
 //! - **Apart from every session.** A stream here is no session's: opening, keeping and closing one
 //!   takes no session, no lease and no lock a session or the kernel's state takes, and writes no
@@ -10,13 +11,17 @@
 //! - **A close that is not clean** (item 6) leaves its owner here, and the next open of that
 //!   application has it try again first: while something of the last stream is still not confirmed
 //!   closed, no other is opened, so at most one stream's rest ever waits. It is no failure of
-//!   the application: no close is retained for it, no session refused.
-//! - **The end.** The kernel's close closes every stream first and opens none after.
+//!   the application: no close is retained for it, no session refused. An application that was
+//!   removed opens no stream again, so what its last one left is tried again on its own
+//!   ([`DisplayStreams::retry_left`]).
+//! - **The end.** [`DisplayStreams::close_all`] closes every stream and tries what earlier closes
+//!   left a last time, every application's at once, and none opens after it. The host does it at
+//!   its shutdown; the kernel's own close does it only when the host did not.
 //!
 //! **Locks.** The table's lock is held only to find an application's place; a place's own lock is
 //! held through an open and a close, which may block for as long as the device does. Only what
-//! opens and closes streams (the live view hub's own threads) takes a place's lock: no request, no
-//! session's worker and nothing under another lock.
+//! opens and closes streams (the live view hub's own threads and the shutdown) waits for a place's
+//! lock: no request, no session's worker and nothing under another lock.
 
 use crate::ExecutionBackendProvider;
 use crate::codes::ExecutionKernelCode;
@@ -24,7 +29,8 @@ use actingcommand_contract::outcome::{Code, Location};
 use actingcommand_device::{DisplayStream, DisplayStreamFault, DisplayStreamSettings, LiveStream};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::thread;
 
 /// Why no stream was opened for the views, or why one stopped: the code, the step it failed at when
 /// one is known, and how many resources of it are not confirmed closed.
@@ -53,11 +59,18 @@ impl DisplayStreamFailure {
     }
 }
 
+/// What the close of an application's last stream left: its owner, and how many resources of it
+/// are not confirmed closed.
+struct LeftStream {
+    owner: Box<dyn DisplayStream>,
+    unconfirmed: u16,
+}
+
 /// One application's place: its open stream, and what the close of its last one left.
 #[derive(Default)]
 struct DisplayPlace {
     open: Option<Box<dyn DisplayStream>>,
-    left: Option<Box<dyn DisplayStream>>,
+    left: Option<LeftStream>,
 }
 
 impl DisplayPlace {
@@ -65,13 +78,24 @@ impl DisplayPlace {
     /// resources are not confirmed closed. What is left stays here.
     fn close(&mut self) -> u16 {
         // An open goes on only once nothing is left, so only one of the two is ever here.
-        let owner = self.open.take().or_else(|| self.left.take());
-        let Some(mut owner) = owner else {
-            return 0;
-        };
+        match self.open.take() {
+            Some(owner) => self.close_owner(owner),
+            None => self.retry_left(),
+        }
+    }
+
+    /// Has whatever an earlier close left try again, an open stream untouched; how many resources
+    /// are not confirmed closed.
+    fn retry_left(&mut self) -> u16 {
+        self.left
+            .take()
+            .map_or(0, |left| self.close_owner(left.owner))
+    }
+
+    fn close_owner(&mut self, mut owner: Box<dyn DisplayStream>) -> u16 {
         let unconfirmed = owner.close();
         if unconfirmed > 0 {
-            self.left = Some(owner);
+            self.left = Some(LeftStream { owner, unconfirmed });
         }
         unconfirmed
     }
@@ -90,6 +114,15 @@ impl DisplayStreams {
         Arc::clone(places.entry(instance_alias.to_owned()).or_default())
     }
 
+    /// The place of an application that had a stream before; none is made.
+    fn known(&self, instance_alias: &str) -> Option<Arc<Mutex<DisplayPlace>>> {
+        self.places
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(instance_alias)
+            .cloned()
+    }
+
     /// `ExecutionKernel::open_display_stream` through `provider`.
     pub(crate) fn open(
         &self,
@@ -100,7 +133,8 @@ impl DisplayStreams {
     ) -> Result<Option<LiveStream>, DisplayStreamFailure> {
         let place = self.place(instance_alias);
         let mut place = locked(&place);
-        if self.closed.load(Ordering::Acquire) {
+        // Given up before what was left is tried again: the shutdown tries that itself.
+        if stopped() || self.closed.load(Ordering::Acquire) {
             return Err(DisplayStreamFailure::kernel(
                 ExecutionKernelCode::ExecutionKernelClosed,
                 0,
@@ -120,8 +154,9 @@ impl DisplayStreams {
                 Ok(Some(opened.stream))
             }
             Err(failure) => {
-                place.left = failure.left;
-                Err(DisplayStreamFailure::of(failure.fault, failure.remaining))
+                let unconfirmed = failure.remaining;
+                place.left = failure.left.map(|owner| LeftStream { owner, unconfirmed });
+                Err(DisplayStreamFailure::of(failure.fault, unconfirmed))
             }
         }
     }
@@ -144,7 +179,27 @@ impl DisplayStreams {
         place.close()
     }
 
-    /// `ExecutionKernel::close_display_streams`.
+    /// `ExecutionKernel::display_stream_left`: never waits for a place's lock.
+    pub(crate) fn left(&self, instance_alias: &str) -> u16 {
+        let Some(place) = self.known(instance_alias) else {
+            return 0;
+        };
+        let place = match place.try_lock() {
+            Ok(place) => place,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return 0,
+        };
+        place.left.as_ref().map_or(0, |left| left.unconfirmed)
+    }
+
+    /// `ExecutionKernel::retry_display_stream`.
+    pub(crate) fn retry_left(&self, instance_alias: &str) -> u16 {
+        self.known(instance_alias)
+            .map_or(0, |place| locked(&place).retry_left())
+    }
+
+    /// `ExecutionKernel::close_display_streams`: each application's on a thread of its own, so the
+    /// whole takes no longer than the slowest one.
     pub(crate) fn close_all(&self) -> Vec<(String, u16)> {
         self.closed.store(true, Ordering::Release);
         let places = self
@@ -154,13 +209,36 @@ impl DisplayStreams {
             .iter()
             .map(|(alias, place)| (alias.clone(), Arc::clone(place)))
             .collect::<Vec<_>>();
-        places
-            .into_iter()
-            .filter_map(|(alias, place)| {
-                let unconfirmed = locked(&place).close();
-                (unconfirmed > 0).then_some((alias, unconfirmed))
-            })
-            .collect()
+        thread::scope(|scope| {
+            let closing = places
+                .iter()
+                .map(|(alias, place)| {
+                    let started = thread::Builder::new()
+                        .name("display-stream-close".to_owned())
+                        .spawn_scoped(scope, move || locked(place).close());
+                    (alias, place, started)
+                })
+                .collect::<Vec<_>>();
+            closing
+                .into_iter()
+                .filter_map(|(alias, place, started)| {
+                    let unconfirmed = match started {
+                        // An owner that panicked says nothing of its stream: not confirmed.
+                        Ok(closing) => closing.join().unwrap_or(1),
+                        Err(_) => locked(place).close(),
+                    };
+                    (unconfirmed > 0).then(|| (alias.clone(), unconfirmed))
+                })
+                .collect()
+        })
+    }
+
+    /// The kernel's own close: [`Self::close_all`] unless it was done already, so that what a
+    /// close left is tried once at the shutdown and not twice.
+    pub(crate) fn close_unless_closed(&self) {
+        if !self.closed.load(Ordering::Acquire) {
+            self.close_all();
+        }
     }
 }
 

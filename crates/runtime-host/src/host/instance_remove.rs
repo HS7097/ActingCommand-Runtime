@@ -73,7 +73,9 @@
 //!   observe marks, the touch history, a stopped run, the routine summary, the fact refresh
 //!   recorder, the performance measurement and the performance control's level and rank of it
 //!   (ruling 87: a level raised above the global one stays there without a workload), its
-//!   admission guard and queue-order lock), and the process images handed over again. The task
+//!   admission guard and queue-order lock), and the process images handed over again; what the last
+//!   stream for its live views left is tried once more on a thread of its own (`display_stream.rs`,
+//!   never waited for). The task
 //!   packages (the coordinator's ruling 78): in
 //!   composer mode, when no instance of the file plays the instance's game any more, the packages
 //!   the workbench's composition binds for that game are forgotten with their suspensions, as a
@@ -633,6 +635,8 @@ impl HostShared {
             .map_err(|error| RuntimeHostError::execution(at, &error))?;
         lock(&self.admission_guards, at)?.remove(&instance_id);
         lock(&self.queue_order_locks, at)?.remove(&instance_id);
+        // The console's live view, S6: what its last stream for the views left, never waited for.
+        self.retire_display(alias);
         Ok(())
     }
 }

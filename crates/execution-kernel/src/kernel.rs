@@ -116,8 +116,23 @@ impl ExecutionKernel {
         self.display_streams.close(instance_alias)
     }
 
-    /// The console's live view, S6: closes every stream of the views and opens none from now on;
-    /// each application of whose stream a resource is not confirmed closed, with how many.
+    /// The console's live view, S6: how many resources the close of the application's last stream
+    /// of the views left not confirmed closed. Never waits: 0 also while a stream of it is being
+    /// opened or closed.
+    pub fn display_stream_left(&self, instance_alias: &str) -> u16 {
+        self.display_streams.left(instance_alias)
+    }
+
+    /// The console's live view, S6: tries again what the close of the application's last stream of
+    /// the views left, a stream open now untouched; how many resources are still not confirmed
+    /// closed. For an application no stream is opened of any more: its next open would try them.
+    pub fn retry_display_stream(&self, instance_alias: &str) -> u16 {
+        self.display_streams.retry_left(instance_alias)
+    }
+
+    /// The console's live view, S6: closes every stream of the views, tries what earlier closes
+    /// left a last time, every application's at once, and opens none from now on; each application
+    /// of whose stream a resource is not confirmed closed, with how many.
     pub fn close_display_streams(&self) -> Vec<(String, u16)> {
         self.display_streams.close_all()
     }
@@ -822,9 +837,10 @@ impl ExecutionKernel {
 
     pub fn close(&self) -> ExecutionKernelResult<()> {
         // The console's live view, S6: the host closed the streams of the views before and said
-        // what was left of them; one it did not close is closed here. A stream of the views
-        // never makes the kernel's own close fail or its owner's resources unconfirmed.
-        self.close_display_streams();
+        // what was left of them, and nothing is tried again here; a host that did not has them
+        // closed now. A stream of the views never makes the kernel's own close fail or its owner's
+        // resources unconfirmed.
+        self.display_streams.close_unless_closed();
         let mut state = self.lock_state()?;
         if let Some(result) = &state.close_result {
             return result.clone();

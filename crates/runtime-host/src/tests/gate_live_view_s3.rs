@@ -24,7 +24,8 @@
 //   off the tap (items 3 and 4).
 // - s3_h8: an application fenced while its stream lives: still `live` (item 3).
 // - s3_h9: no stream, no work, a scrcpy application: `paused` `session_closed` (item 5).
-// - s3_h10: an original view takes the stream's video size, not the latest frame's (item 7); a
+// - s3_h10: an original view takes the stream's video size, larger than the latest frame's (item 7;
+//   the larger of the two since S6's fix round 1); a
 //   larger picture ends it `geometry_outgrew`.
 // No test reads the wall clock or sleeps; the views' writers read the manual clock, and the fake
 // stream's wait blocks on its condition variable at most as long as the writer asks. The fake
@@ -37,11 +38,13 @@ use super::gate_live_view_s2::{
 };
 use super::*;
 use actingcommand_contract::{
-    CaptureExtent, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason, LiveViewOpened, LiveViewPause,
-    LiveViewRequest, LiveViewSource, LiveViewState, LiveViewStatusEntry, MAX_LIVE_VIEW_TTL_MS,
+    CaptureExtent, CaptureFrameCrop, CaptureFrameTransform, LiveViewEdge, LiveViewEnd,
+    LiveViewFpsCapReason, LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource,
+    LiveViewState, LiveViewStatusEntry, MAX_LIVE_VIEW_TTL_MS,
 };
 use actingcommand_device::{
-    LiveStream, LiveStreamEnded, LiveStreamPicture, LiveStreamSource, LiveStreamWait,
+    LiveStream, LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture, LiveStreamSource,
+    LiveStreamWait,
 };
 use actingcommand_live_view_surface::{
     EndWord, FrameSource, ImageBound, LiveFrame, PauseWord, SurfaceSize, ViewState as SurfaceState,
@@ -53,7 +56,8 @@ use std::time::UNIX_EPOCH;
 pub(super) const INTERVAL_AT_60: u64 = 17;
 
 /// The fake device's stream: the newest picture a test published (its sequence, size and byte
-/// value), the video size, and whether it ended.
+/// value), the video size, what its pictures are of the display when a test says it, and whether
+/// it ended.
 #[derive(Default)]
 pub(super) struct FakeStream {
     state: Mutex<FakeStreamState>,
@@ -64,6 +68,7 @@ pub(super) struct FakeStream {
 struct FakeStreamState {
     newest: Option<(u64, (u32, u32), u8)>,
     video: Option<(u32, u32)>,
+    geometry: Option<LiveStreamGeometry>,
     ended: bool,
 }
 
@@ -93,6 +98,22 @@ impl FakeStream {
         drop(state);
         self.changed.notify_all();
         sequence
+    }
+
+    /// Its pictures are the centre of a `display` larger than they are, as a server crops one
+    /// whose sides are no multiples of its alignment.
+    pub(super) fn crops(&self, display: (u32, u32)) {
+        let mut state = self.state.lock().expect("fake stream");
+        let (width, height) = state.video.expect("a picture of the stream");
+        state.geometry = Some(LiveStreamGeometry {
+            logical_display: CaptureExtent::new(display.0, display.1).expect("a display"),
+            transform: CaptureFrameTransform::Crop(CaptureFrameCrop {
+                x: (display.0 - width) / 2,
+                y: (display.1 - height) / 2,
+                width,
+                height,
+            }),
+        });
     }
 
     pub(super) fn end(&self) {
@@ -129,7 +150,7 @@ impl LiveStreamSource for FakeStream {
                         height,
                         vec![value; width as usize * height as usize * 3],
                         UNIX_EPOCH + Duration::from_millis(sequence),
-                        None,
+                        state.geometry,
                     )
                     .expect("a picture of its size"),
                 )

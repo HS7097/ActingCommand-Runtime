@@ -344,7 +344,7 @@ fn detached_backend_on(target: DeviceTarget, fresh_wait: Duration) -> ScrcpyBack
         crop: None,
         scid: 0,
         forward_port: None,
-        forward_left: None,
+        views_forward: false,
         child: None,
         stream: None,
         control: None,

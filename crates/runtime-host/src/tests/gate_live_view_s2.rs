@@ -275,6 +275,17 @@ pub(super) fn run_task(
     (request, receipt)
 }
 
+/// Whether `receipt` answers a run whose task succeeded.
+pub(super) fn succeeded(receipt: &RuntimeReceipt) -> bool {
+    matches!(
+        receipt.result(),
+        Some(RuntimeResult::ContainedTaskCompleted {
+            task_result: TaskOutcome::Success,
+            ..
+        })
+    )
+}
+
 /// The refusal of `receipt`: Denied with `code`.
 pub(super) fn assert_refused(receipt: &RuntimeReceipt, code: &str) {
     assert_eq!(
@@ -511,11 +522,12 @@ fn json_shard(text: String) -> String {
 
 /// What one host did, the view open or not: every record of its whole ledger, whole and
 /// normalised, but the frame cleaner's retention records, which it writes on its own time; the
-/// run's answer; the frames the device took and its inputs; where the view's frames came from as
-/// it opened, when one was open.
+/// run's answer and whether the task succeeded; the frames the device took and its inputs; where
+/// the view's frames came from as it opened, when one was open.
 pub(super) struct RunTrace {
     records: Vec<Value>,
     answer: RuntimeReceiptState,
+    pub(super) succeeded: bool,
     captures: usize,
     inputs: Vec<InputAction>,
     pub(super) opened_source: Option<LiveViewSource>,
@@ -634,6 +646,7 @@ pub(super) fn traced_run_in(
     RunTrace {
         records,
         answer: receipt.state(),
+        succeeded: succeeded(&receipt),
         captures: state.capture_count.load(Ordering::Acquire),
         inputs: state.input_actions.lock().expect("fake inputs").clone(),
         opened_source: opened.map(|(_, source)| source),

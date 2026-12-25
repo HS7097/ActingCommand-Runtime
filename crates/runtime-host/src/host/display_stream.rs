@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The console's live view, slice S6 (since 0.12.185; `actingd-config` 63; the coordinator's
-//! rulings of 12-20 on S6; `contracts/live-view.md`, "The managed stream"): when the Runtime opens
-//! a stream of a device for its live views alone, when it closes it, and what happens when one
-//! does not open. The stream itself is the execution kernel's
+//! rulings of 12-20 on S6 and of 12-25 on the S6 review; `contracts/live-view.md`, "The managed
+//! stream"): when the Runtime opens a stream of a device for its live views alone, when it closes
+//! it, and what happens when one does not open. The stream itself is the execution kernel's
 //! (`ExecutionKernel::open_display_stream`); the hub (`live_view.rs`) reads it as it reads a
 //! session's.
 //!
@@ -18,13 +18,22 @@
 //!   no view has wanted it for `linger_ms`, once it stopped by itself, once its application is no
 //!   longer registered, or at the shutdown; then it ends. So no request, no view's writer and no
 //!   holder of a lock ever waits for an open or a close (item 5). An open can take as long as the
-//!   device's own capture does to open; the shutdown has it give up at its next step.
+//!   device's own capture does to open; the shutdown has it give up at once.
 //! - **A failure** (item 5). A stream that did not open or stopped by itself is tried again
 //!   `retry_ms` later and never before, whichever views come and go meanwhile; until then each
 //!   view of the device that could have one shows `paused` `capture_failed` with that time, and
 //!   goes on through the frame tap. No view ends for it.
+//! - **None for now.** A provider that opens none just then (the emulator stopped or the
+//!   application was removed a moment before the registry says so) failed at nothing: no line, and
+//!   the views show the words of an emulator that is off. It is asked again `retry_ms` later, or as
+//!   soon as the device may have a stream again after it could not.
 //! - **A close that is not clean** (item 6) is a line in the daemon's log and nothing else: no
-//!   application is fenced. The kernel tries what was left again before the next open.
+//!   application is fenced. The kernel tries what was left again before the next open. No open
+//!   follows for an application that was removed, so what its last stream left is tried once more
+//!   on its own then ([`HostShared::retire_display`]).
+//! - **The shutdown.** The keepers close their streams, every device's at once, from the
+//!   shutdown's beginning, beside the end of the host's other threads; once those ended the
+//!   keepers are joined and what closes left is tried a last time, again every one at once.
 //! - **The daemon's log** (item 7): a line when a stream opened, one when it was closed or failed,
 //!   one when a close left something; codes, the application's alias and numbers. Nothing is
 //!   recorded (item 2).
@@ -55,6 +64,18 @@ pub(super) struct DisplayStreams {
     keepers: Mutex<Vec<JoinHandle<()>>>,
     /// Set by the shutdown under the keepers' lock: no keeper starts any more.
     stopping: AtomicBool,
+    /// Tests: the next thread does not start (taken once).
+    #[cfg(test)]
+    refuse_thread_once: AtomicBool,
+}
+
+/// What became of a thread of the managed streams.
+enum ThreadStart {
+    Running,
+    /// The shutdown began: none starts any more.
+    Stopping,
+    /// The system did not start it.
+    Refused,
 }
 
 /// One device's place.
@@ -74,7 +95,8 @@ struct DeviceState {
     /// stays open from then (that view's `linger_ms`).
     unused_since_ms: u64,
     linger_ms: u64,
-    /// After a failure, when the next open is tried; it stays until one succeeds.
+    /// After a failure, or an open the provider gave none for, when the next one is tried; it
+    /// stays until one succeeds.
     next_try: Option<NextTry>,
 }
 
@@ -89,18 +111,22 @@ enum StreamPhase {
     Closing,
 }
 
-/// When a stream that failed is tried again, on both of the Runtime's clocks.
+/// When a stream that is not open is tried again, on both of the Runtime's clocks.
 #[derive(Debug, Clone, Copy)]
 struct NextTry {
     monotonic_ms: u64,
     unix_ms: u64,
+    /// Whether the stream failed, which the views are told; else the provider opened none just
+    /// then, which is told nowhere.
+    failed: bool,
 }
 
 impl NextTry {
-    fn after(now: RuntimeClockSample, retry_ms: u64) -> Self {
+    fn after(now: RuntimeClockSample, retry_ms: u64, failed: bool) -> Self {
         Self {
             monotonic_ms: now.monotonic_ms.saturating_add(retry_ms),
             unix_ms: now.unix_ms.saturating_add(retry_ms),
+            failed,
         }
     }
 
@@ -179,7 +205,10 @@ impl DeviceState {
     fn read(&self, may_open: bool, now_ms: u64) -> DisplayRead {
         let stream = self.live();
         let next_try = self.next_try.filter(|next| {
-            stream.is_none() && may_open && !(self.users.is_empty() && next.due(now_ms))
+            next.failed
+                && stream.is_none()
+                && may_open
+                && !(self.users.is_empty() && next.due(now_ms))
         });
         DisplayRead {
             stream,
@@ -297,7 +326,11 @@ impl HostShared {
             if stopped_itself {
                 state
                     .next_try
-                    .get_or_insert(NextTry::after(now, settings.retry_ms));
+                    .get_or_insert(NextTry::after(now, settings.retry_ms, true));
+            }
+            if !may_open {
+                // An emulator that went off is looked at afresh once it is on again.
+                state.next_try = state.next_try.filter(|next| next.failed);
             }
             let closed = matches!(state.phase, StreamPhase::Closed);
             if live || may_open {
@@ -347,8 +380,8 @@ impl HostShared {
         }
     }
 
-    /// The shutdown began: no stream is opened any more, an open under way gives up at its next
-    /// step and every keeper closes its stream.
+    /// The shutdown began: no stream is opened any more, an open under way gives up and every
+    /// keeper closes its stream, beside whatever the shutdown does next.
     pub(super) fn begin_display_stop(&self) {
         let streams = &self.live_views.streams;
         {
@@ -367,8 +400,8 @@ impl HostShared {
         }
     }
 
-    /// The end of the shutdown's part here, once no view is served any more: the keepers are
-    /// joined, and what earlier closes left is tried a last time.
+    /// The end of the shutdown's part here, once the host's other threads are joined: the keepers
+    /// are joined, and what closes left is tried a last time, every application's at once.
     pub(super) fn finish_display_stop(&self) {
         let keepers = std::mem::take(&mut *self.live_views.streams.keepers());
         for keeper in keepers {
@@ -416,32 +449,42 @@ impl HostShared {
     /// Starts the keeper of `display`'s stream, which is `Opening`; the shutdown and a thread that
     /// does not start close it again, the latter as a failure.
     fn start_keeper(&self, display: &ViewDisplay, now: RuntimeClockSample) {
-        let streams = &self.live_views.streams;
-        let mut keepers = streams.keepers();
-        let host = match self.own_handle.get() {
-            Some(host) if !streams.stopping() => host.clone(),
-            _ => {
-                drop(keepers);
-                display.device.settle(StreamPhase::Closed, None);
-                return;
-            }
-        };
         let kept = display.clone();
-        let spawned = thread::Builder::new()
-            .name("actingd-display-stream".to_owned())
-            .spawn(move || keep_stream(&host, &kept));
-        let keeper = match spawned {
-            Ok(keeper) => keeper,
-            Err(_) => {
-                drop(keepers);
+        match self.start_display_thread(move |host| keep_stream(host, &kept)) {
+            ThreadStart::Running => {}
+            ThreadStart::Stopping => display.device.settle(StreamPhase::Closed, None),
+            ThreadStart::Refused => {
                 let failure = DisplayStreamFailure {
-                    cause: HostCode::InstanceWorkerSpawnFailed.code(),
+                    cause: LiveViewCode::StreamKeeperSpawnFailed.code(),
                     step: None,
                     unconfirmed: 0,
                 };
                 self.display_failed(display, failure, now);
-                return;
             }
+        }
+    }
+
+    /// Runs `work` on a thread of its own, given the host, and keeps the thread for the shutdown to
+    /// join; the ones that ended already are joined here.
+    fn start_display_thread(
+        &self,
+        work: impl FnOnce(&Weak<HostShared>) + Send + 'static,
+    ) -> ThreadStart {
+        let streams = &self.live_views.streams;
+        let mut keepers = streams.keepers();
+        let host = match self.own_handle.get() {
+            Some(host) if !streams.stopping() => host.clone(),
+            _ => return ThreadStart::Stopping,
+        };
+        #[cfg(test)]
+        if streams.refuse_thread_once.swap(false, Ordering::AcqRel) {
+            return ThreadStart::Refused;
+        }
+        let spawned = thread::Builder::new()
+            .name("actingd-display-stream".to_owned())
+            .spawn(move || work(&host));
+        let Ok(keeper) = spawned else {
+            return ThreadStart::Refused;
         };
         let (ended, mut running): (Vec<_>, Vec<_>) = std::mem::take(&mut *keepers)
             .into_iter()
@@ -451,6 +494,50 @@ impl HostShared {
         drop(keepers);
         for keeper in ended {
             let _ = keeper.join();
+        }
+        ThreadStart::Running
+    }
+
+    /// The application `alias` was removed (`instance_remove.rs`): no open of it will try again
+    /// what the close of its last stream left, so that is tried once more now, on a thread of its
+    /// own. A stream open, or being opened or closed, is its keeper's, which sees the removal
+    /// itself ([`Self::retry_if_removed`]).
+    pub(super) fn retire_display(&self, alias: &str) {
+        let left = self
+            .execution()
+            .map_or(0, |kernel| kernel.display_stream_left(alias));
+        if left == 0 {
+            return;
+        }
+        let removed = alias.to_owned();
+        let started = self.start_display_thread(move |host| {
+            let Some(shared) = host.upgrade() else {
+                return;
+            };
+            if let Ok(kernel) = shared.execution() {
+                let unconfirmed = kernel.retry_display_stream(&removed);
+                shared.report_unconfirmed_display(&removed, unconfirmed);
+            }
+        });
+        if matches!(started, ThreadStart::Refused) {
+            // Said here as still left; the shutdown tries it a last time.
+            self.report_unconfirmed_display(alias, left);
+        }
+    }
+
+    /// A close of `alias`'s stream left `unconfirmed` resources: when the application is no longer
+    /// registered they are tried once more at once, since no open of it will. How many are left.
+    fn retry_if_removed(&self, alias: &str, unconfirmed: u16) -> u16 {
+        if unconfirmed == 0 || self.live_views.streams.stopping() || self.display_registered(alias)
+        {
+            return unconfirmed;
+        }
+        match self.execution() {
+            // An open's command that did not end is counted, but no owner can try it again.
+            Ok(kernel) if kernel.display_stream_left(alias) > 0 => {
+                kernel.retry_display_stream(alias)
+            }
+            _ => unconfirmed,
         }
     }
 
@@ -484,11 +571,12 @@ impl HostShared {
                 display.device.settle(StreamPhase::Open(stream), None);
                 return Some(now.monotonic_ms);
             }
-            Ok(None) => DisplayStreamFailure {
-                cause: HostCode::DeviceSystemBackendMissing.code(),
-                step: None,
-                unconfirmed: 0,
-            },
+            Ok(None) => {
+                // None for now, and no failure (the module's description).
+                let next_look = NextTry::after(now, display.settings.retry_ms, false);
+                display.device.settle(StreamPhase::Closed, Some(next_look));
+                return None;
+            }
             Err(failure) => failure,
         };
         self.display_failed(display, failure, now);
@@ -514,6 +602,11 @@ impl HostShared {
                 return Some(opened_at_ms);
             }
             state.phase = StreamPhase::Closing;
+            if wanted && stopped_itself {
+                // The views are told the next try from here on, not only once it is closed.
+                let next_try = NextTry::after(now, display.settings.retry_ms, true);
+                state.next_try.get_or_insert(next_try);
+            }
             stopped_itself.then(|| {
                 fault.unwrap_or(DisplayStreamFailure {
                     cause: StreamCaptureCode::ScrcpyStreamEnded.code(),
@@ -536,6 +629,7 @@ impl HostShared {
                 .alias(&display.alias)
                 .elapsed_ms(now.monotonic_ms.saturating_sub(opened_at_ms)),
         );
+        let unconfirmed = self.retry_if_removed(&display.alias, unconfirmed);
         self.report_unconfirmed_display(&display.alias, unconfirmed);
         display.device.settle(StreamPhase::Closed, None);
         None
@@ -557,28 +651,33 @@ impl HostShared {
     }
 
     /// `display`'s stream did not open or stopped by itself, and is closed: said in the daemon's
-    /// log, and tried again `retry_ms` from `now`. An open given up by the shutdown is no failure.
+    /// log, and tried again at the time the views were told when it stopped, else, and when the
+    /// close outlasted that, `retry_ms` from `now`. An open given up by the shutdown is no failure.
     fn display_failed(
         &self,
         display: &ViewDisplay,
         failure: DisplayStreamFailure,
         now: RuntimeClockSample,
     ) {
-        let retry_ms = display.settings.retry_ms;
-        let stopping = self.live_views.streams.stopping();
-        if !stopping {
+        let now_ms = now.monotonic_ms;
+        let next_try = (!self.live_views.streams.stopping()).then(|| {
+            let told = display.device.state().next_try;
+            told.filter(|next| next.failed && !next.due(now_ms))
+                .unwrap_or_else(|| NextTry::after(now, display.settings.retry_ms, true))
+        });
+        if let Some(next_try) = next_try {
             let line = Outcome::new(LiveViewCode::StreamFailed)
                 .alias(&display.alias)
                 .failure_code(failure.cause)
-                .retry_after_ms(retry_ms);
+                .retry_after_ms(next_try.monotonic_ms.saturating_sub(now_ms));
             let line = match failure.step {
                 Some(step) => line.stage(step),
                 None => line,
             };
             self.fatal.report_live_view_stream(&line);
         }
-        self.report_unconfirmed_display(&display.alias, failure.unconfirmed);
-        let next_try = (!stopping).then(|| NextTry::after(now, retry_ms));
+        let unconfirmed = self.retry_if_removed(&display.alias, failure.unconfirmed);
+        self.report_unconfirmed_display(&display.alias, unconfirmed);
         display.device.settle(StreamPhase::Closed, next_try);
     }
 
@@ -605,6 +704,8 @@ pub(crate) enum DisplayStreamForTest {
     Closed,
     /// Closed after a failure, the next try waiting.
     Failed,
+    /// Closed after an open the provider gave none for, the next one waiting.
+    Declined,
 }
 
 /// The console's live view, S6, test builds: an application's emulator and its device's managed
@@ -651,18 +752,29 @@ impl RuntimeHost {
         let (_state, waited) = device
             .changed
             .wait_timeout_while(device.state(), Duration::from_secs(30), |state| {
-                let now = match state.phase {
-                    StreamPhase::Open(_) => Some(DisplayStreamForTest::Open),
-                    StreamPhase::Closed if state.next_try.is_some() => {
+                let now = match (&state.phase, state.next_try) {
+                    (StreamPhase::Open(_), _) => Some(DisplayStreamForTest::Open),
+                    (StreamPhase::Closed, Some(next)) if next.failed => {
                         Some(DisplayStreamForTest::Failed)
                     }
-                    StreamPhase::Closed => Some(DisplayStreamForTest::Closed),
-                    StreamPhase::Opening | StreamPhase::Closing => None,
+                    (StreamPhase::Closed, Some(_)) => Some(DisplayStreamForTest::Declined),
+                    (StreamPhase::Closed, None) => Some(DisplayStreamForTest::Closed),
+                    (StreamPhase::Opening | StreamPhase::Closing, _) => None,
                 };
                 now != Some(wanted)
             })
             .unwrap_or_else(PoisonError::into_inner);
         Ok(!waited.timed_out())
+    }
+
+    /// The next thread of the managed streams does not start, as when the system refuses it.
+    pub(crate) fn refuse_display_thread_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(ContractLocation::LiveViewStatus)?
+            .live_views
+            .streams
+            .refuse_thread_once
+            .store(true, Ordering::Release);
+        Ok(())
     }
 
     /// Whether the managed stream of `instance_alias`'s device was never asked for: no keeper runs

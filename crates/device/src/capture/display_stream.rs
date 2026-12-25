@@ -54,8 +54,9 @@ pub struct OpenedDisplayStream {
     pub owner: Box<dyn DisplayStream>,
 }
 
-/// An open that failed, closed again: `left` holds what its close could not confirm, `remaining`
-/// how many resources that is (0 with none).
+/// An open that failed, closed again: `remaining` is how many of its resources are not confirmed
+/// closed (0 when all are), `left` the owner that tries them again, if any can: a command of the
+/// open that was not seen to end is counted with none.
 pub struct DisplayStreamOpenFailure {
     pub fault: DisplayStreamFault,
     pub remaining: u16,
