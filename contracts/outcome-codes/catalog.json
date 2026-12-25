@@ -8574,7 +8574,7 @@
       }
     },
     "acipb_problem": {
-      "description": "Why an Android handset's touch open, input or frame through ACIPB failed or was refused, the one cause beside the code it lands on (Workflow #515 ACIPB-WIRE, contracts/device-binding.md, The ACIPB backends): writer_busy on device_in_use (never a code that climbs the ladder), input_unavailable on device_asleep, not_in_front, bound_other_package and bound_other_user on application_not_foreground, frame_stale and layout_changed on capture_frame_stale, frame_missing on input_acipb_frame_required and point_outside, plan_unusable, key_unsupported and text_unsupported on input_acipb_unsupported (fix round 1: both of no ladder class, refused before anything is sent), every other on the operation's own code (input_backend_open_failed, input_backend_operation_failed, a capture's own, capture_frame_invalid for a frame). Each is a word of the Runtime's own; no text the phone answered is kept. Since Workflow #515 FREE-TOUCH (0.12.175) the touch binds nothing: not_in_front, bind_refused, bound_other_package and bound_other_user are no longer given, and the foreground gate reads the window focus of an Android handset instead.",
+      "description": "Why an Android handset's touch open, input or frame through ACIPB failed or was refused, the one cause beside the code it lands on (Workflow #515 ACIPB-WIRE, contracts/device-binding.md, The ACIPB backends): writer_busy on device_in_use (never a code that climbs the ladder), input_unavailable on device_asleep, not_in_front, bound_other_package and bound_other_user on application_not_foreground, frame_stale and layout_changed on capture_frame_stale, frame_missing on input_acipb_frame_required and point_outside, plan_unusable, key_unsupported and text_unsupported on input_acipb_unsupported (fix round 1: both of no ladder class, refused before anything is sent), every other on the operation's own code (input_backend_open_failed, input_backend_operation_failed, a capture's own, capture_frame_invalid for a frame). Each is a word of the Runtime's own; no text the phone answered is kept. Since Workflow #515 FREE-TOUCH (0.12.175) the touch binds nothing: not_in_front, bind_refused, bound_other_package and bound_other_user are no longer given.",
       "tokens": {
         "policy_quarantined": {
           "description": "The open's self-check read the policy quarantined (FAILED_QUARANTINED)."
@@ -8616,7 +8616,7 @@
           "description": "The open's capabilities gave no screen the Runtime reads. Since Workflow #515 FREE-TOUCH (0.12.175) also a gesture's session's capabilities, refused before anything was pressed."
         },
         "not_in_front": {
-          "description": "The instance's application does not own the focused window, or lost it, before anything was pressed. No longer given since Workflow #515 FREE-TOUCH (0.12.175): the touch binds nothing, and the foreground gate reads the window focus."
+          "description": "The instance's application does not own the focused window, or lost it, before anything was pressed. No longer given since Workflow #515 FREE-TOUCH (0.12.175): the touch binds nothing."
         },
         "bind_refused": {
           "description": "The bind was refused with another word than the focus's; nothing was pressed. No longer given since Workflow #515 FREE-TOUCH (0.12.175): the touch binds nothing."

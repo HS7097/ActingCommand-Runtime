@@ -435,8 +435,9 @@ the backend self-check facts (source `device-proxy` or `capture`).
 - `device.connected` (slice #316-B) — instance scope, `boolean`: the running
   state emulator instance control observed after `status` / `start` / `stop` /
   `restart`. After `stop` the key is also invalidated with `device_closed`.
-  Slice #316-B3 adds a second invalidation path: an ADB failure inside the
-  foreground gate (below) invalidates the key with `adb_unreachable`, even while
+  Slice #316-B3 adds a second invalidation path: a failed ADB read of what is in
+  front (below; the switch before a run, an idle `close_app`, an external step's
+  check; no input since 0.12.185) invalidates the key with `adb_unreachable`, even while
   a Nemu session still delivers frames, because ADB is the only health anchor.
   Slice #316-P4 adds the second `adb_unreachable` invalidation point: a physical
   instance's first contained-task capture that fails while one ADB baseline
@@ -475,16 +476,19 @@ the backend self-check facts (source `device-proxy` or `capture`).
   read that failed writes nothing. No value names the device.
 - `application.foreground` (slice #316-B3) — instance scope, `string`: the
   package name Android reported as the resumed activity, read through ADB
-  (`dumpsys activity activities`) by the foreground gate before every pointer
-  input (`contracts/application-lifecycle.md`). The gate records the fact only
-  when the observed value differs from the stored one, so a run that stays in
-  one application appends one record; two observations inside one millisecond
-  keep the first. Since 0.12.146 the switch before a run records it too, by the
-  same rule, when it reads another package in front and is about to run the
-  startup package (`contracts/device-group.md`, "An instance alone that declares
-  a startup package"). Invalidated with `device_closed` after emulator `stop`, with
+  (`dumpsys activity activities`, `contracts/application-lifecycle.md`). Since
+  0.12.185 the switch before a run writes it (`contracts/device-group.md`, "The
+  switch before a run"): the package it read in front, the instance's own or
+  another one, and, once the startup package it ran succeeded, the instance's
+  own again; an external step's check before its program starts writes what it
+  read. Until then the foreground gate wrote it before every pointer input. It is
+  recorded only when the value differs from the stored one, so an instance that
+  stays in one application appends one record; two observations inside one
+  millisecond keep the first. An instance that takes no switch (one that declares
+  no startup package, a person's direct run of an instance alone) gets none.
+  Invalidated with `device_closed` after emulator `stop`, with
   `adb_unreachable` on an ADB failure, and with `runtime_takeover` like every
-  device-bound family. Never written for a fixture instance.
+  device-bound family. Never written for a fixture instance or an iOS handset.
 - `task.game` and `task.server` (Workflow #191, slice g) — instance scope,
   `string`, no lifetime: the admitted contained-task package's `control.json`
   `game` and `server` declarations, copied verbatim (the Runtime names no game
@@ -502,8 +506,8 @@ the backend self-check facts (source `device-proxy` or `capture`).
   event is appended, only when a page matched and the label differs from the
   stored one; an unmatched recognition leaves the stored value in place.
   Invalidated with `device_closed` after emulator `stop`, with
-  `adb_unreachable` wherever `device.connected` is (foreground gate and
-  contained-task capture), and with `runtime_takeover`. Written for fixture and
+  `adb_unreachable` wherever `device.connected` is (a failed read of what is in
+  front and contained-task capture), and with `runtime_takeover`. Written for fixture and
   physical instances alike.
 - Settlement facts (Workflow #308, slice 5b) — instance scope (the registered
   instance the policy run was dispatched to), source `policy`, no lifetime,

@@ -118,7 +118,7 @@ the private binding file binds it to.
 | Every entry that names `device_group` names it by a name of 1 to 64 bytes under the alias rules: not empty, at most 64 bytes, no control character. It applies to a group of one too, and `aliases` is the entry: its alias is right, its member is not | `device_group` | `name_invalid` |
 | Every member names the same device by the same key with the same value: all the same `instance_index`, all the same `instance_name`, or all the same `host` and `port` (and the same `serial` when one is named). check-config never runs discovery ([actingd-check-config.md](actingd-check-config.md), "Discovery-bound instances"), so it cannot prove that an index and a name reach one emulator. Workflow #479 G1 (0.12.115): a handset member (`device.kind` `handset`) names its device by the private binding file's row ([device-binding.md](device-binding.md), "The private binding file"): all the members are bound to one device (one serial, or one iOS device key), or none is bound. Members bound to different devices, some bound and some not, and a handset beside an entry of another kind are refused on `device` | the key that differs; `device` for a handset | `device_mismatch` |
 | No member is a fixture entry | `fixture_backend` | `fixture_member` |
-| Every member has its own `application_id` under its own Android user: Workflow #515 T3, two members of one `application_id` are refused only when their `android_user_id` (`0` when an entry names none) is the same too. The kill and the foreground gate tell members apart by package name and, on an Android handset, by its Android user ("Identity on the device") | `application_id` | `application_shared` |
+| Every member has its own `application_id` under its own Android user: Workflow #515 T3, two members of one `application_id` are refused only when their `android_user_id` (`0` when an entry names none) is the same too. The kill and the switch tell members apart by package name and, on an Android handset, by its Android user ("Identity on the device") | `application_id` | `application_shared` |
 | Every member declares a `startup_package`. The switch reaches the member's home only through it ("The switch before a run") | `startup_package` | `startup_package_missing` |
 | No member turns on a device-level action that slice 1 does not make group-aware ("Device-level actions"): `start_emulator` `true`; an `idle.action` in effect other than `none` and (Workflow #526 A3a, `actingd-config` revision 58) `return_home` (the defaults file's `close_app` included, so a member names `none` or `return_home`); a ladder profile in effect whose rungs hold `emulator_restart`. The profile in effect is the member's `recovery_ladder_profile`, else its kind's profile, else the section's `rungs` ([emulator-control.md](emulator-control.md), "Ladder profiles"). An emulator names no profile by default and climbs the section's `rungs`, which hold that rung, so a member names a profile without it: the neutrally named profile MAPP-1 adds to the defaults file's `recovery_ladder.profiles` (a value of that existing key, with no `emulator_restart`; its name is MAPP-1's), or the defaults file's `handset` (`return_home`, `application_restart`). Under the default `rules.start_beyond_profile` `exhaust`, a trigger that starts beyond it (`navigation_exhausted`, start rung 3) ends `exhausted`, as on a handset | `start_emulator`, `idle.action`, `recovery_ladder_profile` | `device_action_unsupported` |
 
@@ -320,20 +320,22 @@ whether its entry names a `device_group` alone or none (`HostShared::switches_be
 coordinator's ruling of 12-08).** Until 0.12.145 every instance alone on its device but an iOS
 handset never met the switch. Seen on an emulator with 0.12.144: the owner used the emulator by
 hand and left the application in the background. Every scheduled run after that was refused by
-the foreground gate at its first input (`application_not_foreground`), ended with no terminal, so
+the foreground gate of the time at its first input (`application_not_foreground`), ended with no terminal, so
 no ladder and no entry block saw it, and nothing brought the application back: the host runs the
 startup package by itself after an emulator start, at the idle action's wake and in a switch only,
 and a resume reconnects the backend alone. From 0.12.146 the switch before a run, and only it, takes
 every instance alone on its device that declares a startup package (an emulator, an Android
 handset), on the iOS handset's path above, nothing written anew (`HostShared::switches_before_run`):
 
-- **Its read decides.** One foreground read on the run's key, the foreground gate's own query
-  (step 1). The instance's own application in front: nothing more, no record and no renewal; the
+- **Its read decides.** One foreground read on the run's key (step 1). The instance's own
+  application in front: nothing more and no renewal, and since 0.12.185 the package is recorded as
+  the instance's `application.foreground` when it changed; the
   read's time is the switch's. Anything else (another package, no resumed activity): its startup
   package runs on the run's key, nothing being stopped first, the run renews its lease, and only
   then does the run take its own first frame. Since fix round 1 (the review's S2) the package read,
-  when one was, is recorded first as the instance's `application.foreground`, as the foreground
-  gate records what it reads (when it changed), so the ledger keeps what was in front. A failed
+  when one was, is recorded first as the instance's `application.foreground` (when it changed), so
+  the ledger keeps what was in front, and since 0.12.185 the instance's own is recorded again once
+  the startup run succeeded. A failed
   switch is a member's, as for the iOS
   handset: `application_switch_failed` at its step, the run settled failed before its request
   lifecycle, no ladder at its end (a foreground read that fails counts toward direction ①,
@@ -663,19 +665,21 @@ on which the entry is switched off.
 
 1. **Read.** The key must still validate as the device's (`validate_write`); a key that does not
    fails the step `foreground_read` with the scheduler's refusal, before any device step. Then one
-   foreground query through the member's registration: the read-only query of the foreground gate
-   ([application-lifecycle.md](application-lifecycle.md), "The foreground gate";
-   `observe_foreground_application`, provider.rs:972-988). When the package in front is the
+   foreground query through the member's registration: the read-only query of
+   [application-lifecycle.md](application-lifecycle.md), "The foreground gate"
+   (`observe_foreground_application`). When the package in front is the
    member's own `application_id`, nothing more is done and the run starts: no stop, no startup run,
-   and no record is written. Which member's package is in front is told by the `application_id`
+   and the one record is the package as the member's `application.foreground` when it changed
+   (since 0.12.185, by a run's switch; until then no record). Which member's package is in front is told by the `application_id`
    each member's registration assigns, read from memory (`assigned_application_id` of the
    execution provider): no other device query is made. Workflow #479 G3 (0.12.116): on an iOS
    handset the query is `acib front` of the member's own bundle
    ([device-binding.md](device-binding.md), "The application in front"): `in_front` is the
-   member's own package in front, and every other answer is no package in front. SWITCH-LONE fix
+   member's own package in front, and every other answer is no package in front; nothing is
+   recorded of either (an iOS handset has no `application.foreground`). SWITCH-LONE fix
    round 1 (the review's S2): a run's switch that goes on to its startup run records the package
-   read, when one was, as the member's `application.foreground` (the foreground gate's own write,
-   when it changed), once the key's time check of step 2 has passed and before any stop.
+   read, when one was, as the member's `application.foreground` (when it changed), once the key's
+   time check of step 2 has passed and before any stop.
 2. **Stop.** Before any stop of a run's switch, the key must have time enough left for the startup
    run of step 3 to start (step 3, "The key's time"); otherwise the step `startup_package` fails
    with `contained_task_deadline_unavailable` and nothing is stopped. (A start outside a run runs
@@ -703,7 +707,8 @@ on which the entry is switched off.
      are dropped (`runtime.fact_invalidated`, reason `device_closed`, as an emulator stop drops
      them), so no chain handover of that member fires on a page it no longer shows. Its other
      facts stay. Who reads `application.foreground` and why dropping it is right:
-     the foreground gate (it records a new reading when the value changes, so a dropped value makes
+     the switch before a run and an external step's check (each records a new reading when the value
+     changes, so a dropped value makes
      the next reading recorded), the overview's `foreground` block (the Lab's `status`,
      `ac_overview`, the Lab: it shows no package rather than one no longer running), and the
      generic fact listing and the ledger's fact-key filter, which show the drop.
@@ -714,7 +719,9 @@ on which the entry is switched off.
    - It writes `runtime.lifecycle_observed` phase `startup_package_scheduled` under the run's
      request links with the causation id C the stops of step 2 carry.
    - The startup run then runs under C: self-minted request and correlation ids, origin
-     `(Agent, Adapter)`, its full `task.*` chain.
+     `(Agent, Adapter)`, its full `task.*` chain. Once it succeeded, a run's switch records the
+     member's own package as its `application.foreground` (since 0.12.185, when it changed, nothing
+     read again; not an iOS handset's).
    - Its first step is its `application` effect, `restart`: a force-stop and then a `monkey` launch
      of the member's `application_id` (provider.rs:902-929). So the application is started by its
      package name through the one existing path, an application launch over ADB, and the run
@@ -857,9 +864,9 @@ After a switch the earlier application is not running, so at most one member's a
 alive on a device. A person who starts another application by hand is outside this rule ("Pause
 and hold").
 
-**The foreground gate** is unchanged: each member's pointer input is compared with that member's
-own `application_id`. The switch sends no pointer input, so the gate does not run during it; any
-inputs of the startup run meet the gate as every startup run's do.
+**No input is compared** with a member's `application_id` since 0.12.185: the switch before its run
+is what brings a member to the front, and a run finds by its pages that another one took it. An iOS
+handset's coordinate inputs keep their check.
 
 **When the switch fails.** Each failure fails the member's run only, before any effect of the run,
 with `application_switch_failed` (registered by MAPP-2a: error, ladder class `none`, owner
@@ -902,8 +909,8 @@ run's are the startup run's, which never starts a ladder), and its key is releas
 
 **A foreground read that fails counts toward direction ①** (FG-LOST; the coordinator's ruling of
 12-11). A guest that answers ADB no more fails every switch at its read, and before FG-LOST nothing
-climbed. Now a read that fails and fences nothing is recorded as itself too, as the foreground
-gate records its refusal: one `runtime.failed` of `application_foreground_unknown` under the
+climbed. Now a read that fails and fences nothing is recorded as itself too: one
+`runtime.failed` of `application_foreground_unknown` under the
 instance and the run's request and lease, adb's own text its foreign `caused_by`, and no
 `command.rejected` (no input was asked for). Direction ① counts it
 ([emulator-control.md](emulator-control.md), "Triggers"): under the shipped item
@@ -918,9 +925,10 @@ handed to the idle plan, and its wake brings it back later). The run's end still
 `application_switch_failed`, its settlement and the cooldown are as they were; a ladder that
 brings the instance back ends the series below (fix round 1, the review's M1; "What ends it").
 Direction ① is not ended by a success between the failures: three reads that fail on and off
-within the window restart the instance once. The foreground gate's refusal of the same code goes
-to the same item since then (it went to `stability_burst`), and so does the idle action's: a
-`close_app` whose foreground read fails writes the same code. No code, no configuration key and
+within the window restart the instance once. Every other record of the same code goes
+to the same item: the idle action's (a
+`close_app` whose foreground read fails) and an external step's check; until 0.12.185 the
+foreground gate's refusal of an input too. No code, no configuration key and
 no interface revision is added. What follows from it, and is left so in this slice (fix round 1,
 the review's S2 and S6):
 
@@ -1175,9 +1183,11 @@ one startup run more; no task waits without end, since a waiting task's wait sti
 its limit. The other way round, a stop command that failed and the emulator restart rung when it
 returns before its Stop forget a member whose application may still be in front: that costs at
 most one switch made early. A device with none in front orders every member's pairs as waiting.
-Workflow #526 A3a: the idle rest of a stale entry's member presses nothing on another member's
-application: its first input meets the foreground gate (`application_not_foreground`), its failure
-is recorded as a rest's, and the device's idle stretch counts as rested.
+Workflow #526 A3a: the idle rest of a stale entry's member presses only on a page its package
+knows, so on another member's application, whose pages it does not know, it presses nothing, its
+failure is recorded as a rest's, and the device's idle stretch counts as rested. Since 0.12.185
+nothing else holds a press back: two members of one game look alike, and such a rest may press on
+the other's.
 Past a limit nothing is written: no record, no held-set rule, no code.
 
 **A device of one.** The host names only devices of several, so on a host without one the map is
@@ -1453,7 +1463,7 @@ of a device group of several:
   session close ahead, a capture of a run, of a keyless observation or of a monitor probe, an
   input, an application command, the application stop of a ladder, of an idle action or of a
   switch); `settle_unconfirmed_adb`, an ADB check whose child or pipe clean-up was left
-  unconfirmed (the startup package's probe, the foreground gate, the emulator control's ADB wait,
+  unconfirmed (the startup package's probe, an external step's check, the emulator control's ADB wait,
   the ADB checks of an idle action, of a ladder or of a self-check, a switch's foreground read);
   and
   `fence_contained_failure` when the contained failure's resources were left unconfirmed (an

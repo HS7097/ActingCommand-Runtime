@@ -91,11 +91,12 @@ pub(super) struct FakeState {
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
     // Workflow #387 D1c-G: the error the next foreground query returns, taken once.
     foreground_error_once: std::sync::Mutex<Option<DeviceError>>,
+    // 0.12.185: how many foreground queries of the instance were asked, whatever each answered.
+    foreground_reads: AtomicUsize,
     // Workflow #515 FOCUS-READ: what every window focus query of the instance answers while it is
     // set (each display's focus, or the query's error). Workflow #515 FREE-TOUCH: unset, the
     // window of the application the foreground query reports resumed holds the focus of the
-    // default display (no focus there when none is resumed), so every handset's gate passes as
-    // before the gate read the focus.
+    // default display (no focus there when none is resumed).
     window_focus:
         std::sync::Mutex<Option<DeviceResult<Vec<actingcommand_contract::DisplayFocusView>>>>,
     // Workflow #515 NAMED-TAP: how many window focus queries of the instance were asked.
@@ -2199,8 +2200,8 @@ impl ExecutionBackendProvider for FakeProvider {
         error.map_or(Ok(()), Err)
     }
 
-    // Slice #316-B3: the fake device always reports its assigned application in the
-    // foreground, so the foreground gate passes exactly as before the gate existed.
+    // Slice #316-B3: the fake device reports its assigned application in the foreground unless a
+    // test scripts another. Each query is counted first (`foreground_reads`).
     // Workflow #369 review C-2: an emulator-controlled fake held "not booted" after its Start
     // reports no foreground activity. Workflow #387 D1c-G: a set `foreground_error_once` is the
     // next query's answer. FG-LOST: a lost guest's error is every query's answer until the
@@ -2209,6 +2210,9 @@ impl ExecutionBackendProvider for FakeProvider {
         &self,
         instance_alias: &str,
     ) -> DeviceResult<crate::ForegroundApplicationObservation> {
+        if let Some(entry) = self.entries.get(instance_alias) {
+            entry.state.foreground_reads.fetch_add(1, Ordering::AcqRel);
+        }
         if let Some(error) = self.entries.get(instance_alias).and_then(|entry| {
             entry
                 .state

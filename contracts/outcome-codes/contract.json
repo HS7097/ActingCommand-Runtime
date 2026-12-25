@@ -19208,7 +19208,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The provider check for the foreground application, including foreground gates and observation of the current instance."
+      "description": "The provider check for the foreground application, including the switch before a run, an external step's check and observation of the current instance."
     },
     "observe_window_focus": {
       "owner": "contract",
@@ -19216,7 +19216,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.175",
-      "description": "The provider check for window focus on each display, including focus checks made by the foreground gate."
+      "description": "The provider check for window focus on each display, for a view of what is in front of an instance's device."
     },
     "observe_readonly": {
       "owner": "contract",

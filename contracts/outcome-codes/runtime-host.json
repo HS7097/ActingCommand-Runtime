@@ -2092,7 +2092,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application foreground unknown. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one. Workflow #515 FOCUS-READ: also the end of a ForegroundView read (operation read_foreground_view) whose adb query failed or named no display's focus, that request alone, nothing recorded or invalidated (but for an adb child left unconfirmed, which fences the instance as the gate's query does, instance_resources_fenced); of an iOS handset, refused before anything is asked, caused by device_system_backend_missing. Workflow #515 FREE-TOUCH (0.12.175): also the gate's refusal of an input of an Android handset when the read of the window focus of its default display fails (native detail focus_failed= and expected= the package the input expects; until 0.12.185 a tap that named a package too, Workflow #515 NAMED-TAP), nothing invalidated and nothing sent; an adb child left unconfirmed fences the instance first (instance_resources_fenced).",
+      "description": "The Runtime host reports application foreground unknown. A read of what is in front of an instance's device failed: the switch before a run (contracts/device-group.md), an idle close_app's check, or an external step's check before its program starts, whose run ends with it, nothing started, when the read names no application too (Workflow #501 S4). Since 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate) no input of an emulator or an Android handset reads what is in front, so none is refused with it. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run whose terminal carries it (an external step's check) pauses its task on the application at the first failure; a scheduled run that ends with an iOS handset's refused input carries no task failure evidence, commits no terminal for this code and settles as a recoverable failure. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front could not tell, its why in ios_front_problem and acib's own word beside it (acib_problem) where it answered one. Workflow #515 FOCUS-READ: also the end of a ForegroundView read (operation read_foreground_view) whose adb query failed or named no display's focus, that request alone, nothing recorded or invalidated (but for an adb child left unconfirmed, which fences the instance as every adb query's does, instance_resources_fenced); of an iOS handset, refused before anything is asked, caused by device_system_backend_missing.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2214,7 +2214,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports application not foreground. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch. Workflow #515 ACIPB-WIRE: of a handset whose touch is ACIPB, the bind found the instance's application (its package under its Android user) not owning the focused window, or the focus lost before the press, or another package or user bound (acipb_problem not_in_front, bound_other_package, bound_other_user): nothing was pressed; no longer given since Workflow #515 FREE-TOUCH (0.12.175), the touch binding nothing. Workflow #515 NAMED-TAP, no longer given since 0.12.185 (no tap names a package any more): of a client's plain tap that named a package, the resumed activity was neither the instance's application nor that package, or the window holding the focus of the handset's default display was not that package's; the native detail names expected= the named package and nothing was sent. Workflow #515 FREE-TOUCH (0.12.175): of any input the gate checks on an Android handset, whatever its touch, the window holding the focus of its default display is not an application's window of the package the input expects (the instance's application, or a store step's store): another package's, a system window, none, or no such display; the native detail names display=, the focus read and expected= that package, and nothing was sent.",
+      "description": "The Runtime host reports application not foreground. An external step's check before its program starts found another application than the instance's in front (on an Android handset its package under another Android user too): the run ends with it, nothing started (Workflow #501 S4). Since 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate) no input of an emulator or an Android handset is refused with it. Workflow #479 IOS-RUN: of an iOS handset, the foreground gate's acib front read something that disagrees with the configured application in front, named in ios_front_mismatch. Workflow #515 ACIPB-WIRE: of a handset whose touch is ACIPB, the bind found the instance's application (its package under its Android user) not owning the focused window, or the focus lost before the press, or another package or user bound (acipb_problem not_in_front, bound_other_package, bound_other_user): nothing was pressed; no longer given since Workflow #515 FREE-TOUCH (0.12.175), the touch binding nothing.",
       "common_causes": "TBD",
       "handling": "TBD"
     },
@@ -2236,7 +2236,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.29",
-      "description": "STORE-FG-2 (design-store-fg §2.2, §3; contracts/application-lifecycle.md, Store foreground allowance): a store update package (control.json store_update) names the store application application_id, which store_foreground.allowed_application_ids does not list. Its own run on the instance alias is refused before any capture or input (operation admit_store_foreground), and the run's terminal records it; a store tap that meets the same is refused before it is sent (operation require_foreground_application, command.rejected and runtime.failed). Nothing reaches the device.",
+      "description": "STORE-FG-2 (design-store-fg §2.2, §3; contracts/application-lifecycle.md, Store foreground allowance): a store update package (control.json store_update) names the store application application_id, which store_foreground.allowed_application_ids does not list. Its own run on the instance alias is refused before any capture or input (operation admit_store_foreground), and the run's terminal records it. Nothing reaches the device. Until 0.12.185 a store tap that met the same was refused too.",
       "common_causes": "The allowlist is empty (its default) or names another store; or the package names the store by another package id than the operator listed.",
       "handling": "When the store is the official one the operator approved, add its package id to store_foreground.allowed_application_ids in the configuration file and restart the Runtime (the key is not settable while it runs); otherwise correct the package's store_application_id."
     },
@@ -26035,7 +26035,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.171",
-      "description": "A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch is ACIPB names no frame the Runtime committed (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"): its touch presses only on the screen such a frame shows. Denied at the input's admission, before its foreground gate and its intent; nothing is sent, and no input record is written. The session's own check, when the input got past the admission, refuses it the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Its value acipb_problem is frame_missing. Of no ladder class: no trigger item counts it and no ladder starts for it.",
+      "description": "A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch is ACIPB names no frame the Runtime committed (Workflow #515 ACIPB-WIRE fix round 1, contracts/device-binding.md \"The ACIPB backends\"): its touch presses only on the screen such a frame shows. Denied at the input's admission, before its intent; nothing is sent, and no input record is written. The session's own check, when the input got past the admission, refuses it the same way before anything is pressed: denied, its input.failed record saying its effect not_performed. Its value acipb_problem is frame_missing. Of no ladder class: no trigger item counts it and no ladder starts for it.",
       "common_causes": "A client sent a press without the frame it was decided on (actinglab and a run send one).",
       "handling": "Capture a frame of the handset and send the press with that frame's reference."
     },
@@ -30526,7 +30526,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.175",
-      "description": "A Runtime host operation or stage: read foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and the window focus of each display that names one; a failed adb query of it is application_foreground_unknown of that request alone, but for an adb child left unconfirmed, which fences the instance as the foreground gate's query does (instance_resources_fenced)."
+      "description": "A Runtime host operation or stage: read foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and the window focus of each display that names one; a failed adb query of it is application_foreground_unknown of that request alone, but for an adb child left unconfirmed, which fences the instance as every adb query's does (instance_resources_fenced)."
     },
     "read_gated_policy_instance": {
       "owner": "runtime-host",
@@ -32137,7 +32137,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: require foreground application."
+      "description": "A Runtime host operation or stage: require foreground application (since 0.12.185 an external step's check before its program starts, and an iOS handset's input)."
     },
     "require_physical_execution_backend": {
       "owner": "runtime-host",
@@ -32474,7 +32474,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.165",
-      "description": "A Runtime host operation (Workflow #501 S4): a run's external step: its runner's recheck, its foreground gate, the run of its program and the end of its process tree, and its attachments."
+      "description": "A Runtime host operation (Workflow #501 S4): a run's external step: its runner's recheck, its check of the application in front, the run of its program and the end of its process tree, and its attachments."
     },
     "external_device_lend": {
       "owner": "runtime-host",

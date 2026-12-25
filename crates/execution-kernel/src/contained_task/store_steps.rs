@@ -3,8 +3,8 @@
 //! STORE-FG-1 (since 0.12.29; design `rd-1029/design-store-fg.md` §2, §3; contracts
 //! `resource-declarations.md`, "Store update packages"): kernel admission's cross-checks of a
 //! control declaration's `store_update` against the package's task and pages. The member's own
-//! shape is checked where it is read (`parse_task_control_declaration`); the routing of a
-//! declared store step's tap is the run's (`ContainedTaskRuntime::store_input`).
+//! shape is checked where it is read (`parse_task_control_declaration`); whether the package's own
+//! run may start is the run's to ask (`ContainedTaskRuntime::admit_store_foreground`).
 //!
 //! - Each store operation names one operation of the task whose effect is a click that draws a
 //!   tap, from one page of the package, and that carries a guard on that `from` page, never

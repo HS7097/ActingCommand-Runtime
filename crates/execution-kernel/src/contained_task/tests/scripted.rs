@@ -199,7 +199,6 @@ pub(crate) struct ScriptedRuntime {
     // STORE-FG-1.
     applications: Option<Vec<ApplicationLifecycleAction>>,
     store_admissions: Vec<String>,
-    store_inputs: Vec<(InputAction, String)>,
     store_refusal: Option<&'static str>,
     // LOAD-3.
     loading: LoadingMode,
@@ -270,7 +269,6 @@ impl ScriptedRuntime {
             display_layout: None,
             applications: None,
             store_admissions: Vec::new(),
-            store_inputs: Vec::new(),
             store_refusal: None,
             loading: LoadingMode::Off,
             loading_events: Vec::new(),
@@ -464,12 +462,6 @@ impl ScriptedRuntime {
         &self.store_admissions
     }
 
-    // The taps the kernel routed to a store and that store, in order (STORE-FG-1); each is also
-    // one of `inputs`.
-    pub(crate) fn store_inputs(&self) -> &[(InputAction, String)] {
-        &self.store_inputs
-    }
-
     // How many effects (inputs, application effects and, Workflow #501 S3, external steps) moved
     // the script on.
     fn effects(&self) -> usize {
@@ -647,17 +639,6 @@ impl ContainedTaskRuntime for ScriptedRuntime {
             Some(error) => Err(error),
             None => Ok(()),
         }
-    }
-
-    fn store_input(
-        &mut self,
-        action: InputAction,
-        frame: Option<InputFrameContext>,
-        store_application_id: &str,
-    ) -> Result<(), Self::Error> {
-        self.store_inputs
-            .push((action.clone(), store_application_id.to_owned()));
-        self.input(action, frame)
     }
 
     fn supports_application_effect(&self) -> bool {

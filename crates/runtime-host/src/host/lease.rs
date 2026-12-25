@@ -4795,7 +4795,7 @@ impl SchedulingNeeds {
 /// failure code ([`DeviceOperation`]) with the cause `device_system_backend_missing`, of that
 /// instance, not fatal; `None` for every other instance. It is made at the front of the host's
 /// admission, before anything of the instance's stand-in registration is looked at (a key table,
-/// the foreground gate, the ADB baseline, a backend), and records nothing; fix round 2: also at
+/// its foreground gate, the ADB baseline, a backend), and records nothing; fix round 2: also at
 /// the entry of a person's self-check and ladder drill (whose own `command.rejected` the drill
 /// writes).
 pub(super) fn device_system_refusal(

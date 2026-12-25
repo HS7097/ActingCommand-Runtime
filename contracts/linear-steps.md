@@ -654,7 +654,7 @@ codes").
 The key keeps its frame down to the device: the kernel's `linear_send_input` hands it with its
 frame's context to the runtime's `input`; the host's run (`RuntimeContainedTask::input`) names that
 frame in its input (`input_frame`; the input record's `before_frame_id`), and `HostShared::input`
-resolves it, holds the input to the foreground gate and sends it on the instance's session
+resolves it and sends the input on the instance's session
 (`input_prepared_in_frame`). On the emulator's own input (`nemu_ipc`) the session hands the key
 with the step's committed frame to the input (`key_in_frame`, through the registry's diagnostic
 wrapper), whose worker presses it only on that frame (`press_key`: the frame's fence, the deadline,
@@ -664,16 +664,11 @@ the back key in decimal digits (`DeviceKey::android_code`, the number 4, whose d
 `DeviceKey::named` takes), so no input that sends the back key refuses a step's key for its
 spelling.
 
-**The foreground gate.** A key passes the gate a tap passes
-([application-lifecycle.md](application-lifecycle.md), "The foreground gate"): on a physical
-instance it is refused `application_not_foreground` (or `application_foreground_unknown`), nothing
-sent, unless the instance's assigned application is in front. A key step's guard has just
-recognised its page, a page of the run's own application, so in the ordinary case that application
-is in front and the gate passes the key; only another application come to the front between the
-guard and the key, or a foreground that cannot be read, refuses it, as it would refuse a tap there,
-and the run ends with that refusal (the step declares no retry). A key expects the assigned
-application in every run, a store update package's too: only a declared store step's plain tap
-expects the store.
+**What is in front.** A key is sent as a tap is, nothing in front read
+([application-lifecycle.md](application-lifecycle.md), "The foreground gate"; since 0.12.185). A
+key step's guard has just recognised its page, a page of the run's own application, so in the
+ordinary case that application is in front; when another one came to the front between the guard and
+the key, the key goes to it, and the step's arrival wait ends the run with its own code.
 
 **A key the instance's input does not send.** A run of a package with a key step asks the runtime
 once, after `RunStarted` and before any capture, input or effect intent, whether the instance's
@@ -1638,7 +1633,7 @@ any frame.
 1. The run progress becomes `d + 1`, and `StepStarted` names the step's page, or
    `<unrecognized>` for the application entry (the literal the page-graph path writes for an
    unrecognized initial frame).
-2. No guard, no effect intent, no foreground gate. After the task deadline check, the run's
+2. No guard, no effect intent. After the task deadline check, the run's
    application lifecycle path records `application.intent`, then `application.completed`,
    followed by `EffectCompleted`. An `application.failed` ends the step and the task, with no
    `EffectCompleted`.
@@ -1655,9 +1650,8 @@ after the effect. An application step is never retried and has no retry decision
 decision compares the gate with the step's own page, which an application entry does not
 have, and a failed cold start (a slow start, a forced update, a crash) is environmental; the
 next dispatch runs the package again as its own run. After a `stop` the assigned application
-is not in the foreground and the foreground gate refuses every pointer input, so only a
-`launch` or `restart` may follow it; the first click after an application step passes the
-foreground gate, which records `application.foreground`.
+is not running and no page of it can be reached by an input, so only a
+`launch` or `restart` may follow it.
 
 **First frame after a restart.** When an application-entry package runs as the task of its
 own run (a startup package, a recovery ladder rung), the run's first capture follows the
@@ -1810,7 +1804,8 @@ the `proxy` form (item 9):
 1. Only a run on an instance with a physical device lends it; any other answers `Unsupported`.
    The runner is read from the configuration and rechecked (its program and files opened for
    reading only, sharing them for reading only, and each digest written compared), its files held
-   so until its program started. The gate a tap passes comes next, with no input behind it: the
+   so until its program started. The check of the application in front comes next (since 0.12.185 no
+   input has one; this step hands the device to a program): the
    instance's foreground must be its assigned application (`application_not_foreground`,
    `application_foreground_unknown`, a read whose child is unconfirmed fencing the instance). That
    read is the Runtime's own adb command, made before the program starts and outside its job, so an

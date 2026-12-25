@@ -292,8 +292,8 @@ impl CaptureBackend for DeviceCapture {
     }
 }
 
-// The fake physical instances by alias. The assigned application is always in the foreground, so
-// the foreground gate passes; application control is never asked for.
+// The fake physical instances by alias. The assigned application is always in the foreground;
+// application control is never asked for.
 struct CycleProvider(BTreeMap<String, Arc<Device>>);
 
 impl CycleProvider {

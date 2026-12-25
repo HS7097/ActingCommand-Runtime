@@ -2160,7 +2160,7 @@ impl RuntimeClient {
 
     /// Reads what is in front of the device of `instance_alias` now (`ForegroundView`, Workflow
     /// #515 FOCUS-READ, `runtime-client` 31): the activity Android reports as resumed, as the
-    /// foreground gate reads it, and the window that holds the focus of each display. Read-only;
+    /// switch before a run reads it, and the window that holds the focus of each display. Read-only;
     /// the Runtime records nothing and writes no fact. An answer for another instance, or one that
     /// does not hold together, is unexpected. Send it only to a Runtime whose manifest declares
     /// `runtime-client` 31 or later: one that does not know the request drops the connection,

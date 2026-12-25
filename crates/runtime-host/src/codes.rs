@@ -2074,8 +2074,8 @@ actingcommand_contract::outcome_codes! {
         // sent, with no ladder class.
         /// Error. A coordinate input (a tap, a long tap, a swipe, a drag) of a handset whose touch
         /// is ACIPB names no frame the Runtime committed: its touch presses only on the screen
-        /// such a frame shows. Denied at the input's admission, before its foreground gate and
-        /// its intent; nothing is sent. The session's own check, when the input got past the
+        /// such a frame shows. Denied at the input's admission, before its intent; nothing is
+        /// sent. The session's own check, when the input got past the
         /// admission, refuses it the same way before anything is pressed (value `acipb_problem`
         /// `frame_missing`), its record saying its effect not performed.
         InputAcipbFrameRequired => "input_acipb_frame_required": error / none,
@@ -3032,8 +3032,9 @@ actingcommand_contract::outcome_locations! {
         UpdatePolicyRunsInFlight => "update_policy_runs_in_flight",
         RunMonitorCapture => "run_monitor_capture",
         RunMonitorProbe => "run_monitor_probe",
-        /// Workflow #501 S4: a run's external step: its runner's recheck, its foreground gate,
-        /// its program's run and the end of its process tree, and its attachments.
+        /// Workflow #501 S4: a run's external step: its runner's recheck, its check of the
+        /// application in front, its program's run and the end of its process tree, and its
+        /// attachments.
         RunExternalStep => "run_external_step",
         /// Workflow #501 S4: the lend of an instance's device to an external step's program: the
         /// instance marked lent from the program's start, and its own session closed once the
@@ -4139,14 +4140,12 @@ actingcommand_contract::outcome_locations! {
 // ---- STORE-FG-2 (design-store-fg §2.2, §3; Alice's ruling of 2026-10-29 10:1x): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's code of the store foreground allowance (STORE-FG-2; design §3: the slice's one
-    /// new code). A store tap whose foreground is not the declared store is the existing
-    /// `application_not_foreground`.
+    /// new code).
     pub(crate) enum StoreForegroundCode {
-        /// Error. A store update package's run, or one of its store taps, names a store
-        /// application that `store_foreground.allowed_application_ids` does not list: the run is
-        /// refused before any capture or input (`operation` `admit_store_foreground`), a tap
-        /// before it is sent (`operation` `require_foreground_application`). Keys `alias`,
-        /// `application_id` (the declared store).
+        /// Error. A store update package's run names a store application that
+        /// `store_foreground.allowed_application_ids` does not list: the run is refused before any
+        /// capture or input (`operation` `admit_store_foreground`; until 0.12.185 a store tap was
+        /// refused too). Keys `alias`, `application_id` (the declared store).
         NotAllowed => "application_store_not_allowed": error / declaration_error,
     }
 }

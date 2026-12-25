@@ -10,8 +10,8 @@
 // ends only its run, with `contained_task_geometry_frame_extent_invalid`; the Runtime is not fatal
 // and the other instance runs. A scheduled run whose vision provider fails ends with the class-5
 // `contained_task_vision_provider_failed`, and its lease end starts no ladder. The same fence
-// rule holds for the other ADB checks of one instance's own: the startup package's probe, the
-// foreground gate's query and the emulator control's ADB wait each fence their instance, the
+// rule holds for the other ADB checks of one instance's own: the startup package's probe and the
+// emulator control's ADB wait each fence their instance, the
 // instance waits for a person, the Runtime is not fatal and the other instance runs. Every wait
 // returns as soon as what it waits for is recorded; the bound only stops a broken run.
 
@@ -421,54 +421,6 @@ fn d1cg_an_unconfirmed_startup_package_adb_probe_fences_its_instance_and_the_oth
         204,
     );
     assert_eq!(state.capture_count.load(Ordering::Acquire), 0);
-    host.close().expect("close host");
-}
-
-// Follow-up site 2: the foreground gate's ADB query. A direct run's first tap meets a foreground
-// query whose adb child cannot be confirmed gone: the input is refused before it reaches the
-// device and the run fails, non-fatally, with `instance_resources_fenced`; the instance waits for
-// a person (manual work), the Runtime is not fatal and the other instance's run completes.
-#[test]
-fn d1cg_an_unconfirmed_foreground_gate_adb_query_fences_its_instance_and_the_other_runs() {
-    let root = TempDir::new().expect("tempdir");
-    let state = Arc::new(FakeState::default());
-    let other_state = Arc::new(FakeState::default());
-    let package = super::gate_369s5::direct_run_package(&root, &state);
-    let other_package = super::gate_369s5::direct_run_package(&root, &other_state);
-    *state
-        .foreground_error_once
-        .lock()
-        .expect("one-shot foreground error") = Some(
-        DeviceError::fatal("synthetic foreground query left its child unconfirmed")
-            .with_resource_summary(DeviceResourceQuiescence::Unconfirmed, 1),
-    );
-    let fenced = instance_id();
-    let host = RuntimeHost::start(config(&root), two_instances(fenced, &state, &other_state))
-        .expect("runtime host with two instances");
-
-    let failed = host
-        .process_request_for_test(
-            &direct_run(POLICY_INSTANCE_ALIAS, &package),
-            ConnectionId::new(205).expect("connection"),
-        )
-        .expect("the run's receipt");
-
-    assert!(
-        !failed.error_projection().expect("the run's failure").fatal,
-        "{failed:?}"
-    );
-    assert_eq!(
-        failed.outcome().code().as_str(),
-        HostCode::InstanceResourcesFenced.as_str()
-    );
-    assert_eq!(state.input_count.load(Ordering::Acquire), 0);
-    assert_fenced_and_the_other_runs(
-        &host,
-        fenced,
-        HostCode::ApplicationForegroundUnknown.as_str(),
-        &other_package,
-        206,
-    );
     host.close().expect("close host");
 }
 

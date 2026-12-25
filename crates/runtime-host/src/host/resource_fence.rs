@@ -514,7 +514,7 @@ impl HostShared {
     }
 
     /// Workflow #387 D1c-G: settles `error`, the failure of an ADB check of `instance_id`'s own
-    /// (the startup package's probe, the foreground gate's observation, the emulator control's
+    /// (the startup package's probe, a read of the application in front, the emulator control's
     /// ADB wait, a ladder's ADB checks). An adb child or pipe it left unconfirmed belongs to that
     /// instance: the instance is fenced and the check's work fails with the fence's non-fatal
     /// failure (`Ok`). Where no fence may take it (no registered owner, a ledger failure, a

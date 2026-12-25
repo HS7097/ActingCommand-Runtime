@@ -12,9 +12,8 @@
 //!   (`nemu_input_capability_unsupported`), the back key without a frame
 //!   (`nemu_input_frame_required`), and the back key on a frame the Runtime captured reaches the
 //!   device, once.
-//! - The foreground gate holds a key as it holds a tap: with another application in front both are
-//!   refused `application_not_foreground` and nothing reaches the device; with the assigned one in
-//!   front the key reaches it.
+//!
+//! Since 0.12.185 a key, as a tap, is sent whatever is in front (`gate_fg_gate_removed`).
 //!
 //! Fix round 1 (the coordinator's rulings R2, R3 and R5 of 11-16):
 //!
@@ -34,7 +33,6 @@ use actingcommand_contract::{
 };
 
 const ALIAS: &str = "neutral.instance";
-const NOT_FOREGROUND: &str = "application_not_foreground";
 const UNSUPPORTED: &str = "nemu_input_capability_unsupported";
 /// The key train: the refusal of a key `adb_shell_input` does not send.
 const KEY_UNSUPPORTED: &str = "input_key_unsupported";
@@ -294,56 +292,6 @@ fn kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_re
     drop(observer);
     drop(client);
     assert!(host.fatal_error().expect("runtime health").is_none());
-    host.close().expect("close host");
-}
-
-// The foreground gate holds a key as it holds a tap: with another application in front, the back
-// key and a tap are each refused `application_not_foreground` and nothing reaches the device; with
-// the assigned application in front again the back key reaches it.
-#[test]
-fn kb1_the_foreground_gate_holds_a_key_as_it_holds_a_tap() {
-    let root = TempDir::new().expect("tempdir");
-    let state = Arc::new(FakeState::default());
-    *state.foreground_script.lock().expect("foreground script") =
-        Some(Arc::new(|_inputs: usize, _applications: usize| {
-            Some("neutral.other_application".to_owned())
-        }));
-    let host = host_with_state(&root, ALIAS, Arc::clone(&state));
-    let mut client = TestClient::connect(&host);
-    let (_, token) = client.acquire(ALIAS);
-
-    for action in [back(), InputAction::Tap { x: 1, y: 1 }] {
-        let receipt = input(&mut client, &token, None, action.clone());
-        assert_eq!(
-            receipt.state(),
-            RuntimeReceiptState::Denied,
-            "{action:?}: {receipt:?}"
-        );
-        assert_eq!(
-            receipt.outcome().code().as_str(),
-            NOT_FOREGROUND,
-            "{action:?}: {receipt:?}"
-        );
-    }
-    assert!(
-        device_inputs(&state).is_empty(),
-        "nothing reached the device"
-    );
-
-    *state.foreground_script.lock().expect("foreground script") = None;
-    let receipt = input(&mut client, &token, None, back());
-    assert_eq!(
-        receipt.state(),
-        RuntimeReceiptState::Completed,
-        "{receipt:?}"
-    );
-    assert_eq!(device_inputs(&state), [back()]);
-    let release = client.request(RuntimeOperation::ReleaseLease { token });
-    assert_eq!(
-        client.send(&release).state(),
-        RuntimeReceiptState::Completed
-    );
-    drop(client);
     host.close().expect("close host");
 }
 

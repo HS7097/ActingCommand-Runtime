@@ -912,7 +912,7 @@ impl ExecutionBackendEntry {
     /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): the input
     /// of a bound Android handset through its InputBridge module, opened by its handshake (the
     /// self-check, then one session's hello, `ping` and `capabilities`). Workflow #515 FREE-TOUCH:
-    /// a gesture binds no application; the window it presses on is the foreground gate's to check
+    /// a gesture binds no application, and since 0.12.185 nothing checks the window it presses on
     /// (`contracts/application-lifecycle.md`, "The foreground gate"). Its failures name their cause
     /// (`acipb_problem`) and land on the code it names (`RuntimeHostError::execution`). Fix round
     /// 1: the idle time its hello gave is kept for the host's admission of each gesture
@@ -1402,15 +1402,16 @@ impl ExecutionBackendEntry {
             .map(|_| ())
     }
 
-    /// The ADB baseline query behind the foreground gate: same bound-endpoint guard as
-    /// `control_application`, then one read-only `dumpsys` query; only a failed query
+    /// The ADB baseline query of the application in front (the switch before a run, the idle
+    /// check, an external step, `ForegroundView`; no input since 0.12.185): same bound-endpoint
+    /// guard as `control_application`, then one read-only `dumpsys` query; only a failed query
     /// re-checks the transport (Workflow #191 E1). No session is opened; a Nemu paired
     /// session, when one is open, is not consulted.
     fn observe_foreground_application(&self) -> DeviceResult<ForegroundApplicationObservation> {
         // Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in
         // front"): an iOS handset has no Android foreground; a bound one answers its assigned
-        // application in front when `acib front` answers `in_front` of it, of either shape (the
-        // gate's reading, `observe_acib_application_front`), and none otherwise (`not_in_front`,
+        // application in front when `acib front` answers `in_front` of it, of either shape
+        // (`observe_acib_application_front`), and none otherwise (`not_in_front`,
         // `unknown`, a press not known to have ended, no `acib` known), so the switch before a run
         // takes the front as unknown then. A child whose end cannot be confirmed is the error.
         let ios = self.endpoint().ios_binding();

@@ -3,7 +3,7 @@
 //! Workflow #515 FOCUS-READ (`runtime-client` revision 31; `contracts/application-lifecycle.md`,
 //! "The foreground gate"): what `ForegroundView` answers, a read-only look at what is in front of
 //! one instance's device now. `resumed` is the activity Android reports as resumed, exactly as the
-//! foreground gate reads it (its package, and its Android user on an Android handset); `displays`
+//! switch before a run reads it (its package, and its Android user on an Android handset); `displays`
 //! is the window that holds the focus of each display whose block of `dumpsys window displays`
 //! names one, in the order it reports them, at least one (fix round 1: a device that names no
 //! display's focus fails the read): an application's window (its package and Android user), a
@@ -19,9 +19,9 @@ pub const MAX_FOREGROUND_VIEW_DISPLAYS: usize = 32;
 /// The most bytes of a package or of a system window's word in one answer.
 pub const MAX_FOREGROUND_VIEW_NAME_BYTES: usize = 256;
 
-/// The activity Android reports as resumed, as the foreground gate reads it: its package, and the
-/// Android user it runs under on an Android handset (absent on every other instance, which the
-/// gate compares by the package alone).
+/// The activity Android reports as resumed, as the switch before a run reads it: its package, and
+/// the Android user it runs under on an Android handset (absent on every other instance, which is
+/// compared by the package alone).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ForegroundActivityView {

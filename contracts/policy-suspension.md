@@ -168,7 +168,7 @@ outcome's category. The failure's code is the outcome's code, or for
 `outcome_relay_unregistered` the spelling it keeps as `raw_code`.
 
 **A failure without task evidence** (0.12.147; the coordinator's ruling of 12-09). A scheduled run
-that ends with a failure no task step raised (the foreground gate's refusal of an input, a
+that ends with a failure no task step raised (a
 handset's start gate, and every other failure of the run's boundary that carries no task failure
 evidence) commits its terminal, `task.failed` with that failure's own outcome, by the same code a
 direct run's failure commits it with; until 0.12.146 it ended with no terminal. Its settlement reads

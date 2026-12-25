@@ -48,7 +48,7 @@
 //!   instance with the idle action `close_app` (emulator-controlled, its startup package, a
 //!   standard pack root that declares its application). The close carried out, an evaluation
 //!   inside its own claim (a test hook holds the claim once the planner knows the close's end), a
-//!   client's tap the closed application refuses `application_not_foreground` and the evaluations
+//!   client's tap while the application is closed (sent since 0.12.185) and the evaluations
 //!   under and after that client's lease queue no wake; the task due again after its reset
 //!   queues one whose record names `task_due` and the task. And a restart: the close and a pause
 //!   restored by a seeding and a loading start, the first evaluations under the pause and under a
@@ -1550,8 +1550,8 @@ fn idle_w2_fix1_host_own_plan_close_its_claim_a_refused_client_run_and_a_due_tas
         "kept closed with its wake at the reset less the lead"
     );
 
-    // A client's run on the closed application: its tap meets the home screen in front and is
-    // refused; the evaluations under its lease and after it queue no wake.
+    // A client's run on the closed application: its tap is sent with the home screen in front; the
+    // evaluations under its lease and after it queue no wake.
     *own.state
         .foreground_script
         .lock()
@@ -1565,13 +1565,8 @@ fn idle_w2_fix1_host_own_plan_close_its_claim_a_refused_client_run_and_a_due_tas
         token: token.clone(),
         action: InputAction::Tap { x: 1, y: 1 },
     });
-    let refused = client.send(&tap);
-    assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
-    assert_eq!(
-        refused.outcome().code().as_str(),
-        HostCode::ApplicationNotForeground.as_str(),
-        "{refused:?}"
-    );
+    let tapped = client.send(&tap);
+    assert_eq!(tapped.state(), RuntimeReceiptState::Completed, "{tapped:?}");
     assert_eq!(
         deferred_by(&own.cycle(run_at + 1_000), HostCode::DispatchInstanceHeld),
         None,

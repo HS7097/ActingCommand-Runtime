@@ -1217,9 +1217,10 @@ fn not_running_rows(
 }
 
 /// `{package, observed_at_unix_ms}` (Workflow #389 MCP-5b, command table §4.6, D10): the
-/// instance's program fact `application.foreground`, the package the foreground gate last saw
-/// before a pointer input and recorded when it changed; so it is the last one seen, not a live
-/// read. `None` when the instance has no such fact: no block and no error. The gate writes the
+/// instance's program fact `application.foreground`, the package the Runtime last saw in front and
+/// recorded when it changed (since 0.12.185 the switch before a run and an external step's check);
+/// so it is the last one seen, not a live
+/// read. `None` when the instance has no such fact: no block and no error. The Runtime writes the
 /// package as text (`record_foreground_application`), the one value this block reads.
 fn foreground(facts: &RuntimeFactSnapshot, instance_id: InstanceId) -> Option<Value> {
     facts
@@ -2586,7 +2587,7 @@ mod tests {
 
     // Workflow #434 LAB-7 (what actingctl's retired overview foreground parity gate held, Workflow
     // #389 MCP-5b, command table §4.6, D10): the row's `foreground` is the instance's own program
-    // fact `application.foreground`, the package the foreground gate last recorded with the time
+    // fact `application.foreground`, the package the Runtime last recorded with the time
     // it was observed; another instance's fact is not its own, an instance without the fact has
     // no block, and a value that is not text is none.
     #[test]

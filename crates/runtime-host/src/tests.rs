@@ -532,7 +532,7 @@ mod gate_463_v3;
 // dispatch's are.
 mod gate_463_s38;
 // Workflow #463 KB-1 (0.12.69; register §1.447): the capability table's key rows, the back key
-// sent on a frame of a Nemu input and every other key refused, and the foreground gate's key.
+// sent on a frame of a Nemu input and every other key refused.
 mod gate_463_kb1;
 // Workflow #463, the key train (0.12.69; register §1.447 and §1.448, "Train"): a source package's
 // key step through the host to the device on its frame, or refused at its start.
@@ -574,7 +574,7 @@ mod gate_469_h3;
 // error there still starts the ladder.
 mod gate_469_d4b;
 // 0.12.147 (the coordinator's ruling of 12-09): a scheduled run whose failure carries no task
-// failure evidence (the foreground gate's refusal, a handset's start gate) commits its terminal,
+// failure evidence (a handset's start gate, among others) commits its terminal,
 // settles as before and hands no ladder a trigger.
 mod gate_sched_terminal;
 // A press step of four presses runs to its end on one seed of the host's, and a seed asked for
@@ -869,10 +869,10 @@ mod gate_515_acipb_wire;
 // focus through the host's own entry; an iOS handset is refused before anything is asked, and a
 // failed query fails its request alone, writing and invalidating no fact.
 mod gate_515_focus_read;
-// Workflow #515 FREE-TOUCH: on an Android handset the gate reads the default display's window
-// focus after the resumed activity, and refuses an input whose expected application's window does
-// not hold it; an emulator reads none.
-mod gate_515_free_touch;
+// 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate): an emulator and an Android
+// handset send every input whatever is in front, neither the front nor the focus read, and a store
+// update package's run too; an iOS handset's switch records no `application.foreground`.
+mod gate_fg_gate_removed;
 // Workflow #526 A1: `idle.action` `return_home`, `auto`'s rest alone: it rests once from its
 // threshold on however far the next task is, never closes or stops, sleeps as `none` for the
 // scheduler, is never relief's, and the console sets each instance's threshold.
@@ -951,8 +951,8 @@ mod gate_switch_alert;
 // records the read's own `application_foreground_unknown`, which the shipped trigger item
 // `foreground_lost` counts toward a ladder from its application restart rung.
 mod gate_fg_lost;
-// STORE-FG-2 (0.12.29): a store update package's store tap goes to exactly its allowed store;
-// every other input expects the assigned application.
+// STORE-FG-2 (0.12.29): a store update package's run starts only while its store is allowed; its
+// store tap is decided by its page and proof (since 0.12.185 nothing in front is read).
 mod gate_store_fg2;
 // UPD-1 (0.12.30), register §1.215: `health.application.update_required`, its seed, its reserved
 // key and the scheduling gate it holds (position 4a).

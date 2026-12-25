@@ -85,7 +85,7 @@ Runtime on a real invocation, so `planned` is not an admission:
  "backend":"runtime_proxy","control_mode":"direct_trusted_manual",
  "instance":"<id>","action":{"type":"key","key":"4"},
  "checked":["arguments","instance_selection"],
- "not_checked":["runtime_instance","lease","foreground_application"],
+ "not_checked":["runtime_instance","lease"],
  "input_outcome":{"input_stage":"not_submitted","input_receipt":null}}
 ```
 

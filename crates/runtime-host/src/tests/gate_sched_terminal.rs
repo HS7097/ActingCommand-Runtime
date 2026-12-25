@@ -2,9 +2,11 @@
 
 // A scheduled run whose failure carries no task failure evidence commits its terminal (0.12.147;
 // the coordinator's ruling of 12-09; contracts/policy-suspension.md, "A failure without task
-// evidence"). Through the host, on the ladder fixture's physical instance with its startup package
-// taken off (so no switch reads the foreground before the run) and a fake device:
-// - 1: the foreground gate refuses the run's first tap (`application_not_foreground`). The run's one
+// evidence"). Through the host, on the ladder fixture's instance as a bound handset with its startup
+// package taken off (so no switch runs before the run) and a fake device:
+// - 1: the handset's start gate cannot read its screen (`device_state_unreadable`, of the ladder
+//   class `environment_fault`; until 0.12.185 the row's failure was the foreground gate's refusal of
+//   the run's first tap, which no input has any more). The run's one
 //   `task.failed` carries the gate's code; its lease is released once, by the run's end, and handed
 //   to no ladder; its settlement records the gate's code with the class `recoverable`, as a run
 //   without a terminal was settled: a failure identity whose base is the gate's code, the effective
@@ -18,7 +20,7 @@
 //   it; its settlement records the code with the class `recoverable`; the routine summary counts it
 //   as an interruption, not a failure.
 // - 5: the terminal is no second failure toward a burst. With `stability_burst` at two failures
-//   within ten minutes, on a manual Runtime clock: one run the gate refused registers no burst and
+//   within ten minutes, on a manual Runtime clock: one run ended as row 1's registers no burst and
 //   starts no ladder, its terminal written; a second one a minute later (past the fixture rule's
 //   retry backoff) registers it, one ladder at the stage `stability_warnings` whose burst runs from
 //   the first run's failure to the second's, with the gate's code.
@@ -27,7 +29,6 @@
 // ladder). Every alias, id, serial and package is neutral; nothing sleeps but bounded waits for the
 // start to let go of the instance and for the sweep to admit a burst.
 
-use super::gate_387_d1c::ladder_manifest;
 use super::gate_398_rd1b::{bound, resolved_handset};
 use super::instance_workers::{
     admit_ladder_run, all_events, ladder_setup, phases, wait_until, wait_until_or,
@@ -44,10 +45,8 @@ use actingcommand_runtime_config::{
 use actingcommand_scheduler::ClaimKind;
 use serde_json::json;
 
-/// The foreground gate's refusal of an input while another application is in front.
-const NOT_FOREGROUND: &str = "application_not_foreground";
-/// The application the fake device reports in front instead of the instance's own.
-const OTHER_APPLICATION: &str = "neutral.other_application";
+/// The end of a run whose handset's start gate cannot read the screen.
+pub(super) const UNREADABLE: &str = "device_state_unreadable";
 /// The task-stage trigger item that names the gate's code.
 const GATE_RULE: &str = "gate_code_at_task";
 /// The handset's made-up serial, distinct from the other test modules'.
@@ -61,6 +60,8 @@ const BURST_WINDOW_MS: u64 = 600_000;
 /// Row 5: how far the Runtime clock moves on between the two runs: past the fixture rule's retry
 /// backoff (30 s), well inside the burst's window.
 const BETWEEN_RUNS_MS: u64 = 60_000;
+/// How far a manual Runtime clock moves on once the start let go of the instance.
+pub(super) const START_SETTLE_MS: u64 = 1_000;
 
 /// One failed scheduled run: its host (still open), the code it ended with, its run and its
 /// lease, and the root the host runs on (dropped after the host).
@@ -102,44 +103,59 @@ fn fail_scheduled_run(
     }
 }
 
-/// The fake device's state for rows 1 and 5: the instance's first frame is the package's home.
-fn home_first() -> Arc<FakeState> {
+/// The fake device's state of the ladder fixture's instance as a bound handset: its opens pass the
+/// start's self-check.
+pub(super) fn handset_state() -> Arc<FakeState> {
     let state = Arc::new(FakeState::default());
     state.physical_task_geometry.store(true, Ordering::Release);
+    state.observed_open.store(true, Ordering::Release);
     state
 }
 
-/// From now on the device reports another application in front at every read, so the gate
-/// refuses a run's first tap.
-fn put_another_application_in_front(state: &FakeState) {
-    *state.foreground_script.lock().expect("foreground script") =
-        Some(Arc::new(|_: usize, _: usize| {
-            Some(OTHER_APPLICATION.to_owned())
-        }));
+/// The provider of the ladder fixture's instance `registered` as a handset bound to `SERIAL`, its
+/// device `state` and its device state `handset`'s.
+pub(super) fn handset_provider(
+    registered: InstanceId,
+    state: &Arc<FakeState>,
+    handset: &Arc<FakeHandset>,
+) -> FakeProvider {
+    FakeProvider::one(POLICY_INSTANCE_ALIAS, registered, Arc::clone(state))
+        .with_resolved_for(
+            POLICY_INSTANCE_ALIAS,
+            resolved_handset(
+                POLICY_INSTANCE_ALIAS,
+                registered,
+                bound(POLICY_INSTANCE_ALIAS, SERIAL),
+            ),
+        )
+        .with_handset(POLICY_INSTANCE_ALIAS, Arc::clone(handset))
 }
 
-/// Row 1's run: the device reports another application in front, so the gate refuses the run's
-/// first tap. The configuration names the gate's code in a task-stage trigger item.
-fn refused_by_the_foreground_gate() -> Failed {
+/// From now on the handset answers a wakefulness the device layer does not know, so a run's start
+/// gate cannot read its screen and ends the run ([`UNREADABLE`]) before its first step.
+pub(super) fn make_the_screen_unreadable(handset: &FakeHandset) {
+    handset.script(|device| device.screen = "Unreadable");
+}
+
+/// Row 1's run: the handset's screen cannot be read once the run is admitted, so its start gate ends
+/// the run. The configuration names the gate's code in a task-stage trigger item.
+fn ended_by_an_unreadable_screen() -> Failed {
     let root = TempDir::new().expect("tempdir");
     let (host_config, request) = ladder_setup(root.path());
-    let host_config = host_config
-        .with_startup_packages(BTreeMap::new())
-        .with_config_manifest(ladder_manifest(json!({"triggers": [
-            {"id": GATE_RULE, "stages": ["task"], "codes": [NOT_FOREGROUND]}
-        ]})));
-    let state = home_first();
-    put_another_application_in_front(&state);
+    let state = handset_state();
+    let handset = Arc::new(FakeHandset::default());
     let host = RuntimeHost::start(
-        host_config,
-        Arc::new(FakeProvider::one(
-            POLICY_INSTANCE_ALIAS,
-            instance_id(),
-            Arc::clone(&state),
-        )),
+        host_config
+            .with_startup_packages(BTreeMap::new())
+            .with_config_manifest(quiet_device_state_manifest(Some(json!({"triggers": [
+                {"id": GATE_RULE, "stages": ["task"], "codes": [UNREADABLE]}
+            ]})))),
+        Arc::new(handset_provider(instance_id(), &state, &handset)),
     )
-    .expect("runtime host");
-    let run = fail_scheduled_run(host, &request, root, || {});
+    .expect("runtime host with a handset");
+    let run = fail_scheduled_run(host, &request, root, || {
+        make_the_screen_unreadable(&handset);
+    });
     assert_eq!(
         state.input_count.load(Ordering::Acquire),
         0,
@@ -148,18 +164,20 @@ fn refused_by_the_foreground_gate() -> Failed {
     run
 }
 
-/// A configuration manifest whose `device_state` section samples once an hour, every other key the
-/// shipped default, as actingd assembles it.
-fn quiet_device_state_manifest() -> RuntimeConfigManifest {
+/// A configuration manifest whose `device_state` section samples once an hour and whose
+/// `recovery_ladder` section is `ladder` when one is given, every other key the shipped default, as
+/// actingd assembles it.
+pub(super) fn quiet_device_state_manifest(
+    ladder: Option<serde_json::Value>,
+) -> RuntimeConfigManifest {
     let (_, defaults) = DefaultsFile::shipped().expect("the defaults file parses");
-    let mut parameters = render_parameters(
-        &mechanism_rows(),
-        &[],
-        &defaults,
-        &json!({"device_state": {"sample_interval_ms": QUIET_MS, "fact_ttl_ms": QUIET_MS}}),
-        &|_| None,
-    )
-    .expect("the sections resolve");
+    let mut file =
+        json!({"device_state": {"sample_interval_ms": QUIET_MS, "fact_ttl_ms": QUIET_MS}});
+    if let Some(section) = ladder {
+        file["recovery_ladder"] = section;
+    }
+    let mut parameters = render_parameters(&mechanism_rows(), &[], &defaults, &file, &|_| None)
+        .expect("the sections resolve");
     annotate_settable(&mut parameters).expect("every key is in the key table");
     RuntimeConfigManifest {
         subsystems: Vec::new(),
@@ -172,27 +190,13 @@ fn quiet_device_state_manifest() -> RuntimeConfigManifest {
 fn held_by_the_handset_start_gate() -> Failed {
     let root = TempDir::new().expect("tempdir");
     let (host_config, request) = ladder_setup(root.path());
-    let registered = instance_id();
-    let state = Arc::new(FakeState::default());
-    state.physical_task_geometry.store(true, Ordering::Release);
-    state.observed_open.store(true, Ordering::Release);
+    let state = handset_state();
     let handset = Arc::new(FakeHandset::default());
     let host = RuntimeHost::start(
         host_config
             .with_startup_packages(BTreeMap::new())
-            .with_config_manifest(quiet_device_state_manifest()),
-        Arc::new(
-            FakeProvider::one(POLICY_INSTANCE_ALIAS, registered, Arc::clone(&state))
-                .with_resolved_for(
-                    POLICY_INSTANCE_ALIAS,
-                    resolved_handset(
-                        POLICY_INSTANCE_ALIAS,
-                        registered,
-                        bound(POLICY_INSTANCE_ALIAS, SERIAL),
-                    ),
-                )
-                .with_handset(POLICY_INSTANCE_ALIAS, Arc::clone(&handset)),
-        ),
+            .with_config_manifest(quiet_device_state_manifest(None)),
+        Arc::new(handset_provider(instance_id(), &state, &handset)),
     )
     .expect("runtime host with a handset");
     let run = fail_scheduled_run(host, &request, root, || {
@@ -365,17 +369,17 @@ fn routine_totals(client: &mut TestClient) -> (u32, usize, u32) {
     )
 }
 
-// Row 1: a scheduled run the foreground gate refused commits its terminal with the gate's code, its
-// lease ends as a failed run's, it settles as before (the gate's code, the class `recoverable`, a
-// failure identity of the gate's code, the fixture rule's first retry), and its terminal starts no
-// ladder although a task-stage item names the code.
+// Row 1: a scheduled run whose handset's start gate could not read the screen commits its terminal
+// with the gate's code, its lease ends as a failed run's, it settles as before (the gate's code, the
+// class `recoverable`, a failure identity of the gate's code, the fixture rule's first retry), and
+// its terminal starts no ladder although a task-stage item names the code.
 #[test]
-fn sched_terminal_1_a_foreground_gate_refusal_commits_its_terminal_and_starts_no_ladder() {
-    let run = refused_by_the_foreground_gate();
-    assert_eq!(run.code, NOT_FOREGROUND);
+fn sched_terminal_1_an_unreadable_start_gate_commits_its_terminal_and_starts_no_ladder() {
+    let run = ended_by_an_unreadable_screen();
+    assert_eq!(run.code, UNREADABLE);
     let events = all_events(&run.host);
     let terminal = terminal_of(&events, run.run_id);
-    assert_eq!(code_of(terminal), Some(NOT_FOREGROUND));
+    assert_eq!(code_of(terminal), Some(UNREADABLE));
     assert_eq!(run_releases(&events, run.run_id), 1, "one release");
     assert!(
         !handed_to_a_ladder(&events, run.run_lease),
@@ -389,13 +393,13 @@ fn sched_terminal_1_a_foreground_gate_refusal_commits_its_terminal_and_starts_no
     assert!(!queued.contains(&ClaimKind::Ladder), "{queued:?}");
     assert_eq!(
         settled_failure(&events, run.run_id),
-        (NOT_FOREGROUND.to_owned(), PolicyFailureClass::Recoverable),
+        (UNREADABLE.to_owned(), PolicyFailureClass::Recoverable),
         "the code and the class a run without a terminal was settled with"
     );
     let (observed_at_unix_ms, failure) = settlement_of(&events, run.run_id);
     assert_eq!(
         identity_base(&failure).as_deref(),
-        Some(NOT_FOREGROUND),
+        Some(UNREADABLE),
         "the failure identity's base: {:?}",
         failure.failure_identity
     );
@@ -495,9 +499,9 @@ fn every_evaluation_sources() -> CatalogSources {
 }
 
 /// Row 5: evaluates the catalog at the Runtime clock's reading, admits the dispatch once nothing
-/// holds or waits for the instance, and runs it; the foreground gate refuses its first tap. The run
-/// and the reading it was evaluated and admitted at.
-fn refused_run_now(
+/// holds or waits for the instance, and runs it; its handset's start gate cannot read the screen and
+/// ends it. The run and the reading it was evaluated and admitted at.
+fn ended_run_now(
     host: &RuntimeHost,
     clock: &ManualRuntimeClock,
     request: &ContainedTaskRequest,
@@ -526,55 +530,55 @@ fn refused_run_now(
         .run_scheduled_contained_task(&context, request)
         .expect_err("the scheduled run fails");
     assert!(!error.is_fatal(), "{}", error.code());
-    assert_eq!(error.code(), NOT_FOREGROUND);
+    assert_eq!(error.code(), UNREADABLE);
     (context.run_id(), at)
 }
 
 // Row 5: the terminal is no second failure toward a burst. `stability_burst` counts two failures
-// of the instance within ten minutes. The first run the gate refused writes its terminal and the
-// gate's own record, one failure: no burst, no ladder. The second, a minute later, registers the
+// of the instance within ten minutes. The first run its start gate ended writes its terminal and its
+// settlement, one failure: no burst, no ladder. The second, a minute later, registers the
 // burst: one ladder, started at the stage `stability_warnings` by the item, with the gate's code,
 // its burst from the first run's failure to the second's.
 #[test]
-fn sched_terminal_5_a_gate_refused_run_counts_once_toward_a_burst() {
+fn sched_terminal_5_a_run_its_start_gate_ended_counts_once_toward_a_burst() {
     let root = TempDir::new().expect("tempdir");
     let (host_config, request) = ladder_setup(root.path());
     let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
     let host_config = host_config
         .with_startup_packages(BTreeMap::new())
         .with_runtime_clock(clock.clone())
-        .with_config_manifest(ladder_manifest(json!({"triggers": [{
+        .with_config_manifest(quiet_device_state_manifest(Some(json!({"triggers": [{
             "id": BURST_RULE,
             "stages": ["stability_warnings"],
             "classes": ["stability_warning", "environment_fault"],
             "count": BURST_COUNT,
             "window_ms": BURST_WINDOW_MS
-        }]})));
-    let state = home_first();
+        }]}))));
+    let state = handset_state();
+    let handset = Arc::new(FakeHandset::default());
     let host = RuntimeHost::start(
         host_config,
-        Arc::new(FakeProvider::one(
-            POLICY_INSTANCE_ALIAS,
-            instance_id(),
-            Arc::clone(&state),
-        )),
+        Arc::new(handset_provider(instance_id(), &state, &handset)),
     )
-    .expect("runtime host");
+    .expect("runtime host with a handset");
     host.activate_policy_catalog(&every_evaluation_sources())
         .expect("activate the catalog");
-    // Another application in front only once the start let go of the instance, so nothing but the
-    // two runs meets it.
+    // The screen unreadable only once the start let go of the instance, so nothing but the two runs
+    // meets it (the sampler's first sample is an hour away). The start's records of the instance's
+    // availability may lie a few milliseconds ahead of a clock that did not move; it moves past them
+    // first.
     wait_until("the start to let go of the instance", || {
         let (holder, queued) = host
             .instance_claims_for_test(POLICY_INSTANCE_ALIAS)
             .expect("instance claims");
         holder.is_none() && queued.is_empty()
     });
-    put_another_application_in_front(&state);
+    make_the_screen_unreadable(&handset);
+    clock.advance(START_SETTLE_MS);
 
-    let (first, first_at) = refused_run_now(&host, &clock, &request, 7);
+    let (first, first_at) = ended_run_now(&host, &clock, &request, 7);
     let events = all_events(&host);
-    assert_eq!(code_of(terminal_of(&events, first)), Some(NOT_FOREGROUND));
+    assert_eq!(code_of(terminal_of(&events, first)), Some(UNREADABLE));
     let ladders = ladder_records(&events);
     assert!(ladders.is_empty(), "one run starts no ladder: {ladders:?}");
     let (holder, queued) = host
@@ -584,14 +588,14 @@ fn sched_terminal_5_a_gate_refused_run_counts_once_toward_a_burst() {
     assert!(!queued.contains(&ClaimKind::Ladder), "{queued:?}");
 
     clock.advance(BETWEEN_RUNS_MS);
-    let (second, second_at) = refused_run_now(&host, &clock, &request, 8);
+    let (second, second_at) = ended_run_now(&host, &clock, &request, 8);
     wait_until_or(
         "the burst's ladder",
         || !ladder_records(&all_events(&host)).is_empty(),
         || format!("ladders: {:?}", ladder_records(&all_events(&host))),
     );
     let events = all_events(&host);
-    assert_eq!(code_of(terminal_of(&events, second)), Some(NOT_FOREGROUND));
+    assert_eq!(code_of(terminal_of(&events, second)), Some(UNREADABLE));
     let ladders = ladder_records(&events)
         .into_iter()
         .filter(|phase| !matches!(phase, RuntimeLifecyclePhase::RecoveryLadderFinished { .. }))
@@ -601,7 +605,7 @@ fn sched_terminal_5_a_gate_refused_run_counts_once_toward_a_burst() {
     };
     assert_eq!(trigger.stage, RecoveryTriggerStage::StabilityWarnings);
     assert_eq!(trigger.rule.as_deref(), Some(BURST_RULE));
-    assert_eq!(trigger.failure_code.as_str(), NOT_FOREGROUND);
+    assert_eq!(trigger.failure_code.as_str(), UNREADABLE);
     let Some(RecoveryTriggerMatch::WarningBurst {
         count,
         window_ms,

@@ -1356,7 +1356,7 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     // Slice #316-B3: the fake device always reports its assigned application in the
-    // foreground, so the foreground gate passes exactly as before the gate existed.
+    // foreground.
     fn observe_foreground_application(
         &self,
         _instance_alias: &str,
@@ -1428,7 +1428,7 @@ impl ExecutionBackendProvider for NeutralProjectProvider {
     }
 
     // Slice #316-B3: the fake device always reports its assigned application in the
-    // foreground, so the foreground gate passes exactly as before the gate existed.
+    // foreground.
     fn observe_foreground_application(
         &self,
         _instance_alias: &str,
