@@ -39,6 +39,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 // Workflow #479 F-3a: an iOS handset's frame, one `acib screenshot` child per frame.
 mod acib;
+// The console's live view, S6: a stream opened for the live views alone, and its owner.
+mod display_stream;
 // Workflow #437 InputBridge S0: the closed command set, the runner and the readers of an Android
 // handset's InputBridge module. Workflow #515 ACIPB-WIRE: wired into the touch and capture
 // backends `acipb`, its allowance for unused code taken away; public, so the Runtime's registry
@@ -61,6 +63,10 @@ pub use acib::{
     acib_screen_geometry, acib_touch_deadline_ms, acib_touch_wait_ms, control_acib_application,
     observe_acib_application_front, observe_acib_front, open_acib_screen_capture, open_acib_touch,
 };
+pub use display_stream::{
+    DisplayStream, DisplayStreamFault, DisplayStreamOpenFailure, DisplayStreamSettings,
+    OpenedDisplayStream,
+};
 pub use inputbridge::InputBridgeSource;
 pub use inputbridge::acipb::{
     AcipbCaptureBackend, AcipbInputBackend, AcipbTouchOpened, acipb_capture_backend,
@@ -79,7 +85,10 @@ pub use nemu_input::{
     NemuSessionBackends, nemu_application_state_source, nemu_paired_display,
     read_nemu_input_version,
 };
-pub use scrcpy::{SCRCPY_SERVER_SHA256, SCRCPY_SERVER_VERSION, ScrcpyBackend, ScrcpyConfig};
+pub use scrcpy::{
+    SCRCPY_SERVER_SHA256, SCRCPY_SERVER_VERSION, ScrcpyBackend, ScrcpyConfig,
+    open_scrcpy_display_stream,
+};
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const IHDR_LENGTH: [u8; 4] = [0, 0, 0, 13];

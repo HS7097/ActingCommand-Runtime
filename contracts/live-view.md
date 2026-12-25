@@ -7,11 +7,13 @@ a shared memory surface of the layout `actingcommand.live-view.v1`, whose header
 numbers and synchronisation are [live-view-surface.md](live-view-surface.md)'s. S0 gave the shapes;
 **since 0.12.182 (S2) the Runtime serves the four requests** with the frames the device's sessions
 take (below), and **(S3) shows a device whose capture backend keeps a continuous stream from that
-stream** ("The stream", below); frames taken for an idle view are a later slice's. Nothing is
-recorded. Shapes: `crates/actingcommand-contract`, `runtime/live_view.rs`; the hub:
-`crates/runtime-host`, `host/live_view.rs`; the stream's handle: `crates/device`,
-`capture/live_stream.rs`. The coordinator's rulings of 12-20 on S2 (items 1 to 11) and on S3 (items
-1 to 12) shaped what follows.
+stream** ("The stream", below); **since 0.12.185 (S6) the Runtime may open a stream of an emulator
+for its views alone** ("The managed stream", below; for no application by default); frames taken
+for an idle view are a later slice's. Nothing is recorded. Shapes: `crates/actingcommand-contract`,
+`runtime/live_view.rs`; the hub: `crates/runtime-host`, `host/live_view.rs` and
+`host/display_stream.rs`; the stream's handle: `crates/device`, `capture/live_stream.rs`. The
+coordinator's rulings of 12-20 on S2 (items 1 to 11), on S3 (items 1 to 12) and on S6 (items 1 to 9),
+and of 12-25 on the S6 review, shaped what follows.
 
 ## Where the frames come from (S2)
 
@@ -38,9 +40,9 @@ recorded. Shapes: `crates/actingcommand-contract`, `runtime/live_view.rs`; the h
   the mailbox at the end is counted in `frames_dropped`. Each view has one writer thread, which
   resamples the frame (nearest neighbour) to RGBA8 within the view's edge, never up, and writes it.
 - The configuration's `live_view` section bounds the views ([runtime-config.md](runtime-config.md),
-  "The `live_view` section"; nine keys): how many may be open (`max_streams`), the most frames a
-  second at each performance level (`fps_by_level`, whose `normal` is the everyday bound; there is
-  no other, item 7), the original tier's longest edge. The cap is the request's `max_fps`, or the
+  "The `live_view` section"; fourteen keys, five of them the managed stream's): how many may be open
+  (`max_streams`), the most frames a second at each performance level (`fps_by_level`, whose
+  `normal` is the everyday bound; there is no other, item 7), the original tier's longest edge. The cap is the request's `max_fps`, or the
   level's when lower (`performance_level`); the level is the highest directive level among the
   device's applications.
 - The original tier is sized by the latest frame any session of the device took since the Runtime
@@ -95,8 +97,81 @@ recorded. Shapes: `crates/actingcommand-contract`, `runtime/live_view.rs`; the h
   crop the server encodes), from the display's natural size and the crop its open read; no
   rotation and no insets. A picture whose size is neither carries none.
 - `source` is `stream` when the device has a live stream as the view opens, else `work` (item 6).
-  The original tier is sized by the stream's current video size while there is a stream, else by
-  the latest frame (item 7); a later picture larger than a slot ends the view `geometry_outgrew`.
+  The original tier is sized by the largest of the stream's current video size, while there is a
+  stream (item 7), the display its newest picture shows and the latest frame: a stream crops a
+  display whose sides are no multiples of 8, and a view that goes back to the tap is not outgrown
+  by the display's own frame. A later picture larger than a slot ends the view `geometry_outgrew`.
+
+## The managed stream (S6)
+
+Since 0.12.185 (`actingd-config` 63; the coordinator's rulings of 12-20 on S6). An emulator's work
+captures through its vendor's library, which serves one call at a time and gives nothing while the
+emulator is idle. For such a device the Runtime can open a second capture of its own, a scrcpy
+stream only the views read, and the work goes on with its own backend.
+
+- **When there is one** (items 1 and 3). A device has at most one, shared by all its views. It is
+  opened when a view of the device wants it: the view's configuration names an application of the
+  device in `live_view.display_stream.instances` (empty by default: the Runtime then opens none), no
+  session of the device hands a stream, the device's level allows frames, no application of the
+  device is fenced or lent, and the named application's emulator is on. An emulator whose endpoint
+  the configuration itself gives has no state the Runtime reads: it counts as on, so while it is off
+  an open is tried and fails every `retry_ms` for as long as a view wants it. **A handset never gets
+  one**, whatever the list names.
+- **None for now.** An emulator that stopped, or an application removed, a moment before the Runtime
+  reads so has no endpoint to open: that is no failure. It has no line, the views show the words of
+  an emulator that is off, and it is asked again `retry_ms` later, or at once after the emulator was
+  read as off and on again.
+- **Until when.** Once no view has wanted it for `linger_ms` it is closed: its views ended, a
+  session of the device handed a stream of its own (the views follow that one from then on), or the
+  level allows no frame. A view that wants it meanwhile uses it again. It is closed at once when its
+  application is removed and at the shutdown. A fence or a lend that comes while it is open closes
+  nothing: it shows the screen, as a session's stream does (S3, item 3).
+- **For the views alone** (item 2). No run, no Lab operation, no observation and no monitor probe
+  reads it. It takes no session, no lease and no admission, writes no record, and changes neither
+  the schedule nor the idle action: an emulator with a view open is stopped as any other.
+- **What the views show.** While it is open a view follows it exactly as a session's stream ("The
+  stream", above), with one difference: a slot's session alias is absent, since no session took the
+  picture. At a level that allows no frame a view lets it go and shows the words it would show
+  without one (`host_busy`); so it does while the stream is being opened.
+- **A failure** (item 5). A stream that does not open or stops by itself ends no view. Until the
+  next try the device's views that could have it are `paused` `capture_failed` with `until_unix_ms`,
+  the time of that try, `retry_ms` after the failure (after its close, when that took longer), from
+  the moment it stopped and while it is still being closed; frames other readers take are still
+  shown. It is never tried before then, whichever views come and go. A view keeps the word while
+  the next try is under way; while the device may have no stream at all (fenced, lent, its emulator
+  off) it shows the words for that.
+- **What it asks of its server** (item 4). H.264, the bit rate and the most frames a second of
+  `display_stream.video_bit_rate` and `.max_fps`, and no control channel. Everything else is as a
+  capture's scrcpy stream: never scaled, no device setting changed, the server's file deleted by the
+  server itself. That file has a path of its own, so a stream opened here never deletes the one a
+  capture's open just pushed.
+- **A close that is not clean** (item 6). When the server's process on this host is not seen to end,
+  or the forward is not seen gone, the daemon's log has one warning and nothing else happens: **no
+  application is fenced**. This is where the managed stream differs from the stream a capture keeps,
+  whose unconfirmed close fences its application. Before the application's next stream is opened
+  what was left is tried again; while anything is still left no other is opened, and the try fails
+  `execution_resource_close_incomplete`. What the last stream of an application that was removed
+  left is tried once more then. At the shutdown everything left is tried once, a last time.
+- **Its forward** is known by the stream's own socket, whose name no other stream has: at every
+  close, the first included, and when the command that asked adb for it failed, it is looked for in
+  adb's list by that name and removed at the port the list gives; it is gone once adb lists none.
+  The port alone never decides a removal. An adb command of an open that was not seen to end is
+  counted in the warning too, once: nothing can try it again.
+- **Where it runs.** One thread for each open opens the stream, looks after it and closes it (one
+  that does not start is a failure, `live_view_stream_keeper_spawn_failed`); no request, no view's
+  writer and no lock waits for it. An open takes as long as a capture's scrcpy open can (each adb
+  command within the configuration's bound, 12 seconds by default, then the server's start and
+  first frame within 10); it asks before each step whether the shutdown began, and an adb command
+  or a wait under way ends then.
+- **The shutdown.** Every device's stream is closed at once from the shutdown's beginning, beside
+  the end of the Runtime's other threads; after those, what is still left is tried a last time,
+  every application's at once. With an adb that answers nothing each of the two takes one command's
+  bound and its cleaning up (about 14 seconds and 13 by default), however many devices are named.
+- **The daemon's log** (item 7) has one line at each open (`live_view_stream_opened`: `alias`,
+  `elapsed_ms`, the video's `frame_width` and `frame_height`), one at each close of a running stream
+  (`live_view_stream_closed`: `alias`, `elapsed_ms`), one at each failure (`live_view_stream_failed`:
+  `alias`, `failure_code`, `stage` when known, `retry_after_ms`) and one when a close left something
+  (`live_view_stream_unconfirmed`: `alias`, `count`). No device, no text and nothing of a picture.
 
 ## One view, one device
 
@@ -179,27 +254,29 @@ name.
 - There is no pause for a device another application on it holds: the view is the device's.
 - A lower frame rate is no pause: `fps_cap` (0 to 60) says it, and `fps_cap_reason` why:
   `requested`, `backend`, `performance_level` or `work_cadence`.
-- `source`: `work` (frames work takes, given to the view as well), `stream` (the newest frame of the
-  backend's stream), `idle` (frames taken for the view while no work holds the device); an open
-  answers where the frames come from as the view opens.
+- `source`: `work` (frames work takes, given to the view as well), `stream` (the newest frame of a
+  session's stream or, since S6, of the managed one), `idle` (frames taken for the view while no
+  work holds the device); an open answers where the frames come from as the view opens.
 - Read at each wake of the view's writer and at each request. **While the device has a live
   stream** (S3): `live`, or `paused` `host_busy` while the device's level allows 0 frames a second;
   no other word. **Without one**: `paused` `instance_fenced` while an application of the device is
   fenced, `device_lent` while one is lent, `host_busy` while the device's level allows 0 frames a
   second (by default `suspended` and `shutdown_requested`, the levels that defer dispatch);
-  otherwise `following_work` while a lease holds the device; and while none does, **`paused`
-  `session_closed`** when the latest frame of the application the view named came from scrcpy
+  `capture_failed` with `until_unix_ms` while the managed stream the view could have waits for its
+  next try (S6); otherwise `following_work` while a lease holds the device; and while none does,
+  **`paused` `session_closed`** when the latest frame of the application the view named came from scrcpy
   (before its first frame, the backend the open answered), whose session has a stream while it is
   open, **else `paused` `backend_not_streaming`** (the coordinator's rulings of 12-20 on S3, item
   5). Under every pause a frame another reader takes of the device (an observation, a monitor
   probe) is still shown, within the cap: only `host_busy`, whose cap is 0, shows none.
-  `until_unix_ms` is not known yet. The heartbeat a view shows never goes back.
+  `until_unix_ms` comes with `capture_failed` alone; under `following_work` it is not known yet. The
+  heartbeat a view shows never goes back.
 - A view ends `closed`, `expired`, `connection_closed`, `instance_removed` (the application it named
   was removed), `geometry_outgrew`, `runtime_stopping` (the shutdown, before the connections end)
   or `internal_failure` (its mailbox, its spares, its buffer, its writer or its thread failed, or a
   lock of the tap was poisoned); the failure of one view ends that view alone. A stream that is
-  withdrawn or ends ends no view; `stream_failed` is kept for a stream the Runtime itself will
-  keep for views, a later slice. An ended view is told to `LiveViewStatus` until the connection
+  withdrawn or ends ends no view, the managed one neither (S6, item 5); `stream_failed` is used by
+  no slice yet. An ended view is told to `LiveViewStatus` until the connection
   that opened it closes.
 
 ## Lease and heartbeat

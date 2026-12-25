@@ -772,6 +772,8 @@ struct StoredDeviceEvidence {
     /// Workflow #515 ACIPB-WIRE: why an Android handset's touch open, input or frame through
     /// ACIPB failed or was refused.
     acipb: Option<AcipbFailure>,
+    /// The console's live view, S6: the code of a failure of the scrcpy stream.
+    stream_capture: Option<crate::StreamCaptureCode>,
 }
 
 /// Workflow #515 ACIPB-WIRE (`contracts/device-binding.md`, "The ACIPB backends"): why an Android
@@ -917,6 +919,23 @@ pub enum FrameRefusal {
 }
 
 impl DeviceError {
+    /// The console's live view, S6: this error as a failure of the scrcpy stream, whose code is
+    /// `code`; its message, which starts with the code's spelling, is as it was.
+    pub(crate) fn with_stream_capture_code(mut self, code: crate::StreamCaptureCode) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .stream_capture = Some(code);
+        self
+    }
+
+    /// The console's live view, S6: the code of the scrcpy stream's failure, when this error is
+    /// one ([`Self::with_stream_capture_code`]).
+    pub(crate) fn stream_capture_code(&self) -> Option<crate::StreamCaptureCode> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.stream_capture)
+    }
+
     /// Workflow #479 F-3a: this error as an iOS handset's capture through `acib` that took no
     /// frame, for `failure`.
     pub fn with_ios_capture_failure(mut self, failure: IosCaptureFailure) -> Self {
